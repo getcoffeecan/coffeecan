@@ -1,0 +1,27 @@
+// swift-tools-version: 5.9
+import PackageDescription
+
+// Run scripts/build-apple.sh first: it produces CoffeeCanFFI.xcframework and
+// the generated bindings this package compiles.
+let package = Package(
+    name: "CoffeeCanCore",
+    platforms: [.macOS(.v14)],
+    products: [
+        .library(name: "CoffeeCanCore", targets: ["CoffeeCanCore"]),
+        .executable(name: "coffeecan-probe", targets: ["CoffeeCanProbe"]),
+        .executable(name: "CoffeeCanApp", targets: ["CoffeeCanApp"]),
+    ],
+    targets: [
+        // The Rust core as a static library, with its C header.
+        .binaryTarget(name: "coffeecanFFI", path: "CoffeeCanFFI.xcframework"),
+        // The generated Swift bindings. This is what apps import.
+        .target(name: "CoffeeCanCore", dependencies: ["coffeecanFFI"]),
+        // Development only: tokens from the file the Rust CLI writes.
+        .target(name: "CoffeeCanDev", dependencies: ["CoffeeCanCore"]),
+        // Headless check that Swift can drive the core end to end.
+        .executableTarget(name: "CoffeeCanProbe", dependencies: ["CoffeeCanCore", "CoffeeCanDev"]),
+        // A bare window showing a synced portfolio. Not the real app.
+        .executableTarget(name: "CoffeeCanApp", dependencies: ["CoffeeCanCore", "CoffeeCanDev"]),
+    ],
+    swiftLanguageVersions: [.v5]
+)

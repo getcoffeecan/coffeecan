@@ -133,6 +133,52 @@ pub enum Notice {
     NoPrice { row: usize, key: String },
 }
 
+impl std::fmt::Display for Notice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Notice::DuplicateKey { key, rows } => {
+                let rows: Vec<String> = rows.iter().map(usize::to_string).collect();
+                write!(
+                    f,
+                    "\"{key}\" appears more than once in Holdings (rows {}).",
+                    rows.join(", ")
+                )
+            }
+            Notice::MissingKey { row } => {
+                write!(f, "The holding on row {row} has no symbol or name.")
+            }
+            Notice::OrphanLot { row, holding } => {
+                write!(
+                    f,
+                    "The lot on row {row} names \"{holding}\", which is not a holding."
+                )
+            }
+            Notice::NotANumber {
+                tab,
+                row,
+                column,
+                found,
+            } => {
+                write!(
+                    f,
+                    "Row {row} of {tab}: {column} should be a number but is \"{found}\"."
+                )
+            }
+            Notice::BadDate { row, found } => {
+                write!(
+                    f,
+                    "The lot on row {row} has a purchase date that is not a date: \"{found}\"."
+                )
+            }
+            Notice::BadCurrency { row, found } => {
+                write!(f, "The holding on row {row} has \"{found}\" as its currency; use a three-letter code.")
+            }
+            Notice::PriceError { key, message, .. } => write!(f, "No price for {key}: {message}"),
+            Notice::NoPrice { row, key } => write!(f, "{key} (row {row}) has no price."),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Built {
     pub book: Book,

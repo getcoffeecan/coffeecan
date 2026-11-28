@@ -381,6 +381,7 @@ pub fn fx_cells<'a>(row: &'a FxRow, tab: &TabLayout) -> Vec<Cell<'a>> {
 
 /// One line on the history chart, aligned with [`History::dates`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct Series {
     pub label: String,
     pub values: Vec<f64>,
@@ -388,6 +389,7 @@ pub struct Series {
 
 /// A change in value since an earlier logged date, in the view currency.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct Change {
     /// The earlier date, `YYYY-MM-DD`.
     pub since: String,
@@ -398,6 +400,7 @@ pub struct Change {
 /// Change in net worth over fixed periods. A period is `None` when the log
 /// does not reach back that far.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct Recap {
     pub week: Option<Change>,
     pub month: Option<Change>,
@@ -406,12 +409,14 @@ pub struct Recap {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct HoldingChange {
     pub holding_id: String,
     pub change: Change,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct History {
     pub view_currency: String,
     /// Logged dates, oldest first, `YYYY-MM-DD`.

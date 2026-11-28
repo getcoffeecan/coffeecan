@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/coffeecan", "crates/coffeecan-cli"]
+members = ["crates/coffeecan", "crates/coffeecan-cli", "crates/uniffi-bindgen"]
 
 [workspace.package]
 version = "0.1.0"

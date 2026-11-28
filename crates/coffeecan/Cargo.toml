@@ -6,7 +6,16 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[lib]
+# staticlib for Apple platforms, cdylib for Android and for generating bindings.
+crate-type = ["lib", "staticlib", "cdylib"]
+
+[features]
+# Swift and Kotlin bindings through UniFFI. Off for plain Rust users.
+ffi = ["dep:uniffi"]
+
 [dependencies]
+uniffi = { version = "0.33", optional = true }
 serde_json.workspace = true
 thiserror = "2"
 getrandom = "0.2"

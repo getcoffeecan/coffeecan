@@ -26,8 +26,14 @@ Status: early development. Nothing here is usable as an app yet.
 
 | Path | What it is |
 |---|---|
-| `crates/coffeecan` | The core library (Rust): sheet layout, Google Sheets client, sync |
+| `crates/coffeecan` | The core library (Rust): sheet layout, Google Sheets client, sync, valuation, history |
 | `crates/coffeecan-cli` | Developer tool that runs the core against a real spreadsheet |
+| `crates/uniffi-bindgen` | Generates the Swift (and later Kotlin) bindings for the core |
+| `apple/CoffeeCanCore` | Swift package wrapping the core, with a headless check and a bare demo window |
+| `scripts/build-apple.sh` | Builds the core for macOS and generates the Swift bindings |
+
+The apps are native on each platform and share the Rust core. The core owns
+everything about the spreadsheet; the apps own sign-in and the interface.
 
 ## Building
 
@@ -36,7 +42,7 @@ cargo test
 cargo run -p coffeecan-cli -- --help
 ```
 
-The repository contains no Google credentials. To run the CLI against Google
+The repository contains no Google credentials. To run anything against Google
 you need your own OAuth client:
 
 1. Create a Google Cloud project and enable the Google Sheets API and the
@@ -45,10 +51,25 @@ you need your own OAuth client:
    add yourself as a test user.
 3. Create an OAuth client of type "Desktop app", download its JSON, and save
    it as `~/.config/coffee-can/credentials.json`.
-4. Run `cargo run -p coffeecan-cli -- auth`.
+4. Run `cargo run -p coffeecan-cli -- auth`, then `create` to make a
+   spreadsheet.
 
 A spreadsheet is only visible to the OAuth client that created it, so a build
 using your own client cannot open spreadsheets made by another build.
+
+### Swift
+
+Requires Xcode and the Rust target `aarch64-apple-darwin`.
+
+```
+./scripts/build-apple.sh
+cd apple/CoffeeCanCore
+swift run coffeecan-probe     # syncs the CLI's current spreadsheet and prints it
+swift run CoffeeCanApp        # the same in a bare SwiftUI window
+```
+
+Both use the token and spreadsheet of the CLI above. The demo window is a
+check that Swift can drive the core, not the app's interface.
 
 ## License
 

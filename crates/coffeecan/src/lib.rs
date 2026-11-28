@@ -10,6 +10,8 @@ pub mod dates;
 pub mod edits;
 pub mod error;
 pub mod estimate;
+#[cfg(feature = "ffi")]
+pub mod ffi;
 pub mod formulas;
 pub mod google;
 pub mod history;
@@ -20,6 +22,9 @@ pub mod repair;
 pub mod transport;
 pub mod upkeep;
 pub mod valuation;
+
+#[cfg(feature = "ffi")]
+uniffi::setup_scaffolding!();
 
 pub use edits::{HoldingPatch, LotPatch, NewHolding, NewLot, PriceInput};
 pub use error::{Error, Result};
@@ -35,6 +40,7 @@ use std::sync::Arc;
 
 /// A spreadsheet this app created in the user's Drive.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct SpreadsheetRef {
     pub id: String,
     pub name: String,
@@ -42,6 +48,7 @@ pub struct SpreadsheetRef {
 }
 
 #[derive(Debug, Clone)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct CreateOptions {
     /// File name in Drive.
     pub title: String,
@@ -126,6 +133,7 @@ pub struct HistoryUpdate {
 
 /// What Google says about a symbol the user typed.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
 pub enum SymbolStatus {
     /// Google has a price for it.
     Priced,
@@ -137,6 +145,7 @@ pub enum SymbolStatus {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct SymbolCheck {
     /// The spelling that works in a sheet. People often copy symbols from the
     /// Google Finance website, which puts the exchange last (`GCW00:COMEX`);

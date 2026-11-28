@@ -21,6 +21,7 @@ use serde_json::Value;
 
 /// Where a holding's price comes from.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
 pub enum PriceInput {
     /// The holding's key is a Google Finance symbol; the app writes the formula.
     Ticker,
@@ -31,6 +32,7 @@ pub enum PriceInput {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct NewHolding {
     /// Symbol for ticker holdings, a name for anything else. Must be unique.
     pub key: String,
@@ -48,6 +50,7 @@ pub struct NewHolding {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct NewLot {
     pub quantity: f64,
     /// `YYYY-MM-DD`.

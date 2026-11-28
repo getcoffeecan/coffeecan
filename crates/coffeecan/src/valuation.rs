@@ -18,6 +18,7 @@ pub fn quote_unit(quote_currency: &str) -> (&str, f64) {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct LotView {
     pub id: String,
     pub quantity: Option<f64>,
@@ -27,6 +28,7 @@ pub struct LotView {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct HoldingView {
     pub id: String,
     pub key: String,
@@ -65,10 +67,11 @@ pub struct HoldingView {
 /// Totals over a set of holdings. Debts count negative in `value` and
 /// `day_change`. Gains cover assets only.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct Line {
     /// The group's label; empty for holdings that have none.
     pub label: String,
-    pub holdings: usize,
+    pub holdings: u32,
     pub value: f64,
     pub gain: Option<f64>,
     pub gain_pct: Option<f64>,
@@ -80,6 +83,7 @@ pub struct Line {
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct PortfolioView {
     pub view_currency: String,
     pub assets: f64,
@@ -91,7 +95,7 @@ pub struct PortfolioView {
     pub by_theme: Vec<Line>,
     pub holdings: Vec<HoldingView>,
     /// Holdings left out of every total because they have no value.
-    pub unvalued: usize,
+    pub unvalued: u32,
 }
 
 pub fn rate_to_usd(book: &Book, currency: &str) -> Option<f64> {
@@ -344,7 +348,7 @@ pub fn value_with(book: &Book, last: &LastPrices) -> PortfolioView {
         by_type: grouped(&holdings, |h| &h.asset_type),
         by_subtype: grouped(&holdings, |h| &h.subtype),
         by_theme: grouped(&holdings, |h| &h.theme),
-        unvalued: holdings.iter().filter(|h| h.value.is_none()).count(),
+        unvalued: holdings.iter().filter(|h| h.value.is_none()).count() as u32,
         holdings,
     }
 }

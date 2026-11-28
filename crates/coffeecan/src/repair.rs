@@ -48,6 +48,64 @@ pub enum Repair {
     RatesAdded { currencies: Vec<String> },
 }
 
+impl std::fmt::Display for Repair {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Repair::SchemaTagged => write!(f, "Restored the spreadsheet's version tag."),
+            Repair::TabRetagged { tab, title } => {
+                write!(f, "Recognised the tab \"{title}\" as {tab} again.")
+            }
+            Repair::TabRecreated { tab } => {
+                write!(f, "The {tab} tab was missing and was created again.")
+            }
+            Repair::DuplicateTabUntagged { tab, title } => {
+                write!(
+                    f,
+                    "Two tabs were marked as {tab}; \"{title}\" is no longer used by the app."
+                )
+            }
+            Repair::ColumnRetagged { tab, column } => {
+                write!(f, "Recognised the {column} column in {tab} again.")
+            }
+            Repair::ColumnAdded { tab, column } => write!(
+                f,
+                "The {column} column was missing from {tab} and was added."
+            ),
+            Repair::DuplicateColumnUntagged { tab, column } => {
+                write!(
+                    f,
+                    "Two columns in {tab} were marked as {column}; the copy is no longer used."
+                )
+            }
+            Repair::IdAssigned { tab, row, .. } => {
+                write!(f, "Started tracking row {row} of {tab}.")
+            }
+            Repair::IdCellRestored { tab, row, .. } => {
+                write!(f, "Put back the ID on row {row} of {tab}.")
+            }
+            Repair::IdTagRestored { tab, row, .. } => {
+                write!(f, "Re-linked row {row} of {tab} to its ID.")
+            }
+            Repair::StaleRowTagsRemoved { tab, count } => {
+                write!(f, "Cleaned up {count} empty rows in {tab}.")
+            }
+            Repair::LotRelinked { row, holding } => {
+                write!(
+                    f,
+                    "Lot on row {row} now points at \"{holding}\", which was renamed."
+                )
+            }
+            Repair::FormulasRestored { count } => write!(f, "Wrote {count} price-related cells."),
+            Repair::SettingsAdded { keys } => {
+                write!(f, "Added missing settings: {}.", keys.join(", "))
+            }
+            Repair::RatesAdded { currencies } => {
+                write!(f, "Added exchange rates for {}.", currencies.join(", "))
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Plan {
     /// Requests for one atomic `batchUpdate`.
