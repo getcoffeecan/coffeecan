@@ -3,9 +3,12 @@ CLAUDE.md
 CLAUDE.local.md
 .claude/
 SCOPE.md
+notes/
+spikes/
 
 # Secrets and OAuth credentials (builders supply their own client ID)
 credentials.json
+*token*.json
 client_secret*.json
 *.p8
 *.p12
