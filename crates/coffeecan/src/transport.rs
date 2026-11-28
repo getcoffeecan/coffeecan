@@ -68,7 +68,9 @@ impl Transport for UreqTransport {
             .request(request.method.as_str(), &request.url)
             .set("Authorization", &format!("Bearer {}", request.bearer));
         let result = match &request.body {
-            Some(body) => req.set("Content-Type", "application/json").send_string(body),
+            Some(body) => req
+                .set("Content-Type", "application/json")
+                .send_string(body),
             None => req.call(),
         };
         match result {
@@ -77,9 +79,10 @@ impl Transport for UreqTransport {
                 let body = resp.into_string().map_err(|e| e.to_string())?;
                 Ok(Response { status, body })
             }
-            Err(ureq::Error::Status(status, resp)) => {
-                Ok(Response { status, body: resp.into_string().unwrap_or_default() })
-            }
+            Err(ureq::Error::Status(status, resp)) => Ok(Response {
+                status,
+                body: resp.into_string().unwrap_or_default(),
+            }),
             Err(ureq::Error::Transport(t)) => Err(t.to_string()),
         }
     }

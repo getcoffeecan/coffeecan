@@ -25,6 +25,9 @@ pub mod meta {
     pub const HOLDING_ROW: &str = "cc.row";
     /// On a Lots row: the lot id.
     pub const LOT_ROW: &str = "cc.lot";
+    /// On a Lots row: the id of the holding the lot was last resolved to. Lets
+    /// the app follow a holding that was renamed directly in the sheet.
+    pub const LOT_HOLDING: &str = "cc.lot.holding";
 }
 
 /// Tab keys.
@@ -41,10 +44,24 @@ pub mod tab {
 pub mod setting {
     pub const SCHEMA_VERSION: &str = "schema_version";
     pub const VIEW_CURRENCY: &str = "view_currency";
-    /// Written at every sync; the write is what makes Sheets recalculate.
+    /// Written when the app needs fresh quotes; a write is what makes a
+    /// recently used sheet recalculate.
     pub const LAST_SYNC: &str = "last_sync";
     pub const HISTORY_ESTIMATED: &str = "history_estimated";
     pub const CREATED_WITH: &str = "created_with";
+    /// Holds `=NOW()`. Its value changes whenever the sheet recalculates,
+    /// which is how the app tells fresh quotes from frozen ones.
+    pub const NOW: &str = "now";
+
+    /// Every row the Settings tab should have, with the value a new row gets.
+    pub const DEFAULTS: &[(&str, &str)] = &[
+        (SCHEMA_VERSION, "1"),
+        (VIEW_CURRENCY, "USD"),
+        (LAST_SYNC, ""),
+        (HISTORY_ESTIMATED, ""),
+        (CREATED_WITH, ""),
+        (NOW, "=NOW()"),
+    ];
 }
 
 pub struct ColumnSpec {
@@ -134,7 +151,11 @@ pub const TABS: &[TabSpec] = &[
         key: tab::FX_HISTORY,
         title: "FX history",
         initial_rows: 1000,
-        columns: &[col("date", "Date"), col("currency", "Currency"), col("to_usd", "To USD")],
+        columns: &[
+            col("date", "Date"),
+            col("currency", "Currency"),
+            col("to_usd", "To USD"),
+        ],
     },
 ];
 
@@ -187,7 +208,11 @@ pub fn create_body(title: &str, time_zone: &str) -> Value {
     })
 }
 
-enum Cell<'a> {
+/// A value to write into one cell.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Cell<'a> {
+    /// Clears the cell.
+    Blank,
     Text(&'a str),
     Number(f64),
     Formula(&'a str),
@@ -195,6 +220,7 @@ enum Cell<'a> {
 
 fn cell(value: Cell, bold: bool) -> Value {
     let entered = match value {
+        Cell::Blank => json!({}),
         Cell::Text(s) => json!({"stringValue": s}),
         Cell::Number(n) => json!({"numberValue": n}),
         Cell::Formula(f) => json!({"formulaValue": f}),
@@ -211,61 +237,187 @@ fn metadata(key: &str, value: &str, location: Value) -> Value {
     }}})
 }
 
-/// The formula for a currency's rate to USD, given the cell holding its code.
-pub fn rate_formula(currency_cell: &str) -> String {
-    format!("=GOOGLEFINANCE(\"CURRENCY:\"&{currency_cell}&\"USD\")")
+/// Requests that tag one tab and its columns and fill its first rows:
+/// the header, plus the default rows of Settings and Rates.
+pub fn tab_setup_requests(
+    spec: &TabSpec,
+    sheet_id: i64,
+    view_currency: &str,
+    app_version: &str,
+) -> Vec<Value> {
+    let mut requests = vec![metadata(meta::TAB, spec.key, json!({"sheetId": sheet_id}))];
+    for (c, column) in spec.columns.iter().enumerate() {
+        requests.push(column_metadata_request(sheet_id, c, column.key));
+    }
+
+    let mut rows = vec![
+        json!({"values": spec.columns.iter().map(|c| cell(Cell::Text(c.header), true)).collect::<Vec<_>>()}),
+    ];
+    let pair = |k: &str, v: Cell| json!({"values": [cell(Cell::Text(k), false), cell(v, false)]});
+    match spec.key {
+        tab::SETTINGS => {
+            rows.push(pair(
+                setting::SCHEMA_VERSION,
+                Cell::Number(SCHEMA_VERSION as f64),
+            ));
+            rows.push(pair(setting::VIEW_CURRENCY, Cell::Text(view_currency)));
+            rows.push(pair(setting::LAST_SYNC, Cell::Text("")));
+            rows.push(pair(setting::HISTORY_ESTIMATED, Cell::Text("")));
+            rows.push(pair(setting::CREATED_WITH, Cell::Text(app_version)));
+            rows.push(pair(setting::NOW, Cell::Formula("=NOW()")));
+        }
+        tab::RATES => {
+            rows.push(pair("USD", Cell::Number(1.0)));
+            if view_currency != "USD" {
+                rows.push(pair(
+                    view_currency,
+                    Cell::Formula(&crate::formulas::rate("A3")),
+                ));
+            }
+        }
+        _ => {}
+    }
+    requests.push(json!({"updateCells": {
+        "start": {"sheetId": sheet_id, "rowIndex": 0, "columnIndex": 0},
+        "rows": rows,
+        "fields": "userEnteredValue,userEnteredFormat.textFormat.bold",
+    }}));
+    requests
+}
+
+/// Tags one column with its key.
+pub fn column_metadata_request(sheet_id: i64, column_index: usize, key: &str) -> Value {
+    metadata(
+        meta::COLUMN,
+        key,
+        json!({"dimensionRange": {
+            "sheetId": sheet_id, "dimension": "COLUMNS", "startIndex": column_index, "endIndex": column_index + 1,
+        }}),
+    )
+}
+
+/// Tags one row with an id (`meta::HOLDING_ROW`, `meta::LOT_ROW`, ...).
+pub fn row_metadata_request(sheet_id: i64, row_index: usize, key: &str, value: &str) -> Value {
+    metadata(
+        key,
+        value,
+        json!({"dimensionRange": {
+            "sheetId": sheet_id, "dimension": "ROWS", "startIndex": row_index, "endIndex": row_index + 1,
+        }}),
+    )
+}
+
+/// Tags a sheet as one of the app's tabs.
+pub fn tab_metadata_request(sheet_id: i64, key: &str) -> Value {
+    metadata(meta::TAB, key, json!({"sheetId": sheet_id}))
+}
+
+/// Records the schema version on the spreadsheet.
+pub fn schema_metadata_request() -> Value {
+    metadata(
+        meta::SCHEMA,
+        &SCHEMA_VERSION.to_string(),
+        json!({"spreadsheet": true}),
+    )
+}
+
+/// Changes the value of an existing metadata entry.
+pub fn update_metadata_request(metadata_id: i64, value: &str) -> Value {
+    json!({"updateDeveloperMetadata": {
+        "dataFilters": [{"developerMetadataLookup": {"metadataId": metadata_id}}],
+        "developerMetadata": {"metadataValue": value},
+        "fields": "metadataValue",
+    }})
+}
+
+/// Removes one metadata entry. The cells it was attached to are untouched.
+pub fn delete_metadata_request(metadata_id: i64) -> Value {
+    json!({"deleteDeveloperMetadata": {"dataFilter": {"developerMetadataLookup": {"metadataId": metadata_id}}}})
+}
+
+/// Writes one text cell and nothing else.
+pub fn set_text_request(
+    sheet_id: i64,
+    row_index: usize,
+    column_index: usize,
+    text: &str,
+    bold: bool,
+) -> Value {
+    json!({"updateCells": {
+        "start": {"sheetId": sheet_id, "rowIndex": row_index, "columnIndex": column_index},
+        "rows": [{"values": [cell(Cell::Text(text), bold)]}],
+        "fields": "userEnteredValue,userEnteredFormat.textFormat.bold",
+    }})
+}
+
+/// Writes a run of cells along one row, values only: formatting is untouched.
+pub fn set_cells_request(
+    sheet_id: i64,
+    row_index: usize,
+    column_index: usize,
+    cells: &[Cell],
+) -> Value {
+    let values: Vec<Value> = cells
+        .iter()
+        .map(|c| {
+            let mut written = cell(*c, false);
+            written
+                .as_object_mut()
+                .expect("cell is an object")
+                .remove("userEnteredFormat");
+            written
+        })
+        .collect();
+    json!({"updateCells": {
+        "start": {"sheetId": sheet_id, "rowIndex": row_index, "columnIndex": column_index},
+        "rows": [{"values": values}],
+        "fields": "userEnteredValue",
+    }})
+}
+
+/// Adds rows at the bottom of a tab.
+pub fn append_rows_request(sheet_id: i64, count: usize) -> Value {
+    json!({"appendDimension": {"sheetId": sheet_id, "dimension": "ROWS", "length": count}})
+}
+
+/// Adds an empty tab sized for its spec.
+pub fn add_tab_request(spec: &TabSpec, sheet_id: i64) -> Value {
+    json!({"addSheet": {"properties": {
+        "sheetId": sheet_id,
+        "title": spec.title,
+        "gridProperties": {
+            "rowCount": spec.initial_rows,
+            "columnCount": spec.columns.len(),
+            "frozenRowCount": 1,
+        },
+    }}})
 }
 
 /// Requests for one atomic `batchUpdate` that turns a spreadsheet made from
 /// [`create_body`] into a Coffee Can spreadsheet: headers, metadata, the
 /// Settings and Rates rows, and the holding dropdown on Lots.
 pub fn setup_requests(view_currency: &str, app_version: &str) -> Vec<Value> {
-    let mut requests =
-        vec![metadata(meta::SCHEMA, &SCHEMA_VERSION.to_string(), json!({"spreadsheet": true}))];
-
+    let mut requests = vec![schema_metadata_request()];
     for (i, t) in TABS.iter().enumerate() {
-        let sheet_id = creation_sheet_id(i);
-        requests.push(metadata(meta::TAB, t.key, json!({"sheetId": sheet_id})));
-        for (c, column) in t.columns.iter().enumerate() {
-            requests.push(metadata(
-                meta::COLUMN,
-                column.key,
-                json!({"dimensionRange": {
-                    "sheetId": sheet_id, "dimension": "COLUMNS", "startIndex": c, "endIndex": c + 1,
-                }}),
-            ));
-        }
-
-        let mut rows =
-            vec![json!({"values": t.columns.iter().map(|c| cell(Cell::Text(c.header), true)).collect::<Vec<_>>()})];
-        let pair = |k: &str, v: Cell| json!({"values": [cell(Cell::Text(k), false), cell(v, false)]});
-        match t.key {
-            tab::SETTINGS => {
-                rows.push(pair(setting::SCHEMA_VERSION, Cell::Number(SCHEMA_VERSION as f64)));
-                rows.push(pair(setting::VIEW_CURRENCY, Cell::Text(view_currency)));
-                rows.push(pair(setting::LAST_SYNC, Cell::Text("")));
-                rows.push(pair(setting::HISTORY_ESTIMATED, Cell::Text("")));
-                rows.push(pair(setting::CREATED_WITH, Cell::Text(app_version)));
-            }
-            tab::RATES => {
-                rows.push(pair("USD", Cell::Number(1.0)));
-                if view_currency != "USD" {
-                    rows.push(pair(view_currency, Cell::Formula(&rate_formula("A3"))));
-                }
-            }
-            _ => {}
-        }
-        requests.push(json!({"updateCells": {
-            "start": {"sheetId": sheet_id, "rowIndex": 0, "columnIndex": 0},
-            "rows": rows,
-            "fields": "userEnteredValue,userEnteredFormat.textFormat.bold",
-        }}));
+        requests.extend(tab_setup_requests(
+            t,
+            creation_sheet_id(i),
+            view_currency,
+            app_version,
+        ));
     }
 
     // Lots point at holdings by their visible key; offer the existing keys.
     let position = |tab_key: &str, column_key: &str| {
-        let i = TABS.iter().position(|t| t.key == tab_key).expect("known tab");
-        let c = TABS[i].columns.iter().position(|c| c.key == column_key).expect("known column");
+        let i = TABS
+            .iter()
+            .position(|t| t.key == tab_key)
+            .expect("known tab");
+        let c = TABS[i]
+            .columns
+            .iter()
+            .position(|c| c.key == column_key)
+            .expect("known column");
         (i, c)
     };
     let (holdings, key_col) = position(tab::HOLDINGS, "key");
@@ -365,7 +517,10 @@ pub fn parse_layout(spreadsheet: &Value) -> Layout {
                 .iter()
                 .enumerate()
                 .filter_map(|(index, column)| {
-                    metadata_value(column, meta::COLUMN).map(|key| ColumnLayout { key: key.to_string(), index })
+                    metadata_value(column, meta::COLUMN).map(|key| ColumnLayout {
+                        key: key.to_string(),
+                        index,
+                    })
                 })
                 .collect();
             TabLayout {
@@ -407,7 +562,12 @@ mod tests {
         assert_eq!(tabs.len(), TABS.len());
         for t in TABS {
             let columns: HashSet<_> = t.columns.iter().map(|c| c.key).collect();
-            assert_eq!(columns.len(), t.columns.len(), "duplicate column key in {}", t.key);
+            assert_eq!(
+                columns.len(),
+                t.columns.len(),
+                "duplicate column key in {}",
+                t.key
+            );
         }
     }
 
@@ -419,7 +579,10 @@ mod tests {
         assert_eq!(sheets.len(), TABS.len());
         for (sheet, spec) in sheets.iter().zip(TABS) {
             assert_eq!(sheet["properties"]["title"], spec.title);
-            assert_eq!(sheet["properties"]["gridProperties"]["columnCount"], spec.columns.len());
+            assert_eq!(
+                sheet["properties"]["gridProperties"]["columnCount"],
+                spec.columns.len()
+            );
         }
     }
 
@@ -434,7 +597,10 @@ mod tests {
         };
         assert_eq!(tagged(meta::SCHEMA), 1);
         assert_eq!(tagged(meta::TAB), TABS.len());
-        assert_eq!(tagged(meta::COLUMN), TABS.iter().map(|t| t.columns.len()).sum::<usize>());
+        assert_eq!(
+            tagged(meta::COLUMN),
+            TABS.iter().map(|t| t.columns.len()).sum::<usize>()
+        );
     }
 
     #[test]
@@ -461,7 +627,10 @@ mod tests {
     #[test]
     fn lots_dropdown_points_at_the_holdings_key_column() {
         let requests = setup_requests("USD", "0.1.0");
-        let rule = requests.iter().find(|r| !r["setDataValidation"].is_null()).unwrap();
+        let rule = requests
+            .iter()
+            .find(|r| !r["setDataValidation"].is_null())
+            .unwrap();
         assert_eq!(
             rule["setDataValidation"]["rule"]["condition"]["values"][0]["userEnteredValue"],
             "='Holdings'!B2:B"
@@ -472,7 +641,9 @@ mod tests {
     #[test]
     fn parse_layout_follows_metadata_not_titles_or_positions() {
         let col = |key: Option<&str>| match key {
-            Some(k) => json!({"developerMetadata": [{"metadataKey": meta::COLUMN, "metadataValue": k}]}),
+            Some(k) => {
+                json!({"developerMetadata": [{"metadataKey": meta::COLUMN, "metadataValue": k}]})
+            }
             None => json!({}),
         };
         let response = json!({

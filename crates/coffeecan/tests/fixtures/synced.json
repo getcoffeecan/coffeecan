@@ -1,0 +1,1796 @@
+{
+ "spreadsheetId": "FIXTURE",
+ "properties": {
+  "title": "Coffee Can (dev)",
+  "locale": "en_US",
+  "timeZone": "Asia/Dubai"
+ },
+ "sheets": [
+  {
+   "properties": {
+    "sheetId": 1,
+    "title": "My stuff",
+    "index": 0,
+    "gridProperties": {
+     "rowCount": 10,
+     "columnCount": 14
+    }
+   },
+   "data": [
+    {
+     "rowData": [
+      {
+       "values": [
+        {
+         "userEnteredValue": {
+          "stringValue": "Theme"
+         },
+         "effectiveValue": {
+          "stringValue": "Theme"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "ID"
+         },
+         "effectiveValue": {
+          "stringValue": "ID"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Symbol or name"
+         },
+         "effectiveValue": {
+          "stringValue": "Symbol or name"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Name"
+         },
+         "effectiveValue": {
+          "stringValue": "Name"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Asset type"
+         },
+         "effectiveValue": {
+          "stringValue": "Asset type"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Subtype"
+         },
+         "effectiveValue": {
+          "stringValue": "Subtype"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Debt"
+         },
+         "effectiveValue": {
+          "stringValue": "Debt"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Currency"
+         },
+         "effectiveValue": {
+          "stringValue": "Currency"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Price"
+         },
+         "effectiveValue": {
+          "stringValue": "Price"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Day change"
+         },
+         "effectiveValue": {
+          "stringValue": "Day change"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Quote currency"
+         },
+         "effectiveValue": {
+          "stringValue": "Quote currency"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "As of"
+         },
+         "effectiveValue": {
+          "stringValue": "As of"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Monthly income"
+         },
+         "effectiveValue": {
+          "stringValue": "Monthly income"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Yield %"
+         },
+         "effectiveValue": {
+          "stringValue": "Yield %"
+         }
+        }
+       ]
+      },
+      {
+       "values": [
+        {
+         "userEnteredValue": {
+          "stringValue": "NJ real estate"
+         },
+         "effectiveValue": {
+          "stringValue": "NJ real estate"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "h_petra"
+         },
+         "effectiveValue": {
+          "stringValue": "h_petra"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Mortgage"
+         },
+         "effectiveValue": {
+          "stringValue": "Mortgage"
+         }
+        },
+        {},
+        {
+         "userEnteredValue": {
+          "stringValue": "Debt"
+         },
+         "effectiveValue": {
+          "stringValue": "Debt"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Mortgage"
+         },
+         "effectiveValue": {
+          "stringValue": "Mortgage"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "boolValue": true
+         },
+         "effectiveValue": {
+          "boolValue": true
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "USD"
+         },
+         "effectiveValue": {
+          "stringValue": "USD"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "numberValue": 300000
+         },
+         "effectiveValue": {
+          "numberValue": 300000
+         }
+        }
+       ]
+      },
+      {
+       "values": [
+        {},
+        {
+         "userEnteredValue": {
+          "stringValue": "h_pst44"
+         },
+         "effectiveValue": {
+          "stringValue": "h_pst44"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "LON:VOD"
+         },
+         "effectiveValue": {
+          "stringValue": "LON:VOD"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "formulaValue": "=IFERROR(GOOGLEFINANCE(C3,\"name\"),C3)"
+         },
+         "effectiveValue": {
+          "stringValue": "Vodafone Group plc"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Stocks"
+         },
+         "effectiveValue": {
+          "stringValue": "Stocks"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Developed markets stocks"
+         },
+         "effectiveValue": {
+          "stringValue": "Developed markets stocks"
+         }
+        },
+        {},
+        {
+         "userEnteredValue": {
+          "stringValue": "GBP"
+         },
+         "effectiveValue": {
+          "stringValue": "GBP"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "formulaValue": "=IFERROR(GOOGLEFINANCE(C3),INDEX(SORT(GOOGLEFINANCE(C3,\"close\",TODAY()-10,TODAY()-1),1,FALSE),2,2))"
+         },
+         "effectiveValue": {
+          "numberValue": 104.1
+         }
+        },
+        {
+         "userEnteredValue": {
+          "formulaValue": "=IFERROR(GOOGLEFINANCE(C3,\"change\"),\"\")"
+         },
+         "effectiveValue": {
+          "numberValue": 1.05
+         }
+        },
+        {
+         "userEnteredValue": {
+          "formulaValue": "=IFERROR(GOOGLEFINANCE(C3,\"currency\"),\"\")"
+         },
+         "effectiveValue": {
+          "stringValue": "GBX"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "formulaValue": "=IFERROR(GOOGLEFINANCE(C3,\"tradetime\"),\"\")"
+         },
+         "effectiveValue": {
+          "numberValue": 46353.700266203705
+         }
+        }
+       ]
+      },
+      {
+       "values": [
+        {},
+        {
+         "userEnteredValue": {
+          "stringValue": "h_ejtsh"
+         },
+         "effectiveValue": {
+          "stringValue": "h_ejtsh"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "COMEX:GCW00"
+         },
+         "effectiveValue": {
+          "stringValue": "COMEX:GCW00"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "formulaValue": "=IFERROR(GOOGLEFINANCE(C4,\"name\"),C4)"
+         },
+         "effectiveValue": {
+          "stringValue": "COMEX:GCW00"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Gold"
+         },
+         "effectiveValue": {
+          "stringValue": "Gold"
+         }
+        },
+        {},
+        {},
+        {
+         "userEnteredValue": {
+          "stringValue": "USD"
+         },
+         "effectiveValue": {
+          "stringValue": "USD"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "formulaValue": "=IFERROR(GOOGLEFINANCE(C4),INDEX(SORT(GOOGLEFINANCE(C4,\"close\",TODAY()-10,TODAY()-1),1,FALSE),2,2))"
+         },
+         "effectiveValue": {
+          "errorValue": {
+           "type": "N_A",
+           "message": "Historical GOOGLEFINANCE data is not available outside of the Google Sheets UI."
+          }
+         }
+        },
+        {
+         "userEnteredValue": {
+          "formulaValue": "=IFERROR(GOOGLEFINANCE(C4,\"change\"),\"\")"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "formulaValue": "=IFERROR(GOOGLEFINANCE(C4,\"currency\"),\"\")"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "formulaValue": "=IFERROR(GOOGLEFINANCE(C4,\"tradetime\"),\"\")"
+         }
+        }
+       ]
+      },
+      {
+       "values": [
+        {},
+        {
+         "userEnteredValue": {
+          "stringValue": "h_hayzc"
+         },
+         "effectiveValue": {
+          "stringValue": "h_hayzc"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "BTCUSD"
+         },
+         "effectiveValue": {
+          "stringValue": "BTCUSD"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "formulaValue": "=IFERROR(GOOGLEFINANCE(C5,\"name\"),C5)"
+         },
+         "effectiveValue": {
+          "stringValue": "BTCUSD"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Crypto"
+         },
+         "effectiveValue": {
+          "stringValue": "Crypto"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Bitcoin"
+         },
+         "effectiveValue": {
+          "stringValue": "Bitcoin"
+         }
+        },
+        {},
+        {
+         "userEnteredValue": {
+          "stringValue": "USD"
+         },
+         "effectiveValue": {
+          "stringValue": "USD"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "formulaValue": "=IFERROR(GOOGLEFINANCE(C5),INDEX(SORT(GOOGLEFINANCE(C5,\"close\",TODAY()-10,TODAY()-1),1,FALSE),2,2))"
+         },
+         "effectiveValue": {
+          "numberValue": 59260.5
+         }
+        },
+        {
+         "userEnteredValue": {
+          "formulaValue": "=IFERROR(GOOGLEFINANCE(C5,\"change\"),\"\")"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "formulaValue": "=IFERROR(GOOGLEFINANCE(C5,\"currency\"),\"\")"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "formulaValue": "=IFERROR(GOOGLEFINANCE(C5,\"tradetime\"),\"\")"
+         }
+        }
+       ]
+      },
+      {
+       "values": [
+        {
+         "userEnteredValue": {
+          "stringValue": "NJ real estate"
+         },
+         "effectiveValue": {
+          "stringValue": "NJ real estate"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "h_cedbs"
+         },
+         "effectiveValue": {
+          "stringValue": "h_cedbs"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Beach house"
+         },
+         "effectiveValue": {
+          "stringValue": "Beach house"
+         }
+        },
+        {},
+        {
+         "userEnteredValue": {
+          "stringValue": "Real estate"
+         },
+         "effectiveValue": {
+          "stringValue": "Real estate"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Private real estate"
+         },
+         "effectiveValue": {
+          "stringValue": "Private real estate"
+         }
+        },
+        {},
+        {
+         "userEnteredValue": {
+          "stringValue": "USD"
+         },
+         "effectiveValue": {
+          "stringValue": "USD"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "numberValue": 650000
+         },
+         "effectiveValue": {
+          "numberValue": 650000
+         }
+        }
+       ]
+      },
+      {
+       "values": [
+        {
+         "userEnteredValue": {
+          "stringValue": "AI"
+         },
+         "effectiveValue": {
+          "stringValue": "AI"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "h_2t8tp"
+         },
+         "effectiveValue": {
+          "stringValue": "h_2t8tp"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "AAPL"
+         },
+         "effectiveValue": {
+          "stringValue": "AAPL"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "formulaValue": "=IFERROR(GOOGLEFINANCE(C7,\"name\"),C7)"
+         },
+         "effectiveValue": {
+          "stringValue": "Apple Inc"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Stocks"
+         },
+         "effectiveValue": {
+          "stringValue": "Stocks"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "US stocks"
+         },
+         "effectiveValue": {
+          "stringValue": "US stocks"
+         }
+        },
+        {},
+        {
+         "userEnteredValue": {
+          "stringValue": "USD"
+         },
+         "effectiveValue": {
+          "stringValue": "USD"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "formulaValue": "=IFERROR(GOOGLEFINANCE(C7),INDEX(SORT(GOOGLEFINANCE(C7,\"close\",TODAY()-10,TODAY()-1),1,FALSE),2,2))"
+         },
+         "effectiveValue": {
+          "numberValue": 358.54
+         }
+        },
+        {
+         "userEnteredValue": {
+          "formulaValue": "=IFERROR(GOOGLEFINANCE(C7,\"change\"),\"\")"
+         },
+         "effectiveValue": {
+          "numberValue": 2.96
+         }
+        },
+        {
+         "userEnteredValue": {
+          "formulaValue": "=IFERROR(GOOGLEFINANCE(C7,\"currency\"),\"\")"
+         },
+         "effectiveValue": {
+          "stringValue": "USD"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "formulaValue": "=IFERROR(GOOGLEFINANCE(C7,\"tradetime\"),\"\")"
+         },
+         "effectiveValue": {
+          "numberValue": 46353.54513888889
+         }
+        }
+       ]
+      },
+      {
+       "values": [
+        {},
+        {
+         "userEnteredValue": {
+          "stringValue": "h_hb8kj"
+         },
+         "effectiveValue": {
+          "stringValue": "h_hb8kj"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "529 plan"
+         },
+         "effectiveValue": {
+          "stringValue": "529 plan"
+         }
+        },
+        {},
+        {
+         "userEnteredValue": {
+          "stringValue": "Stocks"
+         },
+         "effectiveValue": {
+          "stringValue": "Stocks"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "US stocks"
+         },
+         "effectiveValue": {
+          "stringValue": "US stocks"
+         }
+        },
+        {},
+        {
+         "userEnteredValue": {
+          "stringValue": "USD"
+         },
+         "effectiveValue": {
+          "stringValue": "USD"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "formulaValue": "=1234.5*2"
+         },
+         "effectiveValue": {
+          "numberValue": 2469
+         }
+        }
+       ]
+      }
+     ],
+     "rowMetadata": [
+      {},
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 1159063021,
+         "metadataKey": "cc.row",
+         "metadataValue": "h_petra"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 601767332,
+         "metadataKey": "cc.row",
+         "metadataValue": "h_pst44"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 1700958012,
+         "metadataKey": "cc.row",
+         "metadataValue": "h_ejtsh"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 817724035,
+         "metadataKey": "cc.row",
+         "metadataValue": "h_hayzc"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 223976129,
+         "metadataKey": "cc.row",
+         "metadataValue": "h_cedbs"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 268632221,
+         "metadataKey": "cc.row",
+         "metadataValue": "h_2t8tp"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 710616395,
+         "metadataKey": "cc.row",
+         "metadataValue": "h_hb8kj"
+        }
+       ]
+      },
+      {},
+      {}
+     ],
+     "columnMetadata": [
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 1449278513,
+         "metadataKey": "cc.col",
+         "metadataValue": "theme"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 1232901813,
+         "metadataKey": "cc.col",
+         "metadataValue": "id"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 1996606268,
+         "metadataKey": "cc.col",
+         "metadataValue": "key"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 1933317118,
+         "metadataKey": "cc.col",
+         "metadataValue": "name"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 1263881118,
+         "metadataKey": "cc.col",
+         "metadataValue": "type"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 142020880,
+         "metadataKey": "cc.col",
+         "metadataValue": "subtype"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 112568027,
+         "metadataKey": "cc.col",
+         "metadataValue": "debt"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 2107821081,
+         "metadataKey": "cc.col",
+         "metadataValue": "currency"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 112856969,
+         "metadataKey": "cc.col",
+         "metadataValue": "price"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 1730675692,
+         "metadataKey": "cc.col",
+         "metadataValue": "change"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 939019432,
+         "metadataKey": "cc.col",
+         "metadataValue": "quote_currency"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 1692433661,
+         "metadataKey": "cc.col",
+         "metadataValue": "as_of"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 1912449736,
+         "metadataKey": "cc.col",
+         "metadataValue": "income_monthly"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 1180031874,
+         "metadataKey": "cc.col",
+         "metadataValue": "yield_pct"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "developerMetadata": [
+    {
+     "metadataId": 1355621631,
+     "metadataKey": "cc.tab",
+     "metadataValue": "holdings"
+    }
+   ]
+  },
+  {
+   "properties": {
+    "sheetId": 2,
+    "title": "Lots",
+    "index": 1,
+    "gridProperties": {
+     "rowCount": 12,
+     "columnCount": 5
+    }
+   },
+   "data": [
+    {
+     "rowData": [
+      {
+       "values": [
+        {
+         "userEnteredValue": {
+          "stringValue": "ID"
+         },
+         "effectiveValue": {
+          "stringValue": "ID"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Holding"
+         },
+         "effectiveValue": {
+          "stringValue": "Holding"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Quantity"
+         },
+         "effectiveValue": {
+          "stringValue": "Quantity"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Purchase date"
+         },
+         "effectiveValue": {
+          "stringValue": "Purchase date"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Cost basis"
+         },
+         "effectiveValue": {
+          "stringValue": "Cost basis"
+         }
+        }
+       ]
+      },
+      {
+       "values": [
+        {
+         "userEnteredValue": {
+          "stringValue": "l_sqf68"
+         },
+         "effectiveValue": {
+          "stringValue": "l_sqf68"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "AAPL"
+         },
+         "effectiveValue": {
+          "stringValue": "AAPL"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "numberValue": 10
+         },
+         "effectiveValue": {
+          "numberValue": 10
+         }
+        },
+        {
+         "userEnteredValue": {
+          "numberValue": 45047
+         },
+         "effectiveValue": {
+          "numberValue": 45047
+         }
+        },
+        {
+         "userEnteredValue": {
+          "numberValue": 1500
+         },
+         "effectiveValue": {
+          "numberValue": 1500
+         }
+        }
+       ]
+      },
+      {
+       "values": [
+        {
+         "userEnteredValue": {
+          "stringValue": "l_msmth"
+         },
+         "effectiveValue": {
+          "stringValue": "l_msmth"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "AAPL"
+         },
+         "effectiveValue": {
+          "stringValue": "AAPL"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "numberValue": 5
+         },
+         "effectiveValue": {
+          "numberValue": 5
+         }
+        },
+        {
+         "userEnteredValue": {
+          "numberValue": 45332
+         },
+         "effectiveValue": {
+          "numberValue": 45332
+         }
+        },
+        {
+         "userEnteredValue": {
+          "numberValue": 900
+         },
+         "effectiveValue": {
+          "numberValue": 900
+         }
+        }
+       ]
+      },
+      {
+       "values": [
+        {
+         "userEnteredValue": {
+          "stringValue": "l_byp56"
+         },
+         "effectiveValue": {
+          "stringValue": "l_byp56"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "LON:VOD"
+         },
+         "effectiveValue": {
+          "stringValue": "LON:VOD"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "numberValue": 300
+         },
+         "effectiveValue": {
+          "numberValue": 300
+         }
+        },
+        {},
+        {
+         "userEnteredValue": {
+          "numberValue": 250
+         },
+         "effectiveValue": {
+          "numberValue": 250
+         }
+        }
+       ]
+      },
+      {
+       "values": [
+        {
+         "userEnteredValue": {
+          "stringValue": "l_e3vwt"
+         },
+         "effectiveValue": {
+          "stringValue": "l_e3vwt"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "BTCUSD"
+         },
+         "effectiveValue": {
+          "stringValue": "BTCUSD"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "numberValue": 0.5
+         },
+         "effectiveValue": {
+          "numberValue": 0.5
+         }
+        },
+        {
+         "userEnteredValue": {
+          "numberValue": 44211
+         },
+         "effectiveValue": {
+          "numberValue": 44211
+         }
+        },
+        {
+         "userEnteredValue": {
+          "numberValue": 18000
+         },
+         "effectiveValue": {
+          "numberValue": 18000
+         }
+        }
+       ]
+      },
+      {
+       "values": [
+        {
+         "userEnteredValue": {
+          "stringValue": "l_cr7hd"
+         },
+         "effectiveValue": {
+          "stringValue": "l_cr7hd"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "COMEX:GCW00"
+         },
+         "effectiveValue": {
+          "stringValue": "COMEX:GCW00"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "numberValue": 3
+         },
+         "effectiveValue": {
+          "numberValue": 3
+         }
+        },
+        {},
+        {
+         "userEnteredValue": {
+          "numberValue": 6000
+         },
+         "effectiveValue": {
+          "numberValue": 6000
+         }
+        }
+       ]
+      },
+      {
+       "values": [
+        {
+         "userEnteredValue": {
+          "stringValue": "l_pkvtz"
+         },
+         "effectiveValue": {
+          "stringValue": "l_pkvtz"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Beach house"
+         },
+         "effectiveValue": {
+          "stringValue": "Beach house"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "numberValue": 1
+         },
+         "effectiveValue": {
+          "numberValue": 1
+         }
+        },
+        {
+         "userEnteredValue": {
+          "numberValue": 43617
+         },
+         "effectiveValue": {
+          "numberValue": 43617
+         }
+        },
+        {
+         "userEnteredValue": {
+          "numberValue": 500000
+         },
+         "effectiveValue": {
+          "numberValue": 500000
+         }
+        }
+       ]
+      },
+      {
+       "values": [
+        {
+         "userEnteredValue": {
+          "stringValue": "l_2ta7r"
+         },
+         "effectiveValue": {
+          "stringValue": "l_2ta7r"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Mortgage"
+         },
+         "effectiveValue": {
+          "stringValue": "Mortgage"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "numberValue": 1
+         },
+         "effectiveValue": {
+          "numberValue": 1
+         }
+        },
+        {
+         "userEnteredValue": {
+          "numberValue": 43617
+         },
+         "effectiveValue": {
+          "numberValue": 43617
+         }
+        },
+        {
+         "userEnteredValue": {
+          "numberValue": 400000
+         },
+         "effectiveValue": {
+          "numberValue": 400000
+         }
+        }
+       ]
+      },
+      {
+       "values": [
+        {
+         "userEnteredValue": {
+          "stringValue": "l_9bzvz"
+         },
+         "effectiveValue": {
+          "stringValue": "l_9bzvz"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "529 plan"
+         },
+         "effectiveValue": {
+          "stringValue": "529 plan"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "numberValue": 1
+         },
+         "effectiveValue": {
+          "numberValue": 1
+         }
+        },
+        {},
+        {
+         "userEnteredValue": {
+          "numberValue": 2000
+         },
+         "effectiveValue": {
+          "numberValue": 2000
+         }
+        }
+       ]
+      },
+      {
+       "values": [
+        {
+         "userEnteredValue": {
+          "stringValue": "l_8ufdf"
+         },
+         "effectiveValue": {
+          "stringValue": "l_8ufdf"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "APPL"
+         },
+         "effectiveValue": {
+          "stringValue": "APPL"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "numberValue": 2
+         },
+         "effectiveValue": {
+          "numberValue": 2
+         }
+        },
+        {},
+        {
+         "userEnteredValue": {
+          "stringValue": "abc"
+         },
+         "effectiveValue": {
+          "stringValue": "abc"
+         }
+        }
+       ]
+      }
+     ],
+     "rowMetadata": [
+      {},
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 896839971,
+         "metadataKey": "cc.lot",
+         "metadataValue": "l_sqf68"
+        },
+        {
+         "metadataId": 1680107498,
+         "metadataKey": "cc.lot.holding",
+         "metadataValue": "h_2t8tp"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 2061592095,
+         "metadataKey": "cc.lot.holding",
+         "metadataValue": "h_2t8tp"
+        },
+        {
+         "metadataId": 559158120,
+         "metadataKey": "cc.lot",
+         "metadataValue": "l_msmth"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 1370123723,
+         "metadataKey": "cc.lot.holding",
+         "metadataValue": "h_pst44"
+        },
+        {
+         "metadataId": 1704855866,
+         "metadataKey": "cc.lot",
+         "metadataValue": "l_byp56"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 1732634453,
+         "metadataKey": "cc.lot",
+         "metadataValue": "l_e3vwt"
+        },
+        {
+         "metadataId": 707398217,
+         "metadataKey": "cc.lot.holding",
+         "metadataValue": "h_hayzc"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 269555855,
+         "metadataKey": "cc.lot",
+         "metadataValue": "l_cr7hd"
+        },
+        {
+         "metadataId": 273564100,
+         "metadataKey": "cc.lot.holding",
+         "metadataValue": "h_ejtsh"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 981466474,
+         "metadataKey": "cc.lot",
+         "metadataValue": "l_pkvtz"
+        },
+        {
+         "metadataId": 111583609,
+         "metadataKey": "cc.lot.holding",
+         "metadataValue": "h_cedbs"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 1657852858,
+         "metadataKey": "cc.lot",
+         "metadataValue": "l_2ta7r"
+        },
+        {
+         "metadataId": 332978030,
+         "metadataKey": "cc.lot.holding",
+         "metadataValue": "h_petra"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 1965669620,
+         "metadataKey": "cc.lot",
+         "metadataValue": "l_9bzvz"
+        },
+        {
+         "metadataId": 748408974,
+         "metadataKey": "cc.lot.holding",
+         "metadataValue": "h_hb8kj"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 884148770,
+         "metadataKey": "cc.lot",
+         "metadataValue": "l_8ufdf"
+        }
+       ]
+      },
+      {},
+      {}
+     ],
+     "columnMetadata": [
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 1475515775,
+         "metadataKey": "cc.col",
+         "metadataValue": "id"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 823939138,
+         "metadataKey": "cc.col",
+         "metadataValue": "holding"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 1030622824,
+         "metadataKey": "cc.col",
+         "metadataValue": "quantity"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 1838997324,
+         "metadataKey": "cc.col",
+         "metadataValue": "purchase_date"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 1413063326,
+         "metadataKey": "cc.col",
+         "metadataValue": "cost_basis"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "developerMetadata": [
+    {
+     "metadataId": 1805058377,
+     "metadataKey": "cc.tab",
+     "metadataValue": "lots"
+    }
+   ]
+  },
+  {
+   "properties": {
+    "sheetId": 3,
+    "title": "Rates",
+    "index": 2,
+    "gridProperties": {
+     "rowCount": 6,
+     "columnCount": 2
+    }
+   },
+   "data": [
+    {
+     "rowData": [
+      {
+       "values": [
+        {
+         "userEnteredValue": {
+          "stringValue": "Currency"
+         },
+         "effectiveValue": {
+          "stringValue": "Currency"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "To USD"
+         },
+         "effectiveValue": {
+          "stringValue": "To USD"
+         }
+        }
+       ]
+      },
+      {
+       "values": [
+        {
+         "userEnteredValue": {
+          "stringValue": "USD"
+         },
+         "effectiveValue": {
+          "stringValue": "USD"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "numberValue": 1
+         },
+         "effectiveValue": {
+          "numberValue": 1
+         }
+        }
+       ]
+      },
+      {
+       "values": [
+        {
+         "userEnteredValue": {
+          "stringValue": "EUR"
+         },
+         "effectiveValue": {
+          "stringValue": "EUR"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "formulaValue": "=GOOGLEFINANCE(\"CURRENCY:\"&A3&\"USD\")"
+         },
+         "effectiveValue": {
+          "numberValue": 1.0949499999999999
+         }
+        }
+       ]
+      },
+      {
+       "values": [
+        {
+         "userEnteredValue": {
+          "stringValue": "GBP"
+         },
+         "effectiveValue": {
+          "stringValue": "GBP"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "formulaValue": "=GOOGLEFINANCE(\"CURRENCY:\"&A4&\"USD\")"
+         },
+         "effectiveValue": {
+          "numberValue": 1.30995003
+         }
+        }
+       ]
+      }
+     ],
+     "rowMetadata": [
+      {},
+      {},
+      {},
+      {},
+      {},
+      {}
+     ],
+     "columnMetadata": [
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 1460073919,
+         "metadataKey": "cc.col",
+         "metadataValue": "currency"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 1327177369,
+         "metadataKey": "cc.col",
+         "metadataValue": "to_usd"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "developerMetadata": [
+    {
+     "metadataId": 715911094,
+     "metadataKey": "cc.tab",
+     "metadataValue": "rates"
+    }
+   ]
+  },
+  {
+   "properties": {
+    "sheetId": 7,
+    "title": "Settings",
+    "index": 5,
+    "gridProperties": {
+     "rowCount": 9,
+     "columnCount": 2
+    }
+   },
+   "data": [
+    {
+     "rowData": [
+      {
+       "values": [
+        {
+         "userEnteredValue": {
+          "stringValue": "Setting"
+         },
+         "effectiveValue": {
+          "stringValue": "Setting"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Value"
+         },
+         "effectiveValue": {
+          "stringValue": "Value"
+         }
+        }
+       ]
+      },
+      {
+       "values": [
+        {
+         "userEnteredValue": {
+          "stringValue": "schema_version"
+         },
+         "effectiveValue": {
+          "stringValue": "schema_version"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "numberValue": 1
+         },
+         "effectiveValue": {
+          "numberValue": 1
+         }
+        }
+       ]
+      },
+      {
+       "values": [
+        {
+         "userEnteredValue": {
+          "stringValue": "view_currency"
+         },
+         "effectiveValue": {
+          "stringValue": "view_currency"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "USD"
+         },
+         "effectiveValue": {
+          "stringValue": "USD"
+         }
+        }
+       ]
+      },
+      {
+       "values": [
+        {
+         "userEnteredValue": {
+          "stringValue": "last_sync"
+         },
+         "effectiveValue": {
+          "stringValue": "last_sync"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "2026-11-28 21:19 UTC"
+         },
+         "effectiveValue": {
+          "stringValue": "2026-11-28 21:19 UTC"
+         }
+        }
+       ]
+      },
+      {
+       "values": [
+        {
+         "userEnteredValue": {
+          "stringValue": "history_estimated"
+         },
+         "effectiveValue": {
+          "stringValue": "history_estimated"
+         }
+        }
+       ]
+      },
+      {
+       "values": [
+        {
+         "userEnteredValue": {
+          "stringValue": "created_with"
+         },
+         "effectiveValue": {
+          "stringValue": "created_with"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "repair"
+         },
+         "effectiveValue": {
+          "stringValue": "repair"
+         }
+        }
+       ]
+      },
+      {
+       "values": [
+        {
+         "userEnteredValue": {
+          "stringValue": "now"
+         },
+         "effectiveValue": {
+          "stringValue": "now"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "formulaValue": "=NOW()"
+         },
+         "effectiveValue": {
+          "numberValue": 46355.054984525465
+         }
+        }
+       ]
+      }
+     ],
+     "rowMetadata": [
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {}
+     ],
+     "columnMetadata": [
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 430599319,
+         "metadataKey": "cc.col",
+         "metadataValue": "key"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 326666248,
+         "metadataKey": "cc.col",
+         "metadataValue": "value"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "developerMetadata": [
+    {
+     "metadataId": 1657754024,
+     "metadataKey": "cc.tab",
+     "metadataValue": "settings"
+    }
+   ]
+  }
+ ],
+ "developerMetadata": [
+  {
+   "metadataId": 1049955540,
+   "metadataKey": "cc.schema",
+   "metadataValue": "1"
+  }
+ ]
+}

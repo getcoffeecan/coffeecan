@@ -8,8 +8,11 @@ use std::time::Duration;
 
 const SHEETS: &str = "https://sheets.googleapis.com/v4/spreadsheets";
 const DRIVE_FILES: &str = "https://www.googleapis.com/drive/v3/files";
-const RETRY_DELAYS: [Duration; 3] =
-    [Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(4)];
+const RETRY_DELAYS: [Duration; 3] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+];
 
 /// Implemented by the host app, which owns sign-in, refresh and the keychain.
 pub trait TokenProvider: Send + Sync {
@@ -26,7 +29,11 @@ pub struct Google {
 
 impl Google {
     pub fn new(transport: Arc<dyn Transport>, tokens: Arc<dyn TokenProvider>) -> Self {
-        Self { transport, tokens, sleep: Arc::new(std::thread::sleep) }
+        Self {
+            transport,
+            tokens,
+            sleep: Arc::new(std::thread::sleep),
+        }
     }
 
     /// Replaces the back-off sleep, so tests do not wait.
@@ -71,8 +78,17 @@ impl Google {
     }
 
     /// `spreadsheets.get` limited by a field mask and, optionally, A1 ranges.
-    pub fn get_spreadsheet(&self, spreadsheet_id: &str, ranges: &[&str], fields: &str) -> Result<Value> {
-        let mut url = format!("{SHEETS}/{}?fields={}", encode(spreadsheet_id), encode(fields));
+    pub fn get_spreadsheet(
+        &self,
+        spreadsheet_id: &str,
+        ranges: &[&str],
+        fields: &str,
+    ) -> Result<Value> {
+        let mut url = format!(
+            "{SHEETS}/{}?fields={}",
+            encode(spreadsheet_id),
+            encode(fields)
+        );
         for range in ranges {
             url.push_str("&ranges=");
             url.push_str(&encode(range));
@@ -80,15 +96,35 @@ impl Google {
         self.call(Method::Get, &url, None)
     }
 
+    /// `spreadsheets.getByDataFilter`: grid data for whatever the filters select.
+    pub fn get_by_data_filter(
+        &self,
+        spreadsheet_id: &str,
+        body: &Value,
+        fields: &str,
+    ) -> Result<Value> {
+        let url = format!(
+            "{SHEETS}/{}:getByDataFilter?fields={}",
+            encode(spreadsheet_id),
+            encode(fields)
+        );
+        self.call(Method::Post, &url, Some(body))
+    }
+
     /// Tags a Drive file so other devices can find it under drive.file.
     pub fn set_app_properties(&self, file_id: &str, properties: &Value) -> Result<Value> {
         let url = format!("{DRIVE_FILES}/{}?fields=id", encode(file_id));
-        self.call(Method::Patch, &url, Some(&json!({ "appProperties": properties })))
+        self.call(
+            Method::Patch,
+            &url,
+            Some(&json!({ "appProperties": properties })),
+        )
     }
 
     /// Files this app created that carry the given app property.
     pub fn list_files_with_property(&self, key: &str, value: &str) -> Result<Value> {
-        let q = format!("appProperties has {{ key='{key}' and value='{value}' }} and trashed=false");
+        let q =
+            format!("appProperties has {{ key='{key}' and value='{value}' }} and trashed=false");
         let url = format!(
             "{DRIVE_FILES}?q={}&fields={}&orderBy={}&pageSize=100",
             encode(&q),
@@ -111,11 +147,18 @@ enum Outcome {
 
 fn classify(status: u16, body: &str) -> Outcome {
     if (200..300).contains(&status) {
-        let parsed = if body.trim().is_empty() { Ok(Value::Null) } else { serde_json::from_str(body) };
+        let parsed = if body.trim().is_empty() {
+            Ok(Value::Null)
+        } else {
+            serde_json::from_str(body)
+        };
         return Outcome::Done(parsed.map_err(|e| Error::Unexpected(format!("invalid JSON: {e}"))));
     }
     let parsed: Value = serde_json::from_str(body).unwrap_or(Value::Null);
-    let message = parsed["error"]["message"].as_str().unwrap_or(body).to_string();
+    let message = parsed["error"]["message"]
+        .as_str()
+        .unwrap_or(body)
+        .to_string();
     let reason = parsed["error"]["status"].as_str().unwrap_or("");
     let throttled = status == 429
         || reason == "RESOURCE_EXHAUSTED"
@@ -136,7 +179,9 @@ pub(crate) fn encode(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for byte in text.bytes() {
         match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(byte as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char)
+            }
             _ => out.push_str(&format!("%{byte:02X}")),
         }
     }
@@ -159,10 +204,16 @@ pub(crate) mod testing {
 
     impl FakeTransport {
         pub fn push(&self, status: u16, body: &str) {
-            self.responses.lock().unwrap().push_back(Ok(Response { status, body: body.to_string() }));
+            self.responses.lock().unwrap().push_back(Ok(Response {
+                status,
+                body: body.to_string(),
+            }));
         }
         pub fn push_failure(&self, message: &str) {
-            self.responses.lock().unwrap().push_back(Err(message.to_string()));
+            self.responses
+                .lock()
+                .unwrap()
+                .push_back(Err(message.to_string()));
         }
         pub fn sent(&self) -> Vec<Request> {
             self.requests.lock().unwrap().clone()
@@ -172,7 +223,11 @@ pub(crate) mod testing {
     impl Transport for FakeTransport {
         fn send(&self, request: &Request) -> std::result::Result<Response, String> {
             self.requests.lock().unwrap().push(request.clone());
-            self.responses.lock().unwrap().pop_front().expect("no response queued for request")
+            self.responses
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("no response queued for request")
         }
     }
 
@@ -199,12 +254,17 @@ mod tests {
     fn sends_bearer_token_and_json_body() {
         let fake = Arc::new(FakeTransport::default());
         fake.push(200, r#"{"spreadsheetId":"abc"}"#);
-        let made = client(&fake).create_spreadsheet(&json!({"properties": {"title": "T"}})).unwrap();
+        let made = client(&fake)
+            .create_spreadsheet(&json!({"properties": {"title": "T"}}))
+            .unwrap();
         assert_eq!(made["spreadsheetId"], "abc");
         let sent = fake.sent();
         assert_eq!(sent[0].method, Method::Post);
         assert_eq!(sent[0].bearer, "test-token");
-        assert_eq!(sent[0].body.as_deref(), Some(r#"{"properties":{"title":"T"}}"#));
+        assert_eq!(
+            sent[0].body.as_deref(),
+            Some(r#"{"properties":{"title":"T"}}"#)
+        );
     }
 
     #[test]
@@ -224,7 +284,10 @@ mod tests {
         for _ in 0..4 {
             fake.push(429, THROTTLED);
         }
-        assert_eq!(client(&fake).batch_update("id", vec![]), Err(Error::RateLimited));
+        assert_eq!(
+            client(&fake).batch_update("id", vec![]),
+            Err(Error::RateLimited)
+        );
         assert_eq!(fake.sent().len(), 4);
     }
 
@@ -232,9 +295,18 @@ mod tests {
     fn maps_statuses_without_retrying() {
         let cases = [
             (401, Error::Auth("Invalid Credentials".into())),
-            (403, Error::AccessLost("The caller does not have permission".into())),
+            (
+                403,
+                Error::AccessLost("The caller does not have permission".into()),
+            ),
             (404, Error::SheetGone),
-            (400, Error::Google { status: 400, message: "Invalid requests[0]".into() }),
+            (
+                400,
+                Error::Google {
+                    status: 400,
+                    message: "Invalid requests[0]".into(),
+                },
+            ),
         ];
         for (status, expected) in cases {
             let message = match &expected {
@@ -243,8 +315,14 @@ mod tests {
                 _ => "Requested entity was not found.".into(),
             };
             let fake = Arc::new(FakeTransport::default());
-            fake.push(status, &json!({"error": {"code": status, "message": message}}).to_string());
-            assert_eq!(client(&fake).get_spreadsheet("id", &[], "sheets"), Err(expected));
+            fake.push(
+                status,
+                &json!({"error": {"code": status, "message": message}}).to_string(),
+            );
+            assert_eq!(
+                client(&fake).get_spreadsheet("id", &[], "sheets"),
+                Err(expected)
+            );
             assert_eq!(fake.sent().len(), 1);
         }
     }
@@ -253,7 +331,9 @@ mod tests {
     fn encodes_ranges_and_field_masks() {
         let fake = Arc::new(FakeTransport::default());
         fake.push(200, "{}");
-        client(&fake).get_spreadsheet("id", &["'My Tab'!A1:B2"], "sheets(properties,data)").unwrap();
+        client(&fake)
+            .get_spreadsheet("id", &["'My Tab'!A1:B2"], "sheets(properties,data)")
+            .unwrap();
         assert_eq!(
             fake.sent()[0].url,
             "https://sheets.googleapis.com/v4/spreadsheets/id?fields=sheets%28properties%2Cdata%29&ranges=%27My%20Tab%27%21A1%3AB2"

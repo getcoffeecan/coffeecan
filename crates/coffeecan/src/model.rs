@@ -1,0 +1,762 @@
+//! Holdings and lots as the app understands them, built from the raw sheet.
+//!
+//! Building never fails. Anything the user needs to look at becomes a
+//! [`Notice`], and the affected value is left out instead of guessed.
+
+use crate::formulas;
+use crate::layout::{self, meta, setting, tab};
+use crate::raw::{Cell, Computed, Entered, Row, Spreadsheet, Tab, EMPTY_CELL};
+use crate::repair::{Plan, Repair};
+use std::collections::{BTreeMap, HashMap};
+
+/// Where a holding's price comes from, inferred from its price cell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PriceSource {
+    /// The app's own GOOGLEFINANCE formula.
+    Ticker,
+    /// A number the user typed.
+    Manual,
+    /// Any other formula the user wrote.
+    Formula,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Lot {
+    pub id: String,
+    /// 1-based row in the Lots tab.
+    pub row: usize,
+    pub quantity: Option<f64>,
+    /// ISO date, `YYYY-MM-DD`.
+    pub purchase_date: Option<String>,
+    /// Total for the lot, in the holding's currency.
+    pub cost_basis: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Holding {
+    pub id: String,
+    /// 1-based row in the Holdings tab.
+    pub row: usize,
+    /// Symbol for ticker holdings, a name for others. May be empty.
+    pub key: String,
+    pub name: String,
+    pub asset_type: String,
+    pub subtype: String,
+    pub theme: String,
+    /// True when the holding is a liability and counts negative.
+    pub debt: bool,
+    /// ISO code as entered or detected. Cost basis is in this currency.
+    pub currency: String,
+    /// `None` when the price cell is empty.
+    pub price_source: Option<PriceSource>,
+    /// Per unit, in the unit Google quotes (pence for London listings).
+    pub price: Option<f64>,
+    pub price_error: Option<String>,
+    /// Day change per unit, same unit as `price`.
+    pub change: Option<f64>,
+    /// What Google says the quote is in, such as `GBX`.
+    pub quote_currency: Option<String>,
+    /// Time of the last trade, `YYYY-MM-DD HH:MM` in the spreadsheet's zone.
+    pub as_of: Option<String>,
+    /// Annual yield as a percent of value.
+    pub yield_pct: Option<f64>,
+    /// Net income per month, in the holding's currency.
+    pub income_monthly: Option<f64>,
+    pub lots: Vec<Lot>,
+}
+
+impl Holding {
+    pub fn quantity(&self) -> f64 {
+        self.lots.iter().filter_map(|l| l.quantity).sum()
+    }
+
+    pub fn cost_basis(&self) -> f64 {
+        self.lots.iter().filter_map(|l| l.cost_basis).sum()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Rate {
+    pub currency: String,
+    pub to_usd: Option<f64>,
+}
+
+/// A lot whose holding could not be found.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OrphanLot {
+    /// What the lot's holding cell says.
+    pub holding: String,
+    pub lot: Lot,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Book {
+    /// Value of the Settings `now` cell (`=NOW()`), as a date serial. It
+    /// changes whenever the sheet recalculates.
+    pub sheet_now: Option<f64>,
+    pub view_currency: String,
+    pub holdings: Vec<Holding>,
+    pub orphan_lots: Vec<OrphanLot>,
+    pub rates: Vec<Rate>,
+}
+
+/// Something in the sheet the user should look at. Rows are 1-based.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Notice {
+    /// Two or more holdings share a symbol or name.
+    DuplicateKey { key: String, rows: Vec<usize> },
+    /// A holding has no symbol or name.
+    MissingKey { row: usize },
+    /// A lot names a holding that does not exist.
+    OrphanLot { row: usize, holding: String },
+    /// A cell that should hold a number holds something else.
+    NotANumber {
+        tab: &'static str,
+        row: usize,
+        column: &'static str,
+        found: String,
+    },
+    /// A purchase date that is neither a date nor `YYYY-MM-DD` text.
+    BadDate { row: usize, found: String },
+    /// A currency that is not a three-letter code.
+    BadCurrency { row: usize, found: String },
+    /// The price cell evaluates to an error; `message` is Google's.
+    PriceError {
+        row: usize,
+        key: String,
+        message: String,
+    },
+    /// The price cell is empty.
+    NoPrice { row: usize, key: String },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Built {
+    pub book: Book,
+    pub notices: Vec<Notice>,
+    /// Writes that keep lots attached to their holdings.
+    pub plan: Plan,
+}
+
+/// Case- and space-insensitive form of a key, for matching lots to holdings.
+pub fn normalize_key(key: &str) -> String {
+    key.trim().to_uppercase()
+}
+
+fn is_currency_code(text: &str) -> bool {
+    text.len() == 3 && text.bytes().all(|b| b.is_ascii_alphabetic())
+}
+
+/// Sheets date serial to an ISO date. Serial 0 is 1899-12-30.
+/// Sheets date-time serial to `YYYY-MM-DD HH:MM`.
+pub fn datetime_from_serial(serial: f64) -> Option<String> {
+    let date = date_from_serial(serial)?;
+    let minutes = (serial.fract() * 1440.0).round() as u32;
+    Some(format!(
+        "{date} {:02}:{:02}",
+        (minutes / 60).min(23),
+        minutes % 60
+    ))
+}
+
+pub fn date_from_serial(serial: f64) -> Option<String> {
+    if !(1.0..=2_958_465.0).contains(&serial) {
+        return None;
+    }
+    // Days since 1970-01-01, then the civil-from-days algorithm.
+    let z = serial.floor() as i64 - 25_569 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    Some(format!("{year:04}-{month:02}-{day:02}"))
+}
+
+fn is_iso_date(text: &str) -> bool {
+    let b = text.as_bytes();
+    let digits = |range: std::ops::Range<usize>| b[range].iter().all(u8::is_ascii_digit);
+    let parse = |range: std::ops::Range<usize>| text[range].parse::<u32>().unwrap_or(0);
+    b.len() == 10
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && digits(0..4)
+        && digits(5..7)
+        && digits(8..10)
+        && (1..=12).contains(&parse(5..7))
+        && (1..=31).contains(&parse(8..10))
+}
+
+/// Reads cells of one tab by column key, collecting notices as it goes.
+struct Reader {
+    name: &'static str,
+    columns: HashMap<&'static str, usize>,
+}
+
+impl Reader {
+    fn new(tab: &Tab, name: &'static str) -> Self {
+        let spec = layout::tab_spec(name).expect("known tab");
+        let columns = spec
+            .columns
+            .iter()
+            .filter_map(|c| Some((c.key, tab.column(c.key)?)))
+            .collect();
+        Self { name, columns }
+    }
+
+    fn column(&self, key: &str) -> Option<usize> {
+        self.columns.get(key).copied()
+    }
+
+    fn cell<'r>(&self, row: &'r Row, key: &str) -> &'r Cell {
+        self.column(key).map_or(&EMPTY_CELL, |c| row.cell(c))
+    }
+
+    fn text(&self, row: &Row, key: &str) -> String {
+        self.cell(row, key).text().unwrap_or_default()
+    }
+
+    fn number(&self, row: &Row, key: &'static str, notices: &mut Vec<Notice>) -> Option<f64> {
+        let cell = self.cell(row, key);
+        let found = match &cell.computed {
+            Computed::Number(n) => return Some(*n),
+            Computed::Empty => return None,
+            Computed::Error(message) => message.clone(),
+            _ => cell.text().unwrap_or_default(),
+        };
+        notices.push(Notice::NotANumber {
+            tab: self.name,
+            row: row.index + 1,
+            column: key,
+            found,
+        });
+        None
+    }
+}
+
+fn key_value_rows(tab: &Tab, key_column: &str, value_column: &str) -> Vec<(String, Cell)> {
+    let (Some(k), Some(v)) = (tab.column(key_column), tab.column(value_column)) else {
+        return Vec::new();
+    };
+    tab.data_rows()
+        .filter_map(|r| Some((r.cell(k).text()?, r.cell(v).clone())))
+        .collect()
+}
+
+fn build_holding(reader: &Reader, row: &Row, id: &str, notices: &mut Vec<Notice>) -> Holding {
+    let at = row.index + 1;
+    let key = reader.text(row, "key");
+    if key.is_empty() {
+        notices.push(Notice::MissingKey { row: at });
+    }
+
+    let price_cell = reader.cell(row, "price");
+    let price_source = match &price_cell.entered {
+        Entered::Empty => None,
+        Entered::Formula(formula) => {
+            let key_cell = reader.column("key").map(|c| formulas::a1(c, row.index));
+            Some(match key_cell {
+                Some(cell) if formulas::is_app_price(formula, &cell) => PriceSource::Ticker,
+                _ => PriceSource::Formula,
+            })
+        }
+        _ => Some(PriceSource::Manual),
+    };
+    let price = price_cell.number();
+    let price_error = match (&price_cell.computed, price_source) {
+        (_, None) => {
+            notices.push(Notice::NoPrice {
+                row: at,
+                key: key.clone(),
+            });
+            None
+        }
+        (Computed::Number(_), _) => None,
+        (Computed::Error(message), _) => Some(message.clone()),
+        (_, _) => Some(format!(
+            "'{}' is not a number",
+            price_cell.text().unwrap_or_default()
+        )),
+    };
+    if let Some(message) = &price_error {
+        notices.push(Notice::PriceError {
+            row: at,
+            key: key.clone(),
+            message: message.clone(),
+        });
+    }
+
+    let quote_currency =
+        Some(reader.text(row, "quote_currency").to_uppercase()).filter(|c| is_currency_code(c));
+    let entered_currency = reader.text(row, "currency").to_uppercase();
+    let currency = if is_currency_code(&entered_currency) {
+        entered_currency
+    } else {
+        if !entered_currency.is_empty() {
+            notices.push(Notice::BadCurrency {
+                row: at,
+                found: entered_currency,
+            });
+        }
+        // London quotes are in pence (GBX); the holding itself is in pounds.
+        match quote_currency.as_deref() {
+            Some("GBX") => "GBP".to_string(),
+            Some(code) => code.to_string(),
+            None => "USD".to_string(),
+        }
+    };
+
+    let debt = match &reader.cell(row, "debt").computed {
+        Computed::Bool(b) => *b,
+        Computed::Number(n) => *n != 0.0,
+        Computed::Text(t) => matches!(t.trim().to_lowercase().as_str(), "true" | "yes" | "y" | "x"),
+        _ => false,
+    };
+    let name = Some(reader.text(row, "name"))
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| key.clone());
+
+    Holding {
+        id: id.to_string(),
+        row: at,
+        name,
+        asset_type: reader.text(row, "type"),
+        subtype: reader.text(row, "subtype"),
+        theme: reader.text(row, "theme"),
+        debt,
+        currency,
+        price_source,
+        price,
+        price_error,
+        // An empty or failing change formula is normal (manual holdings).
+        change: reader.cell(row, "change").number(),
+        quote_currency,
+        as_of: reader
+            .cell(row, "as_of")
+            .number()
+            .and_then(datetime_from_serial),
+        yield_pct: reader.number(row, "yield_pct", notices),
+        income_monthly: reader.number(row, "income_monthly", notices),
+        lots: Vec::new(),
+        key,
+    }
+}
+
+fn build_lot(reader: &Reader, row: &Row, id: &str, notices: &mut Vec<Notice>) -> Lot {
+    let date_cell = reader.cell(row, "purchase_date");
+    let purchase_date = match &date_cell.computed {
+        Computed::Empty => None,
+        Computed::Number(serial) => date_from_serial(*serial),
+        _ => date_cell.text().filter(|t| is_iso_date(t)),
+    };
+    if purchase_date.is_none() && date_cell.computed != Computed::Empty {
+        let found = date_cell
+            .text()
+            .or(date_cell.error().map(str::to_string))
+            .unwrap_or_default();
+        notices.push(Notice::BadDate {
+            row: row.index + 1,
+            found,
+        });
+    }
+    Lot {
+        id: id.to_string(),
+        row: row.index + 1,
+        quantity: reader.number(row, "quantity", notices),
+        purchase_date,
+        cost_basis: reader.number(row, "cost_basis", notices),
+    }
+}
+
+/// Builds the book from a spreadsheet whose layout is sound.
+///
+/// `holding_ids` and `lot_ids` map zero-based row indexes to ids, as decided
+/// by [`crate::repair::plan_identity`].
+pub fn build(
+    sheet: &Spreadsheet,
+    holding_ids: &BTreeMap<usize, String>,
+    lot_ids: &BTreeMap<usize, String>,
+) -> Built {
+    let mut notices = Vec::new();
+    let mut plan = Plan::default();
+
+    let settings = sheet
+        .tab(tab::SETTINGS)
+        .map(|t| key_value_rows(t, "key", "value"))
+        .unwrap_or_default();
+    let sheet_now = settings
+        .iter()
+        .find(|(key, _)| key == setting::NOW)
+        .and_then(|(_, value)| value.number());
+    let view_currency = settings
+        .iter()
+        .find(|(key, _)| key == setting::VIEW_CURRENCY)
+        .and_then(|(_, value)| value.text())
+        .map(|code| code.to_uppercase())
+        .filter(|code| is_currency_code(code))
+        .unwrap_or_else(|| "USD".to_string());
+
+    let rates = sheet
+        .tab(tab::RATES)
+        .map(|t| key_value_rows(t, "currency", "to_usd"))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(currency, value)| Rate {
+            currency: currency.to_uppercase(),
+            to_usd: value.number(),
+        })
+        .collect();
+
+    let mut holdings: Vec<Holding> = Vec::new();
+    if let Some(tab) = sheet.tab(tab::HOLDINGS) {
+        let reader = Reader::new(tab, tab::HOLDINGS);
+        for row in tab.data_rows() {
+            if let Some(id) = holding_ids.get(&row.index) {
+                holdings.push(build_holding(&reader, row, id, &mut notices));
+            }
+        }
+    }
+
+    // Lots find their holding by key; the first holding with a key wins.
+    let mut by_key: HashMap<String, usize> = HashMap::new();
+    let mut rows_by_key: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for (index, holding) in holdings
+        .iter()
+        .enumerate()
+        .filter(|(_, h)| !h.key.is_empty())
+    {
+        by_key.entry(normalize_key(&holding.key)).or_insert(index);
+        rows_by_key
+            .entry(normalize_key(&holding.key))
+            .or_default()
+            .push(holding.row);
+    }
+    for (_, rows) in rows_by_key.into_iter().filter(|(_, rows)| rows.len() > 1) {
+        let key = holdings
+            .iter()
+            .find(|h| h.row == rows[0])
+            .map(|h| h.key.clone())
+            .unwrap_or_default();
+        notices.push(Notice::DuplicateKey { key, rows });
+    }
+    let by_id: HashMap<String, usize> = holdings
+        .iter()
+        .enumerate()
+        .map(|(i, h)| (h.id.clone(), i))
+        .collect();
+
+    let mut orphan_lots = Vec::new();
+    if let Some(tab) = sheet.tab(tab::LOTS) {
+        let reader = Reader::new(tab, tab::LOTS);
+        for row in tab.data_rows() {
+            let Some(id) = lot_ids.get(&row.index) else {
+                continue;
+            };
+            let lot = build_lot(&reader, row, id, &mut notices);
+            let named = reader.text(row, "holding");
+            let link = row.meta(meta::LOT_HOLDING);
+            let remembered = link
+                .and_then(|m| by_id.get(&m.value).copied())
+                .filter(|i| !holdings[*i].key.is_empty());
+
+            let target = match (by_key.get(&normalize_key(&named)).copied(), remembered) {
+                // The name resolves. Remember which holding it was.
+                (Some(index), _) => {
+                    let holding_id = holdings[index].id.as_str();
+                    match link {
+                        Some(m) if m.value == holding_id => {}
+                        Some(m) => plan
+                            .requests
+                            .push(layout::update_metadata_request(m.id, holding_id)),
+                        None => plan.requests.push(layout::row_metadata_request(
+                            tab.sheet_id,
+                            row.index,
+                            meta::LOT_HOLDING,
+                            holding_id,
+                        )),
+                    }
+                    Some(index)
+                }
+                // The name does not resolve, but the holding it used to mean
+                // still exists: it was renamed in the sheet. Follow it.
+                (None, Some(index)) => {
+                    if let Some(column) = reader.column("holding") {
+                        let key = holdings[index].key.clone();
+                        plan.requests.push(layout::set_text_request(
+                            tab.sheet_id,
+                            row.index,
+                            column,
+                            &key,
+                            false,
+                        ));
+                        plan.repairs.push(Repair::LotRelinked {
+                            row: row.index + 1,
+                            holding: key,
+                        });
+                    }
+                    Some(index)
+                }
+                (None, None) => None,
+            };
+            match target {
+                Some(index) => holdings[index].lots.push(lot),
+                None => {
+                    notices.push(Notice::OrphanLot {
+                        row: row.index + 1,
+                        holding: named.clone(),
+                    });
+                    orphan_lots.push(OrphanLot {
+                        holding: named,
+                        lot,
+                    });
+                }
+            }
+        }
+    }
+
+    Built {
+        book: Book {
+            sheet_now,
+            view_currency,
+            holdings,
+            orphan_lots,
+            rates,
+        },
+        notices,
+        plan,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::raw::{self, Meta};
+    use crate::repair::{plan_identity, HOLDING_IDS, LOT_IDS};
+
+    /// The recorded sheet with ids assigned the way the engine would.
+    fn built_from(mut edit: impl FnMut(&mut Spreadsheet)) -> Built {
+        let mut sheet = raw::parse(&raw::testing::seeded_by_hand());
+        edit(&mut sheet);
+        let mut counter = 0;
+        let mut next = |prefix: &str| {
+            counter += 1;
+            format!("{prefix}t{counter:02}")
+        };
+        let holding_ids =
+            plan_identity(sheet.tab(tab::HOLDINGS).unwrap(), &HOLDING_IDS, &mut || {
+                next("h_")
+            })
+            .ids;
+        let lot_ids =
+            plan_identity(sheet.tab(tab::LOTS).unwrap(), &LOT_IDS, &mut || next("l_")).ids;
+        build(&sheet, &holding_ids, &lot_ids)
+    }
+
+    fn holding<'a>(built: &'a Built, key: &str) -> &'a Holding {
+        built
+            .book
+            .holdings
+            .iter()
+            .find(|h| h.key == key)
+            .unwrap_or_else(|| panic!("no holding {key}"))
+    }
+
+    #[test]
+    fn serial_date_times() {
+        assert_eq!(
+            datetime_from_serial(46353.54514).as_deref(),
+            Some("2026-11-27 13:05")
+        );
+        assert_eq!(
+            datetime_from_serial(46353.0).as_deref(),
+            Some("2026-11-27 00:00")
+        );
+    }
+
+    #[test]
+    fn serial_dates() {
+        assert_eq!(date_from_serial(45047.0).as_deref(), Some("2023-05-01"));
+        assert_eq!(date_from_serial(45332.0).as_deref(), Some("2024-02-10"));
+        assert_eq!(date_from_serial(43617.9).as_deref(), Some("2019-06-01"));
+        assert_eq!(date_from_serial(60.0).as_deref(), Some("1900-02-28"));
+        assert_eq!(date_from_serial(0.0), None);
+    }
+
+    #[test]
+    fn iso_dates() {
+        assert!(is_iso_date("2024-02-10"));
+        assert!(!is_iso_date("2024-13-01"));
+        assert!(!is_iso_date("10/02/2024"));
+        assert!(!is_iso_date("2024-2-10"));
+    }
+
+    #[test]
+    fn builds_the_recorded_sheet() {
+        let built = built_from(|_| {});
+        let book = &built.book;
+        assert_eq!(book.view_currency, "EUR");
+        assert_eq!(book.holdings.len(), 7);
+        assert_eq!(
+            book.rates
+                .iter()
+                .map(|r| r.currency.as_str())
+                .collect::<Vec<_>>(),
+            vec!["USD", "EUR"]
+        );
+        assert_eq!(book.rates[0].to_usd, Some(1.0));
+
+        let aapl = holding(&built, "AAPL");
+        assert_eq!(aapl.price_source, Some(PriceSource::Ticker));
+        assert!(aapl.price.unwrap() > 0.0);
+        assert_eq!(aapl.lots.len(), 2);
+        assert_eq!(aapl.quantity(), 15.0);
+        assert_eq!(aapl.cost_basis(), 2400.0);
+        assert_eq!(aapl.lots[0].purchase_date.as_deref(), Some("2023-05-01"));
+        assert_eq!(aapl.name, "AAPL");
+        assert_eq!(
+            (
+                aapl.asset_type.as_str(),
+                aapl.subtype.as_str(),
+                aapl.theme.as_str()
+            ),
+            ("Stocks", "US stocks", "AI")
+        );
+
+        let house = holding(&built, "House NJ");
+        assert_eq!(house.price_source, Some(PriceSource::Manual));
+        assert_eq!(house.price, Some(650000.0));
+        assert!(!house.debt);
+
+        let mortgage = holding(&built, "Mortgage");
+        assert!(mortgage.debt);
+
+        let plan529 = holding(&built, "529 plan");
+        assert_eq!(plan529.price_source, Some(PriceSource::Formula));
+        assert_eq!(plan529.price, Some(2469.0));
+
+        assert_eq!(holding(&built, "LON:VOD").currency, "GBP");
+        assert_eq!(holding(&built, "LON:VOD").lots[0].purchase_date, None);
+    }
+
+    #[test]
+    fn reports_the_lot_that_names_no_holding_and_its_bad_cost() {
+        let built = built_from(|_| {});
+        assert_eq!(built.book.orphan_lots.len(), 1);
+        assert_eq!(built.book.orphan_lots[0].holding, "APPL");
+        assert_eq!(
+            built.notices,
+            vec![
+                Notice::NotANumber {
+                    tab: "lots",
+                    row: 10,
+                    column: "cost_basis",
+                    found: "abc".into()
+                },
+                Notice::OrphanLot {
+                    row: 10,
+                    holding: "APPL".into()
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn resolved_lots_are_tagged_with_their_holding() {
+        let built = built_from(|_| {});
+        // Eight lots resolve; each gets a link tag. The orphan gets none.
+        assert_eq!(built.plan.requests.len(), 8);
+        assert!(built.plan.repairs.is_empty());
+        let first = &built.plan.requests[0]["createDeveloperMetadata"]["developerMetadata"];
+        assert_eq!(first["metadataKey"], meta::LOT_HOLDING);
+        assert_eq!(first["metadataValue"], holding(&built, "AAPL").id.as_str());
+    }
+
+    #[test]
+    fn a_lot_follows_a_holding_renamed_in_the_sheet() {
+        let built = built_from(|sheet| {
+            // Rename "House NJ" to "Beach house" in Holdings only. The lot still
+            // says "House NJ" but remembers the holding it was linked to.
+            let holdings = sheet
+                .tabs
+                .iter_mut()
+                .find(|t| t.key() == Some(tab::HOLDINGS))
+                .unwrap();
+            let row = holdings
+                .rows
+                .iter_mut()
+                .find(|r| r.cell(1).text().as_deref() == Some("House NJ"))
+                .unwrap();
+            row.cells[1] = Cell {
+                entered: Entered::Text("Beach house".into()),
+                computed: Computed::Text("Beach house".into()),
+            };
+            // Ids are handed out in row order: House NJ is the fifth holding.
+            let lots = sheet
+                .tabs
+                .iter_mut()
+                .find(|t| t.key() == Some(tab::LOTS))
+                .unwrap();
+            let lot = lots
+                .rows
+                .iter_mut()
+                .find(|r| r.cell(1).text().as_deref() == Some("House NJ"))
+                .unwrap();
+            lot.meta.push(Meta {
+                id: 900,
+                key: meta::LOT_HOLDING.into(),
+                value: "h_t05".into(),
+            });
+        });
+        let house = holding(&built, "Beach house");
+        assert_eq!(house.id, "h_t05");
+        assert_eq!(house.lots.len(), 1);
+        assert_eq!(
+            built.plan.repairs,
+            vec![Repair::LotRelinked {
+                row: 7,
+                holding: "Beach house".into()
+            }]
+        );
+        assert!(!built
+            .notices
+            .iter()
+            .any(|n| matches!(n, Notice::OrphanLot { holding, .. } if holding == "House NJ")));
+    }
+
+    #[test]
+    fn duplicate_keys_and_price_problems_are_noticed() {
+        let built = built_from(|sheet| {
+            let holdings = sheet
+                .tabs
+                .iter_mut()
+                .find(|t| t.key() == Some(tab::HOLDINGS))
+                .unwrap();
+            // Row 3 (LON:VOD) becomes a second AAPL with a failing price; row 8 loses its price.
+            holdings.rows[2].cells[1] = Cell {
+                entered: Entered::Text("aapl ".into()),
+                computed: Computed::Text("aapl ".into()),
+            };
+            holdings.rows[2].cells[8].computed = Computed::Error("no data".into());
+            holdings.rows[7].cells[8] = EMPTY_CELL.clone();
+        });
+        assert!(built.notices.contains(&Notice::DuplicateKey {
+            key: "AAPL".into(),
+            rows: vec![2, 3]
+        }));
+        assert!(built.notices.contains(&Notice::PriceError {
+            row: 3,
+            key: "aapl".into(),
+            message: "no data".into()
+        }));
+        assert!(built.notices.contains(&Notice::NoPrice {
+            row: 8,
+            key: "529 plan".into()
+        }));
+        // Lots named AAPL go to the first AAPL.
+        assert_eq!(built.book.holdings[0].lots.len(), 2);
+        assert!(built.book.holdings[1].lots.is_empty());
+    }
+}
