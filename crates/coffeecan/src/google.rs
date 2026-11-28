@@ -134,6 +134,26 @@ impl Google {
         self.call(Method::Post, &url, Some(body))
     }
 
+    /// Plain values of whole tabs, selected by sheet id: one compact array
+    /// per row, dates as serial numbers. Used for the history tabs, which
+    /// grow by thousands of rows a year.
+    pub fn values_of_sheets(&self, spreadsheet_id: &str, sheet_ids: &[i64]) -> Result<Value> {
+        let url = format!(
+            "{SHEETS}/{}/values:batchGetByDataFilter",
+            encode(spreadsheet_id)
+        );
+        let filters: Vec<Value> = sheet_ids
+            .iter()
+            .map(|id| json!({"gridRange": {"sheetId": id}}))
+            .collect();
+        let body = json!({
+            "dataFilters": filters,
+            "valueRenderOption": "UNFORMATTED_VALUE",
+            "dateTimeRenderOption": "SERIAL_NUMBER",
+        });
+        self.call(Method::Post, &url, Some(&body))
+    }
+
     /// Tags a Drive file so other devices can find it under drive.file.
     pub fn set_app_properties(&self, file_id: &str, properties: &Value) -> Result<Value> {
         let url = format!("{DRIVE_FILES}/{}?fields=id", encode(file_id));
@@ -223,7 +243,12 @@ pub(crate) mod testing {
     pub struct FakeTransport {
         pub responses: Mutex<VecDeque<std::result::Result<Response, String>>>,
         pub requests: Mutex<Vec<Request>>,
+        /// Lets a test build a response from the request it answers, for
+        /// values the engine picks at random (a scratch tab's title).
+        pub rewrite: Mutex<Option<Rewrite>>,
     }
+
+    pub type Rewrite = Box<dyn Fn(&Request, &str) -> String + Send>;
 
     impl FakeTransport {
         pub fn push(&self, status: u16, body: &str) {
@@ -246,11 +271,19 @@ pub(crate) mod testing {
     impl Transport for FakeTransport {
         fn send(&self, request: &Request) -> std::result::Result<Response, String> {
             self.requests.lock().unwrap().push(request.clone());
-            self.responses
+            let next = self
+                .responses
                 .lock()
                 .unwrap()
                 .pop_front()
-                .expect("no response queued for request")
+                .expect("no response queued for request");
+            match (next, self.rewrite.lock().unwrap().as_ref()) {
+                (Ok(response), Some(rewrite)) => Ok(Response {
+                    status: response.status,
+                    body: rewrite(request, &response.body),
+                }),
+                (other, _) => other,
+            }
         }
     }
 

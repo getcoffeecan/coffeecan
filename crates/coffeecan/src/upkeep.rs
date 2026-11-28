@@ -234,21 +234,26 @@ pub fn plan(sheet: &Spreadsheet, book: &Book) -> Plan {
     plan
 }
 
-/// The request that makes a recently used sheet recalculate: writing the
-/// current time into the Settings `last_sync` cell. `None` if that row or
-/// its columns cannot be found.
-pub fn nudge(sheet: &Spreadsheet, stamp: &str) -> Option<serde_json::Value> {
+/// A request that writes the value of one Settings row. `None` if that row
+/// or the tab's columns cannot be found.
+pub fn set_setting(sheet: &Spreadsheet, key: &str, value: &str) -> Option<serde_json::Value> {
     let tab = sheet.tab(tab::SETTINGS)?;
     let (key_column, value_column) = (tab.column("key")?, tab.column("value")?);
     let row = tab
         .data_rows()
-        .find(|r| r.cell(key_column).text().as_deref() == Some(setting::LAST_SYNC))?;
+        .find(|r| r.cell(key_column).text().as_deref() == Some(key))?;
     Some(layout::set_cells_request(
         tab.sheet_id,
         row.index,
         value_column,
-        &[Cell::Text(stamp)],
+        &[Cell::Text(value)],
     ))
+}
+
+/// The request that makes a recently used sheet recalculate: writing the
+/// current time into the Settings `last_sync` cell.
+pub fn nudge(sheet: &Spreadsheet, stamp: &str) -> Option<serde_json::Value> {
+    set_setting(sheet, setting::LAST_SYNC, stamp)
 }
 
 #[cfg(test)]

@@ -29,6 +29,7 @@ usage: coffeecan <command>
   set-lot LOT-ID [quantity=Q] [date=YYYY-MM-DD] [cost=C]   (empty value clears date or cost)
   rm-lot LOT-ID
   currency CCC                 change the view currency
+  history                      log today's snapshot if needed and print the history
   show [spreadsheet-id] [--refresh]
                                sync and print the portfolio; --refresh forces fresh quotes
 ";
@@ -317,6 +318,11 @@ fn run(args: &[String]) -> Result<(), String> {
             );
             Ok(())
         }
+        Some("history") => {
+            let update = engine().update_history(&current_or(None)?).map_err(fail)?;
+            print_history(&update);
+            Ok(())
+        }
         Some("show") => {
             let id = current_or(args.iter().skip(1).find(|a| !a.starts_with("--")))?;
             let force = args.iter().any(|a| a == "--refresh");
@@ -403,6 +409,116 @@ fn print_brief(synced: &coffeecan::Synced) {
     }
     for notice in &synced.notices {
         println!("  notice: {notice:?}");
+    }
+}
+
+fn print_history(update: &coffeecan::HistoryUpdate) {
+    let history = &update.history;
+    println!(
+        "{} dates logged; {} rows appended now{}",
+        history.dates.len(),
+        update.rows_logged,
+        if update.tabs_recreated {
+            "; a history tab was missing and was rebuilt"
+        } else {
+            ""
+        }
+    );
+    if update.dates_filled > 0 {
+        println!(
+            "filled {} missing weekdays from historical prices",
+            update.dates_filled
+        );
+    }
+    if update.dates_estimated > 0 {
+        println!(
+            "reconstructed {} dates before first use from purchase dates (estimated)",
+            update.dates_estimated
+        );
+    }
+    if !update.series_missing.is_empty() {
+        println!(
+            "no historical prices for: {} (last known price used)",
+            update.series_missing.join(", ")
+        );
+    }
+    if let Some(error) = &update.backfill_error {
+        println!("filling stopped: {error}");
+    }
+    let change = |label: &str, change: &Option<coffeecan::Change>| match change {
+        Some(c) => println!(
+            "  {label:<14} {:>12} {:>9}  since {}",
+            money(Some(c.amount)),
+            percent(c.pct),
+            c.since
+        ),
+        None => println!("  {label:<14} {:>12}", "-"),
+    };
+    change("since last", &history.since_last);
+    change("1 week", &history.recap.week);
+    change("1 month", &history.recap.month);
+    change("year to date", &history.recap.year_to_date);
+    change("1 year", &history.recap.year);
+
+    // The last eight dates, preceded by a thinned-out view of everything older.
+    let recent = history.dates.len().saturating_sub(8);
+    let step = (recent / 12).max(1);
+    let shown: Vec<usize> = (0..recent)
+        .step_by(step)
+        .chain(recent..history.dates.len())
+        .collect();
+    let labels: Vec<&str> = history
+        .by_type
+        .iter()
+        .map(|s| {
+            if s.label.is_empty() {
+                "(none)"
+            } else {
+                s.label.as_str()
+            }
+        })
+        .collect();
+    println!(
+        "\n{:<11} {:>12}  {}",
+        "date",
+        history.view_currency,
+        labels
+            .iter()
+            .map(|l| format!("{l:>12.12}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
+    for index in shown {
+        println!(
+            "{:<11} {:>12}  {}{}",
+            history.dates[index],
+            money(Some(history.net_worth[index])),
+            history
+                .by_type
+                .iter()
+                .map(|s| format!("{:>12}", money(Some(s.values[index]))))
+                .collect::<Vec<_>>()
+                .join(" "),
+            if history.estimated[index] {
+                "  (estimated)"
+            } else {
+                ""
+            },
+        );
+    }
+    if !history.holdings_since_last.is_empty() {
+        println!(
+            "\nper holding since {}:",
+            history.holdings_since_last[0].change.since
+        );
+        for h in &history.holdings_since_last {
+            println!(
+                "  {:<8} {:>12} {:>9}",
+                h.holding_id,
+                money(Some(h.change.amount)),
+                percent(h.change.pct)
+            );
+        }
     }
 }
 

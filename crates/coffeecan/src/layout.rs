@@ -213,6 +213,9 @@ pub fn create_body(title: &str, time_zone: &str) -> Value {
 pub enum Cell<'a> {
     /// Clears the cell.
     Blank,
+    /// A real date (a serial number shown as `yyyy-mm-dd`), so the column
+    /// sorts, filters and charts as dates in Sheets.
+    Date(i64),
     Bool(bool),
     Text(&'a str),
     Number(f64),
@@ -222,6 +225,7 @@ pub enum Cell<'a> {
 fn cell(value: Cell, bold: bool) -> Value {
     let entered = match value {
         Cell::Blank => json!({}),
+        Cell::Date(serial) => json!({"numberValue": serial}),
         Cell::Bool(b) => json!({"boolValue": b}),
         Cell::Text(s) => json!({"stringValue": s}),
         Cell::Number(n) => json!({"numberValue": n}),
@@ -382,6 +386,33 @@ pub fn delete_rows_request(sheet_id: i64, start: usize, end: usize) -> Value {
     json!({"deleteDimension": {"range": {
         "sheetId": sheet_id, "dimension": "ROWS", "startIndex": start, "endIndex": end,
     }}})
+}
+
+/// Appends rows after the last row that has data, typed cell by cell.
+/// Each row lists its cells from column A; `Cell::Blank` leaves a gap.
+pub fn append_cells_request(sheet_id: i64, rows: &[Vec<Cell>]) -> Value {
+    let rows: Vec<Value> = rows
+        .iter()
+        .map(|cells| {
+            let values: Vec<Value> = cells
+                .iter()
+                .map(|c| match c {
+                    Cell::Blank => json!({}),
+                    Cell::Date(_) => json!({
+                        "userEnteredValue": cell(*c, false)["userEnteredValue"],
+                        "userEnteredFormat": {"numberFormat": {"type": "DATE", "pattern": "yyyy-mm-dd"}},
+                    }),
+                    other => json!({"userEnteredValue": cell(*other, false)["userEnteredValue"]}),
+                })
+                .collect();
+            json!({"values": values})
+        })
+        .collect();
+    json!({"appendCells": {
+        "sheetId": sheet_id,
+        "rows": rows,
+        "fields": "userEnteredValue,userEnteredFormat.numberFormat",
+    }})
 }
 
 /// Adds rows at the bottom of a tab.

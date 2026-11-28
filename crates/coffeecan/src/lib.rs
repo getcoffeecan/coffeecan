@@ -4,11 +4,15 @@
 //! layout, reads and writes it through the Sheets API, and computes what the
 //! apps display. It holds no data of its own and talks to no other server.
 
+pub mod backfill;
 pub mod catalog;
+pub mod dates;
 pub mod edits;
 pub mod error;
+pub mod estimate;
 pub mod formulas;
 pub mod google;
+pub mod history;
 pub mod layout;
 pub mod model;
 pub mod raw;
@@ -20,6 +24,7 @@ pub mod valuation;
 pub use edits::{HoldingPatch, LotPatch, NewHolding, NewLot, PriceInput};
 pub use error::{Error, Result};
 pub use google::{Google, TokenProvider};
+pub use history::{Change, History, HoldingChange, Recap, Series};
 pub use model::{Book, Holding, Lot, Notice, PriceSource};
 pub use repair::Repair;
 pub use valuation::{HoldingView, Line, LotView, PortfolioView};
@@ -88,6 +93,28 @@ fn utc_stamp() -> String {
     // 25569 is the date serial of 1970-01-01.
     let stamp = model::datetime_from_serial(25_569.0 + seconds / 86_400.0).unwrap_or_default();
     format!("{stamp} UTC")
+}
+
+/// The history after an update, plus what the update did.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HistoryUpdate {
+    pub history: History,
+    /// Snapshot rows appended for today (zero when today was already logged
+    /// and nothing changed).
+    pub rows_logged: usize,
+    /// True when the Snapshots or FX history tab was missing and was rebuilt.
+    pub tabs_recreated: bool,
+    /// Weekdays between app snapshots that were filled in during this update.
+    pub dates_filled: usize,
+    /// Symbols whose historical prices Google refused or does not have. Their
+    /// holdings were filled with the last price the log had.
+    pub series_missing: Vec<String>,
+    /// Dates before first use that were reconstructed from purchase dates
+    /// during this update. This happens once per spreadsheet.
+    pub dates_estimated: usize,
+    /// Why filling or estimating stopped early, if it did. The history is
+    /// still returned.
+    pub backfill_error: Option<String>,
 }
 
 /// What Google says about a symbol the user typed.
@@ -173,6 +200,9 @@ fn read_symbol_row(symbol: &str, row: &raw::Row) -> SymbolCheck {
         message,
     }
 }
+
+/// Daily prices by symbol, as fetched for a backfill.
+type SeriesBySymbol = std::collections::HashMap<String, std::collections::BTreeMap<i64, f64>>;
 
 /// A fresh id: the prefix plus five characters that are hard to misread.
 fn new_id(prefix: &str) -> String {
@@ -292,6 +322,314 @@ impl Engine {
             notices: loaded.notices,
             nudged,
         })
+    }
+
+    /// Reads the layout of the two history tabs, rebuilding either if the
+    /// user deleted it. History restarts in a rebuilt tab.
+    fn history_tabs(
+        &self,
+        spreadsheet_id: &str,
+    ) -> Result<(layout::TabLayout, layout::TabLayout, bool)> {
+        let mut found = self.read_layout(spreadsheet_id)?;
+        let wanted = [layout::tab::SNAPSHOTS, layout::tab::FX_HISTORY];
+        let mut requests = Vec::new();
+        let mut next_id = found.tabs.iter().map(|t| t.sheet_id).max().unwrap_or(0) + 1;
+        for key in wanted {
+            if found.tab(key).is_none() {
+                let spec = layout::tab_spec(key).expect("history tabs have specs");
+                requests.push(layout::add_tab_request(spec, next_id));
+                requests.extend(layout::tab_setup_requests(spec, next_id, "USD", ""));
+                next_id += 1;
+            }
+        }
+        let recreated = !requests.is_empty();
+        if recreated {
+            self.google.batch_update(spreadsheet_id, requests)?;
+            found = self.read_layout(spreadsheet_id)?;
+        }
+        let tab = |key: &str| {
+            found
+                .tab(key)
+                .cloned()
+                .ok_or_else(|| Error::Unexpected(format!("the {key} tab could not be created")))
+        };
+        Ok((tab(wanted[0])?, tab(wanted[1])?, recreated))
+    }
+
+    /// Logs today's snapshot if needed and returns the history.
+    ///
+    /// Meant to run after [`Engine::sync`] has put the portfolio on screen:
+    /// it reads the whole log, which grows with every day of use.
+    ///
+    /// "Today" is the date in the spreadsheet's own time zone, read from the
+    /// sheet's clock, so a user who travels does not get two snapshots for
+    /// one day or none.
+    pub fn update_history(&self, spreadsheet_id: &str) -> Result<HistoryUpdate> {
+        let (sheet, loaded) = self.load_with_sheet(spreadsheet_id)?;
+        let book = &loaded.book;
+        let (snapshots, fx, tabs_recreated) = self.history_tabs(spreadsheet_id)?;
+
+        let values = self
+            .google
+            .values_of_sheets(spreadsheet_id, &[snapshots.sheet_id, fx.sheet_id])?;
+        let of = |sheet_id: i64| {
+            values["valueRanges"]
+                .as_array()
+                .and_then(|ranges| {
+                    ranges
+                        .iter()
+                        .find(|r| r["dataFilters"][0]["gridRange"]["sheetId"] == sheet_id)
+                })
+                .map(|r| r["valueRange"]["values"].clone())
+                .unwrap_or_default()
+        };
+        let mut log =
+            history::parse_log(&of(snapshots.sheet_id), &snapshots, &of(fx.sheet_id), &fx);
+
+        let today = book
+            .sheet_now
+            .map(|now| now.floor() as i64)
+            .unwrap_or_else(dates::today_utc);
+        let new_rows = history::rows_to_append(&log, today, &history::today_rows(book, today));
+        let new_rates = history::fx_to_append(&log, today, book);
+        let mut requests = Vec::new();
+        if !new_rows.is_empty() {
+            let cells: Vec<_> = new_rows
+                .iter()
+                .map(|row| history::snapshot_cells(row, &snapshots))
+                .collect();
+            requests.push(layout::append_cells_request(snapshots.sheet_id, &cells));
+        }
+        if !new_rates.is_empty() {
+            let cells: Vec<_> = new_rates
+                .iter()
+                .map(|row| history::fx_cells(row, &fx))
+                .collect();
+            requests.push(layout::append_cells_request(fx.sheet_id, &cells));
+        }
+        if !requests.is_empty() {
+            self.google.batch_update(spreadsheet_id, requests)?;
+        }
+        let rows_logged = new_rows.len();
+        log.merge(new_rows, new_rates);
+
+        // Fill the weekdays the app was not opened. Best effort: whatever goes
+        // wrong here, the history that exists is still returned.
+        let mut dates_filled = 0;
+        let mut series_missing = Vec::new();
+        let mut backfill_error = None;
+        if let Some(plan) = backfill::plan(&log, book, today) {
+            let filled =
+                self.fetch_series(spreadsheet_id, &plan.queries)
+                    .and_then(|(prices, missing)| {
+                        let (rows, rates) = backfill::rows(&log, book, &plan, &prices);
+                        self.append_history(spreadsheet_id, &snapshots, &fx, &rows, &rates)?;
+                        Ok((rows, rates, missing))
+                    });
+            match filled {
+                Ok((rows, rates, missing)) => {
+                    log.merge(rows, rates);
+                    dates_filled = plan.dates.len();
+                    series_missing = missing;
+                }
+                Err(error) => backfill_error = Some(error.to_string()),
+            }
+        }
+
+        // Once per spreadsheet: reconstruct the time before first use from
+        // purchase dates. Marked done only when its rows were written.
+        let mut dates_estimated = 0;
+        if let Some(plan) = estimate::plan(&log, book) {
+            let estimated =
+                self.fetch_series(spreadsheet_id, &plan.queries)
+                    .and_then(|(prices, missing)| {
+                        let (rows, rates) = estimate::rows(&log, book, &plan, &prices, today);
+                        self.append_history(spreadsheet_id, &snapshots, &fx, &rows, &rates)?;
+                        let done = upkeep::set_setting(
+                            &sheet,
+                            layout::setting::HISTORY_ESTIMATED,
+                            &dates::iso(today),
+                        );
+                        if let Some(request) = done {
+                            self.google.batch_update(spreadsheet_id, vec![request])?;
+                        }
+                        Ok((rows, rates, missing))
+                    });
+            match estimated {
+                Ok((rows, rates, missing)) => {
+                    dates_estimated = rows
+                        .iter()
+                        .map(|r| r.date)
+                        .collect::<std::collections::BTreeSet<_>>()
+                        .len();
+                    log.merge(rows, rates);
+                    for symbol in missing {
+                        if !series_missing.contains(&symbol) {
+                            series_missing.push(symbol);
+                        }
+                    }
+                }
+                Err(error) => backfill_error = Some(error.to_string()),
+            }
+        }
+
+        let view_rate = valuation::rate_to_usd(book, &book.view_currency);
+        Ok(HistoryUpdate {
+            history: history::build(&log, &book.view_currency, view_rate),
+            rows_logged,
+            tabs_recreated,
+            dates_filled,
+            series_missing,
+            dates_estimated,
+            backfill_error,
+        })
+    }
+
+    /// Appends rows to the two history tabs, a thousand at a time.
+    fn append_history(
+        &self,
+        spreadsheet_id: &str,
+        snapshots: &layout::TabLayout,
+        fx: &layout::TabLayout,
+        rows: &[history::SnapshotRow],
+        rates: &[history::FxRow],
+    ) -> Result<()> {
+        const CHUNK: usize = 1000;
+        for chunk in rows.chunks(CHUNK) {
+            let cells: Vec<_> = chunk
+                .iter()
+                .map(|row| history::snapshot_cells(row, snapshots))
+                .collect();
+            self.google.batch_update(
+                spreadsheet_id,
+                vec![layout::append_cells_request(snapshots.sheet_id, &cells)],
+            )?;
+        }
+        for chunk in rates.chunks(CHUNK) {
+            let cells: Vec<_> = chunk.iter().map(|row| history::fx_cells(row, fx)).collect();
+            self.google.batch_update(
+                spreadsheet_id,
+                vec![layout::append_cells_request(fx.sheet_id, &cells)],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Writes one batch of historical formulas into the scratch tab (creating
+    /// it first when `create` is set) and reads back what they evaluate to.
+    fn scratch_batch(
+        &self,
+        spreadsheet_id: &str,
+        scratch_id: i64,
+        create: bool,
+        queries: &[backfill::Query],
+        rows: usize,
+    ) -> Result<Vec<backfill::Outcome>> {
+        use layout::Cell;
+        let title = format!("_cc_scratch_{scratch_id}");
+        let columns = backfill::BATCH * 2;
+        let formulas: Vec<String> = queries.iter().map(backfill::formula).collect();
+        // Every slot is written, so formulas left from the previous batch go.
+        let cells: Vec<Cell> = (0..columns)
+            .map(|c| match formulas.get(c / 2) {
+                Some(formula) if c % 2 == 0 => Cell::Formula(formula),
+                _ => Cell::Blank,
+            })
+            .collect();
+        let mut requests = Vec::new();
+        if create {
+            requests.push(json!({"addSheet": {"properties": {
+                "sheetId": scratch_id, "title": title, "hidden": true,
+                "gridProperties": {"rowCount": rows, "columnCount": columns},
+            }}}));
+        }
+        requests.push(layout::set_cells_request(scratch_id, 0, 0, &cells));
+        let range = format!("'{title}'!A1:{}{rows}", layout::column_letters(columns - 1));
+        let written = self
+            .google
+            .batch_update_returning(spreadsheet_id, requests, &range)?;
+        let parsed = raw::parse(&written["updatedSpreadsheet"]);
+        let scratch = parsed
+            .tabs
+            .iter()
+            .find(|t| t.title == title)
+            .ok_or_else(|| Error::Unexpected("the scratch tab was not returned".into()))?;
+        Ok(backfill::parse_scratch(scratch, queries))
+    }
+
+    /// Fetches the series a backfill plan needs, a few at a time, through a
+    /// hidden scratch tab that is removed afterwards. Returns the series that
+    /// came back, by symbol, and the symbols that did not.
+    fn fetch_series(
+        &self,
+        spreadsheet_id: &str,
+        queries: &[backfill::Query],
+    ) -> Result<(SeriesBySymbol, Vec<String>)> {
+        let mut seed = [0u8; 4];
+        getrandom::getrandom(&mut seed).expect("system randomness");
+        let scratch_id = i64::from(u32::from_le_bytes(seed) >> 2) + 1_000_000;
+        let rows = queries.iter().map(backfill::Query::rows).max().unwrap_or(3);
+
+        let mut created = false;
+        let mut prices = SeriesBySymbol::new();
+        let mut missing = Vec::new();
+        let mut fetch = || -> Result<()> {
+            let mut refused: Vec<&backfill::Query> = Vec::new();
+            for batch in queries.chunks(backfill::BATCH) {
+                let outcomes =
+                    self.scratch_batch(spreadsheet_id, scratch_id, !created, batch, rows)?;
+                created = true;
+                for (query, outcome) in batch.iter().zip(outcomes) {
+                    match outcome {
+                        // A symbol may be asked for twice (daily and weekly ranges).
+                        backfill::Outcome::Prices(series) => {
+                            prices
+                                .entry(query.symbol.clone())
+                                .or_default()
+                                .extend(series);
+                        }
+                        backfill::Outcome::Refused => refused.push(query),
+                        backfill::Outcome::NoData => missing.push(query.symbol.clone()),
+                    }
+                }
+            }
+            // One more try for refused series, each alone and ending a day
+            // earlier: both have been seen to turn a refusal into an answer.
+            for query in refused {
+                let earlier = backfill::Query {
+                    end: query.end - 1,
+                    ..query.clone()
+                };
+                let again = self.scratch_batch(
+                    spreadsheet_id,
+                    scratch_id,
+                    false,
+                    std::slice::from_ref(&earlier),
+                    rows,
+                )?;
+                match again.into_iter().next() {
+                    Some(backfill::Outcome::Prices(series)) => {
+                        prices
+                            .entry(query.symbol.clone())
+                            .or_default()
+                            .extend(series);
+                    }
+                    _ if !missing.contains(&query.symbol) => missing.push(query.symbol.clone()),
+                    _ => {}
+                }
+            }
+            Ok(())
+        };
+        let outcome = fetch();
+        if created {
+            // Remove the scratch tab whether or not the fetch succeeded.
+            let _ = self.google.batch_update(
+                spreadsheet_id,
+                vec![json!({"deleteSheet": {"sheetId": scratch_id}})],
+            );
+        }
+        outcome?;
+        Ok((prices, missing))
     }
 
     /// Runs one edit: read the sheet, plan the writes against what was read,
@@ -1047,6 +1385,318 @@ mod tests {
             .check_symbol("s1", "MSFT")
             .is_err());
         assert_eq!(fake.sent().len(), 2);
+    }
+
+    /// The synced recording with the first-use estimate marked as done, so
+    /// history tests exercise one thing at a time.
+    fn settled_sheet() -> String {
+        let mut sheet = raw::testing::synced();
+        let settings = sheet["sheets"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|s| s["properties"]["title"] == "Settings")
+            .unwrap();
+        for row in settings["data"][0]["rowData"].as_array_mut().unwrap() {
+            if row["values"][0]["effectiveValue"]["stringValue"] == "history_estimated" {
+                let done = json!({"userEnteredValue": {"stringValue": "2026-11-29"}, "effectiveValue": {"stringValue": "2026-11-29"}});
+                let cells = row["values"].as_array_mut().unwrap();
+                cells.truncate(1);
+                cells.push(done);
+            }
+        }
+        sheet.to_string()
+    }
+
+    /// A layout read listing the given tabs, each with its spec columns in order.
+    fn layout_response(tabs: &[(&str, i64)]) -> String {
+        let sheets: Vec<_> = tabs
+            .iter()
+            .map(|(key, sheet_id)| {
+                let spec = layout::tab_spec(key).unwrap();
+                let columns: Vec<_> = spec
+                    .columns
+                    .iter()
+                    .map(|c| json!({"developerMetadata": [{"metadataKey": "cc.col", "metadataValue": c.key}]}))
+                    .collect();
+                json!({
+                    "properties": {"sheetId": sheet_id, "title": spec.title, "gridProperties": {"rowCount": 1000, "columnCount": columns.len()}},
+                    "developerMetadata": [{"metadataKey": "cc.tab", "metadataValue": key}],
+                    "data": [{"columnMetadata": columns}],
+                })
+            })
+            .collect();
+        json!({"properties": {"title": "T"}, "sheets": sheets}).to_string()
+    }
+
+    fn values_response(snapshot_rows: Vec<serde_json::Value>) -> String {
+        let mut rows = vec![json!(["Date", "Holding ID"])];
+        rows.extend(snapshot_rows);
+        json!({"valueRanges": [
+            {"valueRange": {"values": rows}, "dataFilters": [{"gridRange": {"sheetId": 5}}]},
+            {"valueRange": {"values": [["Date", "Currency", "To USD"]]}, "dataFilters": [{"gridRange": {"sheetId": 6}}]},
+        ]})
+        .to_string()
+    }
+
+    const HISTORY_TABS: &[(&str, i64)] = &[("snapshots", 5), ("fx_history", 6)];
+
+    #[test]
+    fn the_first_history_update_logs_today_in_one_write() {
+        let fake = Arc::new(FakeTransport::default());
+        fake.push(200, &settled_sheet());
+        fake.push(200, &layout_response(HISTORY_TABS));
+        fake.push(200, &values_response(vec![]));
+        fake.push(200, "{}");
+        let update = Engine::with_google(client(&fake))
+            .update_history("s1")
+            .unwrap();
+        assert_eq!(update.rows_logged, 7);
+        assert_eq!((update.dates_filled, update.dates_estimated), (0, 0));
+        // The sheet's own clock says what day it is.
+        assert_eq!(update.history.dates, vec!["2026-11-29"]);
+        assert!(update.history.net_worth[0] > 380_000.0);
+
+        let sent = fake.sent();
+        assert_eq!(sent.len(), 4);
+        let write: serde_json::Value =
+            serde_json::from_str(sent[3].body.as_deref().unwrap()).unwrap();
+        let appends = write["requests"].as_array().unwrap();
+        assert_eq!(
+            appends.len(),
+            2,
+            "snapshot rows and exchange rates go in one request"
+        );
+        assert_eq!(appends[0]["appendCells"]["sheetId"], 5);
+        assert_eq!(
+            appends[0]["appendCells"]["rows"].as_array().unwrap().len(),
+            7
+        );
+        let first = &appends[0]["appendCells"]["rows"][0]["values"];
+        assert_eq!(
+            first[0]["userEnteredFormat"]["numberFormat"]["type"],
+            "DATE"
+        );
+        assert_eq!(first[12]["userEnteredValue"]["stringValue"], "app");
+    }
+
+    #[test]
+    fn a_second_update_the_same_day_writes_nothing() {
+        // Log exactly what the first update would have written.
+        let book = {
+            let fake = Arc::new(FakeTransport::default());
+            fake.push(200, &settled_sheet());
+            Engine::with_google(client(&fake)).load("s1").unwrap().book
+        };
+        let today = book.sheet_now.unwrap().floor() as i64;
+        let logged: Vec<serde_json::Value> = history::today_rows(&book, today)
+            .iter()
+            .map(|r| {
+                json!([
+                    r.date,
+                    r.holding_id,
+                    r.key,
+                    r.asset_type,
+                    r.subtype,
+                    r.theme,
+                    r.quantity,
+                    r.price,
+                    r.currency,
+                    r.fx_to_usd,
+                    r.cost_basis,
+                    r.income_rate,
+                    "app"
+                ])
+            })
+            .collect();
+        let rates: Vec<serde_json::Value> = book
+            .rates
+            .iter()
+            .filter(|r| r.currency != "USD")
+            .map(|r| json!([today, r.currency, r.to_usd]))
+            .collect();
+        let mut values: serde_json::Value = serde_json::from_str(&values_response(logged)).unwrap();
+        values["valueRanges"][1]["valueRange"]["values"]
+            .as_array_mut()
+            .unwrap()
+            .extend(rates);
+
+        let fake = Arc::new(FakeTransport::default());
+        fake.push(200, &settled_sheet());
+        fake.push(200, &layout_response(HISTORY_TABS));
+        fake.push(200, &values.to_string());
+        let update = Engine::with_google(client(&fake))
+            .update_history("s1")
+            .unwrap();
+        assert_eq!(update.rows_logged, 0);
+        assert_eq!(fake.sent().len(), 3);
+        assert_eq!(update.history.dates.len(), 1);
+    }
+
+    #[test]
+    fn a_gap_is_filled_through_a_scratch_tab_that_is_removed() {
+        // One app snapshot on Mon 23 Nov; today is Sun 29 Nov. Tue to Fri are missing.
+        let monday = dates::parse_iso("2026-11-23").unwrap();
+        let old = json!([
+            monday,
+            "h_2t8tp",
+            "AAPL",
+            "Stocks",
+            "US stocks",
+            "AI",
+            10,
+            349.0,
+            "USD",
+            1,
+            1500,
+            "",
+            "app"
+        ]);
+        let friday = monday as f64 + 4.67;
+        fn cell(v: serde_json::Value) -> serde_json::Value {
+            json!({"effectiveValue": v})
+        }
+        // The scratch tab after the only batch: Apple's table in columns A and B,
+        // and a refusal for the view currency... which is USD here, so only Apple is asked.
+        let scratch = move |title: &str| {
+            json!({"updatedSpreadsheet": {"sheets": [{
+                "properties": {"sheetId": 9, "title": title, "index": 9},
+                "data": [{"rowData": [
+                    {"values": [cell(json!({"stringValue": "Date"})), cell(json!({"stringValue": "Close"}))]},
+                    {"values": [cell(json!({"numberValue": monday as f64 + 1.67})), cell(json!({"numberValue": 354.07}))]},
+                    {"values": [cell(json!({"numberValue": friday})), cell(json!({"numberValue": 358.54}))]},
+                ]}],
+            }]}})
+        };
+        let fake = Arc::new(FakeTransport::default());
+        fake.push(200, &settled_sheet());
+        fake.push(200, &layout_response(HISTORY_TABS));
+        fake.push(200, &values_response(vec![old]));
+        fake.push(200, "{}"); // today's snapshot
+                              // The scratch tab's title is random, so the fake answers with whatever
+                              // title the request used: read it back from the request body below.
+        fake.push(200, "PLACEHOLDER");
+        fake.push(200, "{}"); // delete scratch
+        fake.push(200, "{}"); // append filled rows
+        let engine = Engine::with_google(client(&fake));
+        // Swap the placeholder for a response carrying the right title once the
+        // request is known: run with a transport hook instead of guessing.
+        *fake.rewrite.lock().unwrap() = Some(Box::new(move |request, body| {
+            if body != "PLACEHOLDER" {
+                return body.to_string();
+            }
+            let sent: serde_json::Value =
+                serde_json::from_str(request.body.as_deref().unwrap()).unwrap();
+            let title = sent["requests"][0]["addSheet"]["properties"]["title"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            scratch(&title).to_string()
+        }));
+        let update = engine.update_history("s1").unwrap();
+        assert_eq!(update.backfill_error, None);
+        assert_eq!(update.dates_filled, 4);
+        assert!(update.series_missing.is_empty());
+        assert_eq!(
+            update.history.dates,
+            vec![
+                "2026-11-23",
+                "2026-11-24",
+                "2026-11-25",
+                "2026-11-26",
+                "2026-11-27",
+                "2026-11-29"
+            ]
+        );
+        // Ten shares at the closes that came back; Thursday carries Tuesday's close.
+        assert_eq!(
+            &update.history.net_worth[1..5],
+            &[3540.7, 3540.7, 3540.7, 3585.4]
+        );
+
+        let sent = fake.sent();
+        assert_eq!(sent.len(), 7);
+        let ask = sent[4].body.as_deref().unwrap();
+        assert!(
+            ask.contains(
+                "GOOGLEFINANCE(\\\"AAPL\\\",\\\"price\\\",DATE(2026,11,17),DATE(2026,11,28)"
+            ),
+            "{ask}"
+        );
+        assert!(sent[5].body.as_deref().unwrap().contains("deleteSheet"));
+        let filled: serde_json::Value =
+            serde_json::from_str(sent[6].body.as_deref().unwrap()).unwrap();
+        assert_eq!(
+            filled["requests"][0]["appendCells"]["rows"]
+                .as_array()
+                .unwrap()
+                .len(),
+            4
+        );
+    }
+
+    #[test]
+    fn a_failed_fill_still_returns_the_history_and_removes_the_scratch_tab() {
+        let monday = dates::parse_iso("2026-11-23").unwrap();
+        let old = json!([
+            monday,
+            "h_2t8tp",
+            "AAPL",
+            "Stocks",
+            "US stocks",
+            "AI",
+            10,
+            349.0,
+            "USD",
+            1,
+            1500,
+            "",
+            "app"
+        ]);
+        let fake = Arc::new(FakeTransport::default());
+        fake.push(200, &settled_sheet());
+        fake.push(200, &layout_response(HISTORY_TABS));
+        fake.push(200, &values_response(vec![old]));
+        fake.push(200, "{}");
+        fake.push(
+            400,
+            r#"{"error":{"code":400,"message":"scratch write failed"}}"#,
+        );
+        let update = Engine::with_google(client(&fake))
+            .update_history("s1")
+            .unwrap();
+        assert!(update
+            .backfill_error
+            .as_deref()
+            .unwrap()
+            .contains("scratch write failed"));
+        assert_eq!(update.dates_filled, 0);
+        assert_eq!(update.history.dates, vec!["2026-11-23", "2026-11-29"]);
+        // The tab was never created, so there is nothing to delete.
+        assert_eq!(fake.sent().len(), 5);
+    }
+
+    #[test]
+    fn missing_history_tabs_are_rebuilt() {
+        let fake = Arc::new(FakeTransport::default());
+        fake.push(200, &settled_sheet());
+        fake.push(200, &layout_response(&[("fx_history", 6)]));
+        fake.push(200, "{}");
+        fake.push(
+            200,
+            &layout_response(&[("fx_history", 6), ("snapshots", 7)]),
+        );
+        let mut values: serde_json::Value = serde_json::from_str(&values_response(vec![])).unwrap();
+        values["valueRanges"][0]["dataFilters"][0]["gridRange"]["sheetId"] = json!(7);
+        fake.push(200, &values.to_string());
+        fake.push(200, "{}");
+        let update = Engine::with_google(client(&fake))
+            .update_history("s1")
+            .unwrap();
+        assert!(update.tabs_recreated);
+        assert_eq!(update.rows_logged, 7);
+        let rebuild = fake.sent()[2].body.clone().unwrap();
+        assert!(rebuild.contains("addSheet") && rebuild.contains("Snapshots"));
     }
 
     #[test]

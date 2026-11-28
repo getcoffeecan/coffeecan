@@ -95,6 +95,9 @@ pub struct Book {
     /// changes whenever the sheet recalculates.
     pub sheet_now: Option<f64>,
     pub view_currency: String,
+    /// True once history before first use has been reconstructed from
+    /// purchase dates. That is done once.
+    pub history_estimated: bool,
     pub holdings: Vec<Holding>,
     pub orphan_lots: Vec<OrphanLot>,
     pub rates: Vec<Rate>,
@@ -391,6 +394,9 @@ pub fn build(
         .iter()
         .find(|(key, _)| key == setting::NOW)
         .and_then(|(_, value)| value.number());
+    let history_estimated = settings
+        .iter()
+        .any(|(key, value)| key == setting::HISTORY_ESTIMATED && !value.is_empty());
     let view_currency = settings
         .iter()
         .find(|(key, _)| key == setting::VIEW_CURRENCY)
@@ -521,6 +527,7 @@ pub fn build(
         book: Book {
             sheet_now,
             view_currency,
+            history_estimated,
             holdings,
             orphan_lots,
             rates,

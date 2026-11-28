@@ -301,7 +301,11 @@ pub fn parse(spreadsheet: &Value) -> Spreadsheet {
                         .map(|r| list(&r["values"]).iter().map(parse_cell).collect())
                         .unwrap_or_default();
                     let meta = row_meta.get(index).map(parse_meta).unwrap_or_default();
-                    let has_content = cells.iter().any(|c| !c.is_empty());
+                    // A cell filled by a formula spilling from another cell has a
+                    // computed value but nothing entered.
+                    let has_content = cells
+                        .iter()
+                        .any(|c| !c.is_empty() || c.computed != Computed::Empty);
                     (has_content || !meta.is_empty()).then_some(Row { index, meta, cells })
                 })
                 .collect();

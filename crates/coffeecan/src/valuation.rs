@@ -90,7 +90,7 @@ pub struct PortfolioView {
     pub unvalued: usize,
 }
 
-fn rate_to_usd(book: &Book, currency: &str) -> Option<f64> {
+pub fn rate_to_usd(book: &Book, currency: &str) -> Option<f64> {
     if currency == "USD" {
         return Some(1.0);
     }
@@ -99,6 +99,36 @@ fn rate_to_usd(book: &Book, currency: &str) -> Option<f64> {
         .find(|r| r.currency == currency)
         .and_then(|r| r.to_usd)
         .filter(|rate| *rate > 0.0)
+}
+
+/// A holding's price as the history log records it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Quote {
+    /// Per unit, in `currency`, converted from minor units. `None` when the
+    /// holding has no usable price.
+    pub price: Option<f64>,
+    /// The currency the price is in.
+    pub currency: String,
+    /// That currency's rate to USD today.
+    pub to_usd: Option<f64>,
+}
+
+pub fn quote(book: &Book, holding: &Holding) -> Quote {
+    let (currency, scale) = match holding.quote_currency.as_deref() {
+        Some(quote) => quote_unit(quote),
+        None => (holding.currency.as_str(), 1.0),
+    };
+    let usable = holding.price_error.is_none() && holding.price_source.is_some();
+    Quote {
+        price: holding.price.filter(|_| usable).map(|p| p * scale),
+        currency: currency.to_string(),
+        to_usd: rate_to_usd(book, currency),
+    }
+}
+
+/// Today's rate from one currency to another, through USD.
+pub fn convert(book: &Book, from: &str, to: &str) -> Option<f64> {
+    Some(rate_to_usd(book, from)? / rate_to_usd(book, to)?)
 }
 
 fn value_holding(book: &Book, holding: &Holding) -> HoldingView {
@@ -327,6 +357,7 @@ mod tests {
         Book {
             sheet_now: None,
             view_currency: view.into(),
+            history_estimated: false,
             holdings,
             orphan_lots: vec![],
             rates: vec![
