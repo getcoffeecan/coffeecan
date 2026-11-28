@@ -1,0 +1,41 @@
+# Claude plans and notes (kept local, never shared)
+CLAUDE.md
+CLAUDE.local.md
+.claude/
+SCOPE.md
+
+# Secrets and OAuth credentials (builders supply their own client ID)
+credentials.json
+client_secret*.json
+*.p8
+*.p12
+*.mobileprovision
+.env
+.env.*
+
+# macOS
+.DS_Store
+
+# Rust
+target/
+**/*.rs.bk
+
+# Swift / Xcode
+.build/
+.swiftpm/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+*.xcarchive
+*.dSYM/
+
+# Android / Gradle (later)
+.gradle/
+local.properties
+*.keystore
+*.jks
+
+# Editors
+.idea/
+.vscode/
+*.swp
