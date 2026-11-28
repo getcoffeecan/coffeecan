@@ -1,0 +1,20 @@
+[package]
+name = "coffeecan-cli"
+description = "Developer tool that drives the Coffee Can core against a real spreadsheet"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "coffeecan"
+path = "src/main.rs"
+
+[dependencies]
+coffeecan = { path = "../coffeecan" }
+serde_json.workspace = true
+ureq = { version = "2", default-features = false, features = ["tls", "json"] }
+sha2 = "0.10"
+base64 = "0.22"
+getrandom = "0.2"

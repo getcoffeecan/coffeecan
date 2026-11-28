@@ -1,0 +1,262 @@
+//! Thin client for the parts of the Sheets and Drive REST APIs the core uses.
+
+use crate::error::{Error, Result};
+use crate::transport::{Method, Request, Transport};
+use serde_json::{json, Value};
+use std::sync::Arc;
+use std::time::Duration;
+
+const SHEETS: &str = "https://sheets.googleapis.com/v4/spreadsheets";
+const DRIVE_FILES: &str = "https://www.googleapis.com/drive/v3/files";
+const RETRY_DELAYS: [Duration; 3] =
+    [Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(4)];
+
+/// Implemented by the host app, which owns sign-in, refresh and the keychain.
+pub trait TokenProvider: Send + Sync {
+    /// A currently valid OAuth access token.
+    fn access_token(&self) -> Result<String>;
+}
+
+#[derive(Clone)]
+pub struct Google {
+    transport: Arc<dyn Transport>,
+    tokens: Arc<dyn TokenProvider>,
+    sleep: Arc<dyn Fn(Duration) + Send + Sync>,
+}
+
+impl Google {
+    pub fn new(transport: Arc<dyn Transport>, tokens: Arc<dyn TokenProvider>) -> Self {
+        Self { transport, tokens, sleep: Arc::new(std::thread::sleep) }
+    }
+
+    /// Replaces the back-off sleep, so tests do not wait.
+    pub fn with_sleep(mut self, sleep: Arc<dyn Fn(Duration) + Send + Sync>) -> Self {
+        self.sleep = sleep;
+        self
+    }
+
+    /// One API call with retries on throttling and server errors.
+    pub fn call(&self, method: Method, url: &str, body: Option<&Value>) -> Result<Value> {
+        let mut attempt = 0;
+        loop {
+            let request = Request {
+                method,
+                url: url.to_string(),
+                bearer: self.tokens.access_token()?,
+                body: body.map(Value::to_string),
+            };
+            let outcome = match self.transport.send(&request) {
+                Ok(resp) => classify(resp.status, &resp.body),
+                Err(e) => Outcome::Retry(Error::Network(e)),
+            };
+            match outcome {
+                Outcome::Done(result) => return result,
+                Outcome::Retry(error) => match RETRY_DELAYS.get(attempt) {
+                    Some(delay) => (self.sleep)(*delay),
+                    None => return Err(error),
+                },
+            }
+            attempt += 1;
+        }
+    }
+
+    pub fn create_spreadsheet(&self, body: &Value) -> Result<Value> {
+        self.call(Method::Post, SHEETS, Some(body))
+    }
+
+    /// Applies structural requests atomically.
+    pub fn batch_update(&self, spreadsheet_id: &str, requests: Vec<Value>) -> Result<Value> {
+        let url = format!("{SHEETS}/{}:batchUpdate", encode(spreadsheet_id));
+        self.call(Method::Post, &url, Some(&json!({ "requests": requests })))
+    }
+
+    /// `spreadsheets.get` limited by a field mask and, optionally, A1 ranges.
+    pub fn get_spreadsheet(&self, spreadsheet_id: &str, ranges: &[&str], fields: &str) -> Result<Value> {
+        let mut url = format!("{SHEETS}/{}?fields={}", encode(spreadsheet_id), encode(fields));
+        for range in ranges {
+            url.push_str("&ranges=");
+            url.push_str(&encode(range));
+        }
+        self.call(Method::Get, &url, None)
+    }
+
+    /// Tags a Drive file so other devices can find it under drive.file.
+    pub fn set_app_properties(&self, file_id: &str, properties: &Value) -> Result<Value> {
+        let url = format!("{DRIVE_FILES}/{}?fields=id", encode(file_id));
+        self.call(Method::Patch, &url, Some(&json!({ "appProperties": properties })))
+    }
+
+    /// Files this app created that carry the given app property.
+    pub fn list_files_with_property(&self, key: &str, value: &str) -> Result<Value> {
+        let q = format!("appProperties has {{ key='{key}' and value='{value}' }} and trashed=false");
+        let url = format!(
+            "{DRIVE_FILES}?q={}&fields={}&orderBy={}&pageSize=100",
+            encode(&q),
+            encode("files(id,name,modifiedTime,webViewLink)"),
+            encode("modifiedTime desc")
+        );
+        self.call(Method::Get, &url, None)
+    }
+
+    pub fn trash_file(&self, file_id: &str) -> Result<Value> {
+        let url = format!("{DRIVE_FILES}/{}?fields=id", encode(file_id));
+        self.call(Method::Patch, &url, Some(&json!({ "trashed": true })))
+    }
+}
+
+enum Outcome {
+    Done(Result<Value>),
+    Retry(Error),
+}
+
+fn classify(status: u16, body: &str) -> Outcome {
+    if (200..300).contains(&status) {
+        let parsed = if body.trim().is_empty() { Ok(Value::Null) } else { serde_json::from_str(body) };
+        return Outcome::Done(parsed.map_err(|e| Error::Unexpected(format!("invalid JSON: {e}"))));
+    }
+    let parsed: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+    let message = parsed["error"]["message"].as_str().unwrap_or(body).to_string();
+    let reason = parsed["error"]["status"].as_str().unwrap_or("");
+    let throttled = status == 429
+        || reason == "RESOURCE_EXHAUSTED"
+        || message.contains("rateLimitExceeded")
+        || message.contains("Quota exceeded");
+    match status {
+        _ if throttled => Outcome::Retry(Error::RateLimited),
+        500..=599 => Outcome::Retry(Error::Google { status, message }),
+        401 => Outcome::Done(Err(Error::Auth(message))),
+        403 => Outcome::Done(Err(Error::AccessLost(message))),
+        404 => Outcome::Done(Err(Error::SheetGone)),
+        _ => Outcome::Done(Err(Error::Google { status, message })),
+    }
+}
+
+/// Percent-encodes everything outside the RFC 3986 unreserved set.
+pub(crate) fn encode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(byte as char),
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+pub(crate) mod testing {
+    use super::*;
+    use crate::transport::Response;
+    use std::collections::VecDeque;
+    use std::sync::Mutex;
+
+    /// Replays queued responses and records every request.
+    #[derive(Default)]
+    pub struct FakeTransport {
+        pub responses: Mutex<VecDeque<std::result::Result<Response, String>>>,
+        pub requests: Mutex<Vec<Request>>,
+    }
+
+    impl FakeTransport {
+        pub fn push(&self, status: u16, body: &str) {
+            self.responses.lock().unwrap().push_back(Ok(Response { status, body: body.to_string() }));
+        }
+        pub fn push_failure(&self, message: &str) {
+            self.responses.lock().unwrap().push_back(Err(message.to_string()));
+        }
+        pub fn sent(&self) -> Vec<Request> {
+            self.requests.lock().unwrap().clone()
+        }
+    }
+
+    impl Transport for FakeTransport {
+        fn send(&self, request: &Request) -> std::result::Result<Response, String> {
+            self.requests.lock().unwrap().push(request.clone());
+            self.responses.lock().unwrap().pop_front().expect("no response queued for request")
+        }
+    }
+
+    pub struct FixedToken;
+    impl TokenProvider for FixedToken {
+        fn access_token(&self) -> Result<String> {
+            Ok("test-token".into())
+        }
+    }
+
+    pub fn client(fake: &Arc<FakeTransport>) -> Google {
+        Google::new(fake.clone(), Arc::new(FixedToken)).with_sleep(Arc::new(|_| {}))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::testing::*;
+    use super::*;
+
+    const THROTTLED: &str = r#"{"error":{"code":429,"message":"Quota exceeded for quota metric 'Read requests'","status":"RESOURCE_EXHAUSTED"}}"#;
+
+    #[test]
+    fn sends_bearer_token_and_json_body() {
+        let fake = Arc::new(FakeTransport::default());
+        fake.push(200, r#"{"spreadsheetId":"abc"}"#);
+        let made = client(&fake).create_spreadsheet(&json!({"properties": {"title": "T"}})).unwrap();
+        assert_eq!(made["spreadsheetId"], "abc");
+        let sent = fake.sent();
+        assert_eq!(sent[0].method, Method::Post);
+        assert_eq!(sent[0].bearer, "test-token");
+        assert_eq!(sent[0].body.as_deref(), Some(r#"{"properties":{"title":"T"}}"#));
+    }
+
+    #[test]
+    fn retries_throttling_then_succeeds() {
+        let fake = Arc::new(FakeTransport::default());
+        fake.push(429, THROTTLED);
+        fake.push(503, "upstream unavailable");
+        fake.push_failure("connection reset");
+        fake.push(200, "{}");
+        assert!(client(&fake).batch_update("id", vec![]).is_ok());
+        assert_eq!(fake.sent().len(), 4);
+    }
+
+    #[test]
+    fn gives_up_after_three_retries() {
+        let fake = Arc::new(FakeTransport::default());
+        for _ in 0..4 {
+            fake.push(429, THROTTLED);
+        }
+        assert_eq!(client(&fake).batch_update("id", vec![]), Err(Error::RateLimited));
+        assert_eq!(fake.sent().len(), 4);
+    }
+
+    #[test]
+    fn maps_statuses_without_retrying() {
+        let cases = [
+            (401, Error::Auth("Invalid Credentials".into())),
+            (403, Error::AccessLost("The caller does not have permission".into())),
+            (404, Error::SheetGone),
+            (400, Error::Google { status: 400, message: "Invalid requests[0]".into() }),
+        ];
+        for (status, expected) in cases {
+            let message = match &expected {
+                Error::Auth(m) | Error::AccessLost(m) => m.clone(),
+                Error::Google { message, .. } => message.clone(),
+                _ => "Requested entity was not found.".into(),
+            };
+            let fake = Arc::new(FakeTransport::default());
+            fake.push(status, &json!({"error": {"code": status, "message": message}}).to_string());
+            assert_eq!(client(&fake).get_spreadsheet("id", &[], "sheets"), Err(expected));
+            assert_eq!(fake.sent().len(), 1);
+        }
+    }
+
+    #[test]
+    fn encodes_ranges_and_field_masks() {
+        let fake = Arc::new(FakeTransport::default());
+        fake.push(200, "{}");
+        client(&fake).get_spreadsheet("id", &["'My Tab'!A1:B2"], "sheets(properties,data)").unwrap();
+        assert_eq!(
+            fake.sent()[0].url,
+            "https://sheets.googleapis.com/v4/spreadsheets/id?fields=sheets%28properties%2Cdata%29&ranges=%27My%20Tab%27%21A1%3AB2"
+        );
+    }
+}

@@ -1,0 +1,501 @@
+//! The spreadsheet layout: which tabs and columns exist, how a new
+//! spreadsheet is built, and how an existing one is recognised.
+//!
+//! Tabs and columns are identified by developer metadata, never by title or
+//! position, so users can rename and reorder them freely.
+
+use serde_json::{json, Value};
+
+/// Bumped whenever the layout changes in a way older builds cannot read.
+pub const SCHEMA_VERSION: u32 = 1;
+
+/// Drive app property that marks a file as a Coffee Can spreadsheet.
+pub const APP_PROPERTY_KEY: &str = "coffeecan";
+pub const APP_PROPERTY_VALUE: &str = "1";
+
+/// Developer metadata keys.
+pub mod meta {
+    /// On the spreadsheet: the schema version.
+    pub const SCHEMA: &str = "cc.schema";
+    /// On a sheet: the tab key.
+    pub const TAB: &str = "cc.tab";
+    /// On a column: the column key.
+    pub const COLUMN: &str = "cc.col";
+    /// On a Holdings row: the holding id.
+    pub const HOLDING_ROW: &str = "cc.row";
+    /// On a Lots row: the lot id.
+    pub const LOT_ROW: &str = "cc.lot";
+}
+
+/// Tab keys.
+pub mod tab {
+    pub const HOLDINGS: &str = "holdings";
+    pub const LOTS: &str = "lots";
+    pub const RATES: &str = "rates";
+    pub const SETTINGS: &str = "settings";
+    pub const SNAPSHOTS: &str = "snapshots";
+    pub const FX_HISTORY: &str = "fx_history";
+}
+
+/// Keys of the rows in the Settings tab.
+pub mod setting {
+    pub const SCHEMA_VERSION: &str = "schema_version";
+    pub const VIEW_CURRENCY: &str = "view_currency";
+    /// Written at every sync; the write is what makes Sheets recalculate.
+    pub const LAST_SYNC: &str = "last_sync";
+    pub const HISTORY_ESTIMATED: &str = "history_estimated";
+    pub const CREATED_WITH: &str = "created_with";
+}
+
+pub struct ColumnSpec {
+    pub key: &'static str,
+    pub header: &'static str,
+}
+
+pub struct TabSpec {
+    pub key: &'static str,
+    pub title: &'static str,
+    pub columns: &'static [ColumnSpec],
+    /// Rows in a new tab. Sheets grows a tab as rows are appended.
+    pub initial_rows: u32,
+}
+
+const fn col(key: &'static str, header: &'static str) -> ColumnSpec {
+    ColumnSpec { key, header }
+}
+
+pub const TABS: &[TabSpec] = &[
+    TabSpec {
+        key: tab::HOLDINGS,
+        title: "Holdings",
+        initial_rows: 200,
+        columns: &[
+            col("id", "ID"),
+            col("key", "Symbol or name"),
+            col("name", "Name"),
+            col("type", "Asset type"),
+            col("subtype", "Subtype"),
+            col("theme", "Theme"),
+            col("debt", "Debt"),
+            col("currency", "Currency"),
+            col("price", "Price"),
+            col("change", "Day change"),
+            col("quote_currency", "Quote currency"),
+            col("as_of", "As of"),
+            col("yield_pct", "Yield %"),
+            col("income_monthly", "Monthly income"),
+        ],
+    },
+    TabSpec {
+        key: tab::LOTS,
+        title: "Lots",
+        initial_rows: 500,
+        columns: &[
+            col("id", "ID"),
+            col("holding", "Holding"),
+            col("quantity", "Quantity"),
+            col("purchase_date", "Purchase date"),
+            col("cost_basis", "Cost basis"),
+        ],
+    },
+    TabSpec {
+        key: tab::RATES,
+        title: "Rates",
+        initial_rows: 50,
+        columns: &[col("currency", "Currency"), col("to_usd", "To USD")],
+    },
+    TabSpec {
+        key: tab::SETTINGS,
+        title: "Settings",
+        initial_rows: 20,
+        columns: &[col("key", "Setting"), col("value", "Value")],
+    },
+    TabSpec {
+        key: tab::SNAPSHOTS,
+        title: "Snapshots",
+        initial_rows: 1000,
+        columns: &[
+            col("date", "Date"),
+            col("holding_id", "Holding ID"),
+            col("key", "Symbol or name"),
+            col("type", "Asset type"),
+            col("subtype", "Subtype"),
+            col("theme", "Theme"),
+            col("quantity", "Quantity"),
+            col("price", "Price"),
+            col("currency", "Currency"),
+            col("fx_to_usd", "FX to USD"),
+            col("cost_basis", "Cost basis"),
+            col("income_rate", "Income rate"),
+            col("source", "Source"),
+        ],
+    },
+    TabSpec {
+        key: tab::FX_HISTORY,
+        title: "FX history",
+        initial_rows: 1000,
+        columns: &[col("date", "Date"), col("currency", "Currency"), col("to_usd", "To USD")],
+    },
+];
+
+pub fn tab_spec(key: &str) -> Option<&'static TabSpec> {
+    TABS.iter().find(|t| t.key == key)
+}
+
+/// Sheet id given to a tab when the spreadsheet is created. Later lookups go
+/// through metadata, so this only has to be unique at creation time.
+fn creation_sheet_id(tab_index: usize) -> i64 {
+    tab_index as i64 + 1
+}
+
+/// Column letters for a zero-based index: 0 is A, 26 is AA.
+pub fn column_letters(index: usize) -> String {
+    let mut n = index + 1;
+    let mut out = Vec::new();
+    while n > 0 {
+        out.push(b'A' + ((n - 1) % 26) as u8);
+        n = (n - 1) / 26;
+    }
+    out.reverse();
+    String::from_utf8(out).expect("ASCII letters")
+}
+
+/// Body for `spreadsheets.create`: the file, its tabs and their sizes.
+///
+/// The locale is fixed to en_US so formulas the core writes use `,` as the
+/// argument separator.
+pub fn create_body(title: &str, time_zone: &str) -> Value {
+    let sheets: Vec<Value> = TABS
+        .iter()
+        .enumerate()
+        .map(|(i, t)| {
+            json!({"properties": {
+                "sheetId": creation_sheet_id(i),
+                "title": t.title,
+                "index": i,
+                "gridProperties": {
+                    "rowCount": t.initial_rows,
+                    "columnCount": t.columns.len(),
+                    "frozenRowCount": 1,
+                },
+            }})
+        })
+        .collect();
+    json!({
+        "properties": {"title": title, "timeZone": time_zone, "locale": "en_US"},
+        "sheets": sheets,
+    })
+}
+
+enum Cell<'a> {
+    Text(&'a str),
+    Number(f64),
+    Formula(&'a str),
+}
+
+fn cell(value: Cell, bold: bool) -> Value {
+    let entered = match value {
+        Cell::Text(s) => json!({"stringValue": s}),
+        Cell::Number(n) => json!({"numberValue": n}),
+        Cell::Formula(f) => json!({"formulaValue": f}),
+    };
+    json!({"userEnteredValue": entered, "userEnteredFormat": {"textFormat": {"bold": bold}}})
+}
+
+fn metadata(key: &str, value: &str, location: Value) -> Value {
+    json!({"createDeveloperMetadata": {"developerMetadata": {
+        "metadataKey": key,
+        "metadataValue": value,
+        "location": location,
+        "visibility": "DOCUMENT",
+    }}})
+}
+
+/// The formula for a currency's rate to USD, given the cell holding its code.
+pub fn rate_formula(currency_cell: &str) -> String {
+    format!("=GOOGLEFINANCE(\"CURRENCY:\"&{currency_cell}&\"USD\")")
+}
+
+/// Requests for one atomic `batchUpdate` that turns a spreadsheet made from
+/// [`create_body`] into a Coffee Can spreadsheet: headers, metadata, the
+/// Settings and Rates rows, and the holding dropdown on Lots.
+pub fn setup_requests(view_currency: &str, app_version: &str) -> Vec<Value> {
+    let mut requests =
+        vec![metadata(meta::SCHEMA, &SCHEMA_VERSION.to_string(), json!({"spreadsheet": true}))];
+
+    for (i, t) in TABS.iter().enumerate() {
+        let sheet_id = creation_sheet_id(i);
+        requests.push(metadata(meta::TAB, t.key, json!({"sheetId": sheet_id})));
+        for (c, column) in t.columns.iter().enumerate() {
+            requests.push(metadata(
+                meta::COLUMN,
+                column.key,
+                json!({"dimensionRange": {
+                    "sheetId": sheet_id, "dimension": "COLUMNS", "startIndex": c, "endIndex": c + 1,
+                }}),
+            ));
+        }
+
+        let mut rows =
+            vec![json!({"values": t.columns.iter().map(|c| cell(Cell::Text(c.header), true)).collect::<Vec<_>>()})];
+        let pair = |k: &str, v: Cell| json!({"values": [cell(Cell::Text(k), false), cell(v, false)]});
+        match t.key {
+            tab::SETTINGS => {
+                rows.push(pair(setting::SCHEMA_VERSION, Cell::Number(SCHEMA_VERSION as f64)));
+                rows.push(pair(setting::VIEW_CURRENCY, Cell::Text(view_currency)));
+                rows.push(pair(setting::LAST_SYNC, Cell::Text("")));
+                rows.push(pair(setting::HISTORY_ESTIMATED, Cell::Text("")));
+                rows.push(pair(setting::CREATED_WITH, Cell::Text(app_version)));
+            }
+            tab::RATES => {
+                rows.push(pair("USD", Cell::Number(1.0)));
+                if view_currency != "USD" {
+                    rows.push(pair(view_currency, Cell::Formula(&rate_formula("A3"))));
+                }
+            }
+            _ => {}
+        }
+        requests.push(json!({"updateCells": {
+            "start": {"sheetId": sheet_id, "rowIndex": 0, "columnIndex": 0},
+            "rows": rows,
+            "fields": "userEnteredValue,userEnteredFormat.textFormat.bold",
+        }}));
+    }
+
+    // Lots point at holdings by their visible key; offer the existing keys.
+    let position = |tab_key: &str, column_key: &str| {
+        let i = TABS.iter().position(|t| t.key == tab_key).expect("known tab");
+        let c = TABS[i].columns.iter().position(|c| c.key == column_key).expect("known column");
+        (i, c)
+    };
+    let (holdings, key_col) = position(tab::HOLDINGS, "key");
+    let (lots, holding_col) = position(tab::LOTS, "holding");
+    let letter = column_letters(key_col);
+    requests.push(json!({"setDataValidation": {
+        "range": {
+            "sheetId": creation_sheet_id(lots),
+            "startRowIndex": 1,
+            "startColumnIndex": holding_col,
+            "endColumnIndex": holding_col + 1,
+        },
+        "rule": {
+            "condition": {"type": "ONE_OF_RANGE", "values": [{
+                "userEnteredValue": format!("='{}'!{letter}2:{letter}", TABS[holdings].title),
+            }]},
+            "showCustomUi": true,
+            "strict": false,
+        },
+    }}));
+    requests
+}
+
+/// Field mask for the read that [`parse_layout`] understands.
+pub const LAYOUT_FIELDS: &str = "spreadsheetId,properties(title,timeZone,locale),\
+developerMetadata(metadataKey,metadataValue),\
+sheets(properties(sheetId,title,gridProperties(rowCount,columnCount)),\
+developerMetadata(metadataKey,metadataValue),\
+data(columnMetadata(developerMetadata(metadataKey,metadataValue))))";
+
+/// Where things currently are in a spreadsheet, as far as metadata says.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Layout {
+    pub title: String,
+    pub time_zone: String,
+    pub locale: String,
+    /// From spreadsheet metadata. `None` if it is missing or not a number.
+    pub schema_version: Option<u32>,
+    pub tabs: Vec<TabLayout>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TabLayout {
+    /// Tab key from metadata. `None` for tabs the app does not own.
+    pub key: Option<String>,
+    pub sheet_id: i64,
+    pub title: String,
+    pub row_count: u32,
+    pub column_count: u32,
+    /// Columns that carry a column key, in sheet order.
+    pub columns: Vec<ColumnLayout>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ColumnLayout {
+    pub key: String,
+    /// Zero-based position in the tab right now.
+    pub index: usize,
+}
+
+impl Layout {
+    /// The first tab carrying this key.
+    pub fn tab(&self, key: &str) -> Option<&TabLayout> {
+        self.tabs.iter().find(|t| t.key.as_deref() == Some(key))
+    }
+}
+
+impl TabLayout {
+    /// Current position of the first column carrying this key.
+    pub fn column(&self, key: &str) -> Option<usize> {
+        self.columns.iter().find(|c| c.key == key).map(|c| c.index)
+    }
+}
+
+fn metadata_value<'a>(holder: &'a Value, key: &str) -> Option<&'a str> {
+    holder["developerMetadata"]
+        .as_array()?
+        .iter()
+        .find(|m| m["metadataKey"] == key)
+        .and_then(|m| m["metadataValue"].as_str())
+}
+
+/// Reads a `spreadsheets.get` response made with [`LAYOUT_FIELDS`].
+pub fn parse_layout(spreadsheet: &Value) -> Layout {
+    let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+    let tabs = spreadsheet["sheets"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .map(|sheet| {
+            let props = &sheet["properties"];
+            let columns = sheet["data"][0]["columnMetadata"]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_default()
+                .iter()
+                .enumerate()
+                .filter_map(|(index, column)| {
+                    metadata_value(column, meta::COLUMN).map(|key| ColumnLayout { key: key.to_string(), index })
+                })
+                .collect();
+            TabLayout {
+                key: metadata_value(sheet, meta::TAB).map(str::to_string),
+                sheet_id: props["sheetId"].as_i64().unwrap_or(0),
+                title: text(&props["title"]),
+                row_count: props["gridProperties"]["rowCount"].as_u64().unwrap_or(0) as u32,
+                column_count: props["gridProperties"]["columnCount"].as_u64().unwrap_or(0) as u32,
+                columns,
+            }
+        })
+        .collect();
+    Layout {
+        title: text(&spreadsheet["properties"]["title"]),
+        time_zone: text(&spreadsheet["properties"]["timeZone"]),
+        locale: text(&spreadsheet["properties"]["locale"]),
+        schema_version: metadata_value(spreadsheet, meta::SCHEMA).and_then(|v| v.parse().ok()),
+        tabs,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn column_letters_cover_single_and_double() {
+        assert_eq!(column_letters(0), "A");
+        assert_eq!(column_letters(25), "Z");
+        assert_eq!(column_letters(26), "AA");
+        assert_eq!(column_letters(27), "AB");
+        assert_eq!(column_letters(701), "ZZ");
+    }
+
+    #[test]
+    fn tab_and_column_keys_are_unique() {
+        let tabs: HashSet<_> = TABS.iter().map(|t| t.key).collect();
+        assert_eq!(tabs.len(), TABS.len());
+        for t in TABS {
+            let columns: HashSet<_> = t.columns.iter().map(|c| c.key).collect();
+            assert_eq!(columns.len(), t.columns.len(), "duplicate column key in {}", t.key);
+        }
+    }
+
+    #[test]
+    fn create_body_sizes_each_tab_to_its_columns() {
+        let body = create_body("Coffee Can", "America/New_York");
+        assert_eq!(body["properties"]["locale"], "en_US");
+        let sheets = body["sheets"].as_array().unwrap();
+        assert_eq!(sheets.len(), TABS.len());
+        for (sheet, spec) in sheets.iter().zip(TABS) {
+            assert_eq!(sheet["properties"]["title"], spec.title);
+            assert_eq!(sheet["properties"]["gridProperties"]["columnCount"], spec.columns.len());
+        }
+    }
+
+    #[test]
+    fn setup_tags_every_tab_and_column() {
+        let requests = setup_requests("EUR", "0.1.0");
+        let tagged = |key: &str| {
+            requests
+                .iter()
+                .filter(|r| r["createDeveloperMetadata"]["developerMetadata"]["metadataKey"] == key)
+                .count()
+        };
+        assert_eq!(tagged(meta::SCHEMA), 1);
+        assert_eq!(tagged(meta::TAB), TABS.len());
+        assert_eq!(tagged(meta::COLUMN), TABS.iter().map(|t| t.columns.len()).sum::<usize>());
+    }
+
+    #[test]
+    fn setup_adds_a_rate_row_only_for_a_non_usd_view_currency() {
+        let rates_rows = |currency: &str| {
+            let index = TABS.iter().position(|t| t.key == tab::RATES).unwrap();
+            setup_requests(currency, "0.1.0")
+                .into_iter()
+                .find(|r| r["updateCells"]["start"]["sheetId"] == creation_sheet_id(index))
+                .unwrap()["updateCells"]["rows"]
+                .as_array()
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(rates_rows("USD").len(), 2);
+        let eur = rates_rows("EUR");
+        assert_eq!(eur.len(), 3);
+        assert_eq!(
+            eur[2]["values"][1]["userEnteredValue"]["formulaValue"],
+            "=GOOGLEFINANCE(\"CURRENCY:\"&A3&\"USD\")"
+        );
+    }
+
+    #[test]
+    fn lots_dropdown_points_at_the_holdings_key_column() {
+        let requests = setup_requests("USD", "0.1.0");
+        let rule = requests.iter().find(|r| !r["setDataValidation"].is_null()).unwrap();
+        assert_eq!(
+            rule["setDataValidation"]["rule"]["condition"]["values"][0]["userEnteredValue"],
+            "='Holdings'!B2:B"
+        );
+        assert_eq!(rule["setDataValidation"]["range"]["startColumnIndex"], 1);
+    }
+
+    #[test]
+    fn parse_layout_follows_metadata_not_titles_or_positions() {
+        let col = |key: Option<&str>| match key {
+            Some(k) => json!({"developerMetadata": [{"metadataKey": meta::COLUMN, "metadataValue": k}]}),
+            None => json!({}),
+        };
+        let response = json!({
+            "properties": {"title": "My money", "timeZone": "Europe/London", "locale": "en_GB"},
+            "developerMetadata": [{"metadataKey": meta::SCHEMA, "metadataValue": "1"}],
+            "sheets": [
+                {"properties": {"sheetId": 7, "title": "Notes", "gridProperties": {"rowCount": 10, "columnCount": 3}},
+                 "data": [{"columnMetadata": [{}, {}, {}]}]},
+                {"properties": {"sheetId": 3, "title": "My Holdings", "gridProperties": {"rowCount": 200, "columnCount": 4}},
+                 "developerMetadata": [{"metadataKey": meta::TAB, "metadataValue": "holdings"}],
+                 "data": [{"columnMetadata": [col(Some("id")), col(None), col(Some("price")), col(Some("key"))]}]},
+            ],
+        });
+        let layout = parse_layout(&response);
+        assert_eq!(layout.schema_version, Some(1));
+        assert_eq!(layout.locale, "en_GB");
+        assert_eq!(layout.tabs[0].key, None);
+        let holdings = layout.tab(tab::HOLDINGS).unwrap();
+        assert_eq!(holdings.title, "My Holdings");
+        assert_eq!(holdings.sheet_id, 3);
+        assert_eq!(holdings.column("key"), Some(3));
+        assert_eq!(holdings.column("price"), Some(2));
+        assert_eq!(holdings.column("name"), None);
+        assert!(layout.tab(tab::LOTS).is_none());
+    }
+}

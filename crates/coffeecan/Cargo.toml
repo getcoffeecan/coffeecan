@@ -1,0 +1,12 @@
+[package]
+name = "coffeecan"
+description = "Coffee Can core: portfolio model, Google Sheets layout and sync"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+thiserror = "2"
+ureq = { version = "2", default-features = false, features = ["tls"] }
