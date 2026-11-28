@@ -27,7 +27,7 @@ pub use google::{Google, TokenProvider};
 pub use history::{Change, History, HoldingChange, Recap, Series};
 pub use model::{Book, Holding, Lot, Notice, PriceSource};
 pub use repair::Repair;
-pub use valuation::{HoldingView, Line, LotView, PortfolioView};
+pub use valuation::{HoldingView, LastPrice, Line, LotView, PortfolioView};
 
 use serde_json::json;
 use std::path::PathBuf;
@@ -82,6 +82,9 @@ struct Cached {
     /// The sheet's `=NOW()` value at the last sync.
     sheet_now: Option<f64>,
     view: PortfolioView,
+    /// The last price seen for each holding, for days Google gives none.
+    #[serde(default)]
+    last_prices: valuation::LastPrices,
 }
 
 /// The current UTC time as `YYYY-MM-DD HH:MM UTC`.
@@ -109,6 +112,10 @@ pub struct HistoryUpdate {
     /// Symbols whose historical prices Google refused or does not have. Their
     /// holdings were filled with the last price the log had.
     pub series_missing: Vec<String>,
+    /// The portfolio valued again after the update. A holding with no price
+    /// today is shown at the last price in the log, which the first sync on a
+    /// new device does not have yet.
+    pub view: PortfolioView,
     /// Dates before first use that were reconstructed from purchase dates
     /// during this update. This happens once per spreadsheet.
     pub dates_estimated: usize,
@@ -310,10 +317,29 @@ impl Engine {
             loaded = Loaded { repairs, ..again };
         }
 
-        let view = valuation::value(&loaded.book);
+        // Remember today's prices, and use remembered ones where today has none.
+        let mut last_prices = self
+            .read_cache(spreadsheet_id)
+            .map(|cached| cached.last_prices)
+            .unwrap_or_default();
+        let today = loaded.book.sheet_now.map(|now| now.floor() as i64);
+        let today = dates::iso(today.unwrap_or_else(dates::today_utc));
+        for holding in &loaded.book.holdings {
+            let quote = valuation::quote(&loaded.book, holding);
+            if let Some(price) = quote.price {
+                let last = valuation::LastPrice {
+                    price,
+                    currency: quote.currency,
+                    date: today.clone(),
+                };
+                last_prices.insert(holding.id.clone(), last);
+            }
+        }
+        let view = valuation::value_with(&loaded.book, &last_prices);
         let cached = Cached {
             sheet_now: loaded.book.sheet_now,
             view,
+            last_prices,
         };
         self.write_cache(spreadsheet_id, &cached);
         Ok(Synced {
@@ -473,8 +499,39 @@ impl Engine {
             }
         }
 
+        // The log knows the last price of every holding it ever saw. Keep those
+        // for holdings that have none today, and value the portfolio again.
+        let mut cached = self.read_cache(spreadsheet_id);
+        let mut last_prices = cached
+            .as_ref()
+            .map(|c| c.last_prices.clone())
+            .unwrap_or_default();
+        for row in &log.rows {
+            let (Some(price), date) = (row.price, dates::iso(row.date)) else {
+                continue;
+            };
+            let newer = last_prices
+                .get(&row.holding_id)
+                .is_none_or(|known| known.date <= date);
+            if newer {
+                let last = valuation::LastPrice {
+                    price,
+                    currency: row.currency.clone(),
+                    date,
+                };
+                last_prices.insert(row.holding_id.clone(), last);
+            }
+        }
+        let view = valuation::value_with(book, &last_prices);
+        if let Some(cached) = cached.as_mut() {
+            cached.last_prices = last_prices;
+            cached.view = view.clone();
+            self.write_cache(spreadsheet_id, cached);
+        }
+
         let view_rate = valuation::rate_to_usd(book, &book.view_currency);
         Ok(HistoryUpdate {
+            view,
             history: history::build(&log, &book.view_currency, view_rate),
             rows_logged,
             tabs_recreated,
@@ -1192,6 +1249,47 @@ mod tests {
         let sent = fake.sent();
         assert_eq!(sent.len(), 4);
         assert!(sent[2].body.as_deref().unwrap().contains(" UTC"));
+        let _ = std::fs::remove_dir_all(&cache);
+    }
+
+    #[test]
+    fn a_holding_without_a_price_today_is_valued_at_the_last_one_seen() {
+        let cache = temp_cache("fallback");
+        let fake = Arc::new(FakeTransport::default());
+        let engine = Engine::with_google(client(&fake)).with_cache_dir(&cache);
+        // In the recording Google refuses gold. Pretend it had a price last time.
+        let mut earlier = raw::testing::synced();
+        let holdings = &mut earlier["sheets"][0]["data"][0]["rowData"];
+        let gold = holdings
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|row| row["values"][2]["effectiveValue"]["stringValue"] == "COMEX:GCW00")
+            .unwrap();
+        gold["values"][8]["effectiveValue"] = json!({"numberValue": 3600.0});
+        earlier["sheets"][3]["data"][0]["rowData"][6]["values"][1]["effectiveValue"] =
+            json!({"numberValue": 46354.5});
+        fake.push(200, &earlier.to_string());
+        let first = engine.sync("s1", false).unwrap();
+        assert_eq!(first.view.unvalued, 0);
+
+        // Today it is refused again: the remembered price is used and dated.
+        fake.push(200, &raw::testing::synced().to_string());
+        let second = engine.sync("s1", false).unwrap();
+        let gold = second
+            .view
+            .holdings
+            .iter()
+            .find(|h| h.key == "COMEX:GCW00")
+            .unwrap();
+        assert_eq!(gold.value, Some(3.0 * 3600.0));
+        assert_eq!(gold.price_date.as_deref(), Some("2026-11-28"));
+        assert!(gold
+            .problem
+            .as_deref()
+            .unwrap()
+            .contains("Historical GOOGLEFINANCE"));
+        assert_eq!(second.view.unvalued, 0);
         let _ = std::fs::remove_dir_all(&cache);
     }
 

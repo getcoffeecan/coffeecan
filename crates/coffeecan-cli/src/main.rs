@@ -609,9 +609,11 @@ fn print_synced(synced: &coffeecan::Synced) {
             money(h.gain),
             money(h.day_change),
             h.as_of.as_deref().unwrap_or(""),
-            h.problem
-                .as_ref()
-                .map_or(String::new(), |p| format!("  ! {p}")),
+            match (&h.price_date, &h.problem) {
+                (Some(date), _) => format!("  (last logged price, {date})"),
+                (None, Some(problem)) => format!("  ! {problem}"),
+                (None, None) => String::new(),
+            },
         );
     }
     println!(

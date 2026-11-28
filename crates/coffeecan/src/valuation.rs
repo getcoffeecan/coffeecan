@@ -3,7 +3,7 @@
 
 use crate::model::{Book, Holding, PriceSource};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// The currency a quote is really in. Some exchanges quote in a minor unit:
 /// London in pence (`GBX`), Johannesburg in cents (`ZAC`), Tel Aviv in agorot
@@ -53,7 +53,11 @@ pub struct HoldingView {
     pub day_change: Option<f64>,
     pub day_change_pct: Option<f64>,
     pub as_of: Option<String>,
-    /// Why the holding has no value, when it has none.
+    /// Set when there is no price today and the last logged one is used
+    /// instead: the date that price is from, `YYYY-MM-DD`.
+    pub price_date: Option<String>,
+    /// Why there is no price today, when there is none. The holding may
+    /// still have a value, from the last logged price (`price_date`).
     pub problem: Option<String>,
     pub lots: Vec<LotView>,
 }
@@ -131,7 +135,22 @@ pub fn convert(book: &Book, from: &str, to: &str) -> Option<f64> {
     Some(rate_to_usd(book, from)? / rate_to_usd(book, to)?)
 }
 
-fn value_holding(book: &Book, holding: &Holding) -> HoldingView {
+/// The last price the app saw for a holding, kept so that a holding Google
+/// gives no price for today is shown at its last known value instead of
+/// dropping out of the totals.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LastPrice {
+    /// Per unit, in `currency`, in major units.
+    pub price: f64,
+    pub currency: String,
+    /// `YYYY-MM-DD`.
+    pub date: String,
+}
+
+/// Last prices by holding id.
+pub type LastPrices = HashMap<String, LastPrice>;
+
+fn value_holding(book: &Book, holding: &Holding, last: Option<&LastPrice>) -> HoldingView {
     let quantity = holding.quantity();
     let (price_currency, scale) = match holding.quote_currency.as_deref() {
         Some(quote) => quote_unit(quote),
@@ -144,7 +163,15 @@ fn value_holding(book: &Book, holding: &Holding) -> HoldingView {
     if holding.price_source.is_none() {
         problem = Some("no price".into());
     }
-    let price = holding.price.map(|p| p * scale);
+    let mut price = holding.price.map(|p| p * scale);
+    let mut price_currency = price_currency;
+    let mut price_date = None;
+    // No price today: fall back to the last one logged, and say so.
+    if let (true, Some(last)) = (problem.is_some(), last) {
+        price = Some(last.price);
+        price_currency = last.currency.as_str();
+        price_date = Some(last.date.clone());
+    }
     let fx = convert(price_currency);
     if problem.is_none() && fx.is_none() {
         let missing = if view_rate.is_none() {
@@ -154,8 +181,9 @@ fn value_holding(book: &Book, holding: &Holding) -> HoldingView {
         };
         problem = Some(format!("no exchange rate for {missing}"));
     }
-    let value = match (&problem, price, fx) {
-        (None, Some(price), Some(fx)) => Some(quantity * price * fx),
+    let usable = problem.is_none() || price_date.is_some();
+    let value = match (usable, price, fx) {
+        (true, Some(price), Some(fx)) => Some(quantity * price * fx),
         _ => None,
     };
 
@@ -171,7 +199,7 @@ fn value_holding(book: &Book, holding: &Holding) -> HoldingView {
         (Some(value), Some(cost), false) => Some(value - cost),
         _ => None,
     };
-    let day_change = match (value, holding.change, fx) {
+    let day_change = match (value.filter(|_| price_date.is_none()), holding.change, fx) {
         (Some(_), Some(change), Some(fx)) => Some(change * scale * quantity * fx),
         _ => None,
     };
@@ -210,6 +238,7 @@ fn value_holding(book: &Book, holding: &Holding) -> HoldingView {
             .filter(|(_, p)| *p > 0.0)
             .map(|(change, p)| change / p * 100.0),
         as_of: holding.as_of.clone(),
+        price_date,
         problem,
         lots: holding
             .lots
@@ -290,10 +319,15 @@ fn grouped(holdings: &[HoldingView], label: impl Fn(&HoldingView) -> &str) -> Ve
 
 /// Values every holding in the book's view currency and totals them.
 pub fn value(book: &Book) -> PortfolioView {
+    value_with(book, &LastPrices::new())
+}
+
+/// [`value`], using the last known price for holdings with none today.
+pub fn value_with(book: &Book, last: &LastPrices) -> PortfolioView {
     let holdings: Vec<HoldingView> = book
         .holdings
         .iter()
-        .map(|h| value_holding(book, h))
+        .map(|h| value_holding(book, h, last.get(&h.id)))
         .collect();
     let sum = |debt: bool| {
         holdings
@@ -493,6 +527,46 @@ mod tests {
             (stocks.day_change, stocks.day_change_partial),
             (Some(10.0), false)
         );
+    }
+
+    #[test]
+    fn a_holding_without_a_price_today_uses_the_last_logged_one() {
+        let mut gold = holding(
+            "COMEX:GCW00",
+            "Gold",
+            "USD",
+            0.0,
+            vec![lot(3.0, Some(6000.0))],
+        );
+        gold.price = None;
+        gold.price_error = Some("refused".into());
+        gold.change = Some(5.0);
+        let ok = holding("AAPL", "Stocks", "USD", 100.0, vec![lot(1.0, Some(50.0))]);
+        let b = book("EUR", vec![gold, ok]);
+        let last = LastPrices::from([(
+            "h_comex:gcw00".to_string(),
+            LastPrice {
+                price: 3668.5,
+                currency: "USD".into(),
+                date: "2026-11-27".into(),
+            },
+        )]);
+        let view = value_with(&b, &last);
+        let g = &view.holdings[0];
+        assert!(close(g.value.unwrap(), 3.0 * 3668.5 / 1.10));
+        assert_eq!(g.price_date.as_deref(), Some("2026-11-27"));
+        assert_eq!(
+            g.problem.as_deref(),
+            Some("refused"),
+            "the reason is still reported"
+        );
+        assert_eq!(g.day_change, None, "no day change from an old price");
+        assert!(g.gain.is_some());
+        assert_eq!(view.unvalued, 0);
+        // A live price is never replaced by the fallback.
+        assert_eq!(view.holdings[1].price_date, None);
+        // Without a fallback the holding is left out, as before.
+        assert_eq!(value(&b).unvalued, 1);
     }
 
     #[test]
