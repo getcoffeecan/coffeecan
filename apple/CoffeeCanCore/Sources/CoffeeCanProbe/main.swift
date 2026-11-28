@@ -55,6 +55,30 @@ do {
     let check = try core.checkSymbol(spreadsheetId: sheet, symbol: "vod:lon")
     print("check vod:lon -> \(check.symbol) \(check.status) \(check.name ?? "-") \(check.price.map { String($0) } ?? "-") \(check.currency ?? "")")
 
+    // With --edits: add a holding, change it and its lots in one save, delete it.
+    if CommandLine.arguments.contains("--edits") {
+        let holding = NewHolding(key: "Probe test", name: nil, assetType: "Other", subtype: "", theme: "", debt: false,
+                                 currency: "USD", price: .manual(100), yieldPct: nil, incomeMonthly: nil)
+        let lots = [NewLot(quantity: 1, purchaseDate: "2025-01-15", costBasis: 80, account: nil, owner: "Probe owner"),
+                    NewLot(quantity: 2, purchaseDate: nil, costBasis: 150, account: nil, owner: nil)]
+        let added = try core.addHolding(spreadsheetId: sheet, holding: holding, lots: lots)
+        let made = added.result.view.holdings.first { $0.id == added.id }!
+        print("added \(made.key): quantity \(made.quantity), value \(money(made.value)), \(made.lots.count) lots")
+
+        let saved = try core.saveHolding(
+            spreadsheetId: sheet, holdingId: added.id,
+            changes: HoldingChanges(key: "Probe renamed", theme: "Testing", price: .manual(110)),
+            lotEdits: [LotEdit(lotId: made.lots[0].id, changes: LotChanges(quantity: 4, clearPurchaseDate: true))],
+            newLots: [NewLot(quantity: 5, purchaseDate: "2026-02-01", costBasis: 500, account: nil, owner: nil)],
+            deletedLots: [made.lots[1].id])
+        let after = saved.view.holdings.first { $0.id == added.id }!
+        print("saved \(after.key) [\(after.theme)]: quantity \(after.quantity), value \(money(after.value)), lots: " +
+              after.lots.map { "\($0.quantity ?? 0) @ \($0.purchaseDate ?? "no date")" }.joined(separator: ", "))
+
+        let removed = try core.deleteHolding(spreadsheetId: sheet, holdingId: added.id)
+        print("deleted: \(removed.view.holdings.contains { $0.id == added.id } ? "STILL THERE" : "gone"), \(removed.view.holdings.count) holdings left")
+    }
+
     // An error from the core arrives as a Swift error the UI can switch on.
     do {
         _ = try core.deleteHolding(spreadsheetId: sheet, holdingId: "h_nope1")

@@ -176,6 +176,66 @@ pub struct LotChanges {
     pub cost_basis: Option<f64>,
     #[uniffi(default = false)]
     pub clear_cost_basis: bool,
+    /// The account's name. An empty string moves the lot out of any account.
+    #[uniffi(default = None)]
+    pub account: Option<String>,
+    /// The owner, for a lot outside any account. An empty string clears it.
+    #[uniffi(default = None)]
+    pub owner: Option<String>,
+}
+
+/// Changes to an account. A field left `nil` is not touched.
+#[derive(Debug, Clone, Default, uniffi::Record)]
+pub struct AccountChanges {
+    #[uniffi(default = None)]
+    pub name: Option<String>,
+    #[uniffi(default = None)]
+    pub owner: Option<String>,
+    #[uniffi(default = None)]
+    pub tax_treatment: Option<String>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct TaxTreatmentInfo {
+    pub name: String,
+    /// Local names for it in different countries.
+    pub examples: String,
+}
+
+/// Changes to one existing lot.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct LotEdit {
+    pub lot_id: String,
+    pub changes: LotChanges,
+}
+
+impl From<HoldingChanges> for HoldingPatch {
+    fn from(changes: HoldingChanges) -> Self {
+        HoldingPatch {
+            key: changes.key,
+            name: changes.name,
+            asset_type: changes.asset_type,
+            subtype: changes.subtype,
+            theme: changes.theme,
+            debt: changes.debt,
+            currency: changes.currency,
+            price: changes.price,
+            yield_pct: patch(changes.yield_pct, changes.clear_yield),
+            income_monthly: patch(changes.income_monthly, changes.clear_income),
+        }
+    }
+}
+
+impl From<LotChanges> for LotPatch {
+    fn from(changes: LotChanges) -> Self {
+        LotPatch {
+            quantity: changes.quantity,
+            purchase_date: patch(changes.purchase_date, changes.clear_purchase_date),
+            cost_basis: patch(changes.cost_basis, changes.clear_cost_basis),
+            account: changes.account,
+            owner: changes.owner,
+        }
+    }
 }
 
 /// `Some(None)` to clear, `Some(Some(v))` to set, `None` to leave alone.
@@ -210,6 +270,8 @@ pub struct SymbolInfo {
 pub struct Catalog {
     pub asset_types: Vec<AssetTypeInfo>,
     pub symbols: Vec<SymbolInfo>,
+    /// Suggested tax treatments for accounts; the first is the default.
+    pub tax_treatments: Vec<TaxTreatmentInfo>,
 }
 
 /// The lists the app ships with: asset types with their subtypes, and common
@@ -236,7 +298,28 @@ pub fn catalog() -> Catalog {
                 note: s.note.into(),
             })
             .collect(),
+        tax_treatments: catalog::TAX_TREATMENTS
+            .iter()
+            .map(|t| TaxTreatmentInfo {
+                name: t.name.into(),
+                examples: t.examples.into(),
+            })
+            .collect(),
     }
+}
+
+/// The portfolio as one owner's: only what that owner holds, with every
+/// figure and total recomputed. Pure; does not touch the network.
+#[uniffi::export]
+pub fn scope_to_owner(view: PortfolioView, owner: String) -> PortfolioView {
+    crate::valuation::scope_to_owner(&view, &owner)
+}
+
+/// The history as one owner's: net worth, recap and change since the last
+/// date come from that owner's series.
+#[uniffi::export]
+pub fn history_for_owner(history: History, owner: String) -> History {
+    crate::history::for_owner(&history, &owner)
 }
 
 /// The version of the core, for the About box and for `created_with`.
@@ -337,21 +420,35 @@ impl CoffeeCan {
         holding_id: String,
         changes: HoldingChanges,
     ) -> Result<SyncResult> {
-        let changes = HoldingPatch {
-            key: changes.key,
-            name: changes.name,
-            asset_type: changes.asset_type,
-            subtype: changes.subtype,
-            theme: changes.theme,
-            debt: changes.debt,
-            currency: changes.currency,
-            price: changes.price,
-            yield_pct: patch(changes.yield_pct, changes.clear_yield),
-            income_monthly: patch(changes.income_monthly, changes.clear_income),
+        Ok(self
+            .engine
+            .update_holding(&spreadsheet_id, &holding_id, &changes.into())?
+            .into())
+    }
+
+    /// Saves everything the holding editor changed in one write: the holding's
+    /// fields, changed lots, new lots and deleted lots.
+    pub fn save_holding(
+        &self,
+        spreadsheet_id: String,
+        holding_id: String,
+        changes: HoldingChanges,
+        lot_edits: Vec<LotEdit>,
+        new_lots: Vec<NewLot>,
+        deleted_lots: Vec<String>,
+    ) -> Result<SyncResult> {
+        let save = crate::HoldingSave {
+            changes: changes.into(),
+            lot_changes: lot_edits
+                .into_iter()
+                .map(|edit| (edit.lot_id, edit.changes.into()))
+                .collect(),
+            new_lots,
+            deleted_lots,
         };
         Ok(self
             .engine
-            .update_holding(&spreadsheet_id, &holding_id, &changes)?
+            .save_holding(&spreadsheet_id, &holding_id, &save)?
             .into())
     }
 
@@ -382,19 +479,52 @@ impl CoffeeCan {
         lot_id: String,
         changes: LotChanges,
     ) -> Result<SyncResult> {
-        let changes = LotPatch {
-            quantity: changes.quantity,
-            purchase_date: patch(changes.purchase_date, changes.clear_purchase_date),
-            cost_basis: patch(changes.cost_basis, changes.clear_cost_basis),
-        };
         Ok(self
             .engine
-            .update_lot(&spreadsheet_id, &lot_id, &changes)?
+            .update_lot(&spreadsheet_id, &lot_id, &changes.into())?
             .into())
     }
 
     pub fn delete_lot(&self, spreadsheet_id: String, lot_id: String) -> Result<SyncResult> {
         Ok(self.engine.delete_lot(&spreadsheet_id, &lot_id)?.into())
+    }
+
+    pub fn add_account(
+        &self,
+        spreadsheet_id: String,
+        account: crate::NewAccount,
+    ) -> Result<AddResult> {
+        let (id, synced) = self.engine.add_account(&spreadsheet_id, &account)?;
+        Ok(AddResult {
+            id,
+            result: synced.into(),
+        })
+    }
+
+    /// Changes an account. Renaming it renames it on every lot held in it.
+    pub fn update_account(
+        &self,
+        spreadsheet_id: String,
+        account_id: String,
+        changes: AccountChanges,
+    ) -> Result<SyncResult> {
+        let patch = crate::AccountPatch {
+            name: changes.name,
+            owner: changes.owner,
+            tax_treatment: changes.tax_treatment,
+        };
+        Ok(self
+            .engine
+            .update_account(&spreadsheet_id, &account_id, &patch)?
+            .into())
+    }
+
+    /// Deletes an account that holds nothing; one with lots in it is refused.
+    pub fn delete_account(&self, spreadsheet_id: String, account_id: String) -> Result<SyncResult> {
+        Ok(self
+            .engine
+            .delete_account(&spreadsheet_id, &account_id)?
+            .into())
     }
 
     /// Changes the currency every amount is shown in.

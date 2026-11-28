@@ -864,7 +864,7 @@
     "index": 1,
     "gridProperties": {
      "rowCount": 12,
-     "columnCount": 5
+     "columnCount": 7
     }
    },
    "data": [
@@ -910,6 +910,22 @@
          },
          "effectiveValue": {
           "stringValue": "Cost basis"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Account"
+         },
+         "effectiveValue": {
+          "stringValue": "Account"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Owner"
+         },
+         "effectiveValue": {
+          "stringValue": "Owner"
          }
         }
        ]
@@ -1454,6 +1470,24 @@
          "metadataValue": "cost_basis"
         }
        ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 900005,
+         "metadataKey": "cc.col",
+         "metadataValue": "account"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 900006,
+         "metadataKey": "cc.col",
+         "metadataValue": "owner"
+        }
+       ]
       }
      ]
     }
@@ -1782,6 +1816,112 @@
      "metadataId": 1657754024,
      "metadataKey": "cc.tab",
      "metadataValue": "settings"
+    }
+   ]
+  },
+  {
+   "properties": {
+    "sheetId": 8,
+    "title": "Accounts",
+    "index": 99,
+    "gridProperties": {
+     "rowCount": 6,
+     "columnCount": 4
+    }
+   },
+   "developerMetadata": [
+    {
+     "metadataId": 910000,
+     "metadataKey": "cc.tab",
+     "metadataValue": "accounts"
+    }
+   ],
+   "data": [
+    {
+     "rowData": [
+      {
+       "values": [
+        {
+         "userEnteredValue": {
+          "stringValue": "ID"
+         },
+         "effectiveValue": {
+          "stringValue": "ID"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Account"
+         },
+         "effectiveValue": {
+          "stringValue": "Account"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Owner"
+         },
+         "effectiveValue": {
+          "stringValue": "Owner"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Tax treatment"
+         },
+         "effectiveValue": {
+          "stringValue": "Tax treatment"
+         }
+        }
+       ]
+      }
+     ],
+     "rowMetadata": [
+      {},
+      {},
+      {},
+      {},
+      {},
+      {}
+     ],
+     "columnMetadata": [
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 900020,
+         "metadataKey": "cc.col",
+         "metadataValue": "id"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 900021,
+         "metadataKey": "cc.col",
+         "metadataValue": "name"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 900022,
+         "metadataKey": "cc.col",
+         "metadataValue": "owner"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 900023,
+         "metadataKey": "cc.col",
+         "metadataValue": "tax_treatment"
+        }
+       ]
+      }
+     ]
     }
    ]
   }

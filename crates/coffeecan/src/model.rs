@@ -20,7 +20,7 @@ pub enum PriceSource {
     Formula,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Lot {
     pub id: String,
     /// 1-based row in the Lots tab.
@@ -30,7 +30,32 @@ pub struct Lot {
     pub purchase_date: Option<String>,
     /// Total for the lot, in the holding's currency.
     pub cost_basis: Option<f64>,
+    /// The account the lot is held in, by name. Empty for lots held outside
+    /// any account.
+    pub account: String,
+    /// Who owns the lot: the account's owner, or the lot's own for lots
+    /// outside any account. May be empty.
+    pub owner: String,
+    /// The account's tax treatment. Empty for lots outside any account.
+    pub tax_treatment: String,
 }
+
+/// Where assets are held: a brokerage account, a bank account, a pension.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Account {
+    pub id: String,
+    /// 1-based row in the Accounts tab.
+    pub row: usize,
+    /// What the user calls it, such as "Schwab brokerage ..123". Unique.
+    pub name: String,
+    /// The person or entity that owns everything in it. May be empty.
+    pub owner: String,
+    /// Free text; `Taxable` when the cell is empty.
+    pub tax_treatment: String,
+}
+
+/// The tax treatment an account has when its cell is empty.
+pub const DEFAULT_TAX_TREATMENT: &str = "Taxable";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Holding {
@@ -99,6 +124,7 @@ pub struct Book {
     /// purchase dates. That is done once.
     pub history_estimated: bool,
     pub holdings: Vec<Holding>,
+    pub accounts: Vec<Account>,
     pub orphan_lots: Vec<OrphanLot>,
     pub rates: Vec<Rate>,
 }
@@ -131,6 +157,12 @@ pub enum Notice {
     },
     /// The price cell is empty.
     NoPrice { row: usize, key: String },
+    /// A lot names an account that is not in the Accounts tab.
+    UnknownAccount { row: usize, account: String },
+    /// Two or more accounts share a name.
+    DuplicateAccount { name: String, rows: Vec<usize> },
+    /// A row of the Accounts tab has no name.
+    UnnamedAccount { row: usize },
 }
 
 impl std::fmt::Display for Notice {
@@ -175,6 +207,18 @@ impl std::fmt::Display for Notice {
             }
             Notice::PriceError { key, message, .. } => write!(f, "No price for {key}: {message}"),
             Notice::NoPrice { row, key } => write!(f, "{key} (row {row}) has no price."),
+            Notice::UnknownAccount { row, account } => {
+                write!(f, "The lot on row {row} names the account \"{account}\", which is not in Accounts.")
+            }
+            Notice::DuplicateAccount { name, rows } => {
+                let rows: Vec<String> = rows.iter().map(usize::to_string).collect();
+                write!(
+                    f,
+                    "\"{name}\" appears more than once in Accounts (rows {}).",
+                    rows.join(", ")
+                )
+            }
+            Notice::UnnamedAccount { row } => write!(f, "The account on row {row} has no name."),
         }
     }
 }
@@ -394,7 +438,13 @@ fn build_holding(reader: &Reader, row: &Row, id: &str, notices: &mut Vec<Notice>
     }
 }
 
-fn build_lot(reader: &Reader, row: &Row, id: &str, notices: &mut Vec<Notice>) -> Lot {
+fn build_lot(
+    reader: &Reader,
+    row: &Row,
+    id: &str,
+    accounts: &[Account],
+    notices: &mut Vec<Notice>,
+) -> Lot {
     let date_cell = reader.cell(row, "purchase_date");
     let purchase_date = match &date_cell.computed {
         Computed::Empty => None,
@@ -411,26 +461,105 @@ fn build_lot(reader: &Reader, row: &Row, id: &str, notices: &mut Vec<Notice>) ->
             found,
         });
     }
+    // A lot in an account takes the account's owner and tax treatment. A lot
+    // naming an account that does not exist keeps the name as a label.
+    let named = reader.text(row, "account");
+    let own = reader.text(row, "owner");
+    let found = accounts
+        .iter()
+        .find(|a| normalize_key(&a.name) == normalize_key(&named));
+    let (account, owner, tax_treatment) = match found {
+        Some(account) => {
+            let owner = if account.owner.is_empty() {
+                own
+            } else {
+                account.owner.clone()
+            };
+            (account.name.clone(), owner, account.tax_treatment.clone())
+        }
+        None => {
+            if !named.is_empty() {
+                notices.push(Notice::UnknownAccount {
+                    row: row.index + 1,
+                    account: named.clone(),
+                });
+            }
+            (named, own, String::new())
+        }
+    };
     Lot {
         id: id.to_string(),
         row: row.index + 1,
         quantity: reader.number(row, "quantity", notices),
         purchase_date,
         cost_basis: reader.number(row, "cost_basis", notices),
+        account,
+        owner,
+        tax_treatment,
     }
+}
+
+fn build_accounts(
+    sheet: &Spreadsheet,
+    ids: &BTreeMap<usize, String>,
+    notices: &mut Vec<Notice>,
+) -> Vec<Account> {
+    let Some(tab) = sheet.tab(tab::ACCOUNTS) else {
+        return Vec::new();
+    };
+    let reader = Reader::new(tab, tab::ACCOUNTS);
+    let mut accounts = Vec::new();
+    let mut rows_by_name: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for row in tab.data_rows() {
+        let Some(id) = ids.get(&row.index) else {
+            continue;
+        };
+        let name = reader.text(row, "name");
+        if name.is_empty() {
+            notices.push(Notice::UnnamedAccount { row: row.index + 1 });
+            continue;
+        }
+        rows_by_name
+            .entry(normalize_key(&name))
+            .or_default()
+            .push(row.index + 1);
+        let tax = reader.text(row, "tax_treatment");
+        accounts.push(Account {
+            id: id.clone(),
+            row: row.index + 1,
+            name,
+            owner: reader.text(row, "owner"),
+            tax_treatment: if tax.is_empty() {
+                DEFAULT_TAX_TREATMENT.to_string()
+            } else {
+                tax
+            },
+        });
+    }
+    for (_, rows) in rows_by_name.into_iter().filter(|(_, rows)| rows.len() > 1) {
+        let name = accounts
+            .iter()
+            .find(|a| a.row == rows[0])
+            .map(|a| a.name.clone())
+            .unwrap_or_default();
+        notices.push(Notice::DuplicateAccount { name, rows });
+    }
+    accounts
 }
 
 /// Builds the book from a spreadsheet whose layout is sound.
 ///
-/// `holding_ids` and `lot_ids` map zero-based row indexes to ids, as decided
-/// by [`crate::repair::plan_identity`].
+/// `holding_ids`, `lot_ids` and `account_ids` map zero-based row indexes to
+/// ids, as decided by [`crate::repair::plan_identity`].
 pub fn build(
     sheet: &Spreadsheet,
     holding_ids: &BTreeMap<usize, String>,
     lot_ids: &BTreeMap<usize, String>,
+    account_ids: &BTreeMap<usize, String>,
 ) -> Built {
     let mut notices = Vec::new();
     let mut plan = Plan::default();
+    let accounts = build_accounts(sheet, account_ids, &mut notices);
 
     let settings = sheet
         .tab(tab::SETTINGS)
@@ -507,7 +636,7 @@ pub fn build(
             let Some(id) = lot_ids.get(&row.index) else {
                 continue;
             };
-            let lot = build_lot(&reader, row, id, &mut notices);
+            let lot = build_lot(&reader, row, id, &accounts, &mut notices);
             let named = reader.text(row, "holding");
             let link = row.meta(meta::LOT_HOLDING);
             let remembered = link
@@ -575,6 +704,7 @@ pub fn build(
             view_currency,
             history_estimated,
             holdings,
+            accounts,
             orphan_lots,
             rates,
         },
@@ -605,7 +735,7 @@ mod tests {
             .ids;
         let lot_ids =
             plan_identity(sheet.tab(tab::LOTS).unwrap(), &LOT_IDS, &mut || next("l_")).ids;
-        build(&sheet, &holding_ids, &lot_ids)
+        build(&sheet, &holding_ids, &lot_ids, &Default::default())
     }
 
     fn holding<'a>(built: &'a Built, key: &str) -> &'a Holding {
@@ -777,6 +907,138 @@ mod tests {
             .notices
             .iter()
             .any(|n| matches!(n, Notice::OrphanLot { holding, .. } if holding == "House NJ")));
+    }
+
+    fn text(s: &str) -> Cell {
+        Cell {
+            entered: Entered::Text(s.into()),
+            computed: Computed::Text(s.into()),
+        }
+    }
+
+    /// The recorded sheet with two accounts added and some lots put in them.
+    fn with_accounts() -> Built {
+        let mut sheet = raw::parse(&raw::testing::seeded_by_hand());
+        let accounts = sheet
+            .tabs
+            .iter_mut()
+            .find(|t| t.key() == Some(tab::ACCOUNTS))
+            .unwrap();
+        for (index, (name, owner, tax)) in [
+            ("Schwab ..123", "Trust", ""),
+            ("Fidelity IRA", "Isaac", "Tax-deferred"),
+            ("", "Nobody", ""),
+        ]
+        .iter()
+        .enumerate()
+        {
+            accounts.rows.push(Row {
+                index: index + 1,
+                meta: vec![],
+                cells: vec![raw::EMPTY_CELL.clone(), text(name), text(owner), text(tax)]
+                    .into_iter()
+                    .map(|c| {
+                        if c.computed == Computed::Text(String::new()) {
+                            raw::EMPTY_CELL.clone()
+                        } else {
+                            c
+                        }
+                    })
+                    .collect(),
+            });
+        }
+        let lots = sheet
+            .tabs
+            .iter_mut()
+            .find(|t| t.key() == Some(tab::LOTS))
+            .unwrap();
+        // Columns: id, holding, quantity, purchase date, cost, account, owner.
+        let mut place = |row: usize, account: &str, owner: &str| {
+            let cells = &mut lots.rows[row].cells;
+            cells.resize(7, raw::EMPTY_CELL.clone());
+            if !account.is_empty() {
+                cells[5] = text(account);
+            }
+            if !owner.is_empty() {
+                cells[6] = text(owner);
+            }
+        };
+        place(1, "schwab ..123", "");
+        place(2, "Fidelity IRA", "Someone else");
+        place(4, "Nope", "Isaac");
+        place(6, "", "Isaac");
+
+        let mut counter = 0;
+        let mut next = |prefix: &str| {
+            counter += 1;
+            format!("{prefix}t{counter:02}")
+        };
+        let holding_ids =
+            plan_identity(sheet.tab(tab::HOLDINGS).unwrap(), &HOLDING_IDS, &mut || {
+                next("h_")
+            })
+            .ids;
+        let lot_ids =
+            plan_identity(sheet.tab(tab::LOTS).unwrap(), &LOT_IDS, &mut || next("l_")).ids;
+        let account_ids = plan_identity(
+            sheet.tab(tab::ACCOUNTS).unwrap(),
+            &crate::repair::ACCOUNT_IDS,
+            &mut || next("a_"),
+        )
+        .ids;
+        build(&sheet, &holding_ids, &lot_ids, &account_ids)
+    }
+
+    #[test]
+    fn accounts_give_their_lots_an_owner_and_a_tax_treatment() {
+        let built = with_accounts();
+        let accounts = &built.book.accounts;
+        assert_eq!(accounts.len(), 2, "the unnamed row is not an account");
+        assert_eq!(
+            (
+                accounts[0].name.as_str(),
+                accounts[0].tax_treatment.as_str()
+            ),
+            ("Schwab ..123", "Taxable")
+        );
+        assert_eq!(accounts[1].tax_treatment, "Tax-deferred");
+
+        let aapl = holding(&built, "AAPL");
+        // Matched whatever the case, and spelled the way the Accounts tab has it.
+        assert_eq!(
+            (
+                aapl.lots[0].account.as_str(),
+                aapl.lots[0].owner.as_str(),
+                aapl.lots[0].tax_treatment.as_str()
+            ),
+            ("Schwab ..123", "Trust", "Taxable")
+        );
+        // The account's owner wins over one typed on the lot.
+        assert_eq!(
+            (aapl.lots[1].account.as_str(), aapl.lots[1].owner.as_str()),
+            ("Fidelity IRA", "Isaac")
+        );
+        // No account: the lot's own owner, and no tax treatment.
+        let house = &holding(&built, "House NJ").lots[0];
+        assert_eq!(
+            (
+                house.account.as_str(),
+                house.owner.as_str(),
+                house.tax_treatment.as_str()
+            ),
+            ("", "Isaac", "")
+        );
+        // An account that is not in the tab stays as a label and is noticed.
+        let btc = &holding(&built, "BTCUSD").lots[0];
+        assert_eq!(
+            (btc.account.as_str(), btc.owner.as_str()),
+            ("Nope", "Isaac")
+        );
+        assert!(built.notices.contains(&Notice::UnknownAccount {
+            row: 5,
+            account: "Nope".into()
+        }));
+        assert!(built.notices.contains(&Notice::UnnamedAccount { row: 4 }));
     }
 
     #[test]

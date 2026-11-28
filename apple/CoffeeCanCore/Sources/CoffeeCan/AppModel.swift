@@ -1,4 +1,5 @@
 import CoffeeCanCore
+import CoffeeCanDev
 import Foundation
 
 /// Where the app is in getting to a portfolio on screen.
@@ -43,8 +44,36 @@ final class AppModel: ObservableObject {
     // MARK: Launch and sign-in
 
     func start() {
-        guard stage == .signedOut, let restored = GoogleSession.restore() else { return }
-        adopt(restored)
+        guard stage == .signedOut else { return }
+        if startForDevelopment() { return }
+        if let restored = GoogleSession.restore() {
+            adopt(restored)
+        }
+    }
+
+    /// Development only. With `COFFEECAN_DEV=1` the app skips sign-in and the
+    /// keychain and uses the Rust CLI's token file and current spreadsheet,
+    /// so the interface can be worked on without signing in after every
+    /// rebuild. `COFFEECAN_STAGE` shows one of the setup screens instead.
+    private func startForDevelopment() -> Bool {
+        let environment = ProcessInfo.processInfo.environment
+        switch environment["COFFEECAN_STAGE"] {
+        case "signin":
+            return true
+        case "setup":
+            account = "you@example.com"
+            stage = .needsSpreadsheet
+            return true
+        default:
+            break
+        }
+        guard environment["COFFEECAN_DEV"] == "1" else { return false }
+        let tokens = DevTokens()
+        guard let id = tokens.currentSpreadsheetID() else { return false }
+        core = CoffeeCan(cacheDir: cacheDirectory + "-dev", tokens: tokens)
+        account = "development"
+        open(SpreadsheetRef(id: id, name: "Coffee Can (dev)", url: "https://docs.google.com/spreadsheets/d/\(id)/edit"), remember: false)
+        return true
     }
 
     func signIn() {
@@ -110,9 +139,11 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func open(_ sheet: SpreadsheetRef) {
+    func open(_ sheet: SpreadsheetRef, remember: Bool = true) {
         spreadsheet = sheet
-        defaults.set(["id": sheet.id, "name": sheet.name, "url": sheet.url], forKey: spreadsheetKey)
+        if remember {
+            defaults.set(["id": sheet.id, "name": sheet.name, "url": sheet.url], forKey: spreadsheetKey)
+        }
         stage = .ready
         view = core?.cachedView(spreadsheetId: sheet.id)
         refresh()
@@ -142,6 +173,68 @@ final class AppModel: ObservableObject {
             if let problem = update.problem {
                 self.status = "History is incomplete: \(problem)"
             }
+        }
+    }
+
+    // MARK: Editing
+
+    /// Runs one blocking core call off the main actor for an editor sheet.
+    /// Errors are thrown to the caller, which shows them beside the form.
+    private func call<T: Sendable>(_ work: @escaping @Sendable (CoffeeCan, String) throws -> T) async throws -> T {
+        guard let core, let sheet = spreadsheet else { throw CoffeeCanError.Other(message: "No spreadsheet is open.") }
+        return try await Task.detached { try work(core, sheet.id) }.value
+    }
+
+    /// Takes the portfolio an edit returned and brings the history up to date.
+    private func apply(_ result: SyncResult) {
+        view = result.view
+        notices = result.notices
+        repairs = result.repairs
+        loadHistory()
+    }
+
+    func checkSymbol(_ symbol: String) async throws -> SymbolCheck {
+        try await call { core, sheet in try core.checkSymbol(spreadsheetId: sheet, symbol: symbol) }
+    }
+
+    func addHolding(_ holding: NewHolding, lots: [NewLot]) async throws {
+        apply(try await call { core, sheet in
+            try core.addHolding(spreadsheetId: sheet, holding: holding, lots: lots).result
+        })
+    }
+
+    func saveHolding(id: String, changes: HoldingChanges, lotEdits: [LotEdit], newLots: [NewLot], deleted: [String]) async throws {
+        apply(try await call { core, sheet in
+            try core.saveHolding(spreadsheetId: sheet, holdingId: id, changes: changes,
+                                 lotEdits: lotEdits, newLots: newLots, deletedLots: deleted)
+        })
+    }
+
+    func deleteHolding(id: String) async throws {
+        apply(try await call { core, sheet in try core.deleteHolding(spreadsheetId: sheet, holdingId: id) })
+    }
+
+    func addAccount(name: String, owner: String, taxTreatment: String) async throws {
+        let account = NewAccount(name: name, owner: owner, taxTreatment: taxTreatment)
+        apply(try await call { core, sheet in try core.addAccount(spreadsheetId: sheet, account: account).result })
+    }
+
+    func updateAccount(id: String, changes: AccountChanges) async throws {
+        apply(try await call { core, sheet in
+            try core.updateAccount(spreadsheetId: sheet, accountId: id, changes: changes)
+        })
+    }
+
+    func deleteAccount(id: String) async throws {
+        apply(try await call { core, sheet in try core.deleteAccount(spreadsheetId: sheet, accountId: id) })
+    }
+
+    func setViewCurrency(_ code: String) {
+        guard let core, let sheet = spreadsheet, !working else { return }
+        run("Changing currency") {
+            try core.setViewCurrency(spreadsheetId: sheet.id, currency: code)
+        } then: { result in
+            self.apply(result)
         }
     }
 

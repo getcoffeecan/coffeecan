@@ -365,6 +365,12 @@ pub const HOLDING_IDS: IdentitySpec = IdentitySpec {
     prefix: "h_",
     companion_keys: &[],
 };
+pub const ACCOUNT_IDS: IdentitySpec = IdentitySpec {
+    tab: tab::ACCOUNTS,
+    row_key: meta::ACCOUNT_ROW,
+    prefix: "a_",
+    companion_keys: &[],
+};
 pub const LOT_IDS: IdentitySpec = IdentitySpec {
     tab: tab::LOTS,
     row_key: meta::LOT_ROW,

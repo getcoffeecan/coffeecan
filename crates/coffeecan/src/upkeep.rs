@@ -275,7 +275,7 @@ mod tests {
         })
         .ids;
         let lots = plan_identity(sheet.tab(tab::LOTS).unwrap(), &LOT_IDS, &mut || id("l_")).ids;
-        let book = model::build(&sheet, &holdings, &lots).book;
+        let book = model::build(&sheet, &holdings, &lots, &Default::default()).book;
         (sheet, book)
     }
 
@@ -345,7 +345,13 @@ mod tests {
             )
             .ids
         };
-        let book = model::build(&sheet, &ids(tab::HOLDINGS), &ids(tab::LOTS)).book;
+        let book = model::build(
+            &sheet,
+            &ids(tab::HOLDINGS),
+            &ids(tab::LOTS),
+            &Default::default(),
+        )
+        .book;
         assert_eq!(plan(&sheet, &book), Plan::default());
     }
 
@@ -381,7 +387,13 @@ mod tests {
             entered: Entered::Number(360.0),
             computed: raw::Computed::Number(360.0),
         };
-        let book = model::build(&sheet, &ids(&sheet, tab::HOLDINGS), &ids(&sheet, tab::LOTS)).book;
+        let book = model::build(
+            &sheet,
+            &ids(&sheet, tab::HOLDINGS),
+            &ids(&sheet, tab::LOTS),
+            &Default::default(),
+        )
+        .book;
         let plan = plan(&sheet, &book);
         assert_eq!(plan.repairs, vec![Repair::FormulasRestored { count: 3 }]);
         assert!(plan

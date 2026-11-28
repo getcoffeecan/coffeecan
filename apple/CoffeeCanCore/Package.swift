@@ -24,7 +24,7 @@ let package = Package(
         // A bare window showing a synced portfolio. Not the real app.
         .executableTarget(name: "CoffeeCanApp", dependencies: ["CoffeeCanCore", "CoffeeCanDev"]),
         // The Mac app: Google sign-in, keychain, and the interface.
-        .executableTarget(name: "CoffeeCan", dependencies: ["CoffeeCanCore"]),
+        .executableTarget(name: "CoffeeCan", dependencies: ["CoffeeCanCore", "CoffeeCanDev"]),
     ],
     swiftLanguageVersions: [.v5]
 )

@@ -64,6 +64,22 @@ pub struct SnapshotRow {
     /// Income per year at that day's rate, in `currency`.
     pub income_rate: Option<f64>,
     pub source: Source,
+    /// The account this part of the holding is in; empty for none.
+    pub account: String,
+    pub owner: String,
+    pub tax_treatment: String,
+}
+
+impl SnapshotRow {
+    /// What makes a row unique on a date: a holding is logged once per
+    /// account and owner it is spread over.
+    pub fn slot(&self) -> (&str, &str, &str) {
+        (
+            self.holding_id.as_str(),
+            self.account.as_str(),
+            self.owner.as_str(),
+        )
+    }
 }
 
 /// One row of the FX history tab.
@@ -88,7 +104,7 @@ impl Log {
     pub fn merge(&mut self, rows: Vec<SnapshotRow>, fx: Vec<FxRow>) {
         for row in rows {
             self.rows
-                .retain(|r| (r.date, r.holding_id.as_str()) != (row.date, row.holding_id.as_str()));
+                .retain(|r| (r.date, r.slot()) != (row.date, row.slot()));
             self.rows.push(row);
         }
         self.rows.sort_by_key(|r| r.date);
@@ -146,7 +162,8 @@ pub fn parse_log(
 ) -> Log {
     let column = |key: &str| snapshot_tab.column(key);
     let (date, id, quantity) = (column("date"), column("holding_id"), column("quantity"));
-    let mut latest: BTreeMap<(i64, String), (usize, SnapshotRow)> = BTreeMap::new();
+    type Slot = (i64, String, String, String);
+    let mut latest: BTreeMap<Slot, (usize, SnapshotRow)> = BTreeMap::new();
     for (order, row) in rows_of(snapshots).iter().enumerate() {
         let Some(cells) = row.as_array() else {
             continue;
@@ -171,8 +188,17 @@ pub fn parse_log(
             cost_basis: number_at(cells, column("cost_basis")),
             income_rate: number_at(cells, column("income_rate")),
             source: Source::parse(&text_at(cells, column("source"))),
+            account: text_at(cells, column("account")),
+            owner: text_at(cells, column("owner")),
+            tax_treatment: text_at(cells, column("tax_treatment")),
         };
-        latest.insert((day, holding_id), (order, parsed));
+        let slot = (
+            day,
+            holding_id,
+            parsed.account.clone(),
+            parsed.owner.clone(),
+        );
+        latest.insert(slot, (order, parsed));
     }
     let mut rows: Vec<(usize, SnapshotRow)> = latest.into_values().collect();
     rows.sort_by_key(|(order, row)| (row.date, *order));
@@ -206,50 +232,110 @@ pub fn parse_log(
     }
 }
 
-fn snapshot_row(book: &Book, holding: &Holding, date: i64) -> SnapshotRow {
+/// Today's rows for one holding: one per account and owner it is spread over.
+fn snapshot_rows(book: &Book, holding: &Holding, date: i64) -> Vec<SnapshotRow> {
     let quote = valuation::quote(book, holding);
     let sign = if holding.debt { -1.0 } else { 1.0 };
-    let quantity = holding.quantity();
+    let total = holding.quantity();
     // Cost and income are kept in the row's currency, which is the one the
     // price is in. It almost always equals the holding's own currency.
     let to_row = valuation::convert(book, &holding.currency, &quote.currency);
-    let has_cost = holding.lots.iter().any(|l| l.cost_basis.is_some());
-    let from_yield = holding
-        .yield_pct
-        .zip(quote.price)
-        .map(|(pct, price)| pct / 100.0 * quantity * price);
-    let from_amount = holding
-        .income_monthly
-        .zip(to_row)
-        .map(|(monthly, fx)| monthly * 12.0 * fx);
-    let income = match (from_yield, from_amount) {
-        (None, None) => None,
-        (a, b) => Some(a.unwrap_or(0.0) + b.unwrap_or(0.0)),
-    };
-    SnapshotRow {
-        date,
-        holding_id: holding.id.clone(),
-        key: holding.key.clone(),
-        asset_type: holding.asset_type.clone(),
-        subtype: holding.subtype.clone(),
-        theme: holding.theme.clone(),
-        quantity: sign * quantity,
-        price: quote.price,
-        currency: quote.currency,
-        fx_to_usd: quote.to_usd,
-        cost_basis: has_cost
-            .then(|| to_row.map(|fx| holding.cost_basis() * fx))
-            .flatten(),
-        income_rate: income,
-        source: Source::App,
+
+    struct Part {
+        account: String,
+        owner: String,
+        tax_treatment: String,
+        quantity: f64,
+        cost: f64,
+        has_cost: bool,
     }
+    let mut parts: Vec<Part> = Vec::new();
+    for lot in &holding.lots {
+        let index = parts
+            .iter()
+            .position(|p| (&p.account, &p.owner) == (&lot.account, &lot.owner))
+            .unwrap_or_else(|| {
+                parts.push(Part {
+                    account: lot.account.clone(),
+                    owner: lot.owner.clone(),
+                    tax_treatment: lot.tax_treatment.clone(),
+                    quantity: 0.0,
+                    cost: 0.0,
+                    has_cost: false,
+                });
+                parts.len() - 1
+            });
+        let part = &mut parts[index];
+        part.quantity += lot.quantity.unwrap_or(0.0);
+        part.cost += lot.cost_basis.unwrap_or(0.0);
+        part.has_cost |= lot.cost_basis.is_some();
+    }
+    if parts.is_empty() {
+        // A holding with no lots is still logged, with nothing in it.
+        parts.push(Part {
+            account: String::new(),
+            owner: String::new(),
+            tax_treatment: String::new(),
+            quantity: 0.0,
+            cost: 0.0,
+            has_cost: false,
+        });
+    }
+    let count = parts.len() as f64;
+
+    parts
+        .into_iter()
+        .map(|part| {
+            // A holding's yield scales with what each part holds; its fixed
+            // monthly income is shared out by quantity.
+            let share = if total != 0.0 {
+                part.quantity / total
+            } else {
+                1.0 / count
+            };
+            let from_yield = holding
+                .yield_pct
+                .zip(quote.price)
+                .map(|(pct, price)| pct / 100.0 * part.quantity * price);
+            let from_amount = holding
+                .income_monthly
+                .zip(to_row)
+                .map(|(monthly, fx)| monthly * 12.0 * fx * share);
+            let income = match (from_yield, from_amount) {
+                (None, None) => None,
+                (a, b) => Some(a.unwrap_or(0.0) + b.unwrap_or(0.0)),
+            };
+            SnapshotRow {
+                date,
+                holding_id: holding.id.clone(),
+                key: holding.key.clone(),
+                asset_type: holding.asset_type.clone(),
+                subtype: holding.subtype.clone(),
+                theme: holding.theme.clone(),
+                quantity: sign * part.quantity,
+                price: quote.price,
+                currency: quote.currency.clone(),
+                fx_to_usd: quote.to_usd,
+                cost_basis: part
+                    .has_cost
+                    .then(|| to_row.map(|fx| part.cost * fx))
+                    .flatten(),
+                income_rate: income,
+                source: Source::App,
+                account: part.account,
+                owner: part.owner,
+                tax_treatment: part.tax_treatment,
+            }
+        })
+        .collect()
 }
 
-/// Today's picture of the book: one row per holding.
+/// Today's picture of the book: a row for every holding in every account it
+/// is held in.
 pub fn today_rows(book: &Book, today: i64) -> Vec<SnapshotRow> {
     book.holdings
         .iter()
-        .map(|h| snapshot_row(book, h, today))
+        .flat_map(|h| snapshot_rows(book, h, today))
         .collect()
 }
 
@@ -264,15 +350,24 @@ fn differs(a: f64, b: f64) -> bool {
 /// and a zero-quantity row for each holding that was logged today and has
 /// since been deleted. Prices moving during the day do not cause a re-log.
 pub fn rows_to_append(log: &Log, today: i64, current: &[SnapshotRow]) -> Vec<SnapshotRow> {
-    let logged: HashMap<&str, &SnapshotRow> = log
+    let logged: HashMap<(&str, &str, &str), &SnapshotRow> = log
         .rows
         .iter()
         .filter(|r| r.date == today)
-        .map(|r| (r.holding_id.as_str(), r))
+        .map(|r| (r.slot(), r))
         .collect();
+    let labels = |r: &SnapshotRow| {
+        [
+            r.key.clone(),
+            r.asset_type.clone(),
+            r.subtype.clone(),
+            r.theme.clone(),
+            r.tax_treatment.clone(),
+        ]
+    };
     let mut out: Vec<SnapshotRow> = current
         .iter()
-        .filter(|now| match logged.get(now.holding_id.as_str()) {
+        .filter(|now| match logged.get(&now.slot()) {
             None => true,
             Some(before) => {
                 differs(before.quantity, now.quantity)
@@ -281,32 +376,28 @@ pub fn rows_to_append(log: &Log, today: i64, current: &[SnapshotRow]) -> Vec<Sna
                         before.cost_basis.unwrap_or(0.0),
                         now.cost_basis.unwrap_or(0.0),
                     )
-                    || (
-                        before.key.as_str(),
-                        before.asset_type.as_str(),
-                        before.subtype.as_str(),
-                        before.theme.as_str(),
-                    ) != (
-                        now.key.as_str(),
-                        now.asset_type.as_str(),
-                        now.subtype.as_str(),
-                        now.theme.as_str(),
-                    )
+                    || labels(before) != labels(now)
                     || before.currency != now.currency
                     || (before.price.is_none() && now.price.is_some())
             }
         })
         .cloned()
         .collect();
-    for (id, before) in &logged {
-        if before.quantity != 0.0 && !current.iter().any(|now| now.holding_id == *id) {
-            out.push(SnapshotRow {
-                quantity: 0.0,
-                source: Source::App,
-                ..(*before).clone()
-            });
-        }
-    }
+    // Anything logged today that the book no longer has (a deleted holding, a
+    // lot moved to another account) is zeroed.
+    let mut gone: Vec<&SnapshotRow> = logged
+        .values()
+        .filter(|before| {
+            before.quantity != 0.0 && !current.iter().any(|now| now.slot() == before.slot())
+        })
+        .copied()
+        .collect();
+    gone.sort_by_key(|r| (r.holding_id.clone(), r.account.clone(), r.owner.clone()));
+    out.extend(gone.into_iter().map(|before| SnapshotRow {
+        quantity: 0.0,
+        source: Source::App,
+        ..before.clone()
+    }));
     out
 }
 
@@ -363,6 +454,9 @@ pub fn snapshot_cells<'a>(row: &'a SnapshotRow, tab: &TabLayout) -> Vec<Cell<'a>
             ("cost_basis", optional(row.cost_basis)),
             ("income_rate", optional(row.income_rate)),
             ("source", Cell::Text(row.source.as_str())),
+            ("account", Cell::Text(&row.account)),
+            ("owner", Cell::Text(&row.owner)),
+            ("tax_treatment", Cell::Text(&row.tax_treatment)),
         ],
         tab,
     )
@@ -428,6 +522,9 @@ pub struct History {
     pub by_type: Vec<Series>,
     pub by_subtype: Vec<Series>,
     pub by_theme: Vec<Series>,
+    pub by_account: Vec<Series>,
+    pub by_owner: Vec<Series>,
+    pub by_tax: Vec<Series>,
     pub recap: Recap,
     /// Change in net worth since the previous logged date.
     pub since_last: Option<Change>,
@@ -455,6 +552,64 @@ fn view_rate(fx: &[&FxRow], date: i64, today: Option<f64>) -> Option<f64> {
     before.or(fx.first()).map(|r| r.to_usd)
 }
 
+/// The recap and the change since the previous date, for one series.
+fn recap_of(days: &[i64], values: &[f64]) -> (Recap, Option<Change>) {
+    let (Some(&last_day), Some(&now)) = (days.last(), values.last()) else {
+        return (Recap::default(), None);
+    };
+    // The latest logged date on or before `target`, if it is not the last one.
+    let back_to = |target: i64| {
+        let index = days.iter().rposition(|day| *day <= target)?;
+        (index + 1 < days.len()).then(|| change(days[index], now, values[index]))
+    };
+    let recap = Recap {
+        week: back_to(last_day - 7),
+        month: back_to(dates::months_before(last_day, 1)),
+        year_to_date: back_to(dates::start_of_year(last_day) - 1),
+        year: back_to(dates::months_before(last_day, 12)),
+    };
+    let since_last = (days.len() >= 2).then(|| {
+        let previous = days.len() - 2;
+        change(days[previous], now, values[previous])
+    });
+    (recap, since_last)
+}
+
+/// The same history seen as one owner's: net worth, recap and change since
+/// the last date come from that owner's series. The breakdowns by type and
+/// the like are not kept per owner and come back empty, as does the
+/// per-holding change.
+pub fn for_owner(history: &History, owner: &str) -> History {
+    // Dates logged before any owner was recorded say nothing about who owned
+    // what. Showing them as zero would draw a cliff, so they are left out.
+    let known_from = (0..history.dates.len())
+        .find(|i| {
+            history
+                .by_owner
+                .iter()
+                .any(|s| !s.label.trim().is_empty() && s.values[*i] != 0.0)
+        })
+        .unwrap_or(history.dates.len());
+    let dates = history.dates[known_from..].to_vec();
+    let days: Vec<i64> = dates.iter().filter_map(|d| dates::parse_iso(d)).collect();
+    let net_worth = history
+        .by_owner
+        .iter()
+        .find(|s| s.label.trim() == owner.trim())
+        .map(|s| s.values[known_from..].to_vec())
+        .unwrap_or_else(|| vec![0.0; dates.len()]);
+    let (recap, since_last) = recap_of(&days, &net_worth);
+    History {
+        view_currency: history.view_currency.clone(),
+        dates,
+        net_worth,
+        estimated: history.estimated[known_from..].to_vec(),
+        recap,
+        since_last,
+        ..History::default()
+    }
+}
+
 /// Computes the chart series, the recap and the changes since the previous
 /// logged date. `view_to_usd_today` is today's rate for the view currency,
 /// used for dates that have no logged rate.
@@ -477,6 +632,7 @@ pub fn build(log: &Log, view_currency: &str, view_to_usd_today: Option<f64>) -> 
     let mut holding_values: Vec<HashMap<&str, f64>> = Vec::with_capacity(days.len());
     type Groups<'a> = BTreeMap<&'a str, Vec<f64>>;
     let (mut types, mut subtypes, mut themes): (Groups, Groups, Groups) = Default::default();
+    let (mut accounts, mut owners, mut taxes): (Groups, Groups, Groups) = Default::default();
     // The last price and rate seen for a holding, for days it was logged without one.
     let mut carried: HashMap<&str, (f64, f64)> = HashMap::new();
 
@@ -502,11 +658,15 @@ pub fn build(log: &Log, view_currency: &str, view_to_usd_today: Option<f64>) -> 
             };
             let value = row.quantity * price * fx * to_view;
             total += value;
-            values.insert(row.holding_id.as_str(), value);
+            // A holding in several accounts has several rows on a date.
+            *values.entry(row.holding_id.as_str()).or_default() += value;
             for (groups, label) in [
                 (&mut types, row.asset_type.as_str()),
                 (&mut subtypes, row.subtype.as_str()),
                 (&mut themes, row.theme.as_str()),
+                (&mut accounts, row.account.as_str()),
+                (&mut owners, row.owner.as_str()),
+                (&mut taxes, row.tax_treatment.as_str()),
             ] {
                 groups.entry(label).or_insert_with(|| vec![0.0; days.len()])[index] += value;
             }
@@ -534,37 +694,22 @@ pub fn build(log: &Log, view_currency: &str, view_to_usd_today: Option<f64>) -> 
         out
     };
 
-    let mut recap = Recap::default();
-    let mut since_last = None;
+    let (recap, since_last) = recap_of(&days, &net_worth);
     let mut holdings_since_last = Vec::new();
-    if let (Some(&last_day), Some(&now)) = (days.last(), net_worth.last()) {
-        // The latest logged date on or before `target`, if it is not the last one.
-        let back_to = |target: i64| {
-            let index = days.iter().rposition(|day| *day <= target)?;
-            (index + 1 < days.len()).then(|| change(days[index], now, net_worth[index]))
-        };
-        recap = Recap {
-            week: back_to(last_day - 7),
-            month: back_to(dates::months_before(last_day, 1)),
-            year_to_date: back_to(dates::start_of_year(last_day) - 1),
-            year: back_to(dates::months_before(last_day, 12)),
-        };
-        if days.len() >= 2 {
-            let previous = days.len() - 2;
-            since_last = Some(change(days[previous], now, net_worth[previous]));
-            let mut changes: Vec<HoldingChange> = holding_values[days.len() - 1]
-                .iter()
-                .filter_map(|(id, value)| {
-                    let before = holding_values[previous].get(id)?;
-                    Some(HoldingChange {
-                        holding_id: id.to_string(),
-                        change: change(days[previous], *value, *before),
-                    })
+    if days.len() >= 2 {
+        let (last, previous) = (days.len() - 1, days.len() - 2);
+        let mut changes: Vec<HoldingChange> = holding_values[last]
+            .iter()
+            .filter_map(|(id, value)| {
+                let before = holding_values[previous].get(id)?;
+                Some(HoldingChange {
+                    holding_id: id.to_string(),
+                    change: change(days[previous], *value, *before),
                 })
-                .collect();
-            changes.sort_by(|a, b| a.holding_id.cmp(&b.holding_id));
-            holdings_since_last = changes;
-        }
+            })
+            .collect();
+        changes.sort_by(|a, b| a.holding_id.cmp(&b.holding_id));
+        holdings_since_last = changes;
     }
 
     History {
@@ -575,6 +720,9 @@ pub fn build(log: &Log, view_currency: &str, view_to_usd_today: Option<f64>) -> 
         by_type: series(types),
         by_subtype: series(subtypes),
         by_theme: series(themes),
+        by_account: series(accounts),
+        by_owner: series(owners),
+        by_tax: series(taxes),
         recap,
         since_last,
         holdings_since_last,
@@ -620,6 +768,9 @@ mod tests {
         price: Option<f64>,
     ) -> SnapshotRow {
         SnapshotRow {
+            account: String::new(),
+            owner: String::new(),
+            tax_treatment: String::new(),
             date: day(date),
             holding_id: id.into(),
             key: id.to_uppercase(),
@@ -772,7 +923,11 @@ mod tests {
         assert_eq!(cells[0], Cell::Text("app"));
         assert_eq!(cells[1], Cell::Date(day("2026-11-27")));
         assert_eq!(cells[8], Cell::Blank, "no price that day");
-        assert_eq!(cells.len(), 13);
+        assert_eq!(
+            cells.len(),
+            17,
+            "the gap left where `source` used to be stays blank"
+        );
     }
 
     fn book() -> Book {
@@ -797,6 +952,9 @@ mod tests {
                     yield_pct: None,
                     income_monthly: None,
                     lots: vec![Lot {
+                        account: String::new(),
+                        owner: String::new(),
+                        tax_treatment: String::new(),
                         id: "l_1".into(),
                         row: 2,
                         quantity: Some(quantity),
@@ -823,6 +981,7 @@ mod tests {
                 holding("h_loan", true, "USD", 300_000.0, 1.0, Some(400_000.0)),
                 broken,
             ],
+            accounts: vec![],
             orphan_lots: vec![],
             rates: vec![
                 Rate {
@@ -897,6 +1056,166 @@ mod tests {
                 ("h_loan", 0.0)
             ]
         );
+    }
+
+    #[test]
+    fn a_holding_in_two_accounts_is_logged_once_per_account() {
+        let mut b = book();
+        let in_account = |quantity: f64, cost: f64, account: &str, owner: &str, tax: &str| Lot {
+            id: "l_x".into(),
+            row: 2,
+            quantity: Some(quantity),
+            purchase_date: None,
+            cost_basis: Some(cost),
+            account: account.into(),
+            owner: owner.into(),
+            tax_treatment: tax.into(),
+        };
+        // The house: half in the trust's name, half held directly by Isaac.
+        b.holdings[1].lots = vec![
+            in_account(0.5, 250_000.0, "", "Trust", ""),
+            in_account(0.25, 125_000.0, "", "Isaac", ""),
+            in_account(0.25, 125_000.0, "", "Isaac", ""),
+        ];
+        let rows = today_rows(&b, 46355);
+        let house: Vec<&SnapshotRow> = rows.iter().filter(|r| r.holding_id == "h_house").collect();
+        assert_eq!(house.len(), 2);
+        assert_eq!(
+            (
+                house[0].owner.as_str(),
+                house[0].quantity,
+                house[0].cost_basis
+            ),
+            ("Trust", 0.5, Some(250_000.0))
+        );
+        assert_eq!(
+            (
+                house[1].owner.as_str(),
+                house[1].quantity,
+                house[1].cost_basis
+            ),
+            ("Isaac", 0.5, Some(250_000.0))
+        );
+        // The monthly income is shared out by quantity.
+        assert_eq!(
+            (house[0].income_rate, house[1].income_rate),
+            (Some(12_000.0), Some(12_000.0))
+        );
+
+        // Later the same day Isaac's half moves into the trust: his row is
+        // zeroed and the trust's row is logged again with the new quantity.
+        let logged = log(rows);
+        b.holdings[1].lots = vec![in_account(1.0, 500_000.0, "", "Trust", "")];
+        let appended = rows_to_append(&logged, 46355, &today_rows(&b, 46355));
+        let changes: Vec<(&str, f64)> = appended
+            .iter()
+            .map(|r| (r.owner.as_str(), r.quantity))
+            .collect();
+        assert_eq!(changes, vec![("Trust", 1.0), ("Isaac", 0.0)]);
+    }
+
+    #[test]
+    fn history_splits_by_owner_and_can_be_seen_as_one_owners() {
+        let owned =
+            |date: &str, id: &str, owner: &str, account: &str, tax: &str, value: f64| SnapshotRow {
+                owner: owner.into(),
+                account: account.into(),
+                tax_treatment: tax.into(),
+                ..row(date, id, "Stocks", 1.0, Some(value))
+            };
+        let history = build(
+            &log(vec![
+                owned("2026-11-20", "h_a", "Isaac", "Schwab", "Taxable", 100.0),
+                owned(
+                    "2026-11-20",
+                    "h_a",
+                    "Trust",
+                    "Fidelity",
+                    "Tax-deferred",
+                    300.0,
+                ),
+                owned("2026-11-27", "h_a", "Isaac", "Schwab", "Taxable", 150.0),
+                owned(
+                    "2026-11-27",
+                    "h_a",
+                    "Trust",
+                    "Fidelity",
+                    "Tax-deferred",
+                    330.0,
+                ),
+                owned("2026-11-29", "h_a", "Isaac", "Schwab", "Taxable", 160.0),
+                owned(
+                    "2026-11-29",
+                    "h_a",
+                    "Trust",
+                    "Fidelity",
+                    "Tax-deferred",
+                    300.0,
+                ),
+            ]),
+            "USD",
+            None,
+        );
+        assert_eq!(history.net_worth, vec![400.0, 480.0, 460.0]);
+        assert_eq!(
+            history.by_owner[0],
+            Series {
+                label: "Trust".into(),
+                values: vec![300.0, 330.0, 300.0]
+            }
+        );
+        assert_eq!(
+            history.by_owner[1],
+            Series {
+                label: "Isaac".into(),
+                values: vec![100.0, 150.0, 160.0]
+            }
+        );
+        assert_eq!(history.by_account[0].label, "Fidelity");
+        assert_eq!(
+            history.by_tax[1],
+            Series {
+                label: "Taxable".into(),
+                values: vec![100.0, 150.0, 160.0]
+            }
+        );
+        // One holding, two rows a day: its change is the sum of both.
+        assert_eq!(history.holdings_since_last[0].change.amount, -20.0);
+
+        let isaac = for_owner(&history, "Isaac");
+        assert_eq!(isaac.net_worth, vec![100.0, 150.0, 160.0]);
+        assert_eq!(isaac.since_last.as_ref().map(|c| c.amount), Some(10.0));
+        assert_eq!(
+            isaac
+                .recap
+                .week
+                .as_ref()
+                .map(|c| (c.since.as_str(), c.amount)),
+            Some(("2026-11-20", 60.0))
+        );
+        assert_eq!(isaac.dates, history.dates);
+        // Dates from before owners were recorded are left out, not shown as zero.
+        let mut older = owned("2026-11-10", "h_a", "", "", "", 380.0);
+        older.source = Source::Backfill;
+        let mut rows = vec![older];
+        rows.extend(
+            [("2026-11-20", 100.0), ("2026-11-29", 160.0)]
+                .map(|(d, v)| owned(d, "h_a", "Isaac", "Schwab", "Taxable", v)),
+        );
+        let later = build(&log(rows), "USD", None);
+        assert_eq!(later.net_worth, vec![380.0, 100.0, 160.0]);
+        let scoped = for_owner(&later, "Isaac");
+        assert_eq!(
+            (
+                scoped.dates.len(),
+                scoped.net_worth.clone(),
+                scoped.estimated.len()
+            ),
+            (2, vec![100.0, 160.0], 2)
+        );
+        assert_eq!(scoped.recap.month, None);
+        // An owner with nothing has a flat zero line.
+        assert_eq!(for_owner(&history, "Nobody").net_worth, vec![0.0, 0.0, 0.0]);
     }
 
     #[test]

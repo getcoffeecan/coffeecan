@@ -26,13 +26,15 @@ pub mod valuation;
 #[cfg(feature = "ffi")]
 uniffi::setup_scaffolding!();
 
-pub use edits::{HoldingPatch, LotPatch, NewHolding, NewLot, PriceInput};
+pub use edits::{
+    AccountPatch, HoldingPatch, HoldingSave, LotPatch, NewAccount, NewHolding, NewLot, PriceInput,
+};
 pub use error::{Error, Result};
 pub use google::{Google, TokenProvider};
 pub use history::{Change, History, HoldingChange, Recap, Series};
 pub use model::{Book, Holding, Lot, Notice, PriceSource};
 pub use repair::Repair;
-pub use valuation::{HoldingView, LastPrice, Line, LotView, PortfolioView};
+pub use valuation::{AccountView, HoldingView, LastPrice, Line, LotView, PortfolioView, Position};
 
 use serde_json::json;
 use std::path::PathBuf;
@@ -380,6 +382,44 @@ impl Engine {
         let recreated = !requests.is_empty();
         if recreated {
             self.google.batch_update(spreadsheet_id, requests)?;
+            found = self.read_layout(spreadsheet_id)?;
+        }
+        // A sheet made by an earlier version may lack columns added since
+        // (account, owner, tax treatment). Add them at the end.
+        let mut additions = Vec::new();
+        for key in wanted {
+            let (Some(tab), Some(spec)) = (found.tab(key), layout::tab_spec(key)) else {
+                continue;
+            };
+            let missing: Vec<_> = spec
+                .columns
+                .iter()
+                .filter(|c| tab.column(c.key).is_none())
+                .collect();
+            if missing.is_empty() {
+                continue;
+            }
+            additions.push(json!({"appendDimension": {
+                "sheetId": tab.sheet_id, "dimension": "COLUMNS", "length": missing.len(),
+            }}));
+            for (offset, column) in missing.into_iter().enumerate() {
+                let index = tab.column_count as usize + offset;
+                additions.push(layout::set_text_request(
+                    tab.sheet_id,
+                    0,
+                    index,
+                    column.header,
+                    true,
+                ));
+                additions.push(layout::column_metadata_request(
+                    tab.sheet_id,
+                    index,
+                    column.key,
+                ));
+            }
+        }
+        if !additions.is_empty() {
+            self.google.batch_update(spreadsheet_id, additions)?;
             found = self.read_layout(spreadsheet_id)?;
         }
         let tab = |key: &str| {
@@ -746,6 +786,24 @@ impl Engine {
         })
     }
 
+    /// Applies everything the holding editor changed in one write: the
+    /// holding's fields, changed lots, new lots and deleted lots.
+    pub fn save_holding(
+        &self,
+        spreadsheet_id: &str,
+        holding_id: &str,
+        save: &HoldingSave,
+    ) -> Result<Synced> {
+        let new_ids: Vec<String> = save
+            .new_lots
+            .iter()
+            .map(|_| new_id(repair::LOT_IDS.prefix))
+            .collect();
+        self.edit(spreadsheet_id, |sheet, book| {
+            edits::save_holding(sheet, book, holding_id, save, &new_ids)
+        })
+    }
+
     /// Deletes a holding and all its lots.
     pub fn delete_holding(&self, spreadsheet_id: &str, holding_id: &str) -> Result<Synced> {
         self.edit(spreadsheet_id, |sheet, book| {
@@ -781,6 +839,38 @@ impl Engine {
     pub fn delete_lot(&self, spreadsheet_id: &str, lot_id: &str) -> Result<Synced> {
         self.edit(spreadsheet_id, |sheet, book| {
             edits::delete_lot(sheet, book, lot_id)
+        })
+    }
+
+    /// Adds an account. Returns the new account's id.
+    pub fn add_account(
+        &self,
+        spreadsheet_id: &str,
+        account: &NewAccount,
+    ) -> Result<(String, Synced)> {
+        let id = new_id(repair::ACCOUNT_IDS.prefix);
+        let synced = self.edit(spreadsheet_id, |sheet, book| {
+            edits::add_account(sheet, book, account, &id)
+        })?;
+        Ok((id, synced))
+    }
+
+    /// Changes an account. Renaming it renames it on every lot held in it.
+    pub fn update_account(
+        &self,
+        spreadsheet_id: &str,
+        account_id: &str,
+        patch: &AccountPatch,
+    ) -> Result<Synced> {
+        self.edit(spreadsheet_id, |sheet, book| {
+            edits::update_account(sheet, book, account_id, patch)
+        })
+    }
+
+    /// Deletes an account that holds nothing.
+    pub fn delete_account(&self, spreadsheet_id: &str, account_id: &str) -> Result<Synced> {
+        self.edit(spreadsheet_id, |sheet, book| {
+            edits::delete_account(sheet, book, account_id)
         })
     }
 
@@ -979,10 +1069,12 @@ impl Engine {
         };
         let holdings = identify(layout::tab::HOLDINGS, &repair::HOLDING_IDS);
         let lots = identify(layout::tab::LOTS, &repair::LOT_IDS);
-        let built = model::build(&sheet, &holdings.ids, &lots.ids);
+        let accounts = identify(layout::tab::ACCOUNTS, &repair::ACCOUNT_IDS);
+        let built = model::build(&sheet, &holdings.ids, &lots.ids, &accounts.ids);
 
         let mut plan = holdings.plan;
         plan.extend(lots.plan);
+        plan.extend(accounts.plan);
         plan.extend(built.plan);
         if !plan.is_empty() {
             self.google.batch_update(spreadsheet_id, plan.requests)?;
@@ -1366,6 +1458,8 @@ mod tests {
             quantity: 2.0,
             purchase_date: None,
             cost_basis: Some(900.0),
+            account: None,
+            owner: None,
         };
         let (id, _) = Engine::with_google(client(&fake))
             .add_holding("s1", &holding, &[lot])
@@ -1781,6 +1875,39 @@ mod tests {
         assert_eq!(update.history.dates, vec!["2026-11-23", "2026-11-29"]);
         // The tab was never created, so there is nothing to delete.
         assert_eq!(fake.sent().len(), 5);
+    }
+
+    #[test]
+    fn history_tabs_from_an_earlier_version_get_their_new_columns() {
+        // A Snapshots tab without the account, owner and tax treatment columns.
+        let mut old: serde_json::Value =
+            serde_json::from_str(&layout_response(HISTORY_TABS)).unwrap();
+        let snapshots = &mut old["sheets"][0];
+        snapshots["data"][0]["columnMetadata"]
+            .as_array_mut()
+            .unwrap()
+            .truncate(13);
+        snapshots["properties"]["gridProperties"]["columnCount"] = json!(13);
+        let fake = Arc::new(FakeTransport::default());
+        fake.push(200, &settled_sheet());
+        fake.push(200, &old.to_string());
+        fake.push(200, "{}");
+        fake.push(200, &layout_response(HISTORY_TABS));
+        fake.push(200, &values_response(vec![]));
+        fake.push(200, "{}");
+        let update = Engine::with_google(client(&fake))
+            .update_history("s1")
+            .unwrap();
+        assert_eq!(update.rows_logged, 7);
+        let added: serde_json::Value =
+            serde_json::from_str(fake.sent()[2].body.as_deref().unwrap()).unwrap();
+        let requests = added["requests"].as_array().unwrap();
+        assert_eq!(requests[0]["appendDimension"]["length"], 3);
+        assert_eq!(requests[1]["updateCells"]["start"]["columnIndex"], 13);
+        assert_eq!(
+            requests[2]["createDeveloperMetadata"]["developerMetadata"]["metadataValue"],
+            "account"
+        );
     }
 
     #[test]

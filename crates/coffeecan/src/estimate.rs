@@ -132,72 +132,95 @@ pub fn rows(
         let series = backfill::ticker(book, &holding.id).and_then(|h| prices.get(&h.key));
         let rates = prices.get(&backfill::fx_symbol(&quote.currency));
         let sign = if holding.debt { -1.0 } else { 1.0 };
-        // (purchase date, quantity, cost in the row's currency)
-        let lots: Vec<(i64, f64, Option<f64>)> = holding
+        struct Dated<'a> {
+            bought: i64,
+            quantity: f64,
+            /// In the row's currency.
+            cost: Option<f64>,
+            lot: &'a crate::model::Lot,
+        }
+        let lots: Vec<Dated> = holding
             .lots
             .iter()
             .filter_map(|lot| {
-                let bought = lot.purchase_date.as_deref().and_then(dates::parse_iso)?;
-                let quantity = lot.quantity.filter(|q| *q != 0.0)?;
-                Some((
-                    bought,
-                    quantity,
-                    lot.cost_basis.zip(to_row).map(|(cost, fx)| cost * fx),
-                ))
+                Some(Dated {
+                    bought: lot.purchase_date.as_deref().and_then(dates::parse_iso)?,
+                    quantity: lot.quantity.filter(|q| *q != 0.0)?,
+                    cost: lot.cost_basis.zip(to_row).map(|(cost, fx)| cost * fx),
+                    lot,
+                })
             })
             .collect();
+        // The accounts and owners this holding is spread over, in lot order.
+        let mut slots: Vec<(&str, &str)> = Vec::new();
+        for dated in &lots {
+            let slot = (dated.lot.account.as_str(), dated.lot.owner.as_str());
+            if !slots.contains(&slot) {
+                slots.push(slot);
+            }
+        }
 
         for day in &plan.dates {
-            let held: Vec<&(i64, f64, Option<f64>)> =
-                lots.iter().filter(|(bought, ..)| bought <= day).collect();
-            if held.is_empty() {
-                continue;
-            }
-            let quantity: f64 = held.iter().map(|(_, q, _)| q).sum();
             let market = series.and_then(|s| backfill::on_or_before(s, *day));
-            // Without a market price, each lot moves in a straight line from
-            // its cost to today's value.
-            let value: Option<f64> = held
-                .iter()
-                .map(|(bought, lot_quantity, cost)| {
-                    let unit = match (market, quote.price, cost) {
-                        (Some(price), _, _) => price,
-                        (None, Some(now), Some(cost)) => {
-                            let then = cost / lot_quantity;
-                            let elapsed = (day - bought) as f64 / (today - bought).max(1) as f64;
-                            then + (now - then) * elapsed.clamp(0.0, 1.0)
-                        }
-                        (None, Some(now), None) => now,
-                        (None, None, _) => return None,
-                    };
-                    Some(unit * lot_quantity)
-                })
-                .sum();
-            let Some(value) = value else {
-                continue;
-            };
-            let costs: Vec<f64> = held.iter().filter_map(|(_, _, cost)| *cost).collect();
-            out.push(SnapshotRow {
-                date: *day,
-                holding_id: holding.id.clone(),
-                key: holding.key.clone(),
-                asset_type: holding.asset_type.clone(),
-                subtype: holding.subtype.clone(),
-                theme: holding.theme.clone(),
-                quantity: sign * quantity,
-                price: Some(value / quantity),
-                currency: quote.currency.clone(),
-                fx_to_usd: if quote.currency == "USD" {
-                    Some(1.0)
-                } else {
-                    rates
-                        .and_then(|s| backfill::on_or_before(s, *day))
-                        .or(quote.to_usd)
-                },
-                cost_basis: (costs.len() == held.len()).then(|| costs.iter().sum()),
-                income_rate: None,
-                source: Source::Estimate,
-            });
+            for slot in &slots {
+                let held: Vec<&Dated> = lots
+                    .iter()
+                    .filter(|d| {
+                        d.bought <= *day && (d.lot.account.as_str(), d.lot.owner.as_str()) == *slot
+                    })
+                    .collect();
+                let Some(first) = held.first() else {
+                    continue;
+                };
+                let quantity: f64 = held.iter().map(|d| d.quantity).sum();
+                // Without a market price, each lot moves in a straight line
+                // from its cost to today's value.
+                let value: Option<f64> = held
+                    .iter()
+                    .map(|d| {
+                        let unit = match (market, quote.price, d.cost) {
+                            (Some(price), _, _) => price,
+                            (None, Some(now), Some(cost)) => {
+                                let then = cost / d.quantity;
+                                let elapsed =
+                                    (day - d.bought) as f64 / (today - d.bought).max(1) as f64;
+                                then + (now - then) * elapsed.clamp(0.0, 1.0)
+                            }
+                            (None, Some(now), None) => now,
+                            (None, None, _) => return None,
+                        };
+                        Some(unit * d.quantity)
+                    })
+                    .sum();
+                let Some(value) = value else {
+                    continue;
+                };
+                let costs: Vec<f64> = held.iter().filter_map(|d| d.cost).collect();
+                out.push(SnapshotRow {
+                    date: *day,
+                    holding_id: holding.id.clone(),
+                    key: holding.key.clone(),
+                    asset_type: holding.asset_type.clone(),
+                    subtype: holding.subtype.clone(),
+                    theme: holding.theme.clone(),
+                    quantity: sign * quantity,
+                    price: Some(value / quantity),
+                    currency: quote.currency.clone(),
+                    fx_to_usd: if quote.currency == "USD" {
+                        Some(1.0)
+                    } else {
+                        rates
+                            .and_then(|s| backfill::on_or_before(s, *day))
+                            .or(quote.to_usd)
+                    },
+                    cost_basis: (costs.len() == held.len()).then(|| costs.iter().sum()),
+                    income_rate: None,
+                    source: Source::Estimate,
+                    account: first.lot.account.clone(),
+                    owner: first.lot.owner.clone(),
+                    tax_treatment: first.lot.tax_treatment.clone(),
+                });
+            }
         }
     }
     out.sort_by_key(|row| row.date);
@@ -218,6 +241,9 @@ mod tests {
 
     fn lot(quantity: f64, date: Option<&str>, cost: Option<f64>) -> Lot {
         Lot {
+            account: String::new(),
+            owner: String::new(),
+            tax_treatment: String::new(),
             id: "l_1".into(),
             row: 2,
             quantity: Some(quantity),
@@ -252,6 +278,9 @@ mod tests {
     /// First logged date is Mon 2 Nov 2026; today is Fri 6 Nov 2026.
     fn scene() -> (Log, Book) {
         let first = SnapshotRow {
+            account: String::new(),
+            owner: String::new(),
+            tax_treatment: String::new(),
             date: day("2026-11-02"),
             holding_id: "h_aapl".into(),
             key: "AAPL".into(),
@@ -327,6 +356,7 @@ mod tests {
                     vec![lot(5000.0, None, None)],
                 ),
             ],
+            accounts: vec![],
             orphan_lots: vec![],
             rates: vec![
                 Rate {

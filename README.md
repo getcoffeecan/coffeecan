@@ -14,6 +14,8 @@ server, no account with us, nothing we can see.
   debts.
 - **Prices come from `GOOGLEFINANCE` formulas** in your sheet. Anything Google
   cannot price can be entered by hand or with your own formula.
+- **Accounts and owners.** Say where each purchase is held and who owns it,
+  then see net worth by account, by owner or by how it is taxed.
 - **The sheet stays yours.** Edit it directly, rename and reorder tabs and
   columns, share it, or stop using the app and keep the spreadsheet.
 

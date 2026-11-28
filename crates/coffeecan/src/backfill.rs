@@ -125,47 +125,52 @@ fn rows_for(log: &Log, book: &Book, day: i64) -> Vec<SnapshotRow> {
         .collect();
     for holding in &book.holdings {
         let sign = if holding.debt { -1.0 } else { 1.0 };
-        let bought: Vec<_> = holding
-            .lots
-            .iter()
-            .filter(|lot| {
-                lot.purchase_date
-                    .as_deref()
-                    .and_then(dates::parse_iso)
-                    .is_some_and(|p| base < p && p <= day)
-            })
-            .collect();
-        if bought.is_empty() {
-            continue;
-        }
-        let quantity: f64 = bought.iter().filter_map(|l| l.quantity).sum();
-        let cost: f64 = bought.iter().filter_map(|l| l.cost_basis).sum();
-        match rows.iter_mut().find(|r| r.holding_id == holding.id) {
-            Some(row) => {
-                row.quantity += sign * quantity;
-                row.cost_basis = Some(row.cost_basis.unwrap_or(0.0) + cost);
-            }
-            None => {
-                let (currency, _) = holding
-                    .quote_currency
-                    .as_deref()
-                    .map(quote_unit)
-                    .unwrap_or((holding.currency.as_str(), 1.0));
-                rows.push(SnapshotRow {
-                    date: day,
-                    holding_id: holding.id.clone(),
-                    key: holding.key.clone(),
-                    asset_type: holding.asset_type.clone(),
-                    subtype: holding.subtype.clone(),
-                    theme: holding.theme.clone(),
-                    quantity: sign * quantity,
-                    price: None,
-                    currency: currency.to_string(),
-                    fx_to_usd: (currency == "USD").then_some(1.0),
-                    cost_basis: Some(cost),
-                    income_rate: None,
-                    source: Source::Backfill,
-                });
+        let bought = holding.lots.iter().filter(|lot| {
+            lot.purchase_date
+                .as_deref()
+                .and_then(dates::parse_iso)
+                .is_some_and(|p| base < p && p <= day)
+        });
+        // Each new lot is added to its holding's row for its account and
+        // owner, or starts one.
+        for lot in bought {
+            let quantity = sign * lot.quantity.unwrap_or(0.0);
+            let cost = lot.cost_basis.unwrap_or(0.0);
+            let slot = (
+                holding.id.as_str(),
+                lot.account.as_str(),
+                lot.owner.as_str(),
+            );
+            match rows.iter_mut().find(|r| r.slot() == slot) {
+                Some(row) => {
+                    row.quantity += quantity;
+                    row.cost_basis = Some(row.cost_basis.unwrap_or(0.0) + cost);
+                }
+                None => {
+                    let (currency, _) = holding
+                        .quote_currency
+                        .as_deref()
+                        .map(quote_unit)
+                        .unwrap_or((holding.currency.as_str(), 1.0));
+                    rows.push(SnapshotRow {
+                        date: day,
+                        holding_id: holding.id.clone(),
+                        key: holding.key.clone(),
+                        asset_type: holding.asset_type.clone(),
+                        subtype: holding.subtype.clone(),
+                        theme: holding.theme.clone(),
+                        quantity,
+                        price: None,
+                        currency: currency.to_string(),
+                        fx_to_usd: (currency == "USD").then_some(1.0),
+                        cost_basis: Some(cost),
+                        income_rate: None,
+                        source: Source::Backfill,
+                        account: lot.account.clone(),
+                        owner: lot.owner.clone(),
+                        tax_treatment: lot.tax_treatment.clone(),
+                    });
+                }
             }
         }
     }
@@ -358,6 +363,9 @@ mod tests {
         source: Source,
     ) -> SnapshotRow {
         SnapshotRow {
+            account: String::new(),
+            owner: String::new(),
+            tax_treatment: String::new(),
             date: day(date),
             holding_id: id.into(),
             key: key.into(),
@@ -399,6 +407,9 @@ mod tests {
 
     fn lot(quantity: f64, date: Option<&str>) -> Lot {
         Lot {
+            account: String::new(),
+            owner: String::new(),
+            tax_treatment: String::new(),
             id: "l_1".into(),
             row: 2,
             quantity: Some(quantity),
@@ -516,6 +527,7 @@ mod tests {
                     vec![lot(2.0, Some("2026-11-24"))],
                 ),
             ],
+            accounts: vec![],
             orphan_lots: vec![],
             rates: vec![Rate {
                 currency: "USD".into(),

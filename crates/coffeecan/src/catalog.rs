@@ -115,6 +115,31 @@ pub const SYMBOLS: &[Symbol] = &[
     },
 ];
 
+pub struct TaxTreatment {
+    pub name: &'static str,
+    /// Local names for it, so people outside the US recognise their own.
+    pub examples: &'static str,
+}
+
+/// How an account's contents are taxed. Three categories that exist in most
+/// countries under local names. It is free text in the sheet: anyone whose
+/// system does not fit can type their own.
+pub const TAX_TREATMENTS: &[TaxTreatment] = &[
+    TaxTreatment {
+        name: "Taxable",
+        examples: "An ordinary brokerage or bank account",
+    },
+    TaxTreatment {
+        name: "Tax-deferred",
+        examples:
+            "Taxed on withdrawal: 401(k), traditional IRA, RRSP, most pensions, superannuation",
+    },
+    TaxTreatment {
+        name: "Tax-free",
+        examples: "Growth is not taxed: Roth IRA, ISA, TFSA, PEA",
+    },
+];
+
 pub struct Exchange {
     /// Prefix before the colon, as in `LON:VOD`.
     pub prefix: &'static str,

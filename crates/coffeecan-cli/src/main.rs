@@ -19,15 +19,21 @@ usage: coffeecan <command>
   check SYMBOL                 ask Google about a symbol without adding it
   add KEY [type=T] [subtype=S] [theme=X] [name=N] [currency=CCC] [debt=true]
           [manual=PRICE | formula==FORMULA] [yield=PCT] [income=AMOUNT]
-          [lot=QTY[,YYYY-MM-DD[,COST]]]...
+          [lot=QTY[,YYYY-MM-DD[,COST[,ACCOUNT[,OWNER]]]]]...
                                add a holding (a ticker unless manual= or formula= is given)
   set HOLDING-ID field=value...
                                change a holding: key, name, type, subtype, theme, currency,
                                debt, manual, formula, ticker=true, yield, income
   rm HOLDING-ID                delete a holding and its lots
-  add-lot HOLDING-ID QTY [YYYY-MM-DD] [COST]
-  set-lot LOT-ID [quantity=Q] [date=YYYY-MM-DD] [cost=C]   (empty value clears date or cost)
+  add-lot HOLDING-ID QTY [YYYY-MM-DD] [COST] [ACCOUNT] [OWNER]
+  set-lot LOT-ID [quantity=Q] [date=YYYY-MM-DD] [cost=C] [account=A] [owner=O]
+                               (an empty value clears date, cost, account or owner)
   rm-lot LOT-ID
+  accounts                     list accounts with their owner, tax treatment and value
+  add-account NAME [owner=O] [tax=T]
+                               add an account (tax defaults to Taxable)
+  set-account ACCOUNT-ID [name=N] [owner=O] [tax=T]
+  rm-account ACCOUNT-ID        delete an account that holds nothing
   currency CCC                 change the view currency
   history                      log today's snapshot if needed and print the history
   show [spreadsheet-id] [--refresh]
@@ -193,7 +199,19 @@ fn run(args: &[String]) -> Result<(), String> {
                             .get(1)
                             .filter(|d| !d.is_empty())
                             .map(|d| d.to_string()),
-                        cost_basis: parts.get(2).map(|c| number(c)).transpose()?,
+                        cost_basis: parts
+                            .get(2)
+                            .filter(|c| !c.is_empty())
+                            .map(|c| number(c))
+                            .transpose()?,
+                        account: parts
+                            .get(3)
+                            .filter(|a| !a.is_empty())
+                            .map(|a| a.to_string()),
+                        owner: parts
+                            .get(4)
+                            .filter(|o| !o.is_empty())
+                            .map(|o| o.to_string()),
                     })
                 })
                 .collect::<Result<Vec<_>, String>>()?;
@@ -259,11 +277,18 @@ fn run(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         Some("add-lot") => {
-            let usage = "usage: coffeecan add-lot HOLDING-ID QTY [YYYY-MM-DD] [COST]";
+            let usage =
+                "usage: coffeecan add-lot HOLDING-ID QTY [YYYY-MM-DD] [COST] [ACCOUNT] [OWNER]";
             let lot = NewLot {
                 quantity: number(args.get(2).ok_or(usage)?)?,
                 purchase_date: args.get(3).filter(|d| !d.is_empty()).cloned(),
-                cost_basis: args.get(4).map(|c| number(c)).transpose()?,
+                cost_basis: args
+                    .get(4)
+                    .filter(|c| !c.is_empty())
+                    .map(|c| number(c))
+                    .transpose()?,
+                account: args.get(5).filter(|a| !a.is_empty()).cloned(),
+                owner: args.get(6).filter(|o| !o.is_empty()).cloned(),
             };
             let (id, synced) = engine()
                 .add_lot(&current_or(None)?, args.get(1).ok_or(usage)?, &lot)
@@ -296,6 +321,8 @@ fn run(args: &[String]) -> Result<(), String> {
                         }
                     })
                     .transpose()?,
+                account: get("account"),
+                owner: get("owner"),
             };
             print_brief(
                 &engine()
@@ -307,6 +334,68 @@ fn run(args: &[String]) -> Result<(), String> {
         Some("rm-lot") => {
             let id = args.get(1).ok_or("usage: coffeecan rm-lot LOT-ID")?;
             print_brief(&engine().delete_lot(&current_or(None)?, id).map_err(fail)?);
+            Ok(())
+        }
+        Some("accounts") => {
+            let synced = engine().sync(&current_or(None)?, false).map_err(fail)?;
+            print_accounts(&synced.view);
+            Ok(())
+        }
+        Some("add-account") => {
+            let name = args
+                .get(1)
+                .ok_or("usage: coffeecan add-account NAME [owner=O] [tax=T]")?;
+            let fields = fields(&args[2..])?;
+            let get = |key: &str| {
+                fields
+                    .iter()
+                    .rev()
+                    .find(|(k, _)| k == key)
+                    .map(|(_, v)| v.clone())
+            };
+            let account = coffeecan::NewAccount {
+                name: name.clone(),
+                owner: get("owner").unwrap_or_default(),
+                tax_treatment: get("tax").unwrap_or_default(),
+            };
+            let (id, synced) = engine()
+                .add_account(&current_or(None)?, &account)
+                .map_err(fail)?;
+            println!("added {id}");
+            print_accounts(&synced.view);
+            Ok(())
+        }
+        Some("set-account") => {
+            let id = args
+                .get(1)
+                .ok_or("usage: coffeecan set-account ACCOUNT-ID [name=N] [owner=O] [tax=T]")?;
+            let fields = fields(&args[2..])?;
+            let get = |key: &str| {
+                fields
+                    .iter()
+                    .rev()
+                    .find(|(k, _)| k == key)
+                    .map(|(_, v)| v.clone())
+            };
+            let patch = coffeecan::AccountPatch {
+                name: get("name"),
+                owner: get("owner"),
+                tax_treatment: get("tax"),
+            };
+            let synced = engine()
+                .update_account(&current_or(None)?, id, &patch)
+                .map_err(fail)?;
+            print_accounts(&synced.view);
+            Ok(())
+        }
+        Some("rm-account") => {
+            let id = args
+                .get(1)
+                .ok_or("usage: coffeecan rm-account ACCOUNT-ID")?;
+            let synced = engine()
+                .delete_account(&current_or(None)?, id)
+                .map_err(fail)?;
+            print_accounts(&synced.view);
             Ok(())
         }
         Some("currency") => {
@@ -394,8 +483,16 @@ fn print_brief(synced: &coffeecan::Synced) {
                 .map_or(String::new(), |p| format!("  ! {p}")),
         );
         for lot in &h.lots {
+            let held = match (lot.account.is_empty(), lot.owner.is_empty()) {
+                (true, true) => String::new(),
+                (true, false) => format!("  owner {}", lot.owner),
+                (false, _) => format!(
+                    "  in {} ({}, {})",
+                    lot.account, lot.owner, lot.tax_treatment
+                ),
+            };
             println!(
-                "      {:<8} qty {:<8} bought {:<10} cost {}",
+                "      {:<8} qty {:<8} bought {:<10} cost {}{held}",
                 lot.id,
                 lot.quantity.map_or("-".to_string(), |q| q.to_string()),
                 lot.purchase_date.as_deref().unwrap_or("-"),
@@ -522,6 +619,38 @@ fn print_history(update: &coffeecan::HistoryUpdate) {
     }
 }
 
+fn print_accounts(view: &coffeecan::PortfolioView) {
+    println!(
+        "{:<8} {:<26} {:<14} {:<14} {:>12}",
+        "id", "account", "owner", "tax", "value"
+    );
+    for account in &view.accounts {
+        let value = view
+            .by_account
+            .iter()
+            .find(|l| l.label == account.name)
+            .map(|l| l.value);
+        println!(
+            "{:<8} {:<26} {:<14} {:<14} {:>12}",
+            account.id,
+            account.name,
+            account.owner,
+            account.tax_treatment,
+            money(value)
+        );
+    }
+    if let Some(outside) = view.by_account.iter().find(|l| l.label.is_empty()) {
+        println!(
+            "{:<8} {:<26} {:<14} {:<14} {:>12}",
+            "",
+            "(not in an account)",
+            "",
+            "",
+            money(Some(outside.value))
+        );
+    }
+}
+
 fn money(amount: Option<f64>) -> String {
     let Some(amount) = amount else {
         return "-".to_string();
@@ -590,6 +719,9 @@ fn print_synced(synced: &coffeecan::Synced) {
     print_lines("by asset type", &view.by_type);
     print_lines("by subtype", &view.by_subtype);
     print_lines("by theme", &view.by_theme);
+    print_lines("by account", &view.by_account);
+    print_lines("by owner", &view.by_owner);
+    print_lines("by tax treatment", &view.by_tax);
 
     println!(
         "\n{:<8} {:<12} {:<26} {:<8} {:>10} {:>12} {:<4} {:>12} {:>12} {:>10}  as of",

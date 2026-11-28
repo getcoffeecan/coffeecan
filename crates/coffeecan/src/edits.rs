@@ -57,6 +57,12 @@ pub struct NewLot {
     pub purchase_date: Option<String>,
     /// Total for the lot, in the holding's currency.
     pub cost_basis: Option<f64>,
+    /// The account the lot is held in, by name. `None` for a lot held
+    /// outside any account.
+    pub account: Option<String>,
+    /// Who owns the lot, when it is held outside any account. A lot in an
+    /// account takes the account's owner.
+    pub owner: Option<String>,
 }
 
 /// Changes to a holding. `None` leaves a field alone. For the two optional
@@ -82,6 +88,29 @@ pub struct LotPatch {
     pub quantity: Option<f64>,
     pub purchase_date: Option<Option<String>>,
     pub cost_basis: Option<Option<f64>>,
+    /// The account's name; an empty string moves the lot out of any account.
+    pub account: Option<String>,
+    /// An empty string clears it.
+    pub owner: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct NewAccount {
+    /// What the user calls it, such as "Schwab brokerage ..123". Must be unique.
+    pub name: String,
+    /// The person or entity that owns everything in it. May be empty.
+    pub owner: String,
+    /// Free text. Empty means `Taxable`.
+    pub tax_treatment: String,
+}
+
+/// Changes to an account. `None` leaves a field alone.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AccountPatch {
+    pub name: Option<String>,
+    pub owner: Option<String>,
+    pub tax_treatment: Option<String>,
 }
 
 fn invalid<T>(message: impl Into<String>) -> Result<T> {
@@ -123,6 +152,20 @@ fn check_number(name: &str, value: f64) -> Result<f64> {
     } else {
         invalid(format!("{name} must be a number"))
     }
+}
+
+/// The account as the sheet spells it, for a name the user gave. An empty
+/// name means no account.
+fn known_account(book: &Book, name: &str) -> Result<String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Ok(String::new());
+    }
+    book.accounts
+        .iter()
+        .find(|a| model::normalize_key(&a.name) == model::normalize_key(name))
+        .map(|a| a.name.clone())
+        .ok_or_else(|| Error::InvalidInput(format!("there is no account called {name}")))
 }
 
 fn check_lot(lot: &NewLot) -> Result<()> {
@@ -231,8 +274,27 @@ fn room_for(tab: &Tab, count: usize, requests: &mut Vec<Value>) -> usize {
     first
 }
 
-fn lot_row(tab: &Tab, row: usize, id: &str, holding: &Holding, lot: &NewLot) -> Vec<Value> {
+fn lot_row(
+    tab: &Tab,
+    book: &Book,
+    row: usize,
+    id: &str,
+    holding: &Holding,
+    lot: &NewLot,
+) -> Result<Vec<Value>> {
+    let account = known_account(book, lot.account.as_deref().unwrap_or(""))?;
     let mut writer = RowWriter::new(tab, row);
+    if !account.is_empty() {
+        writer.set("account", Cell::Text(&account));
+    }
+    if let Some(owner) = lot
+        .owner
+        .as_deref()
+        .map(str::trim)
+        .filter(|o| !o.is_empty())
+    {
+        writer.set("owner", Cell::Text(owner));
+    }
     writer.set("id", Cell::Text(id));
     writer.set("holding", Cell::Text(&holding.key));
     writer.set("quantity", Cell::Number(lot.quantity));
@@ -254,7 +316,7 @@ fn lot_row(tab: &Tab, row: usize, id: &str, holding: &Holding, lot: &NewLot) -> 
         meta::LOT_HOLDING,
         &holding.id,
     ));
-    requests
+    Ok(requests)
 }
 
 fn find_holding<'a>(book: &'a Book, id: &str) -> Result<&'a Holding> {
@@ -342,7 +404,7 @@ pub fn add_holding(
             ..blank_holding()
         };
         for (offset, (lot, id)) in lots.iter().zip(lot_ids).enumerate() {
-            requests.extend(lot_row(lots_tab, first + offset, id, &stub, lot));
+            requests.extend(lot_row(lots_tab, book, first + offset, id, &stub, lot)?);
         }
     }
     Ok(requests)
@@ -478,7 +540,7 @@ pub fn add_lot(
     let lots_tab = the_tab(sheet, tab::LOTS)?;
     let mut requests = Vec::new();
     let row = room_for(lots_tab, 1, &mut requests);
-    requests.extend(lot_row(lots_tab, row, lot_id, holding, lot));
+    requests.extend(lot_row(lots_tab, book, row, lot_id, holding, lot)?);
     Ok(requests)
 }
 
@@ -509,6 +571,28 @@ pub fn update_lot(
         }
         writer.set("cost_basis", optional_number(cost));
     }
+    if let Some(account) = &patch.account {
+        let account = known_account(book, account)?;
+        writer.set(
+            "account",
+            if account.is_empty() {
+                Cell::Blank
+            } else {
+                Cell::Text(&account)
+            },
+        );
+    }
+    if let Some(owner) = &patch.owner {
+        let owner = owner.trim();
+        writer.set(
+            "owner",
+            if owner.is_empty() {
+                Cell::Blank
+            } else {
+                Cell::Text(owner)
+            },
+        );
+    }
     Ok(writer.requests)
 }
 
@@ -520,6 +604,222 @@ pub fn delete_lot(sheet: &Spreadsheet, book: &Book, id: &str) -> Result<Vec<Valu
         lot.row - 1,
         lot.row,
     )])
+}
+
+fn find_account<'a>(book: &'a Book, id: &str) -> Result<&'a model::Account> {
+    book.accounts
+        .iter()
+        .find(|a| a.id == id)
+        .ok_or_else(|| Error::InvalidInput(format!("no account with id {id}")))
+}
+
+fn clean_account_name(name: &str, book: &Book, except_id: Option<&str>) -> Result<String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return invalid("an account needs a name");
+    }
+    let taken = book.accounts.iter().any(|a| {
+        Some(a.id.as_str()) != except_id
+            && model::normalize_key(&a.name) == model::normalize_key(name)
+    });
+    if taken {
+        return invalid(format!("there is already an account called {name}"));
+    }
+    Ok(name.to_string())
+}
+
+/// Every lot held in the account with this name, as 1-based rows of Lots.
+fn lot_rows_in(book: &Book, account: &str) -> Vec<usize> {
+    book.holdings
+        .iter()
+        .flat_map(|h| h.lots.iter())
+        .chain(book.orphan_lots.iter().map(|o| &o.lot))
+        .filter(|lot| model::normalize_key(&lot.account) == model::normalize_key(account))
+        .map(|lot| lot.row)
+        .collect()
+}
+
+/// Adds an account. `id` is a fresh id.
+pub fn add_account(
+    sheet: &Spreadsheet,
+    book: &Book,
+    new: &NewAccount,
+    id: &str,
+) -> Result<Vec<Value>> {
+    let name = clean_account_name(&new.name, book, None)?;
+    let accounts = the_tab(sheet, tab::ACCOUNTS)?;
+    let mut requests = Vec::new();
+    let row = room_for(accounts, 1, &mut requests);
+    let tax = new.tax_treatment.trim();
+    let mut writer = RowWriter::new(accounts, row);
+    writer.set("id", Cell::Text(id));
+    writer.set("name", Cell::Text(&name));
+    writer.set("owner", Cell::Text(new.owner.trim()));
+    writer.set(
+        "tax_treatment",
+        Cell::Text(if tax.is_empty() {
+            model::DEFAULT_TAX_TREATMENT
+        } else {
+            tax
+        }),
+    );
+    requests.extend(writer.requests);
+    requests.push(layout::row_metadata_request(
+        accounts.sheet_id,
+        row,
+        meta::ACCOUNT_ROW,
+        id,
+    ));
+    Ok(requests)
+}
+
+/// Changes an account. Renaming it renames it on every lot held in it.
+pub fn update_account(
+    sheet: &Spreadsheet,
+    book: &Book,
+    id: &str,
+    patch: &AccountPatch,
+) -> Result<Vec<Value>> {
+    let account = find_account(book, id)?;
+    let mut writer = RowWriter::new(the_tab(sheet, tab::ACCOUNTS)?, account.row - 1);
+    let mut requests = Vec::new();
+    if let Some(name) = &patch.name {
+        let name = clean_account_name(name, book, Some(id))?;
+        writer.set("name", Cell::Text(&name));
+        let lots = the_tab(sheet, tab::LOTS)?;
+        if let Some(column) = lots.column("account") {
+            for row in lot_rows_in(book, &account.name) {
+                requests.push(layout::set_cells_request(
+                    lots.sheet_id,
+                    row - 1,
+                    column,
+                    &[Cell::Text(&name)],
+                ));
+            }
+        }
+    }
+    if let Some(owner) = &patch.owner {
+        writer.set("owner", Cell::Text(owner.trim()));
+    }
+    if let Some(tax) = &patch.tax_treatment {
+        let tax = tax.trim();
+        writer.set(
+            "tax_treatment",
+            Cell::Text(if tax.is_empty() {
+                model::DEFAULT_TAX_TREATMENT
+            } else {
+                tax
+            }),
+        );
+    }
+    requests.extend(writer.requests);
+    Ok(requests)
+}
+
+/// Deletes an account that holds nothing. One that still has lots is
+/// refused: the lots would be left naming an account that no longer exists.
+pub fn delete_account(sheet: &Spreadsheet, book: &Book, id: &str) -> Result<Vec<Value>> {
+    let account = find_account(book, id)?;
+    let held = lot_rows_in(book, &account.name).len();
+    if held > 0 {
+        return invalid(format!(
+            "{} still holds {held} lot{}; move or delete {} first",
+            account.name,
+            if held == 1 { "" } else { "s" },
+            if held == 1 { "it" } else { "them" }
+        ));
+    }
+    let accounts = the_tab(sheet, tab::ACCOUNTS)?;
+    Ok(vec![layout::delete_rows_request(
+        accounts.sheet_id,
+        account.row - 1,
+        account.row,
+    )])
+}
+
+/// Everything the holding editor can change in one save.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct HoldingSave {
+    pub changes: HoldingPatch,
+    /// Changes to existing lots, by lot id.
+    pub lot_changes: Vec<(String, LotPatch)>,
+    pub new_lots: Vec<NewLot>,
+    /// Ids of lots to delete.
+    pub deleted_lots: Vec<String>,
+}
+
+/// Applies a holding's changes and all its lot changes as one atomic write.
+/// `new_lot_ids` are fresh ids, one per new lot.
+pub fn save_holding(
+    sheet: &Spreadsheet,
+    book: &Book,
+    id: &str,
+    save: &HoldingSave,
+    new_lot_ids: &[String],
+) -> Result<Vec<Value>> {
+    let holding = find_holding(book, id)?;
+    let owns = |lot_id: &str| holding.lots.iter().any(|l| l.id == lot_id);
+    let foreign = save
+        .lot_changes
+        .iter()
+        .map(|(lot_id, _)| lot_id)
+        .chain(&save.deleted_lots)
+        .find(|l| !owns(l));
+    if let Some(lot_id) = foreign {
+        return invalid(format!("lot {lot_id} does not belong to this holding"));
+    }
+
+    let mut requests = update_holding(sheet, book, id, &save.changes)?;
+    for (lot_id, patch) in save
+        .lot_changes
+        .iter()
+        .filter(|(lot_id, _)| !save.deleted_lots.contains(lot_id))
+    {
+        requests.extend(update_lot(sheet, book, lot_id, patch)?);
+    }
+    if !save.new_lots.is_empty() {
+        save.new_lots.iter().try_for_each(check_lot)?;
+        // New lots name the holding by the key it will have after this save.
+        let key = match &save.changes.key {
+            Some(key) => clean_key(key, book, Some(id))?,
+            None => holding.key.clone(),
+        };
+        if key.is_empty() {
+            return invalid("give the holding a symbol or a name before adding lots to it");
+        }
+        let renamed = Holding {
+            key,
+            lots: Vec::new(),
+            ..holding.clone()
+        };
+        let lots_tab = the_tab(sheet, tab::LOTS)?;
+        let first = room_for(lots_tab, save.new_lots.len(), &mut requests);
+        for (offset, (lot, lot_id)) in save.new_lots.iter().zip(new_lot_ids).enumerate() {
+            requests.extend(lot_row(
+                lots_tab,
+                book,
+                first + offset,
+                lot_id,
+                &renamed,
+                lot,
+            )?);
+        }
+    }
+    // Deletions go last and bottom-up, so they do not shift rows written above.
+    let lots_tab = the_tab(sheet, tab::LOTS)?;
+    let mut rows: Vec<usize> = holding
+        .lots
+        .iter()
+        .filter(|l| save.deleted_lots.contains(&l.id))
+        .map(|l| l.row)
+        .collect();
+    rows.sort_unstable_by(|a, b| b.cmp(a));
+    rows.dedup();
+    requests.extend(
+        rows.into_iter()
+            .map(|row| layout::delete_rows_request(lots_tab.sheet_id, row - 1, row)),
+    );
+    Ok(requests)
 }
 
 /// Changes the currency everything is shown in. The exchange-rate row for a
@@ -562,6 +862,7 @@ mod tests {
             &sheet,
             &ids(tab::HOLDINGS, &HOLDING_IDS),
             &ids(tab::LOTS, &LOT_IDS),
+            &Default::default(),
         )
         .book;
         (sheet, book)
@@ -605,6 +906,8 @@ mod tests {
             quantity,
             purchase_date: Some("2025-01-15".into()),
             cost_basis: Some(1000.0),
+            account: None,
+            owner: None,
         }
     }
 
@@ -706,6 +1009,8 @@ mod tests {
             quantity: 1.0,
             purchase_date: Some("15/01/2025".into()),
             cost_basis: None,
+            account: None,
+            owner: None,
         };
         assert!(
             matches!(add(&ticker("MSFT"), &[dated]), Err(Error::InvalidInput(m)) if m.contains("YYYY-MM-DD"))
@@ -714,6 +1019,8 @@ mod tests {
             quantity: f64::NAN,
             purchase_date: None,
             cost_basis: None,
+            account: None,
+            owner: None,
         };
         assert!(matches!(
             add(&ticker("MSFT"), &[nan]),
@@ -821,7 +1128,7 @@ mod tests {
         let patch = LotPatch {
             quantity: Some(0.75),
             purchase_date: Some(None),
-            cost_basis: None,
+            ..Default::default()
         };
         let written = writes(&update_lot(&sheet, &book, &existing.id, &patch).unwrap());
         let row = existing.row as i64 - 1;
@@ -838,6 +1145,231 @@ mod tests {
         // The orphan lot (it names "APPL") can be found and deleted too.
         let orphan = &book.orphan_lots[0].lot;
         assert!(delete_lot(&sheet, &book, &orphan.id).is_ok());
+    }
+
+    #[test]
+    fn one_save_renames_edits_adds_and_deletes_lots() {
+        let (sheet, book) = loaded();
+        let aapl = book.holdings.iter().find(|h| h.key == "AAPL").unwrap();
+        let (kept, dropped) = (&aapl.lots[0], &aapl.lots[1]);
+        let save = HoldingSave {
+            changes: HoldingPatch {
+                key: Some("NASDAQ:AAPL".into()),
+                ..Default::default()
+            },
+            lot_changes: vec![
+                (
+                    kept.id.clone(),
+                    LotPatch {
+                        quantity: Some(11.0),
+                        ..Default::default()
+                    },
+                ),
+                // A change to a lot that is also deleted is dropped.
+                (
+                    dropped.id.clone(),
+                    LotPatch {
+                        quantity: Some(99.0),
+                        ..Default::default()
+                    },
+                ),
+            ],
+            new_lots: vec![lot(2.0), lot(3.0)],
+            deleted_lots: vec![dropped.id.clone()],
+        };
+        let requests = save_holding(
+            &sheet,
+            &book,
+            &aapl.id,
+            &save,
+            &["l_new01".into(), "l_new02".into()],
+        )
+        .unwrap();
+        let written = writes(&requests);
+        assert!(written.contains(&(
+            1,
+            aapl.row as i64 - 1,
+            2,
+            json!({"stringValue": "NASDAQ:AAPL"})
+        )));
+        assert!(written.contains(&(2, kept.row as i64 - 1, 2, json!({"numberValue": 11.0}))));
+        assert!(!written
+            .iter()
+            .any(|(_, _, _, value)| *value == json!({"numberValue": 99.0})));
+        // The two new lots take consecutive rows and carry the new name.
+        assert!(written.contains(&(2, 10, 1, json!({"stringValue": "NASDAQ:AAPL"}))));
+        assert!(written.contains(&(2, 11, 1, json!({"stringValue": "NASDAQ:AAPL"}))));
+        assert!(written.contains(&(2, 11, 2, json!({"numberValue": 3.0}))));
+        // The deletion is the last request.
+        let last = requests.last().unwrap();
+        assert_eq!(
+            last["deleteDimension"]["range"]["startIndex"],
+            dropped.row as i64 - 1
+        );
+        assert_eq!(
+            requests
+                .iter()
+                .filter(|r| !r["deleteDimension"].is_null())
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_save_cannot_touch_another_holdings_lots() {
+        let (sheet, book) = loaded();
+        let aapl = book.holdings.iter().find(|h| h.key == "AAPL").unwrap();
+        let other = &book
+            .holdings
+            .iter()
+            .find(|h| h.key == "BTCUSD")
+            .unwrap()
+            .lots[0];
+        let save = HoldingSave {
+            deleted_lots: vec![other.id.clone()],
+            ..Default::default()
+        };
+        assert!(
+            matches!(save_holding(&sheet, &book, &aapl.id, &save, &[]), Err(Error::InvalidInput(m)) if m.contains("does not belong"))
+        );
+        // An empty save plans nothing.
+        assert_eq!(
+            save_holding(&sheet, &book, &aapl.id, &HoldingSave::default(), &[]).unwrap(),
+            Vec::<Value>::new()
+        );
+    }
+
+    fn with_account(book: &mut Book, name: &str, owner: &str) {
+        let row = book.accounts.len() + 2;
+        book.accounts.push(model::Account {
+            id: format!("a_t{row:02}"),
+            row,
+            name: name.into(),
+            owner: owner.into(),
+            tax_treatment: "Taxable".into(),
+        });
+    }
+
+    #[test]
+    fn accounts_can_be_added_renamed_and_only_deleted_when_empty() {
+        let (sheet, mut book) = loaded();
+        let accounts_sheet = sheet.tab(tab::ACCOUNTS).unwrap().sheet_id;
+        let new = NewAccount {
+            name: " Schwab ..123 ".into(),
+            owner: "Trust".into(),
+            tax_treatment: String::new(),
+        };
+        let added = add_account(&sheet, &book, &new, "a_new01").unwrap();
+        let written = writes(&added);
+        assert!(written.contains(&(accounts_sheet, 1, 1, json!({"stringValue": "Schwab ..123"}))));
+        assert!(written.contains(&(accounts_sheet, 1, 2, json!({"stringValue": "Trust"}))));
+        assert!(
+            written.contains(&(accounts_sheet, 1, 3, json!({"stringValue": "Taxable"}))),
+            "taxable unless said otherwise"
+        );
+        assert_eq!(
+            added.last().unwrap()["createDeveloperMetadata"]["developerMetadata"]["metadataKey"],
+            "cc.account"
+        );
+
+        with_account(&mut book, "Schwab ..123", "Trust");
+        let duplicate = NewAccount {
+            name: "schwab ..123".into(),
+            owner: String::new(),
+            tax_treatment: String::new(),
+        };
+        assert!(
+            matches!(add_account(&sheet, &book, &duplicate, "a_x"), Err(Error::InvalidInput(m)) if m.contains("already"))
+        );
+
+        // Put Apple's two lots in the account, then rename it: both lots follow.
+        let aapl = book.holdings.iter_mut().find(|h| h.key == "AAPL").unwrap();
+        for lot in &mut aapl.lots {
+            lot.account = "Schwab ..123".into();
+        }
+        let id = book.accounts[0].id.clone();
+        let patch = AccountPatch {
+            name: Some("Schwab Trust".into()),
+            tax_treatment: Some("Tax-free".into()),
+            ..Default::default()
+        };
+        let written = writes(&update_account(&sheet, &book, &id, &patch).unwrap());
+        assert!(written.contains(&(accounts_sheet, 1, 1, json!({"stringValue": "Schwab Trust"}))));
+        assert!(written.contains(&(accounts_sheet, 1, 3, json!({"stringValue": "Tax-free"}))));
+        assert_eq!(
+            written
+                .iter()
+                .filter(|(s, _, column, v)| *s == 2
+                    && *column == 5
+                    && *v == json!({"stringValue": "Schwab Trust"}))
+                .count(),
+            2
+        );
+
+        // It still holds two lots, so it cannot be deleted.
+        let refused = delete_account(&sheet, &book, &id);
+        assert!(
+            matches!(&refused, Err(Error::InvalidInput(m)) if m.contains("2 lots")),
+            "{refused:?}"
+        );
+        with_account(&mut book, "Empty", "");
+        let empty = book.accounts[1].id.clone();
+        let deleted = delete_account(&sheet, &book, &empty).unwrap();
+        assert_eq!(deleted[0]["deleteDimension"]["range"]["startIndex"], 2);
+    }
+
+    #[test]
+    fn lots_are_written_with_their_account_or_owner() {
+        let (sheet, mut book) = loaded();
+        with_account(&mut book, "Schwab ..123", "Trust");
+        let btc = book.holdings.iter().find(|h| h.key == "BTCUSD").unwrap();
+        let in_account = NewLot {
+            account: Some("schwab ..123".into()),
+            ..lot(1.0)
+        };
+        let written = writes(&add_lot(&sheet, &book, &btc.id, &in_account, "l_new01").unwrap());
+        assert!(
+            written.contains(&(2, 10, 5, json!({"stringValue": "Schwab ..123"}))),
+            "spelled as the Accounts tab has it"
+        );
+        assert!(
+            !written
+                .iter()
+                .any(|(s, _, column, _)| *s == 2 && *column == 6),
+            "no owner cell for a lot in an account"
+        );
+
+        let direct = NewLot {
+            owner: Some("Isaac".into()),
+            ..lot(1.0)
+        };
+        let written = writes(&add_lot(&sheet, &book, &btc.id, &direct, "l_new02").unwrap());
+        assert!(written.contains(&(2, 10, 6, json!({"stringValue": "Isaac"}))));
+
+        let unknown = NewLot {
+            account: Some("Vanguard".into()),
+            ..lot(1.0)
+        };
+        assert!(
+            matches!(add_lot(&sheet, &book, &btc.id, &unknown, "l_x"), Err(Error::InvalidInput(m)) if m.contains("no account called Vanguard"))
+        );
+
+        // Moving a lot out of its account and giving it an owner.
+        let patch = LotPatch {
+            account: Some(String::new()),
+            owner: Some("Isaac".into()),
+            ..Default::default()
+        };
+        let existing = &btc.lots[0];
+        let written = writes(&update_lot(&sheet, &book, &existing.id, &patch).unwrap());
+        let row = existing.row as i64 - 1;
+        assert_eq!(
+            written,
+            vec![
+                (2, row, 5, json!({})),
+                (2, row, 6, json!({"stringValue": "Isaac"}))
+            ]
+        );
     }
 
     #[test]

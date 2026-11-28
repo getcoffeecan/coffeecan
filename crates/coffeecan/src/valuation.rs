@@ -25,6 +25,46 @@ pub struct LotView {
     pub purchase_date: Option<String>,
     /// In the holding's currency.
     pub cost_basis: Option<f64>,
+    /// The account the lot is held in; empty for none.
+    #[serde(default)]
+    pub account: String,
+    #[serde(default)]
+    pub owner: String,
+    #[serde(default)]
+    pub tax_treatment: String,
+}
+
+/// The part of a holding that sits in one account under one owner. A holding
+/// in a single account has one position; Apple shares at two brokers have two.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct Position {
+    pub holding_id: String,
+    /// Empty for lots held outside any account.
+    pub account: String,
+    /// Empty when no owner is recorded.
+    pub owner: String,
+    /// Empty for lots held outside any account.
+    pub tax_treatment: String,
+    pub debt: bool,
+    pub quantity: f64,
+    /// In the view currency. Positive for debts too.
+    pub value: Option<f64>,
+    pub cost: Option<f64>,
+    pub gain: Option<f64>,
+    pub gain_pct: Option<f64>,
+    pub day_change: Option<f64>,
+    pub day_change_pct: Option<f64>,
+}
+
+/// An account, for pickers and for the accounts screen.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct AccountView {
+    pub id: String,
+    pub name: String,
+    pub owner: String,
+    pub tax_treatment: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -93,6 +133,21 @@ pub struct PortfolioView {
     pub by_type: Vec<Line>,
     pub by_subtype: Vec<Line>,
     pub by_theme: Vec<Line>,
+    /// Totals by where things are held, who owns them and how they are taxed.
+    /// These add up positions, so a holding can count in several lines.
+    #[serde(default)]
+    pub by_account: Vec<Line>,
+    #[serde(default)]
+    pub by_owner: Vec<Line>,
+    #[serde(default)]
+    pub by_tax: Vec<Line>,
+    #[serde(default)]
+    pub positions: Vec<Position>,
+    #[serde(default)]
+    pub accounts: Vec<AccountView>,
+    /// Every owner that owns something, for the owner filter.
+    #[serde(default)]
+    pub owners: Vec<String>,
     pub holdings: Vec<HoldingView>,
     /// Holdings left out of every total because they have no value.
     pub unvalued: u32,
@@ -154,7 +209,11 @@ pub struct LastPrice {
 /// Last prices by holding id.
 pub type LastPrices = HashMap<String, LastPrice>;
 
-fn value_holding(book: &Book, holding: &Holding, last: Option<&LastPrice>) -> HoldingView {
+fn value_holding(
+    book: &Book,
+    holding: &Holding,
+    last: Option<&LastPrice>,
+) -> (HoldingView, Vec<Position>) {
     let quantity = holding.quantity();
     let (price_currency, scale) = match holding.quote_currency.as_deref() {
         Some(quote) => quote_unit(quote),
@@ -209,7 +268,7 @@ fn value_holding(book: &Book, holding: &Holding, last: Option<&LastPrice>) -> Ho
     };
     let previous = value.zip(day_change).map(|(value, change)| value - change);
 
-    HoldingView {
+    let view = HoldingView {
         id: holding.id.clone(),
         key: holding.key.clone(),
         name: holding.name.clone(),
@@ -252,32 +311,134 @@ fn value_holding(book: &Book, holding: &Holding, last: Option<&LastPrice>) -> Ho
                 quantity: l.quantity,
                 purchase_date: l.purchase_date.clone(),
                 cost_basis: l.cost_basis,
+                account: l.account.clone(),
+                owner: l.owner.clone(),
+                tax_treatment: l.tax_treatment.clone(),
             })
             .collect(),
+    };
+
+    // Split the holding by where its lots are held and who owns them.
+    let unit_value = value.map(|_| price.unwrap_or(0.0) * fx.unwrap_or(0.0));
+    let unit_day = day_change.and_then(|_| Some(holding.change? * scale * fx?));
+    let cost_fx = convert(&holding.currency);
+    let mut positions: Vec<Position> = Vec::new();
+    let mut complete_cost: Vec<bool> = Vec::new();
+    for lot in &holding.lots {
+        let quantity = lot.quantity.unwrap_or(0.0);
+        let index = positions
+            .iter()
+            .position(|p| {
+                (p.account.as_str(), p.owner.as_str()) == (lot.account.as_str(), lot.owner.as_str())
+            })
+            .unwrap_or_else(|| {
+                positions.push(Position {
+                    holding_id: holding.id.clone(),
+                    account: lot.account.clone(),
+                    owner: lot.owner.clone(),
+                    tax_treatment: lot.tax_treatment.clone(),
+                    debt: holding.debt,
+                    quantity: 0.0,
+                    value: None,
+                    cost: Some(0.0),
+                    gain: None,
+                    gain_pct: None,
+                    day_change: None,
+                    day_change_pct: None,
+                });
+                complete_cost.push(true);
+                positions.len() - 1
+            });
+        let position = &mut positions[index];
+        position.quantity += quantity;
+        match (lot.cost_basis, cost_fx) {
+            (Some(cost), Some(fx)) => position.cost = position.cost.map(|total| total + cost * fx),
+            _ if quantity != 0.0 => complete_cost[index] = false,
+            _ => {}
+        }
+    }
+    for (position, complete) in positions.iter_mut().zip(complete_cost) {
+        if !complete {
+            position.cost = None;
+        }
+        position.value = unit_value.map(|unit| unit * position.quantity);
+        position.gain = match (position.value, position.cost, holding.debt) {
+            (Some(value), Some(cost), false) => Some(value - cost),
+            _ => None,
+        };
+        position.gain_pct = position
+            .gain
+            .zip(position.cost)
+            .filter(|(_, cost)| *cost > 0.0)
+            .map(|(gain, cost)| gain / cost * 100.0);
+        position.day_change = unit_day.map(|unit| unit * position.quantity);
+        let before = position
+            .value
+            .zip(position.day_change)
+            .map(|(value, change)| value - change);
+        position.day_change_pct = position
+            .day_change
+            .zip(before)
+            .filter(|(_, b)| *b > 0.0)
+            .map(|(change, b)| change / b * 100.0);
+    }
+    (view, positions)
+}
+
+/// What a line adds up: a holding, or one position of a holding.
+struct Item {
+    debt: bool,
+    value: Option<f64>,
+    cost: Option<f64>,
+    gain: Option<f64>,
+    day_change: Option<f64>,
+}
+
+impl From<&HoldingView> for Item {
+    fn from(h: &HoldingView) -> Self {
+        Item {
+            debt: h.debt,
+            value: h.value,
+            cost: h.cost,
+            gain: h.gain,
+            day_change: h.day_change,
+        }
     }
 }
 
-/// Adds up the valued holdings among `items`.
-fn line<'a>(label: &str, items: impl Iterator<Item = &'a HoldingView>) -> Line {
+impl From<&Position> for Item {
+    fn from(p: &Position) -> Self {
+        Item {
+            debt: p.debt,
+            value: p.value,
+            cost: p.cost,
+            gain: p.gain,
+            day_change: p.day_change,
+        }
+    }
+}
+
+/// Adds up the valued items.
+fn line(label: &str, items: impl Iterator<Item = Item>) -> Line {
     let mut out = Line {
         label: label.to_string(),
         ..Line::default()
     };
     let (mut gain, mut gain_cost, mut gains) = (0.0, 0.0, 0);
     let (mut change, mut previous, mut changes) = (0.0, 0.0, 0);
-    for holding in items {
-        let Some(value) = holding.value else {
+    for item in items {
+        let Some(value) = item.value else {
             continue;
         };
-        let sign = if holding.debt { -1.0 } else { 1.0 };
+        let sign = if item.debt { -1.0 } else { 1.0 };
         out.holdings += 1;
         out.value += sign * value;
-        if let (Some(g), Some(cost)) = (holding.gain, holding.cost) {
+        if let (Some(g), Some(cost)) = (item.gain, item.cost) {
             gain += g;
             gain_cost += cost;
             gains += 1;
         }
-        match holding.day_change {
+        match item.day_change {
             Some(c) => {
                 change += sign * c;
                 previous += sign * (value - c);
@@ -300,17 +461,18 @@ fn line<'a>(label: &str, items: impl Iterator<Item = &'a HoldingView>) -> Line {
     out
 }
 
-fn grouped(holdings: &[HoldingView], label: impl Fn(&HoldingView) -> &str) -> Vec<Line> {
-    let mut groups: BTreeMap<&str, Vec<&HoldingView>> = BTreeMap::new();
-    for holding in holdings.iter().filter(|h| h.value.is_some()) {
-        groups
-            .entry(label(holding).trim())
-            .or_default()
-            .push(holding);
+/// One line per distinct label, largest first.
+fn grouped<'a, T: 'a>(items: &'a [T], label: impl Fn(&T) -> &str) -> Vec<Line>
+where
+    Item: From<&'a T>,
+{
+    let mut groups: BTreeMap<&str, Vec<&T>> = BTreeMap::new();
+    for item in items.iter().filter(|i| Item::from(*i).value.is_some()) {
+        groups.entry(label(item).trim()).or_default().push(item);
     }
     let mut lines: Vec<Line> = groups
         .into_iter()
-        .map(|(name, members)| line(name, members.into_iter()))
+        .map(|(name, members)| line(name, members.into_iter().map(Item::from)))
         .collect();
     lines.sort_by(|a, b| {
         b.value
@@ -321,18 +483,13 @@ fn grouped(holdings: &[HoldingView], label: impl Fn(&HoldingView) -> &str) -> Ve
     lines
 }
 
-/// Values every holding in the book's view currency and totals them.
-pub fn value(book: &Book) -> PortfolioView {
-    value_with(book, &LastPrices::new())
-}
-
-/// [`value`], using the last known price for holdings with none today.
-pub fn value_with(book: &Book, last: &LastPrices) -> PortfolioView {
-    let holdings: Vec<HoldingView> = book
-        .holdings
-        .iter()
-        .map(|h| value_holding(book, h, last.get(&h.id)))
-        .collect();
+/// Totals a set of valued holdings and their positions.
+fn assemble(
+    view_currency: &str,
+    holdings: Vec<HoldingView>,
+    positions: Vec<Position>,
+    accounts: Vec<AccountView>,
+) -> PortfolioView {
     let sum = |debt: bool| {
         holdings
             .iter()
@@ -340,17 +497,126 @@ pub fn value_with(book: &Book, last: &LastPrices) -> PortfolioView {
             .filter_map(|h| h.value)
             .sum::<f64>()
     };
+    let mut owners: Vec<String> = positions
+        .iter()
+        .map(|p| p.owner.trim().to_string())
+        .filter(|o| !o.is_empty())
+        .collect();
+    owners.sort();
+    owners.dedup();
     PortfolioView {
-        view_currency: book.view_currency.clone(),
+        view_currency: view_currency.to_string(),
         assets: sum(false),
         debts: sum(true),
-        total: line("", holdings.iter()),
+        total: line("", holdings.iter().map(Item::from)),
         by_type: grouped(&holdings, |h| &h.asset_type),
         by_subtype: grouped(&holdings, |h| &h.subtype),
         by_theme: grouped(&holdings, |h| &h.theme),
+        by_account: grouped(&positions, |p| &p.account),
+        by_owner: grouped(&positions, |p| &p.owner),
+        by_tax: grouped(&positions, |p| &p.tax_treatment),
         unvalued: holdings.iter().filter(|h| h.value.is_none()).count() as u32,
+        positions,
+        accounts,
+        owners,
         holdings,
     }
+}
+
+/// Values every holding in the book's view currency and totals them.
+pub fn value(book: &Book) -> PortfolioView {
+    value_with(book, &LastPrices::new())
+}
+
+/// [`value`], using the last known price for holdings with none today.
+pub fn value_with(book: &Book, last: &LastPrices) -> PortfolioView {
+    let mut holdings = Vec::new();
+    let mut positions = Vec::new();
+    for holding in &book.holdings {
+        let (view, parts) = value_holding(book, holding, last.get(&holding.id));
+        holdings.push(view);
+        positions.extend(parts);
+    }
+    let accounts = book
+        .accounts
+        .iter()
+        .map(|a| AccountView {
+            id: a.id.clone(),
+            name: a.name.clone(),
+            owner: a.owner.clone(),
+            tax_treatment: a.tax_treatment.clone(),
+        })
+        .collect();
+    assemble(&book.view_currency, holdings, positions, accounts)
+}
+
+/// The same portfolio seen as one owner's: only what that owner holds, with
+/// every figure and total recomputed. Holdings the owner has no part of drop
+/// out; a holding shared with another owner shows this owner's share.
+pub fn scope_to_owner(view: &PortfolioView, owner: &str) -> PortfolioView {
+    let positions: Vec<Position> = view
+        .positions
+        .iter()
+        .filter(|p| p.owner.trim() == owner.trim())
+        .cloned()
+        .collect();
+    let holdings = view
+        .holdings
+        .iter()
+        .filter_map(|holding| {
+            let parts: Vec<&Position> = positions
+                .iter()
+                .filter(|p| p.holding_id == holding.id)
+                .collect();
+            if parts.is_empty() {
+                return None;
+            }
+            // A sum is only known when every part is.
+            let total = |pick: fn(&Position) -> Option<f64>| {
+                parts.iter().map(|p| pick(p)).sum::<Option<f64>>()
+            };
+            let value = total(|p| p.value);
+            let cost = total(|p| p.cost);
+            let gain = if holding.debt {
+                None
+            } else {
+                value.zip(cost).map(|(v, c)| v - c)
+            };
+            let day_change = total(|p| p.day_change);
+            let before = value.zip(day_change).map(|(v, d)| v - d);
+            Some(HoldingView {
+                quantity: parts.iter().map(|p| p.quantity).sum(),
+                value,
+                cost,
+                gain,
+                gain_pct: gain
+                    .zip(cost)
+                    .filter(|(_, c)| *c > 0.0)
+                    .map(|(g, c)| g / c * 100.0),
+                day_change,
+                day_change_pct: day_change
+                    .zip(before)
+                    .filter(|(_, b)| *b > 0.0)
+                    .map(|(d, b)| d / b * 100.0),
+                lots: holding
+                    .lots
+                    .iter()
+                    .filter(|l| l.owner.trim() == owner.trim())
+                    .cloned()
+                    .collect(),
+                ..holding.clone()
+            })
+        })
+        .collect();
+    let mut scoped = assemble(
+        &view.view_currency,
+        holdings,
+        positions,
+        view.accounts.clone(),
+    );
+    // The filter still offers every owner.
+    scoped.owners = view.owners.clone();
+    scoped
 }
 
 #[cfg(test)]
@@ -360,6 +626,9 @@ mod tests {
 
     fn lot(quantity: f64, cost: Option<f64>) -> Lot {
         Lot {
+            account: String::new(),
+            owner: String::new(),
+            tax_treatment: String::new(),
             id: "l_x".into(),
             row: 2,
             quantity: Some(quantity),
@@ -397,6 +666,7 @@ mod tests {
             view_currency: view.into(),
             history_estimated: false,
             holdings,
+            accounts: vec![],
             orphan_lots: vec![],
             rates: vec![
                 Rate {
@@ -571,6 +841,157 @@ mod tests {
         assert_eq!(view.holdings[1].price_date, None);
         // Without a fallback the holding is left out, as before.
         assert_eq!(value(&b).unvalued, 1);
+    }
+
+    fn held(quantity: f64, cost: f64, account: &str, owner: &str, tax: &str) -> Lot {
+        Lot {
+            id: format!("l_{account}"),
+            row: 2,
+            quantity: Some(quantity),
+            purchase_date: None,
+            cost_basis: Some(cost),
+            account: account.into(),
+            owner: owner.into(),
+            tax_treatment: tax.into(),
+        }
+    }
+
+    /// Apple at two brokers under two owners, a house held directly by the
+    /// trust, and a mortgage in Isaac's name.
+    fn household() -> Book {
+        let mut aapl = holding(
+            "AAPL",
+            "Stocks",
+            "USD",
+            100.0,
+            vec![
+                held(10.0, 500.0, "Schwab", "Isaac", "Taxable"),
+                held(5.0, 400.0, "Schwab", "Isaac", "Taxable"),
+                held(30.0, 2400.0, "Fidelity IRA", "Trust", "Tax-deferred"),
+            ],
+        );
+        aapl.change = Some(1.0);
+        let house = holding(
+            "House",
+            "Real estate",
+            "USD",
+            500_000.0,
+            vec![held(1.0, 400_000.0, "", "Trust", "")],
+        );
+        let mut loan = holding(
+            "Loan",
+            "Debt",
+            "USD",
+            100_000.0,
+            vec![held(1.0, 150_000.0, "", "Isaac", "")],
+        );
+        loan.debt = true;
+        book("USD", vec![aapl, house, loan])
+    }
+
+    #[test]
+    fn a_holding_is_split_into_a_position_per_account() {
+        let view = value(&household());
+        let apple: Vec<&Position> = view
+            .positions
+            .iter()
+            .filter(|p| p.holding_id == "h_aapl")
+            .collect();
+        assert_eq!(apple.len(), 2);
+        let schwab = apple[0];
+        assert_eq!(
+            (
+                schwab.account.as_str(),
+                schwab.owner.as_str(),
+                schwab.tax_treatment.as_str()
+            ),
+            ("Schwab", "Isaac", "Taxable")
+        );
+        assert_eq!(
+            (schwab.quantity, schwab.value, schwab.cost, schwab.gain),
+            (15.0, Some(1500.0), Some(900.0), Some(600.0))
+        );
+        assert_eq!(schwab.day_change, Some(15.0));
+        assert_eq!(
+            (apple[1].quantity, apple[1].value, apple[1].gain),
+            (30.0, Some(3000.0), Some(600.0))
+        );
+        // The positions of a holding add up to the holding.
+        assert_eq!(view.holdings[0].value, Some(4500.0));
+        assert_eq!(view.holdings[0].lots[2].account, "Fidelity IRA");
+    }
+
+    #[test]
+    fn totals_by_account_owner_and_tax_treatment() {
+        let view = value(&household());
+        let find =
+            |lines: &[Line], label: &str| lines.iter().find(|l| l.label == label).map(|l| l.value);
+        assert_eq!(find(&view.by_account, "Schwab"), Some(1500.0));
+        assert_eq!(find(&view.by_account, "Fidelity IRA"), Some(3000.0));
+        // The house and the loan are outside any account: 500,000 - 100,000.
+        assert_eq!(find(&view.by_account, ""), Some(400_000.0));
+        assert_eq!(find(&view.by_owner, "Trust"), Some(503_000.0));
+        assert_eq!(find(&view.by_owner, "Isaac"), Some(1500.0 - 100_000.0));
+        assert_eq!(find(&view.by_tax, "Tax-deferred"), Some(3000.0));
+        assert_eq!(find(&view.by_tax, "Taxable"), Some(1500.0));
+        assert_eq!(view.owners, vec!["Isaac", "Trust"]);
+        // Every breakdown adds up to net worth.
+        for lines in [
+            &view.by_account,
+            &view.by_owner,
+            &view.by_tax,
+            &view.by_type,
+        ] {
+            assert!(close(
+                lines.iter().map(|l| l.value).sum::<f64>(),
+                view.total.value
+            ));
+        }
+    }
+
+    #[test]
+    fn a_portfolio_can_be_seen_as_one_owners() {
+        let view = value(&household());
+        let isaac = scope_to_owner(&view, "Isaac");
+        // Isaac's 15 Apple shares and the loan; not the house, not the IRA.
+        assert_eq!(
+            isaac
+                .holdings
+                .iter()
+                .map(|h| h.key.as_str())
+                .collect::<Vec<_>>(),
+            vec!["AAPL", "Loan"]
+        );
+        let apple = &isaac.holdings[0];
+        assert_eq!(
+            (apple.quantity, apple.value, apple.gain, apple.lots.len()),
+            (15.0, Some(1500.0), Some(600.0), 2)
+        );
+        assert_eq!(
+            (isaac.assets, isaac.debts, isaac.total.value),
+            (1500.0, 100_000.0, -98_500.0)
+        );
+        assert_eq!(
+            isaac
+                .by_type
+                .iter()
+                .map(|l| l.label.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Debt", "Stocks"]
+        );
+        assert_eq!(isaac.by_account.len(), 2);
+        assert_eq!(
+            isaac.owners, view.owners,
+            "the filter still offers every owner"
+        );
+
+        let trust = scope_to_owner(&view, "Trust");
+        assert_eq!(trust.total.value, 503_000.0);
+        assert!(close(
+            isaac.total.value + trust.total.value,
+            view.total.value
+        ));
+        assert!(scope_to_owner(&view, "Nobody").holdings.is_empty());
     }
 
     #[test]

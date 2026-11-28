@@ -16,7 +16,13 @@ rowMetadata(developerMetadata(metadataId,metadataKey,metadataValue)),\
 rowData(values(userEnteredValue,effectiveValue))))";
 
 /// The tabs read at every sync. History tabs are read separately, later.
-pub const DATA_TABS: &[&str] = &[tab::HOLDINGS, tab::LOTS, tab::RATES, tab::SETTINGS];
+pub const DATA_TABS: &[&str] = &[
+    tab::HOLDINGS,
+    tab::LOTS,
+    tab::RATES,
+    tab::SETTINGS,
+    tab::ACCOUNTS,
+];
 
 /// Body for `spreadsheets.getByDataFilter` selecting the data tabs by their
 /// metadata, whatever they are called and wherever they sit.

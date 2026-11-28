@@ -28,12 +28,15 @@ pub mod meta {
     /// On a Lots row: the id of the holding the lot was last resolved to. Lets
     /// the app follow a holding that was renamed directly in the sheet.
     pub const LOT_HOLDING: &str = "cc.lot.holding";
+    /// On an Accounts row: the account id.
+    pub const ACCOUNT_ROW: &str = "cc.account";
 }
 
 /// Tab keys.
 pub mod tab {
     pub const HOLDINGS: &str = "holdings";
     pub const LOTS: &str = "lots";
+    pub const ACCOUNTS: &str = "accounts";
     pub const RATES: &str = "rates";
     pub const SETTINGS: &str = "settings";
     pub const SNAPSHOTS: &str = "snapshots";
@@ -113,6 +116,11 @@ pub const TABS: &[TabSpec] = &[
             col("quantity", "Quantity"),
             col("purchase_date", "Purchase date"),
             col("cost_basis", "Cost basis"),
+            // Where the lot is held. Names a row of the Accounts tab.
+            col("account", "Account"),
+            // Who owns it, for lots held outside any account. A lot in an
+            // account takes the account's owner.
+            col("owner", "Owner"),
         ],
     },
     TabSpec {
@@ -145,6 +153,11 @@ pub const TABS: &[TabSpec] = &[
             col("cost_basis", "Cost basis"),
             col("income_rate", "Income rate"),
             col("source", "Source"),
+            // A holding spread over several accounts is logged once per
+            // account, so history can be split by account, owner and tax.
+            col("account", "Account"),
+            col("owner", "Owner"),
+            col("tax_treatment", "Tax treatment"),
         ],
     },
     TabSpec {
@@ -155,6 +168,21 @@ pub const TABS: &[TabSpec] = &[
             col("date", "Date"),
             col("currency", "Currency"),
             col("to_usd", "To USD"),
+        ],
+    },
+    TabSpec {
+        key: tab::ACCOUNTS,
+        title: "Accounts",
+        initial_rows: 100,
+        columns: &[
+            col("id", "ID"),
+            // What the user calls it, such as "Schwab brokerage ..123". Unique.
+            col("name", "Account"),
+            // The person or entity that owns everything in the account.
+            col("owner", "Owner"),
+            // Free text. The app suggests Taxable, Tax-deferred and Tax-free,
+            // which exist in most countries under local names.
+            col("tax_treatment", "Tax treatment"),
         ],
     },
 ];
@@ -473,6 +501,25 @@ pub fn setup_requests(view_currency: &str, app_version: &str) -> Vec<Value> {
         "rule": {
             "condition": {"type": "ONE_OF_RANGE", "values": [{
                 "userEnteredValue": format!("='{}'!{letter}2:{letter}", TABS[holdings].title),
+            }]},
+            "showCustomUi": true,
+            "strict": false,
+        },
+    }}));
+    // Lots name their account the same way.
+    let (accounts, name_col) = position(tab::ACCOUNTS, "name");
+    let (_, account_col) = position(tab::LOTS, "account");
+    let letter = column_letters(name_col);
+    requests.push(json!({"setDataValidation": {
+        "range": {
+            "sheetId": creation_sheet_id(lots),
+            "startRowIndex": 1,
+            "startColumnIndex": account_col,
+            "endColumnIndex": account_col + 1,
+        },
+        "rule": {
+            "condition": {"type": "ONE_OF_RANGE", "values": [{
+                "userEnteredValue": format!("='{}'!{letter}2:{letter}", TABS[accounts].title),
             }]},
             "showCustomUi": true,
             "strict": false,

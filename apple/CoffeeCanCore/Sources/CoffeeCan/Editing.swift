@@ -1,0 +1,844 @@
+import CoffeeCanCore
+import SwiftUI
+
+/// What the editor sheet is open on.
+enum EditorTarget: Identifiable {
+    case new
+    case existing(HoldingView)
+
+    var id: String {
+        switch self {
+        case .new: "new"
+        case .existing(let holding): holding.id
+        }
+    }
+}
+
+/// How a holding gets its price.
+enum PriceKind: String, CaseIterable, Identifiable {
+    case market = "Market price"
+    case manual = "My own value"
+    case formula = "Formula"
+
+    var id: String { rawValue }
+
+    init(source: String?) {
+        switch source {
+        case "ticker": self = .market
+        case "formula": self = .formula
+        default: self = .manual
+        }
+    }
+}
+
+enum Dates {
+    private static let formatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter
+    }()
+
+    static func iso(_ date: Date) -> String { formatter.string(from: date) }
+    static func parse(_ text: String) -> Date? { formatter.date(from: text) }
+}
+
+/// A number typed by the user. Accepts thousands separators.
+func parseNumber(_ text: String) -> Double? {
+    let cleaned = text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: "")
+    return cleaned.isEmpty ? nil : Double(cleaned)
+}
+
+func plain(_ value: Double) -> String {
+    value.formatted(.number.grouping(.never).precision(.fractionLength(0...8)))
+}
+
+/// One lot as the form holds it.
+struct LotDraft: Identifiable {
+    let id = UUID()
+    /// Set for lots that already exist in the sheet.
+    var original: LotView?
+    var quantity = ""
+    /// `YYYY-MM-DD`, or empty for no date.
+    var date = ""
+    var cost = ""
+    /// The account's name, or empty when the lot is held outside any account.
+    var account = ""
+    /// Who owns it. Only used when there is no account.
+    var owner = ""
+
+    init() {}
+
+    /// A new lot that starts where the previous one is held.
+    init(like previous: LotDraft?) {
+        account = previous?.account ?? ""
+        owner = previous?.owner ?? ""
+    }
+
+    init(_ lot: LotView) {
+        original = lot
+        quantity = lot.quantity.map(plain) ?? ""
+        cost = lot.costBasis.map(plain) ?? ""
+        date = lot.purchaseDate ?? ""
+        account = lot.account
+        // In an account the owner is the account's, not the lot's.
+        owner = lot.account.isEmpty ? lot.owner : ""
+    }
+
+    private var ownOwner: String { account.isEmpty ? owner.trimmingCharacters(in: .whitespaces) : "" }
+
+    /// The lot as a new row. Throws a sentence the form can show.
+    func asNew() throws -> NewLot {
+        guard let quantity = parseNumber(quantity) else { throw FormError("Each lot needs a quantity.") }
+        if !cost.trimmingCharacters(in: .whitespaces).isEmpty, parseNumber(cost) == nil {
+            throw FormError("“\(cost)” is not a number.")
+        }
+        let day = date.trimmingCharacters(in: .whitespaces)
+        if !day.isEmpty, Dates.parse(day) == nil {
+            throw FormError("Write the purchase date as year-month-day, like 2024-03-15.")
+        }
+        return NewLot(quantity: quantity, purchaseDate: day.isEmpty ? nil : day, costBasis: parseNumber(cost),
+                      account: account.isEmpty ? nil : account, owner: ownOwner.isEmpty ? nil : ownOwner)
+    }
+
+    /// What changed against the lot in the sheet, if anything.
+    func changes() throws -> LotChanges? {
+        guard let original else { return nil }
+        let new = try asNew()
+        var changes = LotChanges()
+        var changed = false
+        if new.quantity != original.quantity {
+            changes.quantity = new.quantity
+            changed = true
+        }
+        if new.purchaseDate != original.purchaseDate {
+            changes.purchaseDate = new.purchaseDate
+            changes.clearPurchaseDate = new.purchaseDate == nil
+            changed = true
+        }
+        if new.costBasis != original.costBasis {
+            changes.costBasis = new.costBasis
+            changes.clearCostBasis = new.costBasis == nil
+            changed = true
+        }
+        if account != original.account {
+            changes.account = account
+            changed = true
+        }
+        let before = original.account.isEmpty ? original.owner : ""
+        if ownOwner != before || (account.isEmpty && !original.account.isEmpty) {
+            changes.owner = ownOwner
+            changed = true
+        }
+        return changed ? changes : nil
+    }
+}
+
+struct FormError: LocalizedError {
+    let message: String
+    init(_ message: String) { self.message = message }
+    var errorDescription: String? { message }
+}
+
+/// The holding editor: a flat panel that slides in from the right.
+struct HoldingEditor: View {
+    @EnvironmentObject private var model: AppModel
+    let target: EditorTarget
+    let close: () -> Void
+
+    @State private var kind = PriceKind.market
+    @State private var symbol = ""
+    @State private var name = ""
+    @State private var value = ""
+    @State private var formula = ""
+    @State private var currency = "USD"
+    @State private var assetType = ""
+    @State private var subtype = ""
+    @State private var theme = ""
+    @State private var debt = false
+    @State private var lots: [LotDraft] = []
+
+    @State private var check: SymbolCheck?
+    @State private var checking = false
+    @State private var saving = false
+    @State private var problem: String?
+    @State private var confirmingDelete = false
+
+    private let catalog = CoffeeCanCore.catalog()
+
+    private var existing: HoldingView? {
+        if case .existing(let holding) = target { return holding }
+        return nil
+    }
+
+    private func dismiss() { close() }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text(existing?.name ?? "Add a holding")
+                    .font(.system(size: 20, weight: .semibold)).tracking(-0.3)
+                    .foregroundStyle(Ink.text).lineLimit(1)
+                Spacer()
+                Button(action: close) {
+                    Image(systemName: "xmark").font(.system(size: 11, weight: .bold))
+                }
+                .buttonStyle(QuietButtonStyle())
+                .keyboardShortcut(.cancelAction)
+                .disabled(saving)
+            }
+            .padding(.horizontal, 28)
+            .padding(.top, 40)
+            .padding(.bottom, 18)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 30) {
+                    priceSection
+                    groupingSection
+                    lotsSection
+                }
+                .padding(.horizontal, 28)
+                .padding(.bottom, 28)
+            }
+            .scrollIndicators(.never)
+
+            Hairline()
+            bottomBar
+        }
+        .frame(width: 460)
+        .frame(maxHeight: .infinity)
+        .background(Ink.background)
+        .overlay(alignment: .leading) { Rectangle().fill(Ink.line).frame(width: 1) }
+        .onAppear(perform: load)
+    }
+
+    // MARK: Sections
+
+    private var priceSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Tabs(options: PriceKind.allCases.map { ($0, $0.rawValue) }, selection: $kind)
+                .padding(.leading, -11)
+            switch kind {
+            case .market:
+                HStack(alignment: .bottom, spacing: 8) {
+                    Field(label: "Symbol", text: $symbol, prompt: "AAPL, LON:VOD, BTCUSD", onSubmit: lookUp)
+                        .onChange(of: symbol) { check = nil }
+                    Button(checking ? "Checking" : "Look up", action: lookUp)
+                        .buttonStyle(QuietButtonStyle(tint: Ink.text))
+                        .disabled(checking || symbol.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .padding(.bottom, 3)
+                }
+                if let check {
+                    checkResult(check)
+                } else {
+                    Flow(spacing: 6) {
+                        ForEach(catalog.symbols, id: \.symbol) { item in
+                            Chip(title: item.label) {
+                                symbol = item.symbol
+                                if assetType.isEmpty { assetType = item.assetType }
+                                if subtype.isEmpty { subtype = item.subtype }
+                                lookUp()
+                            }
+                        }
+                    }
+                    hint("Prices come from Google Finance. Look the symbol up to see what Google has for it.")
+                }
+            case .manual:
+                Field(label: "Name", text: $name, prompt: "House, savings account, car loan")
+                HStack(spacing: 10) {
+                    Field(label: "Value per unit", text: $value, prompt: "650,000")
+                    Field(label: "Currency", text: $currency).frame(width: 96)
+                }
+                hint("You keep this value up to date yourself, here or in the spreadsheet.")
+            case .formula:
+                Field(label: "Name", text: $name)
+                Field(label: "Formula", text: $formula,
+                      prompt: existing == nil ? "=IMPORTXML(…)" : "Leave empty to keep the current formula", monospaced: true)
+                Field(label: "Currency", text: $currency).frame(width: 96)
+                hint("Any Google Sheets formula that returns a price. One that fetches from a website needs a one-time approval in Google Sheets.")
+            }
+        }
+    }
+
+    private func hint(_ text: String) -> some View {
+        Text(text).font(.system(size: 12)).lineSpacing(2).foregroundStyle(Ink.muted)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func checkResult(_ check: SymbolCheck) -> some View {
+        let (text, color): (String, Color) = switch check.status {
+        case .priced:
+            ("\(check.name ?? check.symbol)  ·  \(Format.price(check.price, check.currency ?? ""))", Ink.up)
+        case .knownButUnpriced:
+            ("Google knows \(check.symbol) but is not giving a price right now. You can still add it.", Ink.down)
+        case .unsupportedExchange:
+            ("Google has no prices for this exchange. Use “My own value” instead.", Ink.alert)
+        case .notFound:
+            ("Google does not know “\(check.symbol)”. Check the spelling, or use “My own value”.", Ink.alert)
+        }
+        return Text(text).font(.body13).foregroundStyle(color).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var groupingSection: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            suggesting("Asset type", $assetType, typeSuggestions)
+                .onChange(of: assetType) {
+                    // A new holding of a debt type is a debt unless the user says otherwise.
+                    if existing == nil, let known = catalog.assetTypes.first(where: { $0.name.caseInsensitiveCompare(assetType) == .orderedSame }) {
+                        debt = known.debt
+                    }
+                }
+            suggesting("Subtype", $subtype, subtypeSuggestions)
+            suggesting("Theme", $theme, themeSuggestions, prompt: "Optional, for example AI or Rental")
+            Chip(title: debt ? "Counts as a debt" : "Count as a debt", selected: debt) { debt.toggle() }
+        }
+    }
+
+    /// A field with the values already in use offered underneath.
+    private func suggesting(_ label: String, _ text: Binding<String>, _ suggestions: [String], prompt: String = "") -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Field(label: label, text: text, prompt: prompt)
+            let offered = suggestions.filter { $0.caseInsensitiveCompare(text.wrappedValue) != .orderedSame }
+            if !offered.isEmpty {
+                Flow(spacing: 5) {
+                    ForEach(offered, id: \.self) { suggestion in
+                        Chip(title: suggestion) { text.wrappedValue = suggestion }
+                    }
+                }
+            }
+        }
+    }
+
+    private var lotsSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Eyebrow("Lots")
+            ForEach($lots) { $lot in
+                LotEditor(lot: $lot) { lots.removeAll { $0.id == lot.id } }
+            }
+            Button("Add a lot") { lots.append(LotDraft(like: lots.last)) }
+                .buttonStyle(QuietButtonStyle(tint: Ink.text))
+                .padding(.leading, -10)
+            hint("Each lot is one purchase: how many, when, what it cost in total, and where it is held. For a house or an account balance, use a quantity of 1.")
+        }
+    }
+
+    private var bottomBar: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let problem {
+                Text(problem).font(.body13).foregroundStyle(Ink.alert).fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 4) {
+                if existing != nil {
+                    if confirmingDelete {
+                        Button("Delete it and its lots") { delete() }.buttonStyle(QuietButtonStyle(tint: Ink.alert))
+                        Button("Keep") { confirmingDelete = false }.buttonStyle(QuietButtonStyle())
+                    } else {
+                        Button("Delete") { confirmingDelete = true }.buttonStyle(QuietButtonStyle()).disabled(saving)
+                    }
+                }
+                Spacer()
+                if saving {
+                    Text("Saving to your spreadsheet").font(.system(size: 12)).foregroundStyle(Ink.muted).padding(.trailing, 6)
+                }
+                Button(existing == nil ? "Add" : "Save", action: save)
+                    .buttonStyle(PrimaryButtonStyle())
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(saving || checking)
+            }
+            .padding(.leading, existing == nil ? 0 : -10)
+        }
+        .padding(.horizontal, 28)
+        .padding(.vertical, 16)
+    }
+
+    // MARK: Suggestions
+
+    private var holdings: [HoldingView] { model.view?.holdings ?? [] }
+
+    private func merged(_ shipped: [String], _ used: [String]) -> [String] {
+        var out = shipped
+        for value in used.sorted() where !value.isEmpty && !out.contains(where: { $0.caseInsensitiveCompare(value) == .orderedSame }) {
+            out.append(value)
+        }
+        return out
+    }
+
+    private var typeSuggestions: [String] {
+        merged(catalog.assetTypes.map(\.name), holdings.map(\.assetType))
+    }
+
+    private var subtypeSuggestions: [String] {
+        let same: (String) -> Bool = { $0.caseInsensitiveCompare(assetType) == .orderedSame }
+        let shipped = catalog.assetTypes.first { same($0.name) }?.subtypes ?? []
+        return merged(shipped, holdings.filter { same($0.assetType) }.map(\.subtype))
+    }
+
+    private var themeSuggestions: [String] {
+        merged([], holdings.map(\.theme))
+    }
+
+    // MARK: Actions
+
+    private func load() {
+        currency = model.view?.viewCurrency ?? "USD"
+        guard let holding = existing else {
+            lots = [LotDraft()]
+            return
+        }
+        kind = PriceKind(source: holding.priceSource)
+        symbol = holding.key
+        name = holding.key
+        value = holding.price.map(plain) ?? ""
+        currency = holding.currency
+        assetType = holding.assetType
+        subtype = holding.subtype
+        theme = holding.theme
+        debt = holding.debt
+        lots = holding.lots.map(LotDraft.init)
+    }
+
+    private func lookUp() {
+        let typed = symbol
+        checking = true
+        problem = nil
+        Task {
+            do {
+                let result = try await model.checkSymbol(typed)
+                // Ignore the answer if the field changed while Google was asked.
+                if typed == symbol {
+                    check = result
+                    if result.status == .priced || result.status == .knownButUnpriced {
+                        symbol = result.symbol
+                        check = result
+                    }
+                }
+            } catch {
+                problem = error.localizedDescription
+            }
+            checking = false
+        }
+    }
+
+    /// The price input for the current form, or nil when it is unchanged.
+    private func priceInput() throws -> PriceInput? {
+        switch kind {
+        case .market:
+            return existing?.priceSource == "ticker" ? nil : .ticker
+        case .manual:
+            guard let number = parseNumber(value) else { throw FormError("Enter the value as a number.") }
+            if existing?.priceSource == "manual", existing?.price == number { return nil }
+            return .manual(number)
+        case .formula:
+            let text = formula.trimmingCharacters(in: .whitespaces)
+            if text.isEmpty {
+                if existing?.priceSource == "formula" { return nil }
+                throw FormError("Enter the formula, starting with =.")
+            }
+            return .formula(text)
+        }
+    }
+
+    private func save() {
+        problem = nil
+        saving = true
+        Task {
+            do {
+                if kind == .market { try await confirmSymbol() }
+                if let holding = existing {
+                    try await update(holding)
+                } else {
+                    try await add()
+                }
+                dismiss()
+            } catch CoffeeCanError.InvalidInput(let message) {
+                problem = message.prefix(1).uppercased() + message.dropFirst() + "."
+            } catch {
+                problem = error.localizedDescription
+            }
+            saving = false
+        }
+    }
+
+    /// Makes sure Google knows the symbol before it is written to the sheet.
+    private func confirmSymbol() async throws {
+        // An existing ticker whose symbol is unchanged was checked when added.
+        if let holding = existing, holding.priceSource == "ticker", holding.key == symbol { return }
+        let result: SymbolCheck
+        if let check {
+            result = check
+        } else {
+            result = try await model.checkSymbol(symbol)
+        }
+        check = result
+        switch result.status {
+        case .priced, .knownButUnpriced:
+            symbol = result.symbol
+        case .unsupportedExchange:
+            throw FormError("Google has no prices for this exchange. Use “My own value” instead.")
+        case .notFound:
+            throw FormError("Google does not know “\(result.symbol)”.")
+        }
+    }
+
+    private var key: String {
+        (kind == .market ? symbol : name).trimmingCharacters(in: .whitespaces)
+    }
+
+    private func add() async throws {
+        guard let price = try priceInput() else { return }
+        let holding = NewHolding(
+            key: key,
+            name: nil,
+            assetType: assetType,
+            subtype: subtype,
+            theme: theme,
+            debt: debt,
+            // A ticker takes the currency Google quotes it in.
+            currency: kind == .market ? nil : currency,
+            price: price,
+            yieldPct: nil,
+            incomeMonthly: nil
+        )
+        try await model.addHolding(holding, lots: try lots.map { try $0.asNew() })
+    }
+
+    private func update(_ holding: HoldingView) async throws {
+        var changes = HoldingChanges()
+        if key != holding.key { changes.key = key }
+        if assetType != holding.assetType { changes.assetType = assetType }
+        if subtype != holding.subtype { changes.subtype = subtype }
+        if theme != holding.theme { changes.theme = theme }
+        if debt != holding.debt { changes.debt = debt }
+        if kind != .market, currency.uppercased() != holding.currency { changes.currency = currency }
+        changes.price = try priceInput()
+
+        var edits: [LotEdit] = []
+        var added: [NewLot] = []
+        for lot in lots {
+            if let original = lot.original {
+                if let changed = try lot.changes() {
+                    edits.append(LotEdit(lotId: original.id, changes: changed))
+                }
+            } else {
+                added.append(try lot.asNew())
+            }
+        }
+        let kept = Set(lots.compactMap { $0.original?.id })
+        let deleted = holding.lots.map(\.id).filter { !kept.contains($0) }
+        try await model.saveHolding(id: holding.id, changes: changes, lotEdits: edits, newLots: added, deleted: deleted)
+    }
+
+    private func delete() {
+        guard let holding = existing else { return }
+        saving = true
+        Task {
+            do {
+                try await model.deleteHolding(id: holding.id)
+                dismiss()
+            } catch {
+                problem = error.localizedDescription
+            }
+            saving = false
+        }
+    }
+}
+
+/// One lot in the holding editor: its figures, and where it is held.
+struct LotEditor: View {
+    @EnvironmentObject private var model: AppModel
+    @Binding var lot: LotDraft
+    let remove: () -> Void
+    @State private var choosing = false
+    @State private var creating = false
+
+    private var accounts: [AccountView] { model.view?.accounts ?? [] }
+    private var owners: [String] { model.view?.owners ?? [] }
+
+    private var held: String {
+        if let account = accounts.first(where: { $0.name == lot.account }) {
+            return account.owner.isEmpty ? account.name : "\(account.name)  ·  \(account.owner)"
+        }
+        if !lot.account.isEmpty { return lot.account }
+        return lot.owner.isEmpty ? "Not in an account" : "Not in an account  ·  \(lot.owner)"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .bottom, spacing: 8) {
+                Field(label: "Quantity", text: $lot.quantity, prompt: "1").frame(width: 96)
+                Field(label: "Bought", text: $lot.date, prompt: "2024-03-15").frame(width: 120)
+                Field(label: "Total cost", text: $lot.cost, prompt: "Optional")
+                Button(action: remove) {
+                    Image(systemName: "minus").font(.system(size: 11, weight: .bold)).frame(width: 8, height: 14)
+                }
+                .buttonStyle(QuietButtonStyle())
+                .padding(.bottom, 3)
+                .help("Remove this lot")
+            }
+            Button {
+                choosing.toggle()
+                creating = false
+            } label: {
+                HStack(spacing: 6) {
+                    Text(held)
+                    Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
+                        .rotationEffect(.degrees(choosing ? 180 : 0))
+                }
+            }
+            .buttonStyle(QuietButtonStyle(tint: lot.account.isEmpty && lot.owner.isEmpty ? Ink.muted : Ink.text))
+            .padding(.leading, -10)
+
+            if choosing {
+                VStack(alignment: .leading, spacing: 10) {
+                    Flow(spacing: 5) {
+                        ForEach(accounts, id: \.id) { account in
+                            Chip(title: account.name, selected: lot.account == account.name) {
+                                lot.account = account.name
+                                choosing = false
+                            }
+                        }
+                        Chip(title: "Not in an account", selected: lot.account.isEmpty) { lot.account = "" }
+                        Chip(title: "New account", selected: creating) { creating.toggle() }
+                    }
+                    if creating {
+                        NewAccountForm { name in
+                            lot.account = name
+                            creating = false
+                            choosing = false
+                        }
+                    } else if lot.account.isEmpty {
+                        // Held directly, like a house: say whose it is.
+                        Field(label: "Owner", text: $lot.owner, prompt: "Optional, for example your name or a trust")
+                        let offered = owners.filter { $0 != lot.owner }
+                        if !offered.isEmpty {
+                            Flow(spacing: 5) {
+                                ForEach(offered, id: \.self) { name in Chip(title: name) { lot.owner = name } }
+                            }
+                        }
+                    }
+                }
+                .padding(.bottom, 4)
+            }
+            Hairline()
+        }
+    }
+}
+
+/// How an account's contents are taxed: three suggestions that exist in most
+/// countries, or anything the user types.
+struct TaxTreatmentPicker: View {
+    @Binding var treatment: String
+    private let suggestions = CoffeeCanCore.catalog().taxTreatments
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Eyebrow("Tax treatment")
+            Flow(spacing: 5) {
+                ForEach(suggestions, id: \.name) { suggestion in
+                    Chip(title: suggestion.name, selected: treatment.caseInsensitiveCompare(suggestion.name) == .orderedSame) {
+                        treatment = suggestion.name
+                    }
+                }
+            }
+            if let known = suggestions.first(where: { $0.name.caseInsensitiveCompare(treatment) == .orderedSame }) {
+                Text(known.examples).font(.system(size: 12)).foregroundStyle(Ink.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Field(label: "", text: $treatment, prompt: "Or type your own, for example the name your country uses")
+        }
+    }
+}
+
+/// Creates an account in place, from inside a lot.
+struct NewAccountForm: View {
+    @EnvironmentObject private var model: AppModel
+    let created: (String) -> Void
+    @State private var name = ""
+    @State private var owner = ""
+    @State private var treatment = "Taxable"
+    @State private var saving = false
+    @State private var problem: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Field(label: "Account name", text: $name, prompt: "Schwab brokerage ..123")
+            Field(label: "Owner", text: $owner, prompt: "Who owns what is in it")
+            let offered = (model.view?.owners ?? []).filter { $0 != owner }
+            if !offered.isEmpty {
+                Flow(spacing: 5) {
+                    ForEach(offered, id: \.self) { existing in Chip(title: existing) { owner = existing } }
+                }
+            }
+            TaxTreatmentPicker(treatment: $treatment)
+            if let problem { Text(problem).font(.body13).foregroundStyle(Ink.alert) }
+            Button(saving ? "Creating" : "Create account") {
+                saving = true
+                problem = nil
+                let (name, owner, treatment) = (name, owner, treatment)
+                Task {
+                    do {
+                        try await model.addAccount(name: name, owner: owner, taxTreatment: treatment)
+                        created(name.trimmingCharacters(in: .whitespaces))
+                    } catch CoffeeCanError.InvalidInput(let message) {
+                        problem = message.prefix(1).uppercased() + message.dropFirst() + "."
+                    } catch {
+                        problem = error.localizedDescription
+                    }
+                    saving = false
+                }
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(saving || name.trimmingCharacters(in: .whitespaces).isEmpty)
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.line, lineWidth: 1))
+    }
+}
+
+/// The accounts panel: every account with its owner and tax treatment.
+struct AccountsEditor: View {
+    @EnvironmentObject private var model: AppModel
+    let close: () -> Void
+    @State private var adding = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("Accounts and owners")
+                    .font(.system(size: 20, weight: .semibold)).tracking(-0.3).foregroundStyle(Ink.text)
+                Spacer()
+                Button(action: close) { Image(systemName: "xmark").font(.system(size: 11, weight: .bold)) }
+                    .buttonStyle(QuietButtonStyle())
+                    .keyboardShortcut(.cancelAction)
+            }
+            .padding(.horizontal, 28)
+            .padding(.top, 40)
+            .padding(.bottom, 10)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    Text("An account is where things are held, such as a brokerage or a pension. Everything in it belongs to its owner and is taxed the same way. Put a lot in an account from the holding it belongs to.")
+                        .font(.system(size: 12)).lineSpacing(2).foregroundStyle(Ink.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    let accounts = model.view?.accounts ?? []
+                    if accounts.isEmpty, !adding {
+                        Text("No accounts yet.").font(.body14).foregroundStyle(Ink.muted)
+                    }
+                    ForEach(accounts, id: \.id) { account in
+                        AccountRow(account: account, value: model.view?.byAccount.first { $0.label == account.name }?.value)
+                            .id("\(account.id)|\(account.name)|\(account.owner)|\(account.taxTreatment)")
+                    }
+                    if adding {
+                        NewAccountForm { _ in adding = false }
+                    } else {
+                        Button("Add an account") { adding = true }
+                            .buttonStyle(QuietButtonStyle(tint: Ink.text))
+                            .padding(.leading, -10)
+                    }
+                }
+                .padding(.horizontal, 28)
+                .padding(.bottom, 28)
+            }
+            .scrollIndicators(.never)
+        }
+        .frame(width: 460)
+        .frame(maxHeight: .infinity)
+        .background(Ink.background)
+        .overlay(alignment: .leading) { Rectangle().fill(Ink.line).frame(width: 1) }
+    }
+}
+
+/// One account: a summary line that opens into its fields.
+struct AccountRow: View {
+    @EnvironmentObject private var model: AppModel
+    let account: AccountView
+    let value: Double?
+    @State private var open = false
+    @State private var name = ""
+    @State private var owner = ""
+    @State private var treatment = ""
+    @State private var saving = false
+    @State private var problem: String?
+    @State private var confirmingDelete = false
+
+    private var changed: Bool {
+        name != account.name || owner != account.owner || treatment != account.taxTreatment
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Button {
+                open.toggle()
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(account.name).font(.system(size: 15, weight: .medium)).foregroundStyle(Ink.text)
+                        Text([account.owner.isEmpty ? "No owner set" : account.owner, account.taxTreatment].joined(separator: "  ·  "))
+                            .font(.system(size: 12)).foregroundStyle(Ink.muted)
+                    }
+                    Spacer()
+                    Text(Format.money(value)).font(.figure).foregroundStyle(value == nil ? Ink.faint : Ink.text)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if open {
+                Field(label: "Account name", text: $name)
+                Field(label: "Owner", text: $owner, prompt: "Who owns what is in it")
+                let offered = (model.view?.owners ?? []).filter { $0 != owner }
+                if !offered.isEmpty {
+                    Flow(spacing: 5) {
+                        ForEach(offered, id: \.self) { existing in Chip(title: existing) { owner = existing } }
+                    }
+                }
+                TaxTreatmentPicker(treatment: $treatment)
+                if let problem {
+                    Text(problem).font(.body13).foregroundStyle(Ink.alert).fixedSize(horizontal: false, vertical: true)
+                }
+                HStack(spacing: 4) {
+                    if confirmingDelete {
+                        Button("Delete this account") { run { try await model.deleteAccount(id: account.id) } }
+                            .buttonStyle(QuietButtonStyle(tint: Ink.alert))
+                        Button("Keep") { confirmingDelete = false }.buttonStyle(QuietButtonStyle())
+                    } else {
+                        Button("Delete") { confirmingDelete = true }.buttonStyle(QuietButtonStyle()).disabled(saving)
+                    }
+                    Spacer()
+                    Button(saving ? "Saving" : "Save") {
+                        var changes = AccountChanges()
+                        if name != account.name { changes.name = name }
+                        if owner != account.owner { changes.owner = owner }
+                        if treatment != account.taxTreatment { changes.taxTreatment = treatment }
+                        run { try await model.updateAccount(id: account.id, changes: changes) }
+                    }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .disabled(saving || !changed)
+                }
+                .padding(.leading, -10)
+            }
+            Hairline()
+        }
+        .onAppear {
+            name = account.name
+            owner = account.owner
+            treatment = account.taxTreatment
+        }
+    }
+
+    private func run(_ work: @escaping () async throws -> Void) {
+        saving = true
+        problem = nil
+        Task {
+            do {
+                try await work()
+            } catch CoffeeCanError.InvalidInput(let message) {
+                problem = message.prefix(1).uppercased() + message.dropFirst() + "."
+            } catch {
+                problem = error.localizedDescription
+            }
+            saving = false
+            confirmingDelete = false
+        }
+    }
+}
