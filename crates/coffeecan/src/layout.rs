@@ -213,6 +213,7 @@ pub fn create_body(title: &str, time_zone: &str) -> Value {
 pub enum Cell<'a> {
     /// Clears the cell.
     Blank,
+    Bool(bool),
     Text(&'a str),
     Number(f64),
     Formula(&'a str),
@@ -221,6 +222,7 @@ pub enum Cell<'a> {
 fn cell(value: Cell, bold: bool) -> Value {
     let entered = match value {
         Cell::Blank => json!({}),
+        Cell::Bool(b) => json!({"boolValue": b}),
         Cell::Text(s) => json!({"stringValue": s}),
         Cell::Number(n) => json!({"numberValue": n}),
         Cell::Formula(f) => json!({"formulaValue": f}),
@@ -373,6 +375,13 @@ pub fn set_cells_request(
         "rows": [{"values": values}],
         "fields": "userEnteredValue",
     }})
+}
+
+/// Deletes whole rows: `start` inclusive, `end` exclusive, zero-based.
+pub fn delete_rows_request(sheet_id: i64, start: usize, end: usize) -> Value {
+    json!({"deleteDimension": {"range": {
+        "sheetId": sheet_id, "dimension": "ROWS", "startIndex": start, "endIndex": end,
+    }}})
 }
 
 /// Adds rows at the bottom of a tab.

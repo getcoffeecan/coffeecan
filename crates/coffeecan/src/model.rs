@@ -143,7 +143,7 @@ pub fn normalize_key(key: &str) -> String {
     key.trim().to_uppercase()
 }
 
-fn is_currency_code(text: &str) -> bool {
+pub(crate) fn is_currency_code(text: &str) -> bool {
     text.len() == 3 && text.bytes().all(|b| b.is_ascii_alphabetic())
 }
 
@@ -176,7 +176,7 @@ pub fn date_from_serial(serial: f64) -> Option<String> {
     Some(format!("{year:04}-{month:02}-{day:02}"))
 }
 
-fn is_iso_date(text: &str) -> bool {
+pub(crate) fn is_iso_date(text: &str) -> bool {
     let b = text.as_bytes();
     let digits = |range: std::ops::Range<usize>| b[range].iter().all(u8::is_ascii_digit);
     let parse = |range: std::ops::Range<usize>| text[range].parse::<u32>().unwrap_or(0);

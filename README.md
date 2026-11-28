@@ -1,16 +1,24 @@
 # Coffee Can
 
-A private portfolio and net worth tracker for people who check their
-investments about once a month.
+A private net worth tracker. Your data lives in your own Google Sheet. No
+server, no account with us, nothing we can see.
 
 - **Your Google Sheet is the database.** The app creates one spreadsheet in
   your own Google Drive and reads and writes only that file (OAuth scope
-  `drive.file`). There is no Coffee Can server, and the developer cannot see
-  your holdings.
-- **Prices come from `GOOGLEFINANCE` formulas** in that sheet. Anything Google
+  `drive.file`). It cannot see anything else in your Drive.
+- **There is no Coffee Can server.** The app talks to Google and to nothing
+  else. The developer has no way to see what you own, and there are no
+  analytics that could.
+- **No account connections.** The app never asks for bank or brokerage
+  logins. You enter what you hold: stocks, funds, crypto, property, cash,
+  debts.
+- **Prices come from `GOOGLEFINANCE` formulas** in your sheet. Anything Google
   cannot price can be entered by hand or with your own formula.
-- **You can edit the sheet directly.** Tabs and columns are tracked with
-  developer metadata, so renaming and reordering them is fine.
+- **The sheet stays yours.** Edit it directly, rename and reorder tabs and
+  columns, share it, or stop using the app and keep the spreadsheet.
+
+Private means private from us and from data brokers. Your data sits in your
+Google account, so Google's own privacy terms apply to it.
 
 Status: early development. Nothing here is usable as an app yet.
 

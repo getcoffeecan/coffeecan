@@ -4,6 +4,8 @@
 //! layout, reads and writes it through the Sheets API, and computes what the
 //! apps display. It holds no data of its own and talks to no other server.
 
+pub mod catalog;
+pub mod edits;
 pub mod error;
 pub mod formulas;
 pub mod google;
@@ -15,6 +17,7 @@ pub mod transport;
 pub mod upkeep;
 pub mod valuation;
 
+pub use edits::{HoldingPatch, LotPatch, NewHolding, NewLot, PriceInput};
 pub use error::{Error, Result};
 pub use google::{Google, TokenProvider};
 pub use model::{Book, Holding, Lot, Notice, PriceSource};
@@ -85,6 +88,90 @@ fn utc_stamp() -> String {
     // 25569 is the date serial of 1970-01-01.
     let stamp = model::datetime_from_serial(25_569.0 + seconds / 86_400.0).unwrap_or_default();
     format!("{stamp} UTC")
+}
+
+/// What Google says about a symbol the user typed.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SymbolStatus {
+    /// Google has a price for it.
+    Priced,
+    /// Google knows the symbol but is not giving a price right now.
+    KnownButUnpriced,
+    /// The symbol is on an exchange Google does not serve in Sheets.
+    UnsupportedExchange,
+    NotFound,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SymbolCheck {
+    /// The spelling that works in a sheet. People often copy symbols from the
+    /// Google Finance website, which puts the exchange last (`GCW00:COMEX`);
+    /// in a sheet it goes first.
+    pub symbol: String,
+    pub status: SymbolStatus,
+    pub name: Option<String>,
+    /// Per unit, in `currency`, converted from minor units such as pence.
+    pub price: Option<f64>,
+    pub currency: Option<String>,
+    /// Google's own words when there is no price.
+    pub message: Option<String>,
+}
+
+/// Spellings worth trying for what the user typed: as typed, and with the
+/// two sides of a colon swapped.
+fn symbol_candidates(input: &str) -> Vec<String> {
+    let typed = input.trim().to_uppercase();
+    let mut out = vec![typed.clone()];
+    if let Some((left, right)) = typed.split_once(':') {
+        let swapped = format!("{}:{}", right.trim(), left.trim());
+        if !left.trim().is_empty() && !right.trim().is_empty() && swapped != typed {
+            out.push(swapped);
+        }
+    }
+    out
+}
+
+/// Reads one row of the scratch tab written by [`Engine::check_symbol`].
+fn read_symbol_row(symbol: &str, row: &raw::Row) -> SymbolCheck {
+    let price_cell = row.cell(1);
+    let quote = row.cell(3).text().map(|c| c.to_uppercase());
+    let (currency, scale) = match quote.as_deref() {
+        Some(code) => {
+            let (major, scale) = valuation::quote_unit(code);
+            (Some(major.to_string()), scale)
+        }
+        None => (None, 1.0),
+    };
+    let message = price_cell.error().map(str::to_string);
+    let status = match (price_cell.number(), message.as_deref()) {
+        (Some(_), _) => SymbolStatus::Priced,
+        (None, Some(m)) if m.contains("not authorized to access data for exchange") => {
+            SymbolStatus::UnsupportedExchange
+        }
+        (None, Some(m)) if m.contains("Historical GOOGLEFINANCE data is not available") => {
+            SymbolStatus::KnownButUnpriced
+        }
+        // The price formula's fallback hides Google's "not authorized" error, so
+        // exchanges known to be refused are recognised by their prefix.
+        _ if symbol.split_once(':').is_some_and(|(prefix, _)| {
+            catalog::EXCHANGES
+                .iter()
+                .any(|e| !e.supported && e.prefix == prefix)
+        }) =>
+        {
+            SymbolStatus::UnsupportedExchange
+        }
+        _ => SymbolStatus::NotFound,
+    };
+    SymbolCheck {
+        symbol: symbol.to_string(),
+        status,
+        // The name formula falls back to the symbol itself; that is not a name.
+        name: row.cell(2).text().filter(|name| name != symbol),
+        price: price_cell.number().map(|p| p * scale),
+        currency,
+        message,
+    }
 }
 
 /// A fresh id: the prefix plus five characters that are hard to misread.
@@ -205,6 +292,171 @@ impl Engine {
             notices: loaded.notices,
             nudged,
         })
+    }
+
+    /// Runs one edit: read the sheet, plan the writes against what was read,
+    /// apply them, and sync so the caller gets the portfolio as it now is.
+    fn edit(
+        &self,
+        spreadsheet_id: &str,
+        plan: impl FnOnce(&raw::Spreadsheet, &Book) -> Result<Vec<serde_json::Value>>,
+    ) -> Result<Synced> {
+        let (sheet, loaded) = self.load_with_sheet(spreadsheet_id)?;
+        let requests = plan(&sheet, &loaded.book)?;
+        if !requests.is_empty() {
+            self.google.batch_update(spreadsheet_id, requests)?;
+        }
+        let mut synced = self.sync(spreadsheet_id, false)?;
+        let mut repairs = loaded.repairs;
+        repairs.append(&mut synced.repairs);
+        synced.repairs = repairs;
+        Ok(synced)
+    }
+
+    /// Adds a holding and its first lots. Returns the new holding's id.
+    pub fn add_holding(
+        &self,
+        spreadsheet_id: &str,
+        holding: &NewHolding,
+        lots: &[NewLot],
+    ) -> Result<(String, Synced)> {
+        let id = new_id(repair::HOLDING_IDS.prefix);
+        let lot_ids: Vec<String> = lots
+            .iter()
+            .map(|_| new_id(repair::LOT_IDS.prefix))
+            .collect();
+        let synced = self.edit(spreadsheet_id, |sheet, book| {
+            edits::add_holding(sheet, book, holding, lots, &id, &lot_ids)
+        })?;
+        Ok((id, synced))
+    }
+
+    pub fn update_holding(
+        &self,
+        spreadsheet_id: &str,
+        holding_id: &str,
+        patch: &HoldingPatch,
+    ) -> Result<Synced> {
+        self.edit(spreadsheet_id, |sheet, book| {
+            edits::update_holding(sheet, book, holding_id, patch)
+        })
+    }
+
+    /// Deletes a holding and all its lots.
+    pub fn delete_holding(&self, spreadsheet_id: &str, holding_id: &str) -> Result<Synced> {
+        self.edit(spreadsheet_id, |sheet, book| {
+            edits::delete_holding(sheet, book, holding_id)
+        })
+    }
+
+    /// Adds a lot to a holding. Returns the new lot's id.
+    pub fn add_lot(
+        &self,
+        spreadsheet_id: &str,
+        holding_id: &str,
+        lot: &NewLot,
+    ) -> Result<(String, Synced)> {
+        let id = new_id(repair::LOT_IDS.prefix);
+        let synced = self.edit(spreadsheet_id, |sheet, book| {
+            edits::add_lot(sheet, book, holding_id, lot, &id)
+        })?;
+        Ok((id, synced))
+    }
+
+    pub fn update_lot(
+        &self,
+        spreadsheet_id: &str,
+        lot_id: &str,
+        patch: &LotPatch,
+    ) -> Result<Synced> {
+        self.edit(spreadsheet_id, |sheet, book| {
+            edits::update_lot(sheet, book, lot_id, patch)
+        })
+    }
+
+    pub fn delete_lot(&self, spreadsheet_id: &str, lot_id: &str) -> Result<Synced> {
+        self.edit(spreadsheet_id, |sheet, book| {
+            edits::delete_lot(sheet, book, lot_id)
+        })
+    }
+
+    /// Changes the currency every amount is shown in.
+    pub fn set_view_currency(&self, spreadsheet_id: &str, code: &str) -> Result<Synced> {
+        self.edit(spreadsheet_id, |sheet, _| {
+            edits::set_view_currency(sheet, code)
+        })
+    }
+
+    /// Asks Google about a symbol before the user commits to it.
+    ///
+    /// The app has no symbol search of its own (that would need a server), so
+    /// it writes the price formula into a hidden scratch tab of the user's
+    /// spreadsheet, reads what it evaluates to, and deletes the tab. Two
+    /// requests.
+    pub fn check_symbol(&self, spreadsheet_id: &str, input: &str) -> Result<SymbolCheck> {
+        let candidates = symbol_candidates(input);
+        if candidates[0].is_empty() {
+            return Err(Error::InvalidInput("type a symbol to check".into()));
+        }
+        let mut seed = [0u8; 4];
+        getrandom::getrandom(&mut seed).expect("system randomness");
+        let sheet_id = i64::from(u32::from_le_bytes(seed) >> 2) + 1_000_000;
+        let title = format!("_cc_scratch_{sheet_id}");
+
+        use layout::Cell;
+        let mut requests = vec![json!({"addSheet": {"properties": {
+            "sheetId": sheet_id, "title": title, "hidden": true,
+            "gridProperties": {"rowCount": candidates.len() + 1, "columnCount": 4},
+        }}})];
+        for (row, symbol) in candidates.iter().enumerate() {
+            let key = formulas::a1(0, row);
+            requests.push(layout::set_cells_request(
+                sheet_id,
+                row,
+                0,
+                &[
+                    Cell::Text(symbol),
+                    Cell::Formula(&formulas::price(&key)),
+                    Cell::Formula(&formulas::name(&key)),
+                    Cell::Formula(&formulas::quote_currency(&key)),
+                ],
+            ));
+        }
+        let written = self.google.batch_update_returning(
+            spreadsheet_id,
+            requests,
+            &format!("'{title}'!A1:D{}", candidates.len()),
+        );
+        // Remove the scratch tab whatever happened to the read.
+        let removed = self.google.batch_update(
+            spreadsheet_id,
+            vec![json!({"deleteSheet": {"sheetId": sheet_id}})],
+        );
+        let written = written?;
+        removed?;
+
+        let sheets = raw::parse(&written["updatedSpreadsheet"]);
+        let scratch = sheets
+            .tabs
+            .iter()
+            .find(|t| t.title.starts_with("_cc_scratch_"))
+            .ok_or_else(|| Error::Unexpected("the symbol check returned no scratch tab".into()))?;
+        let checks: Vec<SymbolCheck> = candidates
+            .iter()
+            .enumerate()
+            .filter_map(|(row, symbol)| Some(read_symbol_row(symbol, scratch.row(row)?)))
+            .collect();
+        // Prefer a spelling with a price, then one Google at least recognises.
+        let rank = |check: &SymbolCheck| match check.status {
+            SymbolStatus::Priced => 0,
+            SymbolStatus::KnownButUnpriced => 1,
+            SymbolStatus::UnsupportedExchange => 2,
+            SymbolStatus::NotFound => 3,
+        };
+        checks
+            .into_iter()
+            .min_by_key(rank)
+            .ok_or_else(|| Error::Unexpected("the symbol check returned no rows".into()))
     }
 
     /// Creates a new, empty Coffee Can spreadsheet in the user's Drive.
@@ -644,6 +896,157 @@ mod tests {
         let stamp = utc_stamp();
         assert_eq!(stamp.len(), "2026-11-29 10:00 UTC".len());
         assert!(stamp.ends_with(" UTC") && stamp.starts_with("20"));
+    }
+
+    #[test]
+    fn an_edit_is_read_write_read() {
+        let fake = Arc::new(FakeTransport::default());
+        let settled = raw::testing::synced().to_string();
+        for body in [settled.as_str(), "{}", settled.as_str()] {
+            fake.push(200, body);
+        }
+        let holding = NewHolding {
+            key: "MSFT".into(),
+            name: None,
+            asset_type: "Stocks".into(),
+            subtype: String::new(),
+            theme: String::new(),
+            debt: false,
+            currency: None,
+            price: PriceInput::Ticker,
+            yield_pct: None,
+            income_monthly: None,
+        };
+        let lot = NewLot {
+            quantity: 2.0,
+            purchase_date: None,
+            cost_basis: Some(900.0),
+        };
+        let (id, _) = Engine::with_google(client(&fake))
+            .add_holding("s1", &holding, &[lot])
+            .unwrap();
+        assert!(repair::is_well_formed(&id, "h_"));
+        let sent = fake.sent();
+        assert_eq!(sent.len(), 3);
+        let write = sent[1].body.as_deref().unwrap();
+        assert!(write.contains("MSFT") && write.contains(&id));
+    }
+
+    #[test]
+    fn a_rejected_edit_writes_nothing() {
+        let fake = Arc::new(FakeTransport::default());
+        fake.push(200, &raw::testing::synced().to_string());
+        let result = Engine::with_google(client(&fake)).delete_holding("s1", "h_nope1");
+        assert!(matches!(result, Err(Error::InvalidInput(_))));
+        assert_eq!(fake.sent().len(), 1);
+    }
+
+    #[test]
+    fn symbol_candidates_include_the_swapped_spelling() {
+        assert_eq!(
+            symbol_candidates(" gcw00:comex "),
+            vec!["GCW00:COMEX", "COMEX:GCW00"]
+        );
+        assert_eq!(symbol_candidates("msft"), vec!["MSFT"]);
+        assert_eq!(symbol_candidates("LON:"), vec!["LON:"]);
+    }
+
+    /// A scratch-tab response shaped like the one Google returns.
+    fn scratch_response(rows: &[(&str, serde_json::Value, &str, &str)]) -> String {
+        let text = |s: &str| {
+            if s.is_empty() {
+                json!({})
+            } else {
+                json!({"userEnteredValue": {"stringValue": s}, "effectiveValue": {"stringValue": s}})
+            }
+        };
+        let rows: Vec<_> = rows
+            .iter()
+            .map(|(symbol, price, name, currency)| json!({"values": [text(symbol), {"effectiveValue": price}, text(name), text(currency)]}))
+            .collect();
+        json!({"updatedSpreadsheet": {"sheets": [
+            {"properties": {"sheetId": 1, "title": "Holdings", "index": 0}},
+            {"properties": {"sheetId": 5_000_000, "title": "_cc_scratch_5000000", "index": 6}, "data": [{"rowData": rows}]},
+        ]}})
+        .to_string()
+    }
+
+    #[test]
+    fn check_symbol_prefers_the_spelling_google_prices_and_removes_the_tab() {
+        let no_data = json!({"errorValue": {"type": "N_A", "message": "the query for the symbol: 'VOD:LON' returned no data."}});
+        let fake = Arc::new(FakeTransport::default());
+        fake.push(
+            200,
+            &scratch_response(&[
+                ("VOD:LON", no_data, "VOD:LON", ""),
+                (
+                    "LON:VOD",
+                    json!({"numberValue": 104.1}),
+                    "Vodafone Group plc",
+                    "GBX",
+                ),
+            ]),
+        );
+        fake.push(200, "{}");
+        let check = Engine::with_google(client(&fake))
+            .check_symbol("s1", "vod:lon")
+            .unwrap();
+        assert_eq!(check.symbol, "LON:VOD");
+        assert_eq!(check.status, SymbolStatus::Priced);
+        assert_eq!(check.name.as_deref(), Some("Vodafone Group plc"));
+        assert_eq!(check.currency.as_deref(), Some("GBP"));
+        assert!((check.price.unwrap() - 1.041).abs() < 1e-9);
+        let sent = fake.sent();
+        assert_eq!(sent.len(), 2);
+        assert!(sent[1].body.as_deref().unwrap().contains("deleteSheet"));
+    }
+
+    #[test]
+    fn check_symbol_tells_refused_from_unknown_from_unsupported() {
+        let refused = json!({"errorValue": {"message": "Historical GOOGLEFINANCE data is not available outside of the Google Sheets UI."}});
+        let no_data = || json!({"errorValue": {"message": "returned no data."}});
+        let check = |input: &str, rows: &[(&str, serde_json::Value, &str, &str)]| {
+            let fake = Arc::new(FakeTransport::default());
+            fake.push(200, &scratch_response(rows));
+            fake.push(200, "{}");
+            Engine::with_google(client(&fake))
+                .check_symbol("s1", input)
+                .unwrap()
+        };
+        let gold = check(
+            "COMEX:GCW00",
+            &[
+                ("COMEX:GCW00", refused, "COMEX:GCW00", ""),
+                ("GCW00:COMEX", no_data(), "GCW00:COMEX", ""),
+            ],
+        );
+        assert_eq!(
+            (gold.status, gold.name),
+            (SymbolStatus::KnownButUnpriced, None)
+        );
+        let tokyo = check(
+            "TYO:7203",
+            &[
+                ("TYO:7203", no_data(), "TYO:7203", ""),
+                ("7203:TYO", no_data(), "7203:TYO", ""),
+            ],
+        );
+        assert_eq!(tokyo.status, SymbolStatus::UnsupportedExchange);
+        assert_eq!(
+            check("NOPE", &[("NOPE", no_data(), "NOPE", "")]).status,
+            SymbolStatus::NotFound
+        );
+    }
+
+    #[test]
+    fn check_symbol_still_removes_the_tab_when_the_write_fails() {
+        let fake = Arc::new(FakeTransport::default());
+        fake.push(400, r#"{"error":{"code":400,"message":"bad"}}"#);
+        fake.push(200, "{}");
+        assert!(Engine::with_google(client(&fake))
+            .check_symbol("s1", "MSFT")
+            .is_err());
+        assert_eq!(fake.sent().len(), 2);
     }
 
     #[test]

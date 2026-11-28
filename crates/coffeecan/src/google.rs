@@ -77,6 +77,29 @@ impl Google {
         self.call(Method::Post, &url, Some(&json!({ "requests": requests })))
     }
 
+    /// Applies requests atomically and returns the given range as it stands
+    /// afterwards, formulas already evaluated, in the shape `raw::parse` reads
+    /// under `updatedSpreadsheet`.
+    pub fn batch_update_returning(
+        &self,
+        spreadsheet_id: &str,
+        requests: Vec<Value>,
+        range: &str,
+    ) -> Result<Value> {
+        let url = format!(
+            "{SHEETS}/{}:batchUpdate?fields={}",
+            encode(spreadsheet_id),
+            encode("updatedSpreadsheet(sheets(properties(sheetId,title,index,gridProperties(rowCount,columnCount)),data(rowData(values(userEnteredValue,effectiveValue)))))")
+        );
+        let body = json!({
+            "requests": requests,
+            "includeSpreadsheetInResponse": true,
+            "responseIncludeGridData": true,
+            "responseRanges": [range],
+        });
+        self.call(Method::Post, &url, Some(&body))
+    }
+
     /// `spreadsheets.get` limited by a field mask and, optionally, A1 ranges.
     pub fn get_spreadsheet(
         &self,

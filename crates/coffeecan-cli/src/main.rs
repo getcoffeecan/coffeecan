@@ -3,7 +3,7 @@
 mod auth;
 
 use coffeecan::transport::UreqTransport;
-use coffeecan::{CreateOptions, Engine};
+use coffeecan::{CreateOptions, Engine, HoldingPatch, LotPatch, NewHolding, NewLot, PriceInput};
 use serde_json::json;
 use std::sync::Arc;
 
@@ -16,6 +16,19 @@ usage: coffeecan <command>
   find                         list Coffee Can spreadsheets this client can open
   use <spreadsheet-id>         make a spreadsheet current
   layout [spreadsheet-id]      show where tabs and columns are, by metadata
+  check SYMBOL                 ask Google about a symbol without adding it
+  add KEY [type=T] [subtype=S] [theme=X] [name=N] [currency=CCC] [debt=true]
+          [manual=PRICE | formula==FORMULA] [yield=PCT] [income=AMOUNT]
+          [lot=QTY[,YYYY-MM-DD[,COST]]]...
+                               add a holding (a ticker unless manual= or formula= is given)
+  set HOLDING-ID field=value...
+                               change a holding: key, name, type, subtype, theme, currency,
+                               debt, manual, formula, ticker=true, yield, income
+  rm HOLDING-ID                delete a holding and its lots
+  add-lot HOLDING-ID QTY [YYYY-MM-DD] [COST]
+  set-lot LOT-ID [quantity=Q] [date=YYYY-MM-DD] [cost=C]   (empty value clears date or cost)
+  rm-lot LOT-ID
+  currency CCC                 change the view currency
   show [spreadsheet-id] [--refresh]
                                sync and print the portfolio; --refresh forces fresh quotes
 ";
@@ -126,6 +139,184 @@ fn run(args: &[String]) -> Result<(), String> {
             }
             Ok(())
         }
+        Some("check") => {
+            let input = args.get(1).ok_or("usage: coffeecan check SYMBOL")?;
+            let check = engine()
+                .check_symbol(&current_or(None)?, input)
+                .map_err(fail)?;
+            println!(
+                "{}: {:?}\n  name: {}\n  price: {} {}{}",
+                check.symbol,
+                check.status,
+                check.name.as_deref().unwrap_or("-"),
+                check.price.map_or("-".to_string(), |p| format!("{p:.4}")),
+                check.currency.as_deref().unwrap_or(""),
+                check
+                    .message
+                    .map_or(String::new(), |m| format!("\n  Google says: {m}")),
+            );
+            Ok(())
+        }
+        Some("add") => {
+            let key = args
+                .get(1)
+                .ok_or("usage: coffeecan add KEY [field=value]...")?;
+            let fields = fields(&args[2..])?;
+            let get = |name: &str| {
+                fields
+                    .iter()
+                    .rev()
+                    .find(|(k, _)| k == name)
+                    .map(|(_, v)| v.clone())
+            };
+            let holding = NewHolding {
+                key: key.clone(),
+                name: get("name"),
+                asset_type: get("type").unwrap_or_default(),
+                subtype: get("subtype").unwrap_or_default(),
+                theme: get("theme").unwrap_or_default(),
+                debt: get("debt").is_some_and(|v| v == "true"),
+                currency: get("currency"),
+                price: price_input(get("manual"), get("formula"))?.unwrap_or(PriceInput::Ticker),
+                yield_pct: get("yield").map(|v| number(&v)).transpose()?,
+                income_monthly: get("income").map(|v| number(&v)).transpose()?,
+            };
+            let lots = fields
+                .iter()
+                .filter(|(k, _)| k == "lot")
+                .map(|(_, v)| {
+                    let parts: Vec<&str> = v.split(',').collect();
+                    Ok(NewLot {
+                        quantity: number(parts[0])?,
+                        purchase_date: parts
+                            .get(1)
+                            .filter(|d| !d.is_empty())
+                            .map(|d| d.to_string()),
+                        cost_basis: parts.get(2).map(|c| number(c)).transpose()?,
+                    })
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            let (id, synced) = engine()
+                .add_holding(&current_or(None)?, &holding, &lots)
+                .map_err(fail)?;
+            println!("added {id}");
+            print_brief(&synced);
+            Ok(())
+        }
+        Some("set") => {
+            let id = args
+                .get(1)
+                .ok_or("usage: coffeecan set HOLDING-ID field=value...")?;
+            let fields = fields(&args[2..])?;
+            let get = |name: &str| {
+                fields
+                    .iter()
+                    .rev()
+                    .find(|(k, _)| k == name)
+                    .map(|(_, v)| v.clone())
+            };
+            let optional = |name: &str| -> Result<Option<Option<f64>>, String> {
+                get(name)
+                    .map(|v| {
+                        if v.is_empty() {
+                            Ok(None)
+                        } else {
+                            number(&v).map(Some)
+                        }
+                    })
+                    .transpose()
+            };
+            let ticker = get("ticker")
+                .filter(|v| v == "true")
+                .map(|_| PriceInput::Ticker);
+            let patch = HoldingPatch {
+                key: get("key"),
+                name: get("name"),
+                asset_type: get("type"),
+                subtype: get("subtype"),
+                theme: get("theme"),
+                debt: get("debt").map(|v| v == "true"),
+                currency: get("currency"),
+                price: price_input(get("manual"), get("formula"))?.or(ticker),
+                yield_pct: optional("yield")?,
+                income_monthly: optional("income")?,
+            };
+            print_brief(
+                &engine()
+                    .update_holding(&current_or(None)?, id, &patch)
+                    .map_err(fail)?,
+            );
+            Ok(())
+        }
+        Some("rm") => {
+            let id = args.get(1).ok_or("usage: coffeecan rm HOLDING-ID")?;
+            print_brief(
+                &engine()
+                    .delete_holding(&current_or(None)?, id)
+                    .map_err(fail)?,
+            );
+            Ok(())
+        }
+        Some("add-lot") => {
+            let usage = "usage: coffeecan add-lot HOLDING-ID QTY [YYYY-MM-DD] [COST]";
+            let lot = NewLot {
+                quantity: number(args.get(2).ok_or(usage)?)?,
+                purchase_date: args.get(3).filter(|d| !d.is_empty()).cloned(),
+                cost_basis: args.get(4).map(|c| number(c)).transpose()?,
+            };
+            let (id, synced) = engine()
+                .add_lot(&current_or(None)?, args.get(1).ok_or(usage)?, &lot)
+                .map_err(fail)?;
+            println!("added {id}");
+            print_brief(&synced);
+            Ok(())
+        }
+        Some("set-lot") => {
+            let id = args
+                .get(1)
+                .ok_or("usage: coffeecan set-lot LOT-ID field=value...")?;
+            let fields = fields(&args[2..])?;
+            let get = |name: &str| {
+                fields
+                    .iter()
+                    .rev()
+                    .find(|(k, _)| k == name)
+                    .map(|(_, v)| v.clone())
+            };
+            let patch = LotPatch {
+                quantity: get("quantity").map(|v| number(&v)).transpose()?,
+                purchase_date: get("date").map(|v| Some(v).filter(|v| !v.is_empty())),
+                cost_basis: get("cost")
+                    .map(|v| {
+                        if v.is_empty() {
+                            Ok(None)
+                        } else {
+                            number(&v).map(Some)
+                        }
+                    })
+                    .transpose()?,
+            };
+            print_brief(
+                &engine()
+                    .update_lot(&current_or(None)?, id, &patch)
+                    .map_err(fail)?,
+            );
+            Ok(())
+        }
+        Some("rm-lot") => {
+            let id = args.get(1).ok_or("usage: coffeecan rm-lot LOT-ID")?;
+            print_brief(&engine().delete_lot(&current_or(None)?, id).map_err(fail)?);
+            Ok(())
+        }
+        Some("currency") => {
+            let code = args.get(1).ok_or("usage: coffeecan currency CCC")?;
+            print_brief(
+                &engine()
+                    .set_view_currency(&current_or(None)?, code)
+                    .map_err(fail)?,
+            );
+            Ok(())
+        }
         Some("show") => {
             let id = current_or(args.iter().skip(1).find(|a| !a.starts_with("--")))?;
             let force = args.iter().any(|a| a == "--refresh");
@@ -137,6 +328,81 @@ fn run(args: &[String]) -> Result<(), String> {
             print!("{USAGE}");
             Ok(())
         }
+    }
+}
+
+/// `name=value` arguments, in order. A value may itself contain `=`.
+fn fields(args: &[String]) -> Result<Vec<(String, String)>, String> {
+    args.iter()
+        .map(|arg| {
+            arg.split_once('=')
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .ok_or(format!("expected name=value, got '{arg}'"))
+        })
+        .collect()
+}
+
+fn number(text: &str) -> Result<f64, String> {
+    text.trim()
+        .replace(',', "")
+        .parse()
+        .map_err(|_| format!("'{text}' is not a number"))
+}
+
+fn price_input(
+    manual: Option<String>,
+    formula: Option<String>,
+) -> Result<Option<PriceInput>, String> {
+    match (manual, formula) {
+        (Some(_), Some(_)) => Err("give manual= or formula=, not both".into()),
+        (Some(value), None) => Ok(Some(PriceInput::Manual(number(&value)?))),
+        (None, Some(formula)) => Ok(Some(PriceInput::Formula(formula))),
+        (None, None) => Ok(None),
+    }
+}
+
+/// One line per holding with its lots, for checking the effect of an edit.
+fn print_brief(synced: &coffeecan::Synced) {
+    let view = &synced.view;
+    println!(
+        "net worth {} {}  ({} holdings, {} unvalued)",
+        money(Some(view.total.value)),
+        view.view_currency,
+        view.holdings.len(),
+        view.unvalued
+    );
+    for h in &view.holdings {
+        let labels = [h.asset_type.as_str(), h.subtype.as_str(), h.theme.as_str()].join(" / ");
+        println!(
+            "  {:<8} {:<14} {:<26} {:<7} {:>10} {:>12} {}{}{}",
+            h.id,
+            h.key,
+            h.name.chars().take(26).collect::<String>(),
+            h.price_source.as_deref().unwrap_or("none"),
+            h.quantity,
+            money(h.value.map(|v| if h.debt { -v } else { v })),
+            labels,
+            if h.debt { "  (debt)" } else { "" },
+            h.problem
+                .as_ref()
+                .map_or(String::new(), |p| format!("  ! {p}")),
+        );
+        for lot in &h.lots {
+            println!(
+                "      {:<8} qty {:<8} bought {:<10} cost {}",
+                lot.id,
+                lot.quantity.map_or("-".to_string(), |q| q.to_string()),
+                lot.purchase_date.as_deref().unwrap_or("-"),
+                lot.cost_basis
+                    .map_or("-".to_string(), |c| format!("{c:.2}")),
+            );
+        }
+    }
+    for repair in &synced.repairs {
+        println!("  repair: {repair:?}");
+    }
+    for notice in &synced.notices {
+        println!("  notice: {notice:?}");
     }
 }
 

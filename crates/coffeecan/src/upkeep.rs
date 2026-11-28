@@ -79,6 +79,20 @@ fn holdings_formulas(tab: &Tab, book: &Book, plan: &mut Plan) {
                 written += 1;
             }
         }
+        // Record the currency once Google has told us what the quote is in,
+        // so the cost basis keeps its currency even if the quote later fails.
+        if let (Some(column), Some(quote)) = (tab.column("currency"), &holding.quote_currency) {
+            if is_ticker && row.cell(column).is_empty() {
+                let currency = quote_unit(quote).0;
+                plan.requests.push(layout::set_cells_request(
+                    tab.sheet_id,
+                    index,
+                    column,
+                    &[Cell::Text(currency)],
+                ));
+                written += 1;
+            }
+        }
         // The name is the user's to override: only fill it when empty.
         if let Some(column) = tab.column("name") {
             if is_ticker && row.cell(column).is_empty() {
