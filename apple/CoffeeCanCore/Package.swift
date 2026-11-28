@@ -10,6 +10,7 @@ let package = Package(
         .library(name: "CoffeeCanCore", targets: ["CoffeeCanCore"]),
         .executable(name: "coffeecan-probe", targets: ["CoffeeCanProbe"]),
         .executable(name: "CoffeeCanApp", targets: ["CoffeeCanApp"]),
+        .executable(name: "CoffeeCan", targets: ["CoffeeCan"]),
     ],
     targets: [
         // The Rust core as a static library, with its C header.
@@ -22,6 +23,8 @@ let package = Package(
         .executableTarget(name: "CoffeeCanProbe", dependencies: ["CoffeeCanCore", "CoffeeCanDev"]),
         // A bare window showing a synced portfolio. Not the real app.
         .executableTarget(name: "CoffeeCanApp", dependencies: ["CoffeeCanCore", "CoffeeCanDev"]),
+        // The Mac app: Google sign-in, keychain, and the interface.
+        .executableTarget(name: "CoffeeCan", dependencies: ["CoffeeCanCore"]),
     ],
     swiftLanguageVersions: [.v5]
 )

@@ -1,0 +1,334 @@
+// Google sign-in for the Mac app.
+//
+// OAuth for installed apps with PKCE (RFC 8252). The only scope asked for is
+// `drive.file`: files this app created, nothing else in the user's Drive.
+// The refresh token is kept in the keychain and nowhere else.
+
+import AppKit
+import CoffeeCanCore
+import CryptoKit
+import Foundation
+import Network
+import Security
+
+/// The OAuth client this build signs in with. The repository contains none:
+/// a release build bundles `credentials.json`; a build from source reads the
+/// developer's own from `~/.config/coffee-can/credentials.json`.
+struct GoogleClient {
+    let id: String
+    /// Desktop-type clients have one. Google does not treat it as a secret.
+    let secret: String?
+    let authEndpoint = "https://accounts.google.com/o/oauth2/v2/auth"
+    let tokenEndpoint = "https://oauth2.googleapis.com/token"
+    static let scope = "https://www.googleapis.com/auth/drive.file"
+
+    static func load() -> GoogleClient? {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let candidates = [
+            Bundle.main.url(forResource: "credentials", withExtension: "json"),
+            home.appendingPathComponent(".config/coffee-can/credentials.json"),
+        ]
+        for url in candidates.compactMap({ $0 }) {
+            guard let data = try? Data(contentsOf: url),
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
+            let client = (json["installed"] as? [String: Any]) ?? json
+            if let id = client["client_id"] as? String, !id.isEmpty {
+                return GoogleClient(id: id, secret: client["client_secret"] as? String)
+            }
+        }
+        return nil
+    }
+}
+
+enum SignInError: LocalizedError {
+    case noClient
+    case cancelled
+    case refused(String)
+    case missingPermission
+    case network(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .noClient:
+            "This build has no Google client ID. Save a Desktop app OAuth client as ~/.config/coffee-can/credentials.json."
+        case .cancelled:
+            "Sign-in was not completed."
+        case .refused(let reason):
+            "Google did not complete the sign-in (\(reason))."
+        case .missingPermission:
+            "Coffee Can needs permission to use the spreadsheet it creates. Sign in again and leave that box ticked."
+        case .network(let reason):
+            reason
+        }
+    }
+}
+
+/// The refresh token, in the login keychain.
+enum Keychain {
+    private static let service = "app.coffeecan"
+    private static let account = "google-refresh-token"
+
+    private static var query: [CFString: Any] {
+        [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: account]
+    }
+
+    static func save(_ token: String) {
+        SecItemDelete(query as CFDictionary)
+        var item = query
+        item[kSecValueData] = Data(token.utf8)
+        SecItemAdd(item as CFDictionary, nil)
+    }
+
+    static func load() -> String? {
+        var lookup = query
+        lookup[kSecReturnData] = true
+        lookup[kSecMatchLimit] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(lookup as CFDictionary, &result) == errSecSuccess,
+              let data = result as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    static func delete() {
+        SecItemDelete(query as CFDictionary)
+    }
+}
+
+/// Waits on 127.0.0.1 for Google's redirect after the user signs in.
+private final class LoopbackReceiver: @unchecked Sendable {
+    private let listener: NWListener
+    private let queue = DispatchQueue(label: "app.coffeecan.signin")
+    private var finish: ((Result<[String: String], Error>) -> Void)?
+
+    init() throws {
+        let parameters = NWParameters.tcp
+        // Loopback only: nothing off this machine can reach the listener.
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        listener = try NWListener(using: parameters)
+    }
+
+    /// Starts listening and returns the port once it is known.
+    func start() async throws -> UInt16 {
+        try await withCheckedThrowingContinuation { continuation in
+            // The handler runs on `queue` only, so this flag needs no lock.
+            final class Once: @unchecked Sendable { var done = false }
+            let once = Once()
+            listener.stateUpdateHandler = { [listener] state in
+                guard !once.done else { return }
+                switch state {
+                case .ready:
+                    once.done = true
+                    continuation.resume(returning: listener.port?.rawValue ?? 0)
+                case .failed(let error):
+                    once.done = true
+                    continuation.resume(throwing: error)
+                default:
+                    break
+                }
+            }
+            listener.newConnectionHandler = { [weak self] connection in self?.handle(connection) }
+            listener.start(queue: queue)
+        }
+    }
+
+    /// The query parameters of the redirect, once it arrives.
+    func redirect() async throws -> [String: String] {
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                queue.async { self.finish = { continuation.resume(with: $0) } }
+            }
+        } onCancel: {
+            queue.async { self.complete(.failure(SignInError.cancelled)) }
+        }
+    }
+
+    func stop() {
+        listener.cancel()
+    }
+
+    private func complete(_ result: Result<[String: String], Error>) {
+        finish?(result)
+        finish = nil
+    }
+
+    private func handle(_ connection: NWConnection) {
+        connection.start(queue: queue)
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 16_384) { [weak self] data, _, _, _ in
+            let request = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            // "GET /?code=...&state=... HTTP/1.1"
+            let target = request.split(separator: " ").dropFirst().first.map(String.init) ?? ""
+            let items = URLComponents(string: "http://127.0.0.1\(target)")?.queryItems ?? []
+            let parameters = Dictionary(items.compactMap { item in item.value.map { (item.name, $0) } }) { first, _ in first }
+            // Browsers also ask for /favicon.ico; only the redirect carries these.
+            let isRedirect = parameters["code"] != nil || parameters["error"] != nil
+            let page = isRedirect
+                ? "<html><body style='font: 16px -apple-system; margin: 4em'><h2>You're signed in.</h2><p>You can close this tab and return to Coffee Can.</p></body></html>"
+                : ""
+            let response = "HTTP/1.1 \(isRedirect ? "200 OK" : "404 Not Found")\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(page.utf8.count)\r\nConnection: close\r\n\r\n\(page)"
+            connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in connection.cancel() })
+            if isRedirect {
+                self?.complete(.success(parameters))
+            }
+        }
+    }
+}
+
+/// One signed-in Google account. Hands the core access tokens, refreshing
+/// them from the keychain's refresh token when they expire.
+final class GoogleSession: AccessTokens, @unchecked Sendable {
+    private let client: GoogleClient
+    private let lock = NSLock()
+    private var refreshToken: String
+    private var accessTokenValue: String?
+    private var expires = Date.distantPast
+
+    private init(client: GoogleClient, refreshToken: String) {
+        self.client = client
+        self.refreshToken = refreshToken
+    }
+
+    /// The session left by an earlier sign-in, if there is one.
+    static func restore() -> GoogleSession? {
+        guard let client = GoogleClient.load(), let token = Keychain.load() else { return nil }
+        return GoogleSession(client: client, refreshToken: token)
+    }
+
+    /// Opens the browser for the user to sign in and waits for the answer.
+    static func signIn() async throws -> GoogleSession {
+        guard let client = GoogleClient.load() else { throw SignInError.noClient }
+        let receiver = try LoopbackReceiver()
+        defer { receiver.stop() }
+        let redirectURI = "http://127.0.0.1:\(try await receiver.start())"
+
+        let verifier = random()
+        let challenge = base64URL(Data(SHA256.hash(data: Data(verifier.utf8))))
+        let state = random()
+        var url = URLComponents(string: client.authEndpoint)!
+        url.queryItems = [
+            URLQueryItem(name: "client_id", value: client.id),
+            URLQueryItem(name: "redirect_uri", value: redirectURI),
+            URLQueryItem(name: "response_type", value: "code"),
+            URLQueryItem(name: "scope", value: GoogleClient.scope),
+            URLQueryItem(name: "code_challenge", value: challenge),
+            URLQueryItem(name: "code_challenge_method", value: "S256"),
+            URLQueryItem(name: "state", value: state),
+            URLQueryItem(name: "access_type", value: "offline"),
+            URLQueryItem(name: "prompt", value: "consent"),
+        ]
+        let signInPage = url.url!
+        await MainActor.run { _ = NSWorkspace.shared.open(signInPage) }
+
+        let answer = try await receiver.redirect()
+        if let error = answer["error"] {
+            throw error == "access_denied" ? SignInError.cancelled : SignInError.refused(error)
+        }
+        guard let code = answer["code"], answer["state"] == state else { throw SignInError.refused("unexpected reply") }
+
+        var form = [
+            "code": code,
+            "client_id": client.id,
+            "redirect_uri": redirectURI,
+            "grant_type": "authorization_code",
+            "code_verifier": verifier,
+        ]
+        form["client_secret"] = client.secret
+        let reply = try await post(client.tokenEndpoint, form)
+        // Google lets the user untick the permission and still finish signing in.
+        guard (reply["scope"] as? String ?? "").contains(GoogleClient.scope) else { throw SignInError.missingPermission }
+        guard let refresh = reply["refresh_token"] as? String, let access = reply["access_token"] as? String else {
+            throw SignInError.refused(reply["error_description"] as? String ?? "no token returned")
+        }
+        Keychain.save(refresh)
+        let session = GoogleSession(client: client, refreshToken: refresh)
+        session.accessTokenValue = access
+        session.expires = Date().addingTimeInterval((reply["expires_in"] as? Double ?? 3600) - 60)
+        return session
+    }
+
+    /// Forgets the account on this Mac and asks Google to revoke the grant.
+    func signOut() {
+        Keychain.delete()
+        var request = URLRequest(url: URL(string: "https://oauth2.googleapis.com/revoke")!)
+        request.httpMethod = "POST"
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Data("token=\(refreshToken)".utf8)
+        URLSession.shared.dataTask(with: request).resume()
+    }
+
+    /// The address of the signed-in account, to show in the app. Read with
+    /// the same narrow permission; no profile scope is requested.
+    func accountEmail() async -> String? {
+        guard let token = try? accessToken(),
+              let url = URL(string: "https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)") else { return nil }
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        guard let (data, _) = try? await URLSession.shared.data(for: request),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let user = json["user"] as? [String: Any] else { return nil }
+        return user["emailAddress"] as? String
+    }
+
+    // MARK: AccessTokens (called by the core from a background thread)
+
+    func accessToken() throws -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        if let token = accessTokenValue, expires > Date() {
+            return token
+        }
+        var form = ["client_id": client.id, "refresh_token": refreshToken, "grant_type": "refresh_token"]
+        form["client_secret"] = client.secret
+
+        let done = DispatchSemaphore(value: 0)
+        var outcome: Result<[String: Any], Error> = .failure(URLError(.unknown))
+        Task.detached { [endpoint = client.tokenEndpoint] in
+            do { outcome = .success(try await Self.post(endpoint, form)) } catch { outcome = .failure(error) }
+            done.signal()
+        }
+        done.wait()
+
+        switch outcome {
+        case .failure(let error):
+            throw CoffeeCanError.Network(message: error.localizedDescription)
+        case .success(let reply):
+            guard let token = reply["access_token"] as? String else {
+                // The grant was revoked or expired: the user has to sign in again.
+                throw CoffeeCanError.Auth(message: reply["error_description"] as? String ?? "Sign in to Google again.")
+            }
+            accessTokenValue = token
+            expires = Date().addingTimeInterval((reply["expires_in"] as? Double ?? 3600) - 60)
+            return token
+        }
+    }
+
+    // MARK: Helpers
+
+    private static func post(_ endpoint: String, _ form: [String: String]) async throws -> [String: Any] {
+        var request = URLRequest(url: URL(string: endpoint)!)
+        request.httpMethod = "POST"
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        var body = URLComponents()
+        body.queryItems = form.map { URLQueryItem(name: $0.key, value: $0.value) }
+        // URLComponents leaves "+" alone, which a form would read as a space.
+        request.httpBody = body.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B").data(using: .utf8)
+        do {
+            let (data, _) = try await URLSession.shared.data(for: request)
+            return (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        } catch {
+            throw SignInError.network(error.localizedDescription)
+        }
+    }
+
+    private static func random() -> String {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        return base64URL(Data(bytes))
+    }
+
+    private static func base64URL(_ data: Data) -> String {
+        data.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+}

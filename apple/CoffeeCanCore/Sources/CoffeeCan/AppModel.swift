@@ -1,0 +1,194 @@
+import CoffeeCanCore
+import Foundation
+
+/// Where the app is in getting to a portfolio on screen.
+enum Stage: Equatable {
+    case signedOut
+    case signingIn
+    /// Signed in, looking for the user's spreadsheet.
+    case finding
+    /// Signed in, no spreadsheet yet: offer to create one.
+    case needsSpreadsheet
+    /// More than one spreadsheet was found: let the user pick.
+    case choosing([SpreadsheetRef])
+    case ready
+}
+
+@MainActor
+final class AppModel: ObservableObject {
+    @Published var stage: Stage = .signedOut
+    @Published var account: String?
+    @Published var view: PortfolioView?
+    @Published var history: History?
+    @Published var notices: [String] = []
+    @Published var repairs: [String] = []
+    /// One line about what the app is doing or what went wrong.
+    @Published var status = ""
+    @Published var working = false
+    @Published var problem: String?
+
+    private var session: GoogleSession?
+    private var core: CoffeeCan?
+    private(set) var spreadsheet: SpreadsheetRef?
+
+    private let defaults = UserDefaults.standard
+    private let spreadsheetKey = "spreadsheet"
+
+    private var cacheDirectory: String {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return base.appendingPathComponent("CoffeeCan/cache").path
+    }
+
+    // MARK: Launch and sign-in
+
+    func start() {
+        guard stage == .signedOut, let restored = GoogleSession.restore() else { return }
+        adopt(restored)
+    }
+
+    func signIn() {
+        stage = .signingIn
+        problem = nil
+        Task {
+            do {
+                adopt(try await GoogleSession.signIn())
+            } catch {
+                stage = .signedOut
+                problem = error.localizedDescription
+            }
+        }
+    }
+
+    func signOut() {
+        session?.signOut()
+        session = nil
+        core = nil
+        spreadsheet = nil
+        defaults.removeObject(forKey: spreadsheetKey)
+        account = nil
+        view = nil
+        history = nil
+        notices = []
+        stage = .signedOut
+    }
+
+    private func adopt(_ session: GoogleSession) {
+        self.session = session
+        core = CoffeeCan(cacheDir: cacheDirectory, tokens: session)
+        Task { account = await session.accountEmail() }
+        if let saved = defaults.dictionary(forKey: spreadsheetKey) as? [String: String], let id = saved["id"] {
+            open(SpreadsheetRef(id: id, name: saved["name"] ?? "", url: saved["url"] ?? ""))
+        } else {
+            findSpreadsheet()
+        }
+    }
+
+    // MARK: Finding or creating the spreadsheet
+
+    func findSpreadsheet() {
+        guard let core else { return }
+        stage = .finding
+        run("Looking for your spreadsheet") {
+            try core.findSpreadsheets()
+        } then: { found in
+            switch found.count {
+            case 0: self.stage = .needsSpreadsheet
+            case 1: self.open(found[0])
+            default: self.stage = .choosing(found)
+            }
+        }
+    }
+
+    func createSpreadsheet(currency: String) {
+        guard let core else { return }
+        let zone = TimeZone.current.identifier
+        run("Creating your spreadsheet") {
+            try core.createSpreadsheet(title: "Coffee Can", viewCurrency: currency, timeZone: zone)
+        } then: { created in
+            self.open(created)
+        }
+    }
+
+    func open(_ sheet: SpreadsheetRef) {
+        spreadsheet = sheet
+        defaults.set(["id": sheet.id, "name": sheet.name, "url": sheet.url], forKey: spreadsheetKey)
+        stage = .ready
+        view = core?.cachedView(spreadsheetId: sheet.id)
+        refresh()
+    }
+
+    // MARK: The portfolio
+
+    func refresh(force: Bool = false) {
+        guard let core, let sheet = spreadsheet, !working else { return }
+        run("Updating") {
+            try core.sync(spreadsheetId: sheet.id, forceRefresh: force)
+        } then: { synced in
+            self.view = synced.view
+            self.notices = synced.notices
+            self.repairs = synced.repairs
+            self.loadHistory()
+        }
+    }
+
+    private func loadHistory() {
+        guard let core, let sheet = spreadsheet else { return }
+        run("Updating history") {
+            try core.updateHistory(spreadsheetId: sheet.id)
+        } then: { update in
+            self.view = update.view
+            self.history = update.history
+            if let problem = update.problem {
+                self.status = "History is incomplete: \(problem)"
+            }
+        }
+    }
+
+    /// Runs a blocking core call off the main actor and hands back its result.
+    private func run<T: Sendable>(
+        _ label: String,
+        _ work: @escaping @Sendable () throws -> T,
+        then finish: @escaping @MainActor (T) -> Void
+    ) {
+        working = true
+        status = label
+        problem = nil
+        Task.detached {
+            let result = Result { try work() }
+            await MainActor.run {
+                self.working = false
+                self.status = ""
+                switch result {
+                case .success(let value):
+                    finish(value)
+                case .failure(let error):
+                    self.handle(error)
+                }
+            }
+        }
+    }
+
+    private func handle(_ error: Error) {
+        switch error {
+        case CoffeeCanError.Auth:
+            // The grant is gone: back to the sign-in screen, keeping nothing.
+            signOut()
+            problem = "Your Google sign-in has expired. Sign in again."
+        case CoffeeCanError.SheetGone, CoffeeCanError.AccessLost:
+            spreadsheet = nil
+            defaults.removeObject(forKey: spreadsheetKey)
+            view = nil
+            history = nil
+            problem = "The spreadsheet can no longer be opened. It may have been deleted."
+            findSpreadsheet()
+        case CoffeeCanError.Network(let message):
+            problem = "Could not reach Google (\(message)). Showing the last saved view."
+        default:
+            problem = error.localizedDescription
+        }
+        if stage == .finding {
+            stage = .needsSpreadsheet
+        }
+    }
+}
