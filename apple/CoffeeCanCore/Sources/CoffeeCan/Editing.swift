@@ -232,7 +232,12 @@ struct HoldingEditor: View {
             case .market:
                 HStack(alignment: .bottom, spacing: 8) {
                     Field(label: "Symbol", text: $symbol, prompt: "AAPL, LON:VOD, BTCUSD", onSubmit: lookUp)
-                        .onChange(of: symbol) { check = nil }
+                        .onChange(of: symbol) {
+                            // Symbols are upper case; the result stays while it is for this symbol.
+                            let upper = symbol.uppercased()
+                            if symbol != upper { symbol = upper }
+                            if check?.symbol.uppercased() != upper { check = nil }
+                        }
                     Button(checking ? "Checking" : "Look up", action: lookUp)
                         .buttonStyle(QuietButtonStyle(tint: Ink.text))
                         .disabled(checking || symbol.trimmingCharacters(in: .whitespaces).isEmpty)
@@ -494,7 +499,7 @@ struct HoldingEditor: View {
             do {
                 let result = try await model.checkSymbol(typed)
                 // Ignore the answer if the field changed while Google was asked.
-                if typed == symbol {
+                if typed.uppercased() == symbol.uppercased() {
                     check = result
                     if result.status == .priced || result.status == .knownButUnpriced {
                         symbol = result.symbol
