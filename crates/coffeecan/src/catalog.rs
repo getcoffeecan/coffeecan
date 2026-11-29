@@ -29,6 +29,7 @@ pub const ASSET_TYPES: &[AssetType] = &[
             "T-bills",
             "T-notes",
             "Treasury bonds",
+            "TIPS",
             "Corporate bonds",
             "Emerging market bonds",
         ],
