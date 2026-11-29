@@ -320,6 +320,7 @@ struct PortfolioScreen: View {
             case "owner": owner = model.view?.owners.first
             case "byaccount": grouping = .account
             case "composition", "nested": section = .composition
+            case "performance", "performanceopen": section = .performance
             case "new": model.startNewSpreadsheet()
             case "switch": model.findSpreadsheet(alwaysChoose: true)
             default: break
@@ -352,6 +353,7 @@ struct PortfolioScreen: View {
                     // Redrawn when balances are hidden or shown.
                     case .overview: Group { content(view) }.id(model.hideBalances)
                     case .composition: CompositionView(view: view, whole: whole).padding(.top, 34)
+                    case .performance: PerformanceView(view: view) { edit($0) }.padding(.top, 34)
                     }
                 } else {
                     Text(model.problem ?? "Reading your spreadsheet")
@@ -517,6 +519,7 @@ struct TopBar: View {
 enum AppSection: String, CaseIterable, Identifiable {
     case overview = "Overview"
     case composition = "Composition"
+    case performance = "Performance"
 
     var id: String { rawValue }
 }

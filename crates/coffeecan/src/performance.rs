@@ -1,0 +1,837 @@
+//! How the holdings have done: gain, simple return and the money-weighted
+//! return (the rate that makes the money put in grow to what it is worth).
+//!
+//! Everything is worked out from dated amounts of money. A lot is money out
+//! on the day it was bought and money back, at today's value, today. Income
+//! and sales, when they are recorded, are more dated amounts in the same sum.
+//!
+//! Price only for now: dividends, rent and interest are not counted.
+//! Amounts are in the view currency at today's rates, so a return is the
+//! asset's own and leaves out what the currencies did in between.
+
+use crate::dates;
+use crate::history::History;
+use crate::valuation::{HoldingView, PortfolioView};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
+
+/// A way to group the lots.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+pub enum Cut {
+    AssetType,
+    Subtype,
+    Theme,
+    Account,
+    Owner,
+    Tax,
+    Holding,
+}
+
+/// A label left out of the figures, such as one account.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct HiddenLabel {
+    pub cut: Cut,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct PerformanceQuery {
+    /// The first day of the period, `YYYY-MM-DD`. `None` measures each lot
+    /// from the day it was bought.
+    pub from: Option<String>,
+    pub by: Cut,
+    pub hidden: Vec<HiddenLabel>,
+}
+
+/// The figures for a set of lots, in the view currency.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct Measure {
+    /// What was paid. Over a period: what it was worth when the period
+    /// began, plus what was bought since.
+    pub money_in: f64,
+    pub value: f64,
+    pub gain: f64,
+    /// Gain over money in, as a percent.
+    pub simple_pct: Option<f64>,
+    /// The money-weighted return as a percent a year. `None` when there is
+    /// nothing to solve: no time has passed, or no rate fits.
+    pub annual_pct: Option<f64>,
+    /// The same return over the days measured, not stretched to a year.
+    pub period_pct: Option<f64>,
+    /// The first day measured, `YYYY-MM-DD`.
+    pub since: Option<String>,
+    /// Days from `since` to today.
+    pub days: u32,
+    pub lots: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct PerformanceRow {
+    pub holding_id: String,
+    pub name: String,
+    pub measure: Measure,
+    /// The holding probably pays income that is not counted here.
+    pub income_likely: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct PerformanceGroup {
+    /// Empty for lots that have no label.
+    pub label: String,
+    pub measure: Measure,
+    pub holdings: Vec<PerformanceRow>,
+}
+
+/// A holding, or part of one, that the figures do not cover.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct LeftOut {
+    pub holding_id: String,
+    pub name: String,
+    /// What is left out is worth, when it has a value.
+    pub value: Option<f64>,
+    /// `cash`, `no_date`, `no_cost` or `no_value`.
+    pub reason: String,
+}
+
+/// Value against money put in, over the logged dates and today.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct PerformanceChart {
+    pub dates: Vec<String>,
+    pub value: Vec<f64>,
+    pub money_in: Vec<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct Performance {
+    pub total: Measure,
+    /// Largest value first.
+    pub groups: Vec<PerformanceGroup>,
+    pub left_out: Vec<LeftOut>,
+    pub chart: PerformanceChart,
+    /// How much of the assets on screen the figures cover, as a percent.
+    pub covered_pct: Option<f64>,
+    /// Some holding measured probably pays income that is not counted.
+    pub income_likely: bool,
+}
+
+/// A dated amount of money: negative going in, positive coming back.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Flow {
+    pub day: i64,
+    pub amount: f64,
+}
+
+/// The yearly rate at which the flows balance, as a fraction: what a
+/// spreadsheet calls XIRR. `None` when the flows are all on one day, all of
+/// one sign, or no rate between a total loss and a hundredfold a year fits.
+pub fn xirr(flows: &[Flow]) -> Option<f64> {
+    let first = flows.iter().map(|f| f.day).min()?;
+    let last = flows.iter().map(|f| f.day).max()?;
+    if first == last
+        || !flows.iter().any(|f| f.amount > 0.0)
+        || !flows.iter().any(|f| f.amount < 0.0)
+    {
+        return None;
+    }
+    let worth = |rate: f64| -> f64 {
+        flows
+            .iter()
+            .map(|f| f.amount / (1.0 + rate).powf((f.day - first) as f64 / 365.0))
+            .sum()
+    };
+    let (mut low, mut high) = (-0.999_999, 100.0);
+    let (at_low, at_high) = (worth(low), worth(high));
+    if !at_low.is_finite() || !at_high.is_finite() || at_low.signum() == at_high.signum() {
+        return None;
+    }
+    for _ in 0..200 {
+        let middle = (low + high) / 2.0;
+        if worth(middle).signum() == at_low.signum() {
+            low = middle;
+        } else {
+            high = middle;
+        }
+        if high - low < 1e-10 {
+            break;
+        }
+    }
+    Some((low + high) / 2.0)
+}
+
+/// One lot, with its amounts in the view currency.
+struct Stake<'a> {
+    holding: &'a HoldingView,
+    bought: i64,
+    quantity: f64,
+    cost: f64,
+    value: f64,
+    labels: [String; 7],
+}
+
+impl Stake<'_> {
+    fn label(&self, cut: Cut) -> &str {
+        &self.labels[cut as usize]
+    }
+}
+
+/// Money kept as a balance: it has no cost and no gain to measure.
+fn is_cash(holding: &HoldingView) -> bool {
+    holding.asset_type.trim().eq_ignore_ascii_case("cash")
+        && holding.price_source.as_deref() == Some("manual")
+        && holding.bond.is_none()
+}
+
+/// Whether the holding probably pays income that the price does not show.
+fn income_likely(holding: &HoldingView) -> bool {
+    let kind = holding.asset_type.trim().to_ascii_lowercase();
+    match holding.price_source.as_deref() {
+        // A bill or a deposit earns through its price; a coupon is paid out.
+        _ if holding.bond.is_some() => holding
+            .bond
+            .as_ref()
+            .and_then(|b| b.coupon_pct)
+            .is_some_and(|c| c > 0.0),
+        Some("ticker") => !matches!(kind.as_str(), "crypto" | "gold"),
+        _ => kind == "real estate" || holding.income_monthly.is_some(),
+    }
+}
+
+/// View currency per unit of the holding's price currency, at today's rate.
+fn today_rate(holding: &HoldingView) -> Option<f64> {
+    let (value, price) = (holding.value?, holding.price?);
+    let own = holding.quantity * price;
+    (own.abs() > 1e-12).then(|| value / own)
+}
+
+/// Splits the assets in the view into lots that can be measured and what
+/// has to be left out. Debts are neither.
+fn stakes<'a>(
+    view: &'a PortfolioView,
+    hidden: &[HiddenLabel],
+) -> (Vec<Stake<'a>>, Vec<LeftOut>, f64) {
+    let mut measured = Vec::new();
+    let mut left: Vec<LeftOut> = Vec::new();
+    let mut assets = 0.0;
+    for holding in view.holdings.iter().filter(|h| !h.debt) {
+        let name = if holding.name.trim().is_empty() {
+            holding.key.clone()
+        } else {
+            holding.name.clone()
+        };
+        let leave = |reason: &str, value: Option<f64>, left: &mut Vec<LeftOut>| match left
+            .iter_mut()
+            .find(|l| l.holding_id == holding.id && l.reason == reason)
+        {
+            Some(entry) => entry.value = entry.value.zip(value).map(|(a, b)| a + b),
+            None => left.push(LeftOut {
+                holding_id: holding.id.clone(),
+                name: name.clone(),
+                value,
+                reason: reason.to_string(),
+            }),
+        };
+        // The rate that turns a cost in the holding's currency into the
+        // view currency: the one the holding's own total was converted at.
+        let own_cost: f64 = holding.lots.iter().filter_map(|l| l.cost_basis).sum();
+        let cost_rate = match holding.cost {
+            Some(cost) if own_cost.abs() > 1e-12 => Some(cost / own_cost),
+            _ if holding.currency == holding.price_currency => today_rate(holding),
+            _ => None,
+        };
+        for lot in &holding.lots {
+            let quantity = lot.quantity.unwrap_or(0.0);
+            if quantity == 0.0 {
+                continue;
+            }
+            let labels = [
+                holding.asset_type.trim().to_string(),
+                holding.subtype.trim().to_string(),
+                holding.theme.trim().to_string(),
+                lot.account.trim().to_string(),
+                lot.owner.trim().to_string(),
+                lot.tax_treatment.trim().to_string(),
+                name.clone(),
+            ];
+            if hidden
+                .iter()
+                .any(|h| labels[h.cut as usize].eq_ignore_ascii_case(h.label.trim()))
+            {
+                continue;
+            }
+            let value = holding
+                .value
+                .filter(|_| holding.quantity != 0.0)
+                .map(|v| v * quantity / holding.quantity);
+            assets += value.unwrap_or(0.0);
+            let Some(value) = value else {
+                leave("no_value", None, &mut left);
+                continue;
+            };
+            if is_cash(holding) {
+                leave("cash", Some(value), &mut left);
+                continue;
+            }
+            let Some(bought) = lot.purchase_date.as_deref().and_then(dates::parse_iso) else {
+                leave("no_date", Some(value), &mut left);
+                continue;
+            };
+            let cost = lot
+                .cost_basis
+                .filter(|c| *c > 0.0)
+                .zip(cost_rate)
+                .map(|(c, r)| c * r);
+            let Some(cost) = cost else {
+                leave("no_cost", Some(value), &mut left);
+                continue;
+            };
+            measured.push(Stake {
+                holding,
+                bought,
+                quantity,
+                cost,
+                value,
+                labels,
+            });
+        }
+    }
+    (measured, left, assets)
+}
+
+/// Prices over the logged dates, looked up by holding.
+struct Prices<'a> {
+    days: Vec<i64>,
+    series: HashMap<&'a str, &'a [Option<f64>]>,
+}
+
+impl<'a> Prices<'a> {
+    fn new(history: Option<&'a History>) -> Self {
+        let Some(history) = history else {
+            return Prices {
+                days: Vec::new(),
+                series: HashMap::new(),
+            };
+        };
+        Prices {
+            days: history
+                .dates
+                .iter()
+                .filter_map(|d| dates::parse_iso(d))
+                .collect(),
+            series: history
+                .unit_prices
+                .iter()
+                .filter(|s| s.values.len() == history.dates.len())
+                .map(|s| (s.holding_id.as_str(), s.values.as_slice()))
+                .collect(),
+        }
+    }
+
+    /// What a lot was worth on `day`, in the view currency at today's rate:
+    /// the last price logged on or before the day. A lot with no price that
+    /// far back counts at what it cost.
+    fn worth(&self, stake: &Stake, day: i64) -> f64 {
+        let price = self
+            .series
+            .get(stake.holding.id.as_str())
+            .and_then(|values| {
+                let upto = self.days.partition_point(|d| *d <= day);
+                values[..upto].iter().rev().find_map(|p| *p)
+            });
+        match price.zip(today_rate(stake.holding)) {
+            Some((price, rate)) => stake.quantity * price * rate,
+            None => stake.cost,
+        }
+    }
+}
+
+fn measure(stakes: &[&Stake], prices: &Prices, from: Option<i64>, today: i64) -> Measure {
+    let mut flows = Vec::with_capacity(stakes.len() * 2);
+    let mut money_in = 0.0;
+    let mut value = 0.0;
+    let mut since: Option<i64> = None;
+    for stake in stakes {
+        // Held when the period began: it starts at what it was worth then.
+        let (day, amount) = match from {
+            Some(start) if stake.bought <= start => (start, prices.worth(stake, start)),
+            _ => (stake.bought, stake.cost),
+        };
+        flows.push(Flow {
+            day,
+            amount: -amount,
+        });
+        money_in += amount;
+        value += stake.value;
+        since = Some(since.map_or(day, |s| s.min(day)));
+    }
+    flows.push(Flow {
+        day: today,
+        amount: value,
+    });
+    let days = since.map_or(0, |s| (today - s).max(0));
+    let rate = if stakes.is_empty() {
+        None
+    } else {
+        xirr(&flows)
+    };
+    let gain = value - money_in;
+    Measure {
+        money_in,
+        value,
+        gain,
+        simple_pct: (money_in > 0.0).then(|| gain / money_in * 100.0),
+        annual_pct: rate.map(|r| r * 100.0),
+        period_pct: rate.map(|r| ((1.0 + r).powf(days as f64 / 365.0) - 1.0) * 100.0),
+        since: since.map(dates::iso),
+        days: days as u32,
+        lots: stakes.len() as u32,
+    }
+}
+
+fn chart(stakes: &[Stake], prices: &Prices, from: Option<i64>, today: i64) -> PerformanceChart {
+    let Some(first) = stakes.iter().map(|s| s.bought).min() else {
+        return PerformanceChart::default();
+    };
+    let start = from.map_or(first, |f| f.max(first));
+    let mut days: Vec<i64> = prices
+        .days
+        .iter()
+        .copied()
+        .filter(|d| *d >= start && *d < today)
+        .collect();
+    if days.first() != Some(&start) {
+        days.insert(0, start);
+    }
+    let mut chart = PerformanceChart::default();
+    for day in days {
+        let (mut value, mut money_in) = (0.0, 0.0);
+        for stake in stakes.iter().filter(|s| s.bought <= day) {
+            value += prices.worth(stake, day);
+            money_in += match from {
+                Some(start) if stake.bought <= start => prices.worth(stake, start),
+                _ => stake.cost,
+            };
+        }
+        chart.dates.push(dates::iso(day));
+        chart.value.push(value);
+        chart.money_in.push(money_in);
+    }
+    // Today, at today's prices.
+    chart.dates.push(dates::iso(today));
+    chart.value.push(stakes.iter().map(|s| s.value).sum());
+    chart.money_in.push(
+        stakes
+            .iter()
+            .map(|stake| match from {
+                Some(start) if stake.bought <= start => prices.worth(stake, start),
+                _ => stake.cost,
+            })
+            .sum(),
+    );
+    chart
+}
+
+/// The performance of the assets in `view`. `history` gives past prices,
+/// which a period that starts after a purchase needs; without it such a lot
+/// starts the period at what it cost.
+pub fn performance(
+    view: &PortfolioView,
+    history: Option<&History>,
+    query: &PerformanceQuery,
+    today: i64,
+) -> Performance {
+    let (stakes, left_out, assets) = stakes(view, &query.hidden);
+    let prices = Prices::new(history);
+    let from = query
+        .from
+        .as_deref()
+        .and_then(dates::parse_iso)
+        .filter(|day| *day < today);
+
+    let mut by_label: BTreeMap<&str, Vec<&Stake>> = BTreeMap::new();
+    for stake in &stakes {
+        by_label
+            .entry(stake.label(query.by))
+            .or_default()
+            .push(stake);
+    }
+    let mut groups: Vec<PerformanceGroup> = by_label
+        .into_iter()
+        .map(|(label, members)| {
+            let mut by_holding: BTreeMap<&str, Vec<&Stake>> = BTreeMap::new();
+            for stake in &members {
+                by_holding
+                    .entry(stake.holding.id.as_str())
+                    .or_default()
+                    .push(stake);
+            }
+            let mut holdings: Vec<PerformanceRow> = by_holding
+                .into_values()
+                .map(|lots| PerformanceRow {
+                    holding_id: lots[0].holding.id.clone(),
+                    name: lots[0].label(Cut::Holding).to_string(),
+                    measure: measure(&lots, &prices, from, today),
+                    income_likely: income_likely(lots[0].holding),
+                })
+                .collect();
+            holdings.sort_by(|a, b| {
+                b.measure
+                    .value
+                    .total_cmp(&a.measure.value)
+                    .then_with(|| a.name.cmp(&b.name))
+            });
+            PerformanceGroup {
+                label: label.to_string(),
+                measure: measure(&members, &prices, from, today),
+                holdings,
+            }
+        })
+        .collect();
+    groups.sort_by(|a, b| {
+        b.measure
+            .value
+            .total_cmp(&a.measure.value)
+            .then_with(|| a.label.cmp(&b.label))
+    });
+
+    let all: Vec<&Stake> = stakes.iter().collect();
+    let total = measure(&all, &prices, from, today);
+    Performance {
+        covered_pct: (assets > 0.0).then(|| total.value / assets * 100.0),
+        income_likely: stakes.iter().any(|s| income_likely(s.holding)),
+        chart: chart(&stakes, &prices, from, today),
+        total,
+        groups,
+        left_out,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::history::PriceSeries;
+    use crate::valuation::LotView;
+
+    fn day(text: &str) -> i64 {
+        dates::parse_iso(text).unwrap()
+    }
+
+    fn close(a: f64, b: f64) -> bool {
+        (a - b).abs() < 1e-6
+    }
+
+    #[test]
+    fn xirr_matches_known_answers() {
+        // 100 becomes 110 in a year: 10%.
+        let one = [
+            Flow {
+                day: day("2025-01-01"),
+                amount: -100.0,
+            },
+            Flow {
+                day: day("2026-01-01"),
+                amount: 110.0,
+            },
+        ];
+        assert!(close(xirr(&one).unwrap(), 0.10));
+        // The example in the spreadsheet documentation for XIRR.
+        let sheet = [
+            ("2008-01-01", -10_000.0),
+            ("2008-03-01", 2_750.0),
+            ("2008-10-30", 4_250.0),
+            ("2009-02-15", 3_250.0),
+            ("2009-04-01", 2_750.0),
+        ]
+        .map(|(d, amount)| Flow {
+            day: day(d),
+            amount,
+        });
+        assert!((xirr(&sheet).unwrap() - 0.373_362_535).abs() < 1e-6);
+        // A loss.
+        let loss = [
+            Flow {
+                day: day("2025-01-01"),
+                amount: -100.0,
+            },
+            Flow {
+                day: day("2027-01-01"),
+                amount: 81.0,
+            },
+        ];
+        assert!((xirr(&loss).unwrap() + 0.1).abs() < 1e-3);
+    }
+
+    #[test]
+    fn xirr_has_no_answer_without_time_or_two_sides() {
+        let same_day = [
+            Flow {
+                day: 100,
+                amount: -100.0,
+            },
+            Flow {
+                day: 100,
+                amount: 110.0,
+            },
+        ];
+        assert_eq!(xirr(&same_day), None);
+        let one_sided = [
+            Flow {
+                day: 100,
+                amount: -100.0,
+            },
+            Flow {
+                day: 200,
+                amount: -10.0,
+            },
+        ];
+        assert_eq!(xirr(&one_sided), None);
+        assert_eq!(xirr(&[]), None);
+    }
+
+    fn lot(id: &str, quantity: f64, bought: Option<&str>, cost: Option<f64>) -> LotView {
+        LotView {
+            id: id.into(),
+            quantity: Some(quantity),
+            purchase_date: bought.map(str::to_string),
+            cost_basis: cost,
+            account: String::new(),
+            owner: String::new(),
+            tax_treatment: String::new(),
+            pieces: None,
+            note: String::new(),
+        }
+    }
+
+    fn holding(id: &str, kind: &str, source: &str, price: f64, lots: Vec<LotView>) -> HoldingView {
+        let quantity: f64 = lots.iter().filter_map(|l| l.quantity).sum();
+        let costs: Option<f64> = lots.iter().map(|l| l.cost_basis).sum();
+        HoldingView {
+            id: id.into(),
+            key: id.into(),
+            name: id.into(),
+            asset_type: kind.into(),
+            subtype: String::new(),
+            theme: String::new(),
+            debt: false,
+            currency: "USD".into(),
+            price_source: Some(source.into()),
+            quantity,
+            price: Some(price),
+            price_currency: "USD".into(),
+            value: Some(quantity * price),
+            cost: costs,
+            gain: None,
+            gain_pct: None,
+            day_change: None,
+            day_change_pct: None,
+            as_of: None,
+            price_date: None,
+            problem: None,
+            yield_pct: None,
+            income_monthly: None,
+            bond: None,
+            secured_by: None,
+            lots,
+        }
+    }
+
+    fn view(holdings: Vec<HoldingView>) -> PortfolioView {
+        PortfolioView {
+            view_currency: "USD".into(),
+            holdings,
+            ..Default::default()
+        }
+    }
+
+    fn query(from: Option<&str>) -> PerformanceQuery {
+        PerformanceQuery {
+            from: from.map(str::to_string),
+            by: Cut::AssetType,
+            hidden: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_lot_is_measured_from_the_day_it_was_bought() {
+        let today = day("2026-01-01");
+        let stock = holding(
+            "AAA",
+            "Stocks",
+            "ticker",
+            121.0,
+            vec![lot("l1", 10.0, Some("2024-01-01"), Some(1000.0))],
+        );
+        let result = performance(&view(vec![stock]), None, &query(None), today);
+        assert!(close(result.total.money_in, 1000.0));
+        assert!(close(result.total.value, 1210.0));
+        assert!(close(result.total.gain, 210.0));
+        assert!(close(result.total.simple_pct.unwrap(), 21.0));
+        // 21% over two years (731 days) is very nearly 10% a year.
+        assert!((result.total.annual_pct.unwrap() - 10.0).abs() < 0.05);
+        assert!((result.total.period_pct.unwrap() - 21.0).abs() < 1e-6);
+        assert_eq!(result.total.since.as_deref(), Some("2024-01-01"));
+        assert_eq!(result.groups.len(), 1);
+        assert_eq!(result.groups[0].label, "Stocks");
+        assert!(result.groups[0].holdings[0].income_likely);
+        assert!(close(result.covered_pct.unwrap(), 100.0));
+    }
+
+    #[test]
+    fn what_cannot_be_measured_is_left_out_with_a_reason() {
+        let today = day("2026-01-01");
+        let stock = holding(
+            "AAA",
+            "Stocks",
+            "ticker",
+            10.0,
+            vec![
+                lot("l1", 10.0, Some("2025-01-01"), Some(80.0)),
+                lot("l2", 10.0, None, Some(80.0)),
+                lot("l3", 20.0, Some("2025-01-01"), None),
+            ],
+        );
+        let bank = holding(
+            "Checking",
+            "Cash",
+            "manual",
+            500.0,
+            vec![lot("l4", 1.0, None, None)],
+        );
+        let mut loan = holding(
+            "Loan",
+            "Debt",
+            "manual",
+            900.0,
+            vec![lot("l5", 1.0, None, None)],
+        );
+        loan.debt = true;
+        let result = performance(&view(vec![stock, bank, loan]), None, &query(None), today);
+        assert!(close(result.total.value, 100.0));
+        assert_eq!(result.total.lots, 1);
+        let reasons: Vec<(&str, &str, Option<f64>)> = result
+            .left_out
+            .iter()
+            .map(|l| (l.name.as_str(), l.reason.as_str(), l.value))
+            .collect();
+        assert_eq!(
+            reasons,
+            vec![
+                ("AAA", "no_date", Some(100.0)),
+                ("AAA", "no_cost", Some(200.0)),
+                ("Checking", "cash", Some(500.0)),
+            ]
+        );
+        // 100 measured out of 900 of assets; the debt is not an asset.
+        assert!(close(result.covered_pct.unwrap(), 100.0 / 900.0 * 100.0));
+    }
+
+    #[test]
+    fn a_period_starts_from_what_a_lot_was_worth_then() {
+        let today = day("2026-07-01");
+        let stock = holding(
+            "AAA",
+            "Stocks",
+            "ticker",
+            15.0,
+            vec![
+                // Held all year: worth 10 x 12 = 120 when the year began.
+                lot("l1", 10.0, Some("2020-01-01"), Some(50.0)),
+                // Bought during the year, so it comes in at its cost.
+                lot("l2", 10.0, Some("2026-04-01"), Some(140.0)),
+            ],
+        );
+        let history = History {
+            dates: vec!["2025-12-31".into(), "2026-03-31".into()],
+            unit_prices: vec![PriceSeries {
+                holding_id: "AAA".into(),
+                values: vec![Some(12.0), Some(14.0)],
+            }],
+            ..Default::default()
+        };
+        let result = performance(
+            &view(vec![stock]),
+            Some(&history),
+            &query(Some("2026-01-01")),
+            today,
+        );
+        assert!(close(result.total.money_in, 120.0 + 140.0));
+        assert!(close(result.total.value, 300.0));
+        assert!(close(result.total.gain, 40.0));
+        assert_eq!(result.total.since.as_deref(), Some("2026-01-01"));
+
+        // The chart: the start of the period, the logged date in it, today.
+        assert_eq!(
+            result.chart.dates,
+            vec!["2026-01-01", "2026-03-31", "2026-07-01"]
+        );
+        assert!(close(result.chart.value[0], 120.0));
+        assert!(close(result.chart.value[1], 140.0));
+        assert!(close(result.chart.value[2], 300.0));
+        assert!(close(result.chart.money_in[1], 120.0));
+        assert!(close(result.chart.money_in[2], 260.0));
+
+        // Without a history, the older lot starts the period at its cost.
+        let bare = holding(
+            "AAA",
+            "Stocks",
+            "ticker",
+            15.0,
+            vec![lot("l1", 10.0, Some("2020-01-01"), Some(50.0))],
+        );
+        let result = performance(&view(vec![bare]), None, &query(Some("2026-01-01")), today);
+        assert!(close(result.total.money_in, 50.0));
+    }
+
+    #[test]
+    fn groups_follow_the_cut_and_hidden_labels_are_dropped() {
+        let today = day("2026-01-01");
+        let mut first = lot("l1", 10.0, Some("2025-01-01"), Some(100.0));
+        first.account = "Broker A".into();
+        let mut second = lot("l2", 30.0, Some("2025-01-01"), Some(300.0));
+        second.account = "Broker B".into();
+        let stock = holding("AAA", "Stocks", "ticker", 11.0, vec![first, second]);
+        let coin = holding(
+            "BTC",
+            "Crypto",
+            "ticker",
+            200.0,
+            vec![lot("l3", 1.0, Some("2025-01-01"), Some(100.0))],
+        );
+        let portfolio = view(vec![stock, coin]);
+
+        let by_account = PerformanceQuery {
+            by: Cut::Account,
+            ..query(None)
+        };
+        let result = performance(&portfolio, None, &by_account, today);
+        let labels: Vec<(&str, f64)> = result
+            .groups
+            .iter()
+            .map(|g| (g.label.as_str(), g.measure.value))
+            .collect();
+        assert_eq!(
+            labels,
+            vec![("Broker B", 330.0), ("", 200.0), ("Broker A", 110.0)]
+        );
+        assert!(!result.groups[1].holdings[0].income_likely);
+
+        let without = PerformanceQuery {
+            hidden: vec![HiddenLabel {
+                cut: Cut::AssetType,
+                label: "crypto".into(),
+            }],
+            ..query(None)
+        };
+        let result = performance(&portfolio, None, &without, today);
+        assert!(close(result.total.value, 440.0));
+        assert!(close(result.covered_pct.unwrap(), 100.0));
+    }
+}

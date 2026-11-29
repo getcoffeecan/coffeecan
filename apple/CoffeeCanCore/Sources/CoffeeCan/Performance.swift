@@ -1,0 +1,517 @@
+// How the holdings have done: the money-weighted return, the gain, value
+// against money put in, and the same figures group by group. The sums are
+// done in the core; this file only shows them.
+
+import Charts
+import CoffeeCanCore
+import SwiftUI
+
+/// The stretch of time the figures cover.
+enum PerformancePeriod: String, CaseIterable, Identifiable {
+    case month = "1M"
+    case quarter = "3M"
+    case thisYear = "This year"
+    case year = "1Y"
+    case threeYears = "3Y"
+    case all = "All"
+
+    var id: String { rawValue }
+
+    /// The first day of the period, or nil to measure from each purchase.
+    func start(today: Date = Date()) -> String? {
+        let calendar = Calendar(identifier: .gregorian)
+        let day: Date?
+        switch self {
+        case .month: day = calendar.date(byAdding: .month, value: -1, to: today)
+        case .quarter: day = calendar.date(byAdding: .month, value: -3, to: today)
+        case .thisYear: day = calendar.date(from: calendar.dateComponents([.year], from: today))
+        case .year: day = calendar.date(byAdding: .year, value: -1, to: today)
+        case .threeYears: day = calendar.date(byAdding: .year, value: -3, to: today)
+        case .all: day = nil
+        }
+        return day.map(Dates.iso)
+    }
+}
+
+extension Dimension {
+    var cut: Cut {
+        switch self {
+        case .type: .assetType
+        case .subtype: .subtype
+        case .theme: .theme
+        case .account: .account
+        case .owner: .owner
+        case .tax: .tax
+        case .holding: .holding
+        }
+    }
+}
+
+/// The columns the table can be sorted by.
+private enum PerformanceColumn: String {
+    case moneyIn = "Money in"
+    case value = "Value"
+    case gain = "Gain"
+    case simple = "Return"
+    case annual = "A year"
+
+    var width: CGFloat {
+        switch self {
+        case .moneyIn, .value: 104
+        case .gain: 108
+        case .simple, .annual: 74
+        }
+    }
+
+    func figure(_ measure: Measure) -> Double {
+        switch self {
+        case .moneyIn: measure.moneyIn
+        case .value: measure.value
+        case .gain: measure.gain
+        case .simple: measure.simplePct ?? -.infinity
+        case .annual: measure.shownAnnual ?? -.infinity
+        }
+    }
+
+    static let all: [PerformanceColumn] = [.moneyIn, .value, .gain, .simple, .annual]
+}
+
+extension Measure {
+    /// A yearly rate is only shown once there is a year to speak of: over a
+    /// few weeks it says more about the arithmetic than about the holding.
+    var shownAnnual: Double? { days >= 365 ? annualPct : nil }
+}
+
+struct PerformanceView: View {
+    /// What is shown: one owner's part when one is picked.
+    let view: PortfolioView
+    let edit: (String) -> Void
+
+    @EnvironmentObject private var model: AppModel
+    @State private var period = PerformancePeriod.all
+    @State private var by = Dimension.type
+    @State private var hidden: [Dimension: Set<String>] = [:]
+    @State private var filtering = false
+    @State private var sort = PerformanceColumn.value
+    @State private var ascending = false
+    @State private var expanded: Set<String> = []
+
+    var body: some View {
+        let everything = Atom.assets(in: view)
+        let query = PerformanceQuery(
+            from: period.start(),
+            by: by.cut,
+            hidden: hidden.flatMap { dimension, labels in
+                // Things without a label are shown under a stand-in name.
+                labels.map { HiddenLabel(cut: dimension.cut, label: $0 == dimension.unlabelled ? "" : $0) }
+            })
+        // Prices over time come from the whole history: they are the same
+        // whoever owns the holding.
+        let result = performance(view: view, history: model.history, query: query)
+
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Eyebrow("Performance")
+                Spacer()
+                Tabs(options: PerformancePeriod.allCases.map { ($0, $0.rawValue) }, selection: $period)
+            }
+            if result.total.lots == 0 {
+                Text(everything.isEmpty
+                     ? "Nothing to measure yet. Add what you own first."
+                     : "Nothing here can be measured yet. A return needs a purchase date and a cost on at least one lot.")
+                    .font(.body14).foregroundStyle(Ink.muted)
+                    .frame(maxWidth: .infinity, minHeight: 200)
+            } else {
+                headline(result).padding(.top, 18).id(model.hideBalances)
+                notes(result).padding(.top, 18)
+                if result.chart.dates.count > 2 {
+                    PerformanceChartView(chart: result.chart).padding(.top, 28).id(model.hideBalances)
+                }
+                controls(everything).padding(.top, 34)
+                table(result).padding(.top, 14).id(model.hideBalances)
+            }
+            if !result.leftOut.isEmpty {
+                leftOut(result.leftOut).padding(.top, 34).id(model.hideBalances)
+            }
+        }
+        .onAppear {
+            if ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] == "performanceopen" {
+                expanded = Set(result.groups.map(\.label))
+            }
+            if let forced = ProcessInfo.processInfo.environment["COFFEECAN_PERIOD"],
+               let wanted = PerformancePeriod.allCases.first(where: { $0.rawValue == forced }) {
+                period = wanted
+            }
+        }
+    }
+
+    // MARK: Headline
+
+    private func headline(_ result: Performance) -> some View {
+        let total = result.total
+        // Over less than a year, the return so far; from a year on, per year.
+        let yearly = total.shownAnnual
+        let rate = yearly ?? total.periodPct ?? total.simplePct
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text(rate.map { Format.percent($0) } ?? "–")
+                    .font(.system(size: 60, weight: .semibold))
+                    .tracking(-2)
+                    .monospacedDigit()
+                    .foregroundStyle(Ink.text)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(yearly != nil ? "a year" : "so far").font(.system(size: 16, weight: .medium)).foregroundStyle(Ink.muted)
+                    if let since = total.since.flatMap(Dates.parse) {
+                        Text("since \(since.formatted(.dateTime.day().month(.abbreviated).year()))")
+                            .font(.system(size: 13)).foregroundStyle(Ink.faint)
+                    }
+                }
+            }
+            HStack(alignment: .top, spacing: 34) {
+                stat("Gain", Format.signedMoney(total.gain), Ink.change(total.gain))
+                stat("Return in all", total.simplePct.map { Format.percent($0) } ?? "–", Ink.text)
+                stat(period == .all ? "Money in" : "Start value and added", Format.money(total.moneyIn), Ink.text)
+                stat("Value now", Format.money(total.value), Ink.text)
+            }
+            .padding(.top, 6)
+        }
+    }
+
+    private func stat(_ label: String, _ value: String, _ color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Eyebrow(label)
+            Text(value).font(.system(size: 16, weight: .medium)).monospacedDigit().foregroundStyle(color)
+        }
+    }
+
+    /// What the figures cover and what they leave out.
+    private func notes(_ result: Performance) -> some View {
+        var lines: [String] = []
+        if let covered = result.coveredPct, covered < 99.5 {
+            let count = Set(result.leftOut.map(\.holdingId)).count
+            lines.append("Covers \(covered.formatted(.number.precision(.fractionLength(0))))% of your assets. \(count) holding\(count == 1 ? " is" : "s are") left out, in whole or in part, and listed below.")
+        }
+        lines.append(result.incomeLikely
+            ? "Price changes only. Dividends, rent and interest are not counted yet, so holdings that pay them did better than shown."
+            : "Price changes only.")
+        lines.append("Holdings you have sold are not included. Costs in other currencies are converted at today's rate.")
+        return VStack(alignment: .leading, spacing: 4) {
+            ForEach(lines, id: \.self) { line in
+                Text(line).font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    // MARK: Controls
+
+    private func controls(_ everything: [Atom]) -> some View {
+        let hiddenCount = hidden.values.reduce(0) { $0 + $1.count }
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Text("By").font(.body13).foregroundStyle(Ink.faint)
+                Tabs(options: (Dimension.primary + [.holding]).map { ($0, $0.rawValue) }, selection: $by)
+            }
+            HStack(spacing: 4) {
+                Button(hiddenCount == 0 ? "Filter" : "Filter, \(hiddenCount) hidden") { filtering.toggle() }
+                    .buttonStyle(QuietButtonStyle(tint: hiddenCount == 0 ? Ink.muted : Ink.text))
+                if hiddenCount > 0 {
+                    Button("Show everything") { hidden = [:] }.buttonStyle(QuietButtonStyle())
+                }
+            }
+            .padding(.leading, -10)
+            if filtering {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(Dimension.filters) { dimension in
+                        let labels = Set(everything.map { $0.label(dimension) }).sorted()
+                        if labels.count > 1 {
+                            VStack(alignment: .leading, spacing: 7) {
+                                Eyebrow(dimension.title)
+                                Flow(spacing: 5) {
+                                    ForEach(labels, id: \.self) { label in
+                                        let off = hidden[dimension]?.contains(label) ?? false
+                                        Chip(title: label, selected: !off) {
+                                            if off { hidden[dimension]?.remove(label) } else { hidden[dimension, default: []].insert(label) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: Table
+
+    private func table(_ result: Performance) -> some View {
+        let groups = result.groups.sorted {
+            let (a, b) = (sort.figure($0.measure), sort.figure($1.measure))
+            return a == b ? $0.label < $1.label : (ascending ? a < b : a > b)
+        }
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 0) {
+                Eyebrow(by.title)
+                Spacer()
+                ForEach(PerformanceColumn.all, id: \.self) { column in
+                    Button {
+                        if sort == column { ascending.toggle() } else { sort = column; ascending = false }
+                    } label: {
+                        HStack(spacing: 3) {
+                            if sort == column {
+                                Image(systemName: ascending ? "arrow.up" : "arrow.down")
+                                    .font(.system(size: 8, weight: .bold)).foregroundStyle(Ink.muted)
+                            }
+                            Eyebrow(column.rawValue)
+                        }
+                        .frame(width: column.width, alignment: .trailing)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Sort by \(column.rawValue.lowercased())")
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 8)
+            Hairline()
+            ForEach(groups, id: \.label) { group in
+                // Grouped by holding, a group is one holding: nothing to open.
+                let single = by == .holding
+                let isOpen = expanded.contains(group.label)
+                PerformanceLine(name: group.label.isEmpty ? by.unlabelled : group.label,
+                                detail: single ? sinceText(group.measure) : "\(group.holdings.count) holding\(group.holdings.count == 1 ? "" : "s")",
+                                mark: single && (group.holdings.first?.incomeLikely ?? false),
+                                measure: group.measure, strong: true, chevron: single ? nil : isOpen) {
+                    if single {
+                        if let id = group.holdings.first?.holdingId { edit(id) }
+                    } else if isOpen {
+                        expanded.remove(group.label)
+                    } else {
+                        expanded.insert(group.label)
+                    }
+                }
+                if isOpen, !single {
+                    ForEach(group.holdings, id: \.holdingId) { row in
+                        PerformanceLine(name: row.name, detail: sinceText(row.measure), mark: row.incomeLikely,
+                                        measure: row.measure, strong: false, chevron: nil, indent: 26) {
+                            edit(row.holdingId)
+                        }
+                    }
+                }
+                Hairline()
+            }
+        }
+        .animation(.snappy(duration: 0.18), value: expanded)
+    }
+
+    private func sinceText(_ measure: Measure) -> String {
+        guard let since = measure.since.flatMap(Dates.parse) else { return "" }
+        let text = "since \(since.formatted(.dateTime.month(.abbreviated).year()))"
+        return measure.lots > 1 ? "\(measure.lots) lots, \(text)" : text
+    }
+
+    // MARK: Left out
+
+    private func leftOut(_ rows: [LeftOut]) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Eyebrow("Not in these figures").padding(.horizontal, 12).padding(.bottom, 8)
+            Hairline()
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                LeftOutLine(row: row) { edit(row.holdingId) }
+                Hairline()
+            }
+        }
+    }
+}
+
+/// One row of the table: a group or a holding.
+private struct PerformanceLine: View {
+    let name: String
+    let detail: String
+    /// Probably pays income that is not counted.
+    let mark: Bool
+    let measure: Measure
+    let strong: Bool
+    /// Whether the group is open; nil for a row that does not open.
+    let chevron: Bool?
+    var indent: CGFloat = 0
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 0) {
+                if let chevron {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(Ink.faint)
+                        .rotationEffect(.degrees(chevron ? 90 : 0))
+                        .frame(width: 26, alignment: .leading)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(name)
+                        .font(.system(size: strong ? 15 : 14, weight: strong ? .medium : .regular))
+                        .foregroundStyle(Ink.text).lineLimit(1)
+                    let line = [detail, mark ? "price only" : ""].filter { !$0.isEmpty }.joined(separator: "  ·  ")
+                    if !line.isEmpty {
+                        Text(line).font(.system(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
+                    }
+                }
+                .padding(.leading, indent)
+                Spacer(minLength: 12)
+                figure(Format.money(measure.moneyIn), Ink.muted, .moneyIn)
+                figure(Format.money(measure.value), Ink.text, .value)
+                figure(Format.signedMoney(measure.gain), Ink.change(measure.gain), .gain)
+                figure(measure.simplePct.map { Format.percent($0) } ?? "–", Ink.text, .simple)
+                figure(measure.shownAnnual.map { Format.percent($0) } ?? "–", measure.shownAnnual == nil ? Ink.faint : Ink.text, .annual)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, strong ? 13 : 9)
+            .background(RoundedRectangle(cornerRadius: 10).fill(hovering ? Ink.surface : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+    }
+
+    private func figure(_ text: String, _ color: Color, _ column: PerformanceColumn) -> some View {
+        Text(text)
+            .font(.system(size: 14, weight: strong && column == .value ? .medium : .regular)).monospacedDigit()
+            .foregroundStyle(color)
+            .lineLimit(1)
+            .fixedSize()
+            .frame(width: column.width, alignment: .trailing)
+    }
+}
+
+private struct LeftOutLine: View {
+    let row: LeftOut
+    let action: () -> Void
+    @State private var hovering = false
+
+    private var reason: String {
+        switch row.reason {
+        case "cash": "A cash balance has no return to measure"
+        case "no_date": "No purchase date on a lot"
+        case "no_cost": "No cost on a lot"
+        default: "No value today"
+        }
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(row.name).font(.system(size: 14)).foregroundStyle(Ink.text).lineLimit(1)
+                    Text(reason).font(.system(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
+                }
+                Spacer(minLength: 12)
+                Text(Format.money(row.value)).font(.figure).foregroundStyle(row.value == nil ? Ink.faint : Ink.muted)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(RoundedRectangle(cornerRadius: 10).fill(hovering ? Ink.surface : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(row.reason == "cash" ? "Open it" : "Open it to fill this in")
+    }
+}
+
+// MARK: Chart
+
+/// Value against money put in. The gap between the two lines is the gain.
+struct PerformanceChartView: View {
+    let chart: PerformanceChart
+    @State private var hover: Point?
+
+    struct Point: Identifiable, Equatable {
+        let date: Date
+        let value: Double
+        let moneyIn: Double
+        var id: Date { date }
+    }
+
+    private var points: [Point] {
+        chart.dates.indices.compactMap { index in
+            Dates.parse(chart.dates[index]).map { Point(date: $0, value: chart.value[index], moneyIn: chart.moneyIn[index]) }
+        }
+    }
+
+    var body: some View {
+        let shown = points
+        let all = shown.flatMap { [$0.value, $0.moneyIn] }
+        let low = all.min() ?? 0
+        let high = all.max() ?? 1
+        let pad = max((high - low) * 0.12, 1)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 14) {
+                if let point = hover ?? shown.last {
+                    key(Ink.text, "Value", Format.money(point.value), dashed: false)
+                    key(Ink.muted, "Money in", Format.money(point.moneyIn), dashed: true)
+                    Text(Format.signedMoney(point.value - point.moneyIn))
+                        .font(.system(size: 13)).monospacedDigit().foregroundStyle(Ink.change(point.value - point.moneyIn))
+                    Text(point.date.formatted(.dateTime.day().month(.abbreviated).year()))
+                        .font(.system(size: 12)).foregroundStyle(Ink.muted)
+                }
+                Spacer()
+            }
+            Chart {
+                ForEach(shown) { point in
+                    LineMark(x: .value("Date", point.date), y: .value("Amount", point.moneyIn), series: .value("Line", "Money in"))
+                        .interpolationMethod(.stepEnd)
+                        .lineStyle(StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round, dash: [4, 4]))
+                        .foregroundStyle(Ink.muted)
+                }
+                ForEach(shown) { point in
+                    LineMark(x: .value("Date", point.date), y: .value("Amount", point.value), series: .value("Line", "Value"))
+                        .interpolationMethod(.linear)
+                        .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                        .foregroundStyle(Ink.text)
+                }
+                if let hover {
+                    RuleMark(x: .value("Date", hover.date)).lineStyle(StrokeStyle(lineWidth: 1)).foregroundStyle(Ink.line)
+                    PointMark(x: .value("Date", hover.date), y: .value("Amount", hover.value))
+                        .symbolSize(36)
+                        .foregroundStyle(Ink.text)
+                }
+            }
+            .chartXAxis(.hidden)
+            .chartYAxis(.hidden)
+            .chartLegend(.hidden)
+            .chartYScale(domain: (low - pad)...(high + pad))
+            .chartOverlay { proxy in
+                GeometryReader { geometry in
+                    Rectangle().fill(.clear).contentShape(Rectangle())
+                        .onContinuousHover { phase in
+                            switch phase {
+                            case .active(let location):
+                                let origin = geometry[proxy.plotAreaFrame].origin.x
+                                if let date: Date = proxy.value(atX: location.x - origin) {
+                                    hover = shown.min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }
+                                }
+                            case .ended:
+                                hover = nil
+                            }
+                        }
+                }
+            }
+            .frame(height: 190)
+        }
+    }
+
+    /// A line's name and figure, with a sample of the line beside it.
+    private func key(_ color: Color, _ name: String, _ figure: String, dashed: Bool) -> some View {
+        HStack(alignment: .center, spacing: 6) {
+            Path { path in
+                path.move(to: CGPoint(x: 0, y: 1))
+                path.addLine(to: CGPoint(x: 16, y: 1))
+            }
+            .stroke(color, style: StrokeStyle(lineWidth: 2, dash: dashed ? [4, 3] : []))
+            .frame(width: 16, height: 2)
+            Text(name).font(.system(size: 12)).foregroundStyle(Ink.muted)
+            Text(figure).font(.system(size: 13, weight: .medium)).monospacedDigit().foregroundStyle(Ink.text)
+        }
+    }
+}

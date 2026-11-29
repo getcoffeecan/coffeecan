@@ -17,6 +17,7 @@ pub mod google;
 pub mod history;
 pub mod layout;
 pub mod model;
+pub mod performance;
 pub mod raw;
 pub mod repair;
 pub mod transport;

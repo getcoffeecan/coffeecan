@@ -481,6 +481,16 @@ pub struct Series {
     pub values: Vec<f64>,
 }
 
+/// One holding's price per unit on each logged date, in the holding's price
+/// currency. `None` where no price is known yet. A day logged without a
+/// price carries the last one seen.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct PriceSeries {
+    pub holding_id: String,
+    pub values: Vec<Option<f64>>,
+}
+
 /// A change in value since an earlier logged date, in the view currency.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
@@ -531,6 +541,9 @@ pub struct History {
     /// The same per holding. This is what a holding without a day change
     /// from Google (crypto, manual assets) shows instead.
     pub holdings_since_last: Vec<HoldingChange>,
+    /// Each holding's price over the logged dates, for working out returns.
+    #[serde(default)]
+    pub unit_prices: Vec<PriceSeries>,
 }
 
 fn change(since: i64, now: f64, before: f64) -> Change {
@@ -641,6 +654,7 @@ pub fn build(log: &Log, view_currency: &str, view_to_usd_today: Option<f64>) -> 
     let (mut accounts, mut owners, mut taxes): (Groups, Groups, Groups) = Default::default();
     // The last price and rate seen for a holding, for days it was logged without one.
     let mut carried: HashMap<&str, (f64, f64)> = HashMap::new();
+    let mut unit_prices: BTreeMap<&str, Vec<Option<f64>>> = BTreeMap::new();
 
     for (index, (day, rows)) in by_date.iter().enumerate() {
         let to_view = if is_usd {
@@ -659,6 +673,11 @@ pub fn build(log: &Log, view_currency: &str, view_to_usd_today: Option<f64>) -> 
                 }
                 _ => carried.get(row.holding_id.as_str()).copied(),
             };
+            if let Some((price, _)) = priced {
+                unit_prices
+                    .entry(row.holding_id.as_str())
+                    .or_insert_with(|| vec![None; days.len()])[index] = Some(price);
+            }
             let (Some((price, fx)), Some(to_view)) = (priced, to_view) else {
                 continue;
             };
@@ -732,6 +751,13 @@ pub fn build(log: &Log, view_currency: &str, view_to_usd_today: Option<f64>) -> 
         recap,
         since_last,
         holdings_since_last,
+        unit_prices: unit_prices
+            .into_iter()
+            .map(|(id, values)| PriceSeries {
+                holding_id: id.to_string(),
+                values,
+            })
+            .collect(),
     }
 }
 

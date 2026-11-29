@@ -344,6 +344,18 @@ pub fn history_for_owner(history: History, owner: String) -> History {
     crate::history::for_owner(&history, &owner)
 }
 
+/// How the assets in the view have done: gain, simple return and the
+/// money-weighted return, in total and grouped. Pure; does not touch the
+/// network. `history` supplies past prices for periods and the chart.
+#[uniffi::export]
+pub fn performance(
+    view: PortfolioView,
+    history: Option<History>,
+    query: crate::performance::PerformanceQuery,
+) -> crate::performance::Performance {
+    crate::performance::performance(&view, history.as_ref(), &query, crate::dates::today_utc())
+}
+
 /// The version of the core, for the About box and for `created_with`.
 #[uniffi::export]
 pub fn core_version() -> String {
