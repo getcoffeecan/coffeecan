@@ -24,7 +24,7 @@ struct CoffeeCanApp: App {
         }
         // No title bar and no toolbar: the content runs to the top edge.
         .windowStyle(.hiddenTitleBar)
-        .defaultSize(width: 1040, height: 760)
+        .defaultSize(width: 1200, height: 780)
         .commands {
             CommandGroup(replacing: .newItem) {}
         }

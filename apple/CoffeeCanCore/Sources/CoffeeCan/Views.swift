@@ -25,7 +25,7 @@ struct RootView: View {
             }
         }
         .environmentObject(model)
-        .frame(minWidth: 860, minHeight: 620)
+        .frame(minWidth: 1000, minHeight: 620)
         .preferredColorScheme(nil)
         .onAppear { model.start() }
     }
@@ -266,38 +266,19 @@ struct PortfolioScreen: View {
     /// The owner the whole screen is narrowed to, or nil for everyone.
     @State private var owner: String?
     @State private var showingAccounts = false
+    @State private var section = AppSection.overview
 
     var body: some View {
         ZStack(alignment: .trailing) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    TopBar(showingAccount: $showingAccount, add: { editing = .new }) {
-                        showingAccount = false
-                        showingAccounts = true
-                    }
-                        .zIndex(2)
-                    if let whole = model.view {
-                        // Everything below shows one owner's part when one is picked.
-                        let view = owner.map { scopeToOwner(view: whole, owner: $0) } ?? whole
-                        if whole.owners.count > 1 {
-                            OwnerFilter(owners: whole.owners, owner: $owner).padding(.top, 26)
-                        }
-                        content(view)
-                    } else {
-                        Text(model.problem ?? "Reading your spreadsheet")
-                            .font(.body14)
-                            .foregroundStyle(model.problem == nil ? Ink.muted : Ink.alert)
-                            .frame(maxWidth: .infinity, minHeight: 420)
-                    }
+            HStack(spacing: 0) {
+                Sidebar(section: $section, owner: $owner, showingAccount: $showingAccount) {
+                    showingAccount = false
+                    showingAccounts = true
                 }
-                .frame(maxWidth: 900)
-                .padding(.horizontal, 48)
-                .padding(.bottom, 48)
-                .frame(maxWidth: .infinity)
+                .zIndex(2)
+                Rectangle().fill(Ink.line).frame(width: 1).ignoresSafeArea()
+                page
             }
-            .scrollIndicators(.never)
-            // A click anywhere else closes the account panel.
-            .simultaneousGesture(TapGesture().onEnded { if showingAccount { showingAccount = false } }, including: showingAccount ? .all : .subviews)
 
             if let target = editing {
                 Ink.text.opacity(0.12)
@@ -334,6 +315,7 @@ struct PortfolioScreen: View {
             case "accounts": showingAccounts = true
             case "owner": owner = model.view?.owners.first
             case "byaccount": grouping = .account
+            case "composition", "nested": section = .composition
             case "new": model.startNewSpreadsheet()
             case "switch": model.findSpreadsheet(alwaysChoose: true)
             default: break
@@ -352,6 +334,35 @@ struct PortfolioScreen: View {
                 owner = model.view?.owners.first
             }
         }
+    }
+
+    /// The part of the window to the right of the sidebar.
+    private var page: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                TopBar(add: { editing = .new })
+                if let whole = model.view {
+                    // Everything below shows one owner's part when one is picked.
+                    let view = owner.map { scopeToOwner(view: whole, owner: $0) } ?? whole
+                    switch section {
+                    case .overview: content(view)
+                    case .composition: CompositionView(view: view, whole: whole).padding(.top, 34)
+                    }
+                } else {
+                    Text(model.problem ?? "Reading your spreadsheet")
+                        .font(.body14)
+                        .foregroundStyle(model.problem == nil ? Ink.muted : Ink.alert)
+                        .frame(maxWidth: .infinity, minHeight: 420)
+                }
+            }
+            .frame(maxWidth: 900)
+            .padding(.horizontal, 48)
+            .padding(.bottom, 48)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollIndicators(.never)
+        // A click anywhere else closes the account panel.
+        .simultaneousGesture(TapGesture().onEnded { if showingAccount { showingAccount = false } }, including: showingAccount ? .all : .subviews)
     }
 
     /// Opens the editor on the whole holding, whatever part of it was clicked.
@@ -458,34 +469,16 @@ struct PortfolioScreen: View {
     }
 }
 
-/// Narrows the whole screen to one owner.
-struct OwnerFilter: View {
-    let owners: [String]
-    @Binding var owner: String?
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Chip(title: "Everyone", selected: owner == nil) { owner = nil }
-            ForEach(owners, id: \.self) { name in
-                Chip(title: name, selected: owner == name) { owner = name }
-            }
-        }
-    }
-}
-
 struct TopBar: View {
     @EnvironmentObject private var model: AppModel
-    @Binding var showingAccount: Bool
     let add: () -> Void
-    let manageAccounts: () -> Void
 
     var body: some View {
         HStack(spacing: 6) {
-            Text("Coffee Can").font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.text)
             if model.working {
-                Text(model.status).font(.system(size: 12)).foregroundStyle(Ink.faint).padding(.leading, 8)
+                Text(model.status).font(.system(size: 12)).foregroundStyle(Ink.faint)
             } else if let problem = model.problem {
-                Text(problem).font(.system(size: 12)).foregroundStyle(Ink.alert).lineLimit(1).padding(.leading, 8)
+                Text(problem).font(.system(size: 12)).foregroundStyle(Ink.alert).lineLimit(1)
             }
             Spacer()
             Button {
@@ -500,30 +493,103 @@ struct TopBar: View {
             Button("Add", action: add)
                 .buttonStyle(PrimaryButtonStyle())
                 .disabled(model.view == nil)
+        }
+        .frame(height: 32)
+        .padding(.top, 34)
+    }
+}
 
+/// The views of the app, listed in the sidebar.
+enum AppSection: String, CaseIterable, Identifiable {
+    case overview = "Overview"
+    case composition = "Composition"
+
+    var id: String { rawValue }
+}
+
+/// The flat column on the left: the views, the owner filter and the account.
+struct Sidebar: View {
+    @EnvironmentObject private var model: AppModel
+    @Binding var section: AppSection
+    @Binding var owner: String?
+    @Binding var showingAccount: Bool
+    let manageAccounts: () -> Void
+
+    var body: some View {
+        let owners = model.view?.owners ?? []
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Coffee Can").font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.text)
+                .padding(.leading, 10)
+            VStack(spacing: 2) {
+                ForEach(AppSection.allCases) { item in
+                    SidebarItem(title: item.rawValue, selected: section == item) { section = item }
+                }
+            }
+            .padding(.top, 26)
+            if owners.count > 1 {
+                Eyebrow("Show").padding(.leading, 10).padding(.top, 30).padding(.bottom, 8)
+                VStack(spacing: 2) {
+                    SidebarItem(title: "Everyone", selected: owner == nil) { owner = nil }
+                    ForEach(owners, id: \.self) { name in
+                        SidebarItem(title: name, selected: owner == name) { owner = name }
+                    }
+                }
+            }
+            Spacer(minLength: 20)
             Button {
                 showingAccount.toggle()
             } label: {
-                Text(String((model.account ?? "?").prefix(1)).uppercased())
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Ink.text)
-                    .frame(width: 30, height: 30)
-                    .background(Circle().fill(showingAccount ? Ink.surface : .clear))
-                    .overlay(Circle().strokeBorder(Ink.line, lineWidth: 1))
-                    .contentShape(Circle())
+                HStack(spacing: 8) {
+                    Text(String((model.account ?? "?").prefix(1)).uppercased())
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Ink.text)
+                        .frame(width: 28, height: 28)
+                        .background(Circle().fill(showingAccount ? Ink.surface : .clear))
+                        .overlay(Circle().strokeBorder(Ink.line, lineWidth: 1))
+                    Text(model.spreadsheet?.name ?? "Account")
+                        .font(.system(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .padding(.leading, 6)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .padding(.leading, 6)
-            .overlay(alignment: .topTrailing) {
+            .overlay(alignment: .bottomLeading) {
                 if showingAccount {
                     AccountPanel(manageAccounts: manageAccounts) { showingAccount = false }
-                        .offset(y: 40)
+                        .offset(y: -38)
                         .transition(.opacity)
                 }
             }
         }
+        .padding(.horizontal, 12)
         .padding(.top, 40)
+        .padding(.bottom, 16)
+        .frame(width: 190, alignment: .leading)
         .animation(.snappy(duration: 0.15), value: showingAccount)
+    }
+}
+
+struct SidebarItem: View {
+    let title: String
+    let selected: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(selected || hovering ? Ink.text : Ink.muted)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(RoundedRectangle(cornerRadius: 8).fill(selected ? Ink.surface : .clear))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
     }
 }
 
