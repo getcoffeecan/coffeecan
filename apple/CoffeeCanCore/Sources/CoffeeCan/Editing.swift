@@ -85,6 +85,11 @@ struct LotDraft: Identifiable {
         owner = lot.account.isEmpty ? lot.owner : ""
     }
 
+    /// Nothing has been typed into it.
+    var isEmpty: Bool {
+        [quantity, date, cost].allSatisfy { $0.trimmingCharacters(in: .whitespaces).isEmpty }
+    }
+
     private var ownOwner: String { account.isEmpty ? owner.trimmingCharacters(in: .whitespaces) : "" }
 
     /// The lot as a new row. Throws a sentence the form can show.
@@ -166,7 +171,12 @@ struct HoldingEditor: View {
 
     private let catalog = CoffeeCanCore.catalog()
 
+    /// A holding picked from the matches while adding: the form turned into
+    /// an edit of it.
+    @State private var adopted: HoldingView?
+
     private var existing: HoldingView? {
+        if let adopted { return adopted }
         if case .existing(let holding) = target { return holding }
         return nil
     }
@@ -228,6 +238,7 @@ struct HoldingEditor: View {
                         .disabled(checking || symbol.trimmingCharacters(in: .whitespaces).isEmpty)
                         .padding(.bottom, 3)
                 }
+                alreadyHeld(matching: symbol)
                 if let check {
                     checkResult(check)
                 } else {
@@ -245,6 +256,7 @@ struct HoldingEditor: View {
                 }
             case .manual:
                 Field(label: "Name", text: $name, prompt: "House, savings account, car loan")
+                alreadyHeld(matching: name)
                 HStack(spacing: 10) {
                     Field(label: "Value per unit", text: $value, prompt: "650,000")
                     Field(label: "Currency", text: $currency).frame(width: 96)
@@ -252,10 +264,69 @@ struct HoldingEditor: View {
                 hint("You keep this value up to date yourself, here or in the spreadsheet.")
             case .formula:
                 Field(label: "Name", text: $name)
+                alreadyHeld(matching: name)
                 Field(label: "Formula", text: $formula,
                       prompt: existing == nil ? "=IMPORTXML(…)" : "Leave empty to keep the current formula", monospaced: true)
                 Field(label: "Currency", text: $currency).frame(width: 96)
                 hint("Any Google Sheets formula that returns a price. One that fetches from a website needs a one-time approval in Google Sheets.")
+            }
+        }
+    }
+
+    /// The symbol without its exchange: `NASDAQ:IBIT` and `ibit` are the same.
+    private func bare(_ key: String) -> String {
+        (key.split(separator: ":").last.map(String.init) ?? key).trimmingCharacters(in: .whitespaces).lowercased()
+    }
+
+    /// The holding that already has this symbol or name, if any.
+    private func holding(named text: String) -> HoldingView? {
+        let typed = text.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !typed.isEmpty else { return nil }
+        return holdings.first { held in
+            let key = held.key.lowercased()
+            if key == typed { return true }
+            // Two different exchanges are two different listings.
+            if key.contains(":") && typed.contains(":") { return false }
+            return bare(key) == bare(typed)
+        }
+    }
+
+    /// Holdings already in the portfolio that match what is being typed.
+    private func matches(_ text: String) -> [HoldingView] {
+        let typed = text.trimmingCharacters(in: .whitespaces).lowercased()
+        guard existing == nil, !typed.isEmpty else { return [] }
+        if let exact = holding(named: typed) { return [exact] }
+        guard typed.count >= 2 else { return [] }
+        return Array(holdings.filter {
+            $0.key.lowercased().hasPrefix(typed) || bare($0.key).hasPrefix(typed) || $0.name.lowercased().contains(typed)
+        }.prefix(4))
+    }
+
+    /// While adding: offers the holdings that match, so a second purchase
+    /// goes into the holding that is already there.
+    @ViewBuilder
+    private func alreadyHeld(matching text: String) -> some View {
+        let found = matches(text)
+        if !found.isEmpty {
+            VStack(alignment: .leading, spacing: 2) {
+                Eyebrow("Already in your portfolio")
+                ForEach(found, id: \.id) { holding in
+                    Button {
+                        adopt(holding)
+                    } label: {
+                        HStack(spacing: 8) {
+                            Text(holding.key).foregroundStyle(Ink.text)
+                            if holding.name != holding.key {
+                                Text(holding.name).foregroundStyle(Ink.muted).lineLimit(1)
+                            }
+                            Spacer(minLength: 8)
+                            Text("Add a lot to it").foregroundStyle(Ink.muted)
+                        }
+                        .font(.body13)
+                    }
+                    .buttonStyle(QuietButtonStyle(tint: Ink.text))
+                    .padding(.leading, -10)
+                }
             }
         }
     }
@@ -383,8 +454,26 @@ struct HoldingEditor: View {
         currency = model.view?.viewCurrency ?? "USD"
         guard let holding = existing else {
             lots = [LotDraft()]
+            // Development only: start with something typed.
+            symbol = ProcessInfo.processInfo.environment["COFFEECAN_TYPE"] ?? ""
             return
         }
+        fill(from: holding)
+    }
+
+    /// Turns the add form into an edit of a holding that is already there.
+    /// Lots typed so far are kept as new lots after the ones it has.
+    private func adopt(_ holding: HoldingView) {
+        let typed = lots.filter { $0.original == nil && !$0.isEmpty }
+        adopted = holding
+        check = nil
+        problem = nil
+        formula = ""
+        fill(from: holding)
+        lots += typed.isEmpty ? [LotDraft(like: lots.last)] : typed
+    }
+
+    private func fill(from holding: HoldingView) {
         kind = PriceKind(source: holding.priceSource)
         symbol = holding.key
         name = holding.key
@@ -446,6 +535,12 @@ struct HoldingEditor: View {
                 if kind == .market { try await confirmSymbol() }
                 if let holding = existing {
                     try await update(holding)
+                } else if let held = holding(named: key) {
+                    // Caught here so it is not refused after everything was typed.
+                    adopt(held)
+                    problem = "\(held.key) is already in your portfolio, so this is now a change to it. Your lot is below the ones it already has. Check it and press Save."
+                    saving = false
+                    return
                 } else {
                     try await add()
                 }
