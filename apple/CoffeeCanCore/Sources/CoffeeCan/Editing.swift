@@ -274,7 +274,7 @@ struct HoldingEditor: View {
         case .unsupportedExchange:
             ("Google has no prices for this exchange. Use “My own value” instead.", Ink.alert)
         case .notFound:
-            ("Google does not know “\(check.symbol)”. Check the spelling, or use “My own value”.", Ink.alert)
+            ("Google has no price for “\(check.symbol)”. Check the spelling. If it is right, Google does not cover it: this is common for money market funds and some mutual funds. Use “My own value” instead; a money market fund is 1.00 a share.", Ink.alert)
         }
         return Text(text).font(.body13).foregroundStyle(color).fixedSize(horizontal: false, vertical: true)
     }
@@ -476,7 +476,7 @@ struct HoldingEditor: View {
         case .unsupportedExchange:
             throw FormError("Google has no prices for this exchange. Use “My own value” instead.")
         case .notFound:
-            throw FormError("Google does not know “\(result.symbol)”.")
+            throw FormError("Google has no price for “\(result.symbol)”. Use “My own value” instead.")
         }
     }
 
