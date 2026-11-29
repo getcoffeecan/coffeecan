@@ -49,7 +49,7 @@ enum Dates {
     /// Reads a date as typed. Year-month-day is always understood; month/day/year
     /// only when that is the chosen format, since 3/4 means two things.
     static func parse(_ text: String) -> Date? {
-        let text = text.trimmingCharacters(in: .whitespaces)
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if let date = formatter.date(from: text) { return date }
         guard us else { return nil }
         let parts = text.split(separator: "/", omittingEmptySubsequences: false).map { Int($0) }
@@ -481,7 +481,7 @@ struct HoldingEditor: View {
                     Field(label: "Name", text: $name, prompt: "SNSXX, SWVXX, Vanguard Federal Money Market")
                     alreadyHeld(matching: name)
                     HStack(spacing: 10) {
-                        Field(label: "Yield %", text: $rate, prompt: "Optional")
+                        Field(label: "Yield %", text: $rate, kind: .number, prompt: "Optional")
                         currencyField
                     }
                     currencyChoices
@@ -490,14 +490,14 @@ struct HoldingEditor: View {
                     Field(label: "Name", text: $name, prompt: "Marcus 12-month CD, fixed deposit 2027")
                     alreadyHeld(matching: name)
                     HStack(spacing: 10) {
-                        Field(label: "Amount deposited", text: $principal, prompt: "25,000")
-                        Field(label: "Interest %", text: $rate, prompt: "4.5").frame(width: 110)
+                        Field(label: "Amount deposited", text: $principal, kind: .number, prompt: "25,000")
+                        Field(label: "Interest %", text: $rate, kind: .number, prompt: "4.5").frame(width: 110)
                         currencyField
                     }
                     currencyChoices
                     HStack(spacing: 10) {
-                        Field(label: "Opened", text: $opened, prompt: Dates.show("2026-05-20"))
-                        Field(label: "Matures", text: $maturity, prompt: Dates.show("2027-05-20"))
+                        Field(label: "Opened", text: $opened, kind: .date, prompt: Dates.show("2026-05-20"))
+                        Field(label: "Matures", text: $maturity, kind: .date, prompt: Dates.show("2027-05-20"))
                     }
                     hint("The value is estimated: it grows in a straight line from what you deposited to what it pays at maturity, with the yearly rate compounded once a year. If the interest is paid out to you as it is earned, use Bank account instead, so the value stays at the deposit.")
                 } else if preset == .bank {
@@ -509,8 +509,8 @@ struct HoldingEditor: View {
                         }
                     }
                     HStack(spacing: 10) {
-                        Field(label: "Balance", text: $value, prompt: "12,000")
-                        Field(label: "Interest %", text: $rate, prompt: "Optional").frame(width: 110)
+                        Field(label: "Balance", text: $value, kind: .number, prompt: "12,000")
+                        Field(label: "Interest %", text: $rate, kind: .number, prompt: "Optional").frame(width: 110)
                         currencyField
                     }
                     currencyChoices
@@ -521,18 +521,18 @@ struct HoldingEditor: View {
                     Field(label: "Name", text: $name, prompt: "Family home, 12 Elm Street rental")
                     alreadyHeld(matching: name)
                     HStack(spacing: 10) {
-                        Field(label: "Property value", text: $value, prompt: "650,000")
+                        Field(label: "Property value", text: $value, kind: .number, prompt: "650,000")
                         currencyField
                     }
                     currencyChoices
-                    Field(label: "Net monthly income", text: $income, prompt: "Optional, for rentals")
+                    Field(label: "Net monthly income", text: $income, kind: .number, prompt: "Optional, for rentals")
                     hint("The value of the whole property today, which you keep up to date yourself. Who owns it, and how much of it, is set under Details. The income is for the part you own, after costs. A mortgage on it is added separately as a debt.")
                 } else if preset == .debt || preset == .mortgage {
                     Field(label: "Name", text: $name, prompt: preset == .mortgage ? "Mortgage on 12 Elm Street" : "Pledged asset line, car loan, credit card")
                     alreadyHeld(matching: name)
                     HStack(spacing: 10) {
-                        Field(label: "Balance owed", text: $value, prompt: "300,000")
-                        Field(label: "Interest %", text: $rate, prompt: "Optional").frame(width: 110)
+                        Field(label: "Balance owed", text: $value, kind: .number, prompt: "300,000")
+                        Field(label: "Interest %", text: $rate, kind: .number, prompt: "Optional").frame(width: 110)
                         currencyField
                     }
                     currencyChoices
@@ -557,12 +557,12 @@ struct HoldingEditor: View {
                     Field(label: "Name", text: $name, prompt: "T-bill May 2027, City 4% 2034")
                     alreadyHeld(matching: name)
                     HStack(spacing: 10) {
-                        Field(label: "Matures", text: $maturity, prompt: Dates.show("2027-05-20"))
-                        Field(label: "Coupon %", text: $coupon, prompt: "None")
-                        Field(label: "Per year", text: $frequency, prompt: "2").frame(width: 84)
+                        Field(label: "Matures", text: $maturity, kind: .date, prompt: Dates.show("2027-05-20"))
+                        Field(label: "Coupon %", text: $coupon, kind: .number, prompt: "None")
+                        Field(label: "Per year", text: $frequency, kind: .number, prompt: "2").frame(width: 84)
                     }
                     HStack(spacing: 10) {
-                        Field(label: "Price per 100", text: $value, prompt: "Estimated if empty")
+                        Field(label: "Price per 100", text: $value, kind: .number, prompt: "Estimated if empty")
                         currencyField
                     }
                     currencyChoices
@@ -572,7 +572,7 @@ struct HoldingEditor: View {
                     Field(label: "Name", text: $name, prompt: "Mutual fund, private company shares")
                     alreadyHeld(matching: name)
                     HStack(spacing: 10) {
-                        Field(label: "Value per unit", text: $value, prompt: "650,000")
+                        Field(label: "Value per unit", text: $value, kind: .number, prompt: "650,000")
                         currencyField
                     }
                     currencyChoices
@@ -752,13 +752,13 @@ struct HoldingEditor: View {
             Eyebrow(simpleEntry ? "Details" : isGold ? "Items" : isFund ? "Details" : "Lots")
             if simpleProperty {
                 HStack(spacing: 8) {
-                    Field(label: "Purchased", text: $propertyDate, prompt: Dates.show("2019-06-01")).frame(width: 130)
-                    Field(label: costCurrency.isEmpty ? "What you paid" : "What you paid, \(costCurrency)", text: $propertyPaid, prompt: "In total, for the part you own")
+                    Field(label: "Purchased", text: $propertyDate, kind: .date, prompt: Dates.show("2019-06-01")).frame(width: 130)
+                    Field(label: costCurrency.isEmpty ? "What you paid" : "What you paid, \(costCurrency)", text: $propertyPaid, kind: .number, prompt: "In total, for the part you own")
                 }
             } else if simpleDebt {
                 HStack(spacing: 8) {
-                    Field(label: "Started", text: $propertyDate, prompt: Dates.show("2021-06-01")).frame(width: 130)
-                    Field(label: costCurrency.isEmpty ? "Original amount" : "Original amount, \(costCurrency)", text: $propertyPaid, prompt: "Optional")
+                    Field(label: "Started", text: $propertyDate, kind: .date, prompt: Dates.show("2021-06-01")).frame(width: 130)
+                    Field(label: costCurrency.isEmpty ? "Original amount" : "Original amount, \(costCurrency)", text: $propertyPaid, kind: .number, prompt: "Optional")
                 }
             }
             ForEach($lots) { $lot in
@@ -1090,6 +1090,8 @@ struct HoldingEditor: View {
             lots = [LotDraft()]
             // Development only: start with something typed.
             symbol = ProcessInfo.processInfo.environment["COFFEECAN_TYPE"] ?? ""
+            // Development only: a date that cannot be read, to check how it is marked.
+            if let bad = ProcessInfo.processInfo.environment["COFFEECAN_BAD_DATE"] { lots[0].date = bad }
             if ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] == "bank" {
                 kind = .manual
                 choose(.bank)
@@ -1290,6 +1292,16 @@ struct HoldingEditor: View {
         (kind == .market ? symbol : name).trimmingCharacters(in: .whitespaces)
     }
 
+    /// Runs a check on one entry and, when there are several, says which one
+    /// a problem is in: the fields at fault are outlined in red as well.
+    private func numbered<T>(_ index: Int, of count: Int, _ body: () throws -> T) throws -> T {
+        do {
+            return try body()
+        } catch let error as FormError where count > 1 {
+            throw FormError("\(isGold ? "Item" : simpleEntry ? "Owner" : "Lot") \(index + 1): \(error.message)")
+        }
+    }
+
     private func add() async throws {
         guard let price = try priceInput() else { return }
         let holding = NewHolding(
@@ -1307,7 +1319,10 @@ struct HoldingEditor: View {
             bond: isBond || isDeposit ? try bondTerms() : nil,
             securedBy: isMortgage && !securedBy.isEmpty ? securedBy : nil
         )
-        try await model.addHolding(holding, lots: try savedLots().map { try $0.asNew() })
+        let entries = try savedLots()
+        try await model.addHolding(holding, lots: try entries.indices.map { index in
+            try numbered(index, of: entries.count) { try entries[index].asNew() }
+        })
     }
 
     private func update(_ holding: HoldingView) async throws {
@@ -1350,13 +1365,16 @@ struct HoldingEditor: View {
 
         var edits: [LotEdit] = []
         var added: [NewLot] = []
-        for lot in try savedLots() {
-            if let original = lot.original {
-                if let changed = try lot.changes() {
-                    edits.append(LotEdit(lotId: original.id, changes: changed))
+        let entries = try savedLots()
+        for (index, lot) in entries.enumerated() {
+            try numbered(index, of: entries.count) {
+                if let original = lot.original {
+                    if let changed = try lot.changes() {
+                        edits.append(LotEdit(lotId: original.id, changes: changed))
+                    }
+                } else {
+                    added.append(try lot.asNew())
                 }
-            } else {
-                added.append(try lot.asNew())
             }
         }
         let kept = Set(lots.compactMap { $0.original?.id })
@@ -1423,9 +1441,9 @@ struct LotEditor: View {
         }
         if weighed {
             HStack(alignment: .bottom, spacing: 8) {
-                Field(label: "Count", text: $lot.count, prompt: "1").frame(width: 70)
-                Field(label: "Weight each, \(lot.unit)", text: $lot.weight, prompt: "10")
-                Field(label: "Karat", text: $lot.karat, prompt: "22").frame(width: 80)
+                Field(label: "Count", text: $lot.count, kind: .number, prompt: "1").frame(width: 70)
+                Field(label: "Weight each, \(lot.unit)", text: $lot.weight, kind: .number, prompt: "10")
+                Field(label: "Karat", text: $lot.karat, kind: .karat, prompt: "22").frame(width: 80)
             }
             Flow(spacing: 5) {
                 ForEach(goldUnits, id: \.name) { unit in
@@ -1438,11 +1456,11 @@ struct LotEditor: View {
             }
         } else {
             // Entered in the spreadsheet as a plain quantity: keep it that way.
-            Field(label: "Troy ounces of pure gold", text: $lot.quantity, prompt: "1")
+            Field(label: "Troy ounces of pure gold", text: $lot.quantity, kind: .number, prompt: "1")
         }
         HStack(alignment: .bottom, spacing: 8) {
-            Field(label: "Bought", text: $lot.date, prompt: Dates.show("2024-03-15")).frame(width: 120)
-            Field(label: currency.isEmpty ? "Total cost" : "Total cost, \(currency)", text: $lot.cost, prompt: "Optional")
+            Field(label: "Bought", text: $lot.date, kind: .date, prompt: Dates.show("2024-03-15")).frame(width: 120)
+            Field(label: currency.isEmpty ? "Total cost" : "Total cost, \(currency)", text: $lot.cost, kind: .number, prompt: "Optional")
         }
         if weighed, let ounces = goldDraft.fineOunces {
             let grams = ounces * 31.1034768
@@ -1486,10 +1504,10 @@ struct LotEditor: View {
                 if style == .bank || style == .gold {
                     EmptyView()
                 } else if style == .debt {
-                    Field(label: "Started", text: $lot.date, prompt: Dates.show("2021-06-01")).frame(width: 130)
-                    Field(label: currency.isEmpty ? "Original amount" : "Original amount, \(currency)", text: $lot.cost, prompt: "Optional")
+                    Field(label: "Started", text: $lot.date, kind: .date, prompt: Dates.show("2021-06-01")).frame(width: 130)
+                    Field(label: currency.isEmpty ? "Original amount" : "Original amount, \(currency)", text: $lot.cost, kind: .number, prompt: "Optional")
                 } else if style == .property {
-                    Field(label: "Share %", text: $lot.share, prompt: "100").frame(width: 96)
+                    Field(label: "Share %", text: $lot.share, kind: .percent, prompt: "100").frame(width: 96)
                     Spacer()
                     if removable {
                         Button(action: remove) {
@@ -1500,7 +1518,7 @@ struct LotEditor: View {
                         .help("Remove this owner")
                     }
                 } else if style == .fund {
-                    Field(label: "Shares", text: $lot.quantity, prompt: "12,000")
+                    Field(label: "Shares", text: $lot.quantity, kind: .number, prompt: "12,000")
                     if removable {
                         Button(action: remove) {
                             Image(systemName: "minus").font(.system(size: 11, weight: .bold)).frame(width: 8, height: 14)
@@ -1510,10 +1528,10 @@ struct LotEditor: View {
                         .help("Remove this account")
                     }
                 } else {
-                    Field(label: style == .face ? "Face amount" : "Quantity", text: $lot.quantity,
+                    Field(label: style == .face ? "Face amount" : "Quantity", text: $lot.quantity, kind: .number,
                           prompt: style == .face ? "10,000" : "1").frame(width: 96)
-                    Field(label: "Bought", text: $lot.date, prompt: Dates.show("2024-03-15")).frame(width: 120)
-                    Field(label: currency.isEmpty ? "Total cost" : "Total cost, \(currency)", text: $lot.cost, prompt: "Optional")
+                    Field(label: "Bought", text: $lot.date, kind: .date, prompt: Dates.show("2024-03-15")).frame(width: 120)
+                    Field(label: currency.isEmpty ? "Total cost" : "Total cost, \(currency)", text: $lot.cost, kind: .number, prompt: "Optional")
                     Button(action: remove) {
                         Image(systemName: "minus").font(.system(size: 11, weight: .bold)).frame(width: 8, height: 14)
                     }

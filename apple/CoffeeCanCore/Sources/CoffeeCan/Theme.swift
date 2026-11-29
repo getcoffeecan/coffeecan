@@ -146,9 +146,35 @@ struct Tabs<Value: Hashable>: View {
 }
 
 /// A labelled text field: a flat box whose outline darkens with focus.
+/// What a field is for, which decides when what is typed is marked as wrong.
+enum FieldKind {
+    case text, date, number
+    /// A number that may end in a percent sign.
+    case percent
+    /// A number up to 24 that may end in k.
+    case karat
+
+    /// Whether the text cannot be read. An empty field is never wrong here:
+    /// whether it may be left empty is for the form to say.
+    func refuses(_ text: String) -> Bool {
+        let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if typed.isEmpty { return false }
+        switch self {
+        case .text: return false
+        case .date: return Dates.parse(typed) == nil
+        case .number: return parseNumber(typed) == nil
+        case .percent: return parseNumber(typed.replacingOccurrences(of: "%", with: "")) == nil
+        case .karat:
+            guard let karat = parseNumber(typed.lowercased().replacingOccurrences(of: "k", with: "")) else { return true }
+            return karat <= 0 || karat > 24
+        }
+    }
+}
+
 struct Field: View {
     let label: String
     @Binding var text: String
+    var kind = FieldKind.text
     var prompt = ""
     var monospaced = false
     /// Turns what is typed into upper case, for codes and symbols.
@@ -171,14 +197,19 @@ struct Field: View {
                 .onSubmit(onSubmit)
                 .onChange(of: focused) { onFocus(focused) }
                 .onChange(of: text) {
-                    var cleaned = uppercase ? text.uppercased() : text
+                    // A paste can bring line breaks, which a one-line field would hide.
+                    var cleaned = text.replacingOccurrences(of: "\r\n", with: " ")
+                        .replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
+                    if uppercase { cleaned = cleaned.uppercased() }
                     if let limit, cleaned.count > limit { cleaned = String(cleaned.prefix(limit)) }
                     if cleaned != text { text = cleaned }
                 }
                 .padding(.horizontal, 11)
                 .padding(.vertical, 9)
                 .background(RoundedRectangle(cornerRadius: 8).fill(focused ? Ink.background : Ink.surface))
-                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(focused ? Ink.text : .clear, lineWidth: 1))
+                // What cannot be read is outlined in red, focused or not.
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(
+                    kind.refuses(text) ? Ink.alert : (focused ? Ink.text : .clear), lineWidth: kind.refuses(text) ? 1.5 : 1))
         }
     }
 }
