@@ -35,7 +35,7 @@ pub const ASSET_TYPES: &[AssetType] = &[
     AssetType {
         name: "Cash",
         debt: false,
-        subtypes: &["Checking", "Savings", "Money market"],
+        subtypes: &["Checking", "Savings", "Money market", "T-bills"],
     },
     AssetType {
         name: "Real estate",
