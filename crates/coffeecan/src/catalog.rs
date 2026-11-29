@@ -70,7 +70,14 @@ pub const ASSET_TYPES: &[AssetType] = &[
     AssetType {
         name: "Debt",
         debt: true,
-        subtypes: &["Mortgage", "Loan", "Margin", "Credit card"],
+        subtypes: &[
+            "Mortgage",
+            "Personal loan",
+            "Pledged asset line",
+            "Margin",
+            "Car loan",
+            "Credit card",
+        ],
     },
 ];
 

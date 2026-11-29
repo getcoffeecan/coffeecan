@@ -313,6 +313,7 @@ struct PortfolioScreen: View {
             switch ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] {
             case "add": editing = .new
             case "edit": editing = model.view?.holdings.first.map(EditorTarget.existing)
+            case "debt": editing = model.view?.holdings.first { $0.debt }.map(EditorTarget.existing)
             case "bond": editing = model.view?.holdings.first { $0.bond != nil }.map(EditorTarget.existing)
             case "account": showingAccount = true
             case "accounts": showingAccounts = true
@@ -838,6 +839,11 @@ struct HoldingRow: View {
                 parts.append("\(Format.quantity(quantity)) face at \(per100)\(holding.priceSource == "estimated" ? ", estimated" : "")")
             }
             if let maturity = bond.maturityDate { parts.append("matures \(maturity)") }
+        } else if holding.debt, holding.quantity == 1 {
+            // A debt is its balance; there is no quantity worth showing.
+            if let rate = holding.yieldPct {
+                parts.append("\(rate.formatted(.number.precision(.fractionLength(0...3))))% interest")
+            }
         } else if holding.price != nil {
             let quantity = part?.quantity ?? holding.quantity
             parts.append("\(Format.quantity(quantity)) × \(Format.price(holding.price, holding.priceCurrency))")

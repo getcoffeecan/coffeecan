@@ -58,6 +58,18 @@ enum ValuePreset {
     case plain
     /// A bond, bill, note or CD: it pays its face value on a set date.
     case bond
+    /// Money owed: a mortgage, a loan, a credit line.
+    case debt
+}
+
+/// What a lot's fields mean for the holding it belongs to.
+enum LotStyle {
+    /// A purchase: quantity, date, total cost.
+    case units
+    /// A bond: the quantity is a face amount.
+    case face
+    /// A debt: when it started and what it was for; there is no quantity.
+    case debt
 }
 
 /// One lot as the form holds it.
@@ -174,6 +186,7 @@ struct HoldingEditor: View {
     @State private var coupon = ""
     @State private var frequency = ""
     @State private var identifier = ""
+    @State private var rate = ""
 
     @State private var check: SymbolCheck?
     @State private var checking = false
@@ -273,10 +286,20 @@ struct HoldingEditor: View {
                 }
             case .manual:
                 Flow(spacing: 6) {
-                    Chip(title: "Plain value", selected: preset == .plain) { preset = .plain }
-                    Chip(title: "Bond or bill", selected: preset == .bond) { preset = .bond }
+                    Chip(title: "Plain value", selected: preset == .plain) { choose(.plain) }
+                    Chip(title: "Bond or bill", selected: preset == .bond) { choose(.bond) }
+                    Chip(title: "Debt", selected: preset == .debt) { choose(.debt) }
                 }
-                if preset == .bond {
+                if preset == .debt {
+                    Field(label: "Name", text: $name, prompt: "Mortgage, pledged asset line, car loan")
+                    alreadyHeld(matching: name)
+                    HStack(spacing: 10) {
+                        Field(label: "Balance owed", text: $value, prompt: "300,000")
+                        Field(label: "Interest %", text: $rate, prompt: "Optional").frame(width: 110)
+                        Field(label: "Currency", text: $currency).frame(width: 96)
+                    }
+                    hint("Enter what you owe today as a positive number. It counts against your net worth. Update the balance here, or in the spreadsheet, when it changes.")
+                } else if preset == .bond {
                     Field(label: "Name", text: $name, prompt: "T-bill May 2027, City 4% 2034")
                     alreadyHeld(matching: name)
                     HStack(spacing: 10) {
@@ -398,7 +421,10 @@ struct HoldingEditor: View {
                 }
             suggesting("Subtype", $subtype, subtypeSuggestions)
             suggesting("Theme", $theme, themeSuggestions, prompt: "Optional, for example AI or Rental")
-            Chip(title: debt ? "Counts as a debt" : "Count as a debt", selected: debt) { debt.toggle() }
+            // The debt preset says so already.
+            if !isDebt {
+                Chip(title: debt ? "Counts as a debt" : "Count as a debt", selected: debt) { debt.toggle() }
+            }
         }
     }
 
@@ -419,14 +445,20 @@ struct HoldingEditor: View {
 
     private var lotsSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Eyebrow("Lots")
+            Eyebrow(simpleDebt ? "Details" : "Lots")
             ForEach($lots) { $lot in
-                LotEditor(lot: $lot, face: isBond) { lots.removeAll { $0.id == lot.id } }
+                LotEditor(lot: $lot, style: simpleDebt ? .debt : isBond ? .face : .units) {
+                    lots.removeAll { $0.id == lot.id }
+                }
             }
-            Button("Add a lot") { lots.append(LotDraft(like: lots.last)) }
-                .buttonStyle(QuietButtonStyle(tint: Ink.text))
-                .padding(.leading, -10)
-            hint(isBond
+            if !simpleDebt {
+                Button("Add a lot") { lots.append(LotDraft(like: lots.last)) }
+                    .buttonStyle(QuietButtonStyle(tint: Ink.text))
+                    .padding(.leading, -10)
+            }
+            hint(simpleDebt
+                ? "Optional: when the debt started and how much it was for, which draws its past on the chart. Pick the account it belongs to, or who owes it."
+                : isBond
                 ? "Each lot is one purchase: the face amount (what it pays at maturity), when you bought it, what you paid in total, and where it is held."
                 : "Each lot is one purchase: how many, when, what it cost in total, and where it is held. For a house or an account balance, use a quantity of 1.")
         }
@@ -462,6 +494,44 @@ struct HoldingEditor: View {
     }
 
     private var isBond: Bool { kind == .manual && preset == .bond }
+    private var isDebt: Bool { kind == .manual && preset == .debt }
+
+    /// A debt entered the usual way: one entry with no quantity to speak of.
+    /// Anything else (several lots, a quantity typed in the spreadsheet) is
+    /// shown as ordinary lots so nothing is hidden.
+    private var simpleDebt: Bool {
+        guard isDebt, lots.count == 1 else { return false }
+        let quantity = lots[0].quantity.trimmingCharacters(in: .whitespaces)
+        return quantity.isEmpty || parseNumber(quantity) == 1
+    }
+
+    private func choose(_ next: ValuePreset) {
+        let before = preset
+        preset = next
+        if next == .debt {
+            debt = true
+            if assetType.isEmpty { assetType = "Debt" }
+            if lots.isEmpty { lots = [LotDraft()] }
+        } else if before == .debt {
+            debt = false
+            if assetType == "Debt" { assetType = "" }
+        }
+    }
+
+    /// The interest rate as typed, or nil when the field is empty.
+    private func interest() throws -> Double? {
+        if rate.trimmingCharacters(in: .whitespaces).isEmpty { return nil }
+        guard let number = parseNumber(rate) else { throw FormError("“\(rate)” is not a number for the interest rate.") }
+        return number
+    }
+
+    /// Lots as they are saved: a debt's single entry has a quantity of 1.
+    private var savedLots: [LotDraft] {
+        guard simpleDebt else { return lots }
+        var entry = lots[0]
+        entry.quantity = "1"
+        return [entry]
+    }
 
     /// The bond terms as typed. Throws a sentence the form can show.
     private func bondTerms() throws -> BondTerms {
@@ -547,6 +617,9 @@ struct HoldingEditor: View {
             // A bond's price is per 1 of face inside the app and per 100 on
             // screen. An estimated price is shown as an empty field.
             value = holding.priceSource == "estimated" ? "" : holding.price.map { plain(($0 * 100 * 1e6).rounded() / 1e6) } ?? ""
+        } else if holding.debt, holding.priceSource == "manual" {
+            preset = .debt
+            rate = holding.yieldPct.map(plain) ?? ""
         } else {
             preset = .plain
         }
@@ -671,15 +744,15 @@ struct HoldingEditor: View {
             assetType: assetType,
             subtype: subtype,
             theme: theme,
-            debt: debt,
+            debt: debt || isDebt,
             // A ticker takes the currency Google quotes it in.
             currency: kind == .market ? nil : currency,
             price: price,
-            yieldPct: nil,
+            yieldPct: isDebt ? try interest() : nil,
             incomeMonthly: nil,
             bond: isBond ? try bondTerms() : nil
         )
-        try await model.addHolding(holding, lots: try lots.map { try $0.asNew() })
+        try await model.addHolding(holding, lots: try savedLots.map { try $0.asNew() })
     }
 
     private func update(_ holding: HoldingView) async throws {
@@ -688,7 +761,7 @@ struct HoldingEditor: View {
         if assetType != holding.assetType { changes.assetType = assetType }
         if subtype != holding.subtype { changes.subtype = subtype }
         if theme != holding.theme { changes.theme = theme }
-        if debt != holding.debt { changes.debt = debt }
+        if (debt || isDebt) != holding.debt { changes.debt = debt || isDebt }
         if kind != .market, currency.uppercased() != holding.currency { changes.currency = currency }
         changes.price = try priceInput()
         if isBond {
@@ -701,10 +774,17 @@ struct HoldingEditor: View {
         } else if holding.bond != nil {
             changes.clearBond = true
         }
+        if isDebt {
+            let typed = try interest()
+            if typed != holding.yieldPct {
+                changes.yieldPct = typed
+                changes.clearYield = typed == nil
+            }
+        }
 
         var edits: [LotEdit] = []
         var added: [NewLot] = []
-        for lot in lots {
+        for lot in savedLots {
             if let original = lot.original {
                 if let changed = try lot.changes() {
                     edits.append(LotEdit(lotId: original.id, changes: changed))
@@ -737,8 +817,7 @@ struct HoldingEditor: View {
 struct LotEditor: View {
     @EnvironmentObject private var model: AppModel
     @Binding var lot: LotDraft
-    /// The holding is a bond: the quantity is a face amount.
-    var face = false
+    var style = LotStyle.units
     let remove: () -> Void
     @State private var choosing = false
     @State private var creating = false
@@ -757,15 +836,21 @@ struct LotEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .bottom, spacing: 8) {
-                Field(label: face ? "Face amount" : "Quantity", text: $lot.quantity, prompt: face ? "10,000" : "1").frame(width: 96)
-                Field(label: "Bought", text: $lot.date, prompt: "2024-03-15").frame(width: 120)
-                Field(label: "Total cost", text: $lot.cost, prompt: "Optional")
-                Button(action: remove) {
-                    Image(systemName: "minus").font(.system(size: 11, weight: .bold)).frame(width: 8, height: 14)
+                if style == .debt {
+                    Field(label: "Started", text: $lot.date, prompt: "2021-06-01").frame(width: 130)
+                    Field(label: "Original amount", text: $lot.cost, prompt: "Optional")
+                } else {
+                    Field(label: style == .face ? "Face amount" : "Quantity", text: $lot.quantity,
+                          prompt: style == .face ? "10,000" : "1").frame(width: 96)
+                    Field(label: "Bought", text: $lot.date, prompt: "2024-03-15").frame(width: 120)
+                    Field(label: "Total cost", text: $lot.cost, prompt: "Optional")
+                    Button(action: remove) {
+                        Image(systemName: "minus").font(.system(size: 11, weight: .bold)).frame(width: 8, height: 14)
+                    }
+                    .buttonStyle(QuietButtonStyle())
+                    .padding(.bottom, 3)
+                    .help("Remove this lot")
                 }
-                .buttonStyle(QuietButtonStyle())
-                .padding(.bottom, 3)
-                .help("Remove this lot")
             }
             Button {
                 choosing.toggle()

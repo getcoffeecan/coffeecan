@@ -102,6 +102,9 @@ pub struct HoldingView {
     /// Why there is no price today, when there is none. The holding may
     /// still have a value, from the last logged price (`price_date`).
     pub problem: Option<String>,
+    /// Annual yield as a percent of value. For a debt, its interest rate.
+    #[serde(default)]
+    pub yield_pct: Option<f64>,
     /// Set when the holding is a bond. Its quantity is then a face amount
     /// and `price` is per 1 of face.
     #[serde(default)]
@@ -322,6 +325,7 @@ fn value_holding(
         as_of: holding.as_of.clone(),
         price_date,
         problem,
+        yield_pct: holding.yield_pct,
         bond: holding.bond.as_ref().map(|b| BondView {
             maturity_date: b.maturity_date.clone(),
             coupon_pct: b.coupon_pct,
