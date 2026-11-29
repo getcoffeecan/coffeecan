@@ -62,6 +62,8 @@ enum ValuePreset {
     case debt
     /// A property owned outright or in part.
     case property
+    /// A bank account: a balance, and perhaps an interest rate.
+    case bank
 }
 
 /// What a lot's fields mean for the holding it belongs to.
@@ -74,6 +76,8 @@ enum LotStyle {
     case debt
     /// A property: when it was bought and for how much.
     case property
+    /// A bank account: only whose it is.
+    case bank
 }
 
 /// One lot as the form holds it.
@@ -300,11 +304,29 @@ struct HoldingEditor: View {
             case .manual:
                 Flow(spacing: 6) {
                     Chip(title: "Plain value", selected: preset == .plain) { choose(.plain) }
+                    Chip(title: "Bank account", selected: preset == .bank) { choose(.bank) }
                     Chip(title: "Bond or bill", selected: preset == .bond) { choose(.bond) }
                     Chip(title: "Real estate", selected: preset == .property) { choose(.property) }
                     Chip(title: "Debt", selected: preset == .debt) { choose(.debt) }
                 }
-                if preset == .property {
+                if preset == .bank {
+                    Field(label: "Name", text: $name, prompt: "Chase checking, Ally savings, Acme LLC checking")
+                    alreadyHeld(matching: name)
+                    Flow(spacing: 6) {
+                        ForEach(bankKinds, id: \.self) { kind in
+                            Chip(title: kind, selected: subtype.caseInsensitiveCompare(kind) == .orderedSame) { subtype = kind }
+                        }
+                    }
+                    HStack(spacing: 10) {
+                        Field(label: "Balance", text: $value, prompt: "12,000")
+                        Field(label: "Interest %", text: $rate, prompt: "Optional").frame(width: 110)
+                        currencyField
+                    }
+                    currencyChoices
+                    hint(subtype.caseInsensitiveCompare("Business checking") == .orderedSame
+                        ? "Enter today's balance and update it here, or in the spreadsheet, when you check in. If you also list the business itself with a value, leave this cash out of that value, or it is counted twice."
+                        : "Enter today's balance and update it here, or in the spreadsheet, when you check in. The interest rate is optional. A money market fund can be entered the same way.")
+                } else if preset == .property {
                     Field(label: "Name", text: $name, prompt: "Family home, 12 Elm Street rental")
                     alreadyHeld(matching: name)
                     HStack(spacing: 10) {
@@ -497,7 +519,7 @@ struct HoldingEditor: View {
             suggesting("Subtype", $subtype, subtypeSuggestions)
             suggesting("Theme", $theme, themeSuggestions, prompt: "Optional, for example AI or Rental")
             // The debt preset says so already, and a property is never one.
-            if !isDebt && !isProperty {
+            if !isDebt && !isProperty && !isBank {
                 Chip(title: debt ? "Counts as a debt" : "Count as a debt", selected: debt) { debt.toggle() }
             }
         }
@@ -528,7 +550,7 @@ struct HoldingEditor: View {
                 }
             }
             ForEach($lots) { $lot in
-                LotEditor(lot: $lot, style: simpleDebt ? .debt : simpleProperty ? .property : isBond ? .face : .units,
+                LotEditor(lot: $lot, style: simpleDebt ? .debt : simpleBank ? .bank : simpleProperty ? .property : isBond ? .face : .units,
                           removable: lots.count > 1) {
                     lots.removeAll { $0.id == lot.id }
                 }
@@ -545,6 +567,8 @@ struct HoldingEditor: View {
             }
             hint(simpleProperty
                 ? "When it was bought and what was paid for the part you own, which gives the gain and draws its past on the chart. Each owner's share is a percent of the whole property; an empty share is all of it."
+                : simpleBank
+                ? "Optional: whose account it is. For a business account, the business can be the owner."
                 : simpleDebt
                 ? "Optional: when the debt started and how much it was for, which draws its past on the chart. Pick the account it belongs to, or who owes it."
                 : isBond
@@ -595,6 +619,15 @@ struct HoldingEditor: View {
     }
 
     private var isProperty: Bool { kind == .manual && preset == .property }
+    private var isBank: Bool { kind == .manual && preset == .bank }
+    private let bankKinds = ["Checking", "Savings", "Business checking"]
+
+    /// A bank account entered the usual way: one entry, a balance, no quantity.
+    private var simpleBank: Bool {
+        guard isBank, lots.count == 1 else { return false }
+        let quantity = lots[0].quantity.trimmingCharacters(in: .whitespaces)
+        return quantity.isEmpty || parseNumber(quantity) == 1
+    }
 
     /// A property entered the usual way: one purchase, whose quantity is the
     /// share owned.
@@ -613,7 +646,7 @@ struct HoldingEditor: View {
         }
         lots.append(next)
     }
-    private var simpleEntry: Bool { simpleDebt || simpleProperty }
+    private var simpleEntry: Bool { simpleDebt || simpleProperty || simpleBank }
 
     private func choose(_ next: ValuePreset) {
         let before = preset
@@ -623,7 +656,13 @@ struct HoldingEditor: View {
             if assetType == "Debt" { assetType = "" }
         }
         if before == .property, next != .property, assetType == "Real estate" { assetType = "" }
+        if before == .bank, next != .bank {
+            if assetType == "Cash" { assetType = "" }
+            if bankKinds.contains(subtype) { subtype = "" }
+        }
         switch next {
+        case .bank:
+            if assetType.isEmpty { assetType = "Cash" }
         case .debt:
             debt = true
             if assetType.isEmpty { assetType = "Debt" }
@@ -671,7 +710,7 @@ struct HoldingEditor: View {
     /// property has one entry per owner: the quantity is that owner's share,
     /// and the purchase price is divided between the owners by share.
     private func savedLots() throws -> [LotDraft] {
-        if simpleDebt {
+        if simpleDebt || simpleBank {
             var entry = lots[0]
             entry.quantity = "1"
             return [entry]
@@ -746,6 +785,10 @@ struct HoldingEditor: View {
             lots = [LotDraft()]
             // Development only: start with something typed.
             symbol = ProcessInfo.processInfo.environment["COFFEECAN_TYPE"] ?? ""
+            if ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] == "bank" {
+                kind = .manual
+                choose(.bank)
+            }
             return
         }
         fill(from: holding)
@@ -779,6 +822,10 @@ struct HoldingEditor: View {
             value = holding.priceSource == "estimated" ? "" : holding.price.map { plain(($0 * 100 * 1e6).rounded() / 1e6) } ?? ""
         } else if holding.debt, holding.priceSource == "manual" {
             preset = .debt
+            rate = holding.yieldPct.map(plain) ?? ""
+        } else if holding.priceSource == "manual", !holding.debt, holding.assetType.caseInsensitiveCompare("Cash") == .orderedSame,
+                  holding.lots.count == 1, holding.lots[0].quantity == 1 {
+            preset = .bank
             rate = holding.yieldPct.map(plain) ?? ""
         } else if holding.priceSource == "manual", holding.assetType.caseInsensitiveCompare("Real estate") == .orderedSame {
             preset = .property
@@ -921,7 +968,7 @@ struct HoldingEditor: View {
             // A ticker takes the currency Google quotes it in.
             currency: kind == .market ? nil : currency,
             price: price,
-            yieldPct: isDebt ? try interest() : nil,
+            yieldPct: isDebt || isBank ? try interest() : nil,
             incomeMonthly: isProperty ? try monthlyIncome() : nil,
             bond: isBond ? try bondTerms() : nil
         )
@@ -954,7 +1001,7 @@ struct HoldingEditor: View {
                 changes.clearIncome = typed == nil
             }
         }
-        if isDebt {
+        if isDebt || isBank {
             let typed = try interest()
             if typed != holding.yieldPct {
                 changes.yieldPct = typed
@@ -1012,13 +1059,16 @@ struct LotEditor: View {
             return account.owner.isEmpty ? account.name : "\(account.name)  ·  \(account.owner)"
         }
         if !lot.account.isEmpty { return lot.account }
+        if style == .bank { return lot.owner.isEmpty ? "Owner not set" : lot.owner }
         return lot.owner.isEmpty ? "Not in an account" : "Not in an account  ·  \(lot.owner)"
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .bottom, spacing: 8) {
-                if style == .debt {
+                if style == .bank {
+                    EmptyView()
+                } else if style == .debt {
                     Field(label: "Started", text: $lot.date, prompt: "2021-06-01").frame(width: 130)
                     Field(label: "Original amount", text: $lot.cost, prompt: "Optional")
                 } else if style == .property {

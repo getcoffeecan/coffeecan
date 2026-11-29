@@ -306,7 +306,7 @@ struct PortfolioScreen: View {
         }
         .onAppear {
             switch ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] {
-            case "add": editing = .new
+            case "add", "bank": editing = .new
             case "edit": editing = model.view?.holdings.first.map(EditorTarget.existing)
             case "property": editing = model.view?.holdings.first { $0.assetType == "Real estate" }.map(EditorTarget.existing)
             case "debt": editing = model.view?.holdings.first { $0.debt }.map(EditorTarget.existing)
@@ -931,6 +931,12 @@ struct HoldingRow: View {
             && holding.assetType.caseInsensitiveCompare("Real estate") == .orderedSame
     }
 
+    /// Entered with the bank account preset: a balance and nothing else.
+    private var isBank: Bool {
+        holding.priceSource == "manual" && !holding.debt && holding.quantity == 1 && holding.lots.count == 1
+            && holding.assetType.caseInsensitiveCompare("Cash") == .orderedSame
+    }
+
     private var detail: String {
         var parts: [String] = []
         if holding.name != holding.key, !holding.key.isEmpty { parts.append(holding.key) }
@@ -957,6 +963,12 @@ struct HoldingRow: View {
             }
             if let income = holding.incomeMonthly {
                 parts.append("\(Format.money(income)) \(holding.currency) a month")
+            }
+        } else if isBank {
+            // A bank account is its balance.
+            if foreign { parts.append(ownPrice) }
+            if let rate = holding.yieldPct {
+                parts.append("\(rate.formatted(.number.precision(.fractionLength(0...3))))% interest")
             }
         } else if holding.debt, holding.quantity == 1 {
             // A debt is its balance; there is no quantity worth showing.
