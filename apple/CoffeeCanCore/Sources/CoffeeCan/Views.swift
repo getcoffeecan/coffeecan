@@ -642,7 +642,7 @@ struct AccountPanel: View {
                 }
             }
             VStack(alignment: .leading, spacing: 8) {
-                Eyebrow("Write dates as")
+                Eyebrow("Dates in the app")
                 HStack(spacing: 5) {
                     Chip(title: "2019-10-16", selected: !model.usDates) { model.usDates = false }
                     Chip(title: "10/16/2019", selected: model.usDates) { model.usDates = true }
