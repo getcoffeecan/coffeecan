@@ -156,6 +156,10 @@ pub struct HoldingView {
     /// and `price` is per 1 of face.
     #[serde(default)]
     pub bond: Option<BondView>,
+    /// For a debt: the id of the holding it is secured by, when that holding
+    /// exists. A mortgage names the property.
+    #[serde(default)]
+    pub secured_by: Option<String>,
     pub lots: Vec<LotView>,
 }
 
@@ -373,6 +377,8 @@ fn value_holding(
         price_date,
         problem,
         yield_pct: holding.yield_pct,
+        // Resolved to an id once every holding is known.
+        secured_by: Some(holding.secured_by.clone()).filter(|key| !key.is_empty()),
         income_monthly: holding.income_monthly,
         bond: holding.bond.as_ref().map(|b| BondView {
             maturity_date: b.maturity_date.clone(),
@@ -616,6 +622,19 @@ pub fn value_with(book: &Book, last: &LastPrices) -> PortfolioView {
         holdings.push(view);
         positions.extend(parts);
     }
+    // A debt names what secures it by key; the view gives the id, and
+    // nothing when the name matches no other holding.
+    for view in &mut holdings {
+        let Some(key) = view.secured_by.take() else {
+            continue;
+        };
+        let wanted = crate::model::normalize_key(&key);
+        view.secured_by = book
+            .holdings
+            .iter()
+            .find(|h| crate::model::normalize_key(&h.key) == wanted && h.id != view.id)
+            .map(|h| h.id.clone());
+    }
     let accounts = book
         .accounts
         .iter()
@@ -720,6 +739,7 @@ mod tests {
 
     fn holding(key: &str, asset_type: &str, currency: &str, price: f64, lots: Vec<Lot>) -> Holding {
         Holding {
+            secured_by: String::new(),
             id: format!("h_{}", key.to_lowercase()),
             row: 2,
             key: key.into(),

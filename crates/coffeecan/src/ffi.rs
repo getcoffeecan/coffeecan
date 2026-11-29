@@ -166,6 +166,9 @@ pub struct HoldingChanges {
     /// Makes a bond a plain holding again.
     #[uniffi(default = false)]
     pub clear_bond: bool,
+    /// The key of the holding a debt is secured by. An empty string clears it.
+    #[uniffi(default = None)]
+    pub secured_by: Option<String>,
 }
 
 /// Changes to a lot. A field left `nil` is not touched. Purchase date and
@@ -238,6 +241,7 @@ impl From<HoldingChanges> for HoldingPatch {
             yield_pct: patch(changes.yield_pct, changes.clear_yield),
             income_monthly: patch(changes.income_monthly, changes.clear_income),
             bond: patch(changes.bond, changes.clear_bond),
+            secured_by: changes.secured_by,
         }
     }
 }

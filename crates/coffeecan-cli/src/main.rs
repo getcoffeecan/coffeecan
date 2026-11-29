@@ -25,7 +25,8 @@ usage: coffeecan <command>
                                add a holding (a ticker unless manual= or formula= is given)
   set HOLDING-ID field=value...
                                change a holding: key, name, type, subtype, theme, currency,
-                               debt, manual, formula, ticker=true, yield, income
+                               debt, manual, formula, ticker=true, yield, income,
+                               secured (the key of what secures a debt; empty clears)
   rm HOLDING-ID                delete a holding and its lots
   add-lot HOLDING-ID QTY [YYYY-MM-DD] [COST] [ACCOUNT] [OWNER]
   set-lot LOT-ID [quantity=Q] [date=YYYY-MM-DD] [cost=C] [account=A] [owner=O]
@@ -181,6 +182,7 @@ fn run(args: &[String]) -> Result<(), String> {
             };
             let bond = bond_terms(&get)?;
             let holding = NewHolding {
+                secured_by: get("secured"),
                 key: key.clone(),
                 name: get("name"),
                 asset_type: get("type").unwrap_or_default(),
@@ -271,6 +273,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 yield_pct: optional("yield")?,
                 income_monthly: optional("income")?,
                 bond: bond_terms(&get)?.map(Some),
+                secured_by: get("secured"),
             };
             print_brief(
                 &engine()

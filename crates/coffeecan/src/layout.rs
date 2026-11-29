@@ -111,6 +111,9 @@ pub const TABS: &[TabSpec] = &[
             col("coupon_pct", "Coupon %"),
             col("coupon_frequency", "Coupons per year"),
             col("identifier", "CUSIP or ISIN"),
+            // For a debt: the holding it is secured by, by its key. A mortgage
+            // names the property.
+            col("secured_by", "Secured by"),
         ],
     },
     TabSpec {

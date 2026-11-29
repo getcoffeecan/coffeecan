@@ -425,6 +425,7 @@ mod tests {
 
     fn holding(id: &str, key: &str, source: PriceSource, price: f64, lots: Vec<Lot>) -> Holding {
         Holding {
+            secured_by: String::new(),
             id: id.into(),
             row: 2,
             key: key.into(),

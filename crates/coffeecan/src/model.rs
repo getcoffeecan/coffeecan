@@ -118,6 +118,8 @@ pub struct Holding {
     pub income_monthly: Option<f64>,
     /// Set when the holding is a bond.
     pub bond: Option<Bond>,
+    /// For a debt: the key of the holding it is secured by. Empty for none.
+    pub secured_by: String,
     pub lots: Vec<Lot>,
 }
 
@@ -480,6 +482,7 @@ fn build_holding(reader: &Reader, row: &Row, id: &str, notices: &mut Vec<Notice>
             .cell(row, "as_of")
             .number()
             .and_then(datetime_from_serial),
+        secured_by: reader.text(row, "secured_by").trim().to_string(),
         yield_pct: reader.number(row, "yield_pct", notices),
         income_monthly: reader.number(row, "income_monthly", notices),
         bond,

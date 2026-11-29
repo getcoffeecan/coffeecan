@@ -273,6 +273,8 @@ struct HoldingEditor: View {
     @State private var preset = ValuePreset.plain
     @State private var principal = ""
     @State private var opened = ""
+    /// Debts: the key of the property that secures it, or empty.
+    @State private var securedBy = ""
     @State private var maturity = ""
     @State private var coupon = ""
     @State private var frequency = ""
@@ -307,7 +309,7 @@ struct HoldingEditor: View {
     private var typed: String {
         let fields = [kind.rawValue, "\(preset)", symbol, name, value, formula, currency, assetType, subtype, theme,
                       "\(debt)", principal, opened, maturity, coupon, frequency, identifier, rate, propertyDate,
-                      propertyPaid, income]
+                      propertyPaid, income, securedBy]
         let entries = lots.map {
             [$0.quantity, $0.date, $0.cost, $0.account, $0.owner, $0.share, $0.note, $0.count, $0.weight, $0.unit, $0.karat]
                 .joined(separator: "\u{1F}")
@@ -471,7 +473,21 @@ struct HoldingEditor: View {
                         currencyField
                     }
                     currencyChoices
-                    hint("Enter what you owe today as a positive number. It counts against your net worth. Update the balance here, or in the spreadsheet, when it changes.")
+                    if !properties.isEmpty {
+                        VStack(alignment: .leading, spacing: 7) {
+                            Eyebrow("Secured by")
+                            Flow(spacing: 5) {
+                                ForEach(properties, id: \.id) { property in
+                                    let on = property.key.caseInsensitiveCompare(securedBy) == .orderedSame
+                                    Chip(title: property.name.isEmpty ? property.key : property.name, selected: on) {
+                                        securedBy = on ? "" : property.key
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    hint("Enter what you owe today as a positive number. It counts against your net worth. Update the balance here, or in the spreadsheet, when it changes."
+                         + (properties.isEmpty ? "" : " For a mortgage, pick the property it is on: the property then shows the loan and what is left as equity."))
                 } else if preset == .bond {
                     Field(label: "Name", text: $name, prompt: "T-bill May 2027, City 4% 2034")
                     alreadyHeld(matching: name)
@@ -674,14 +690,19 @@ struct HoldingEditor: View {
                     Field(label: "Purchased", text: $propertyDate, prompt: "2019-06-01").frame(width: 130)
                     Field(label: costCurrency.isEmpty ? "What you paid" : "What you paid, \(costCurrency)", text: $propertyPaid, prompt: "In total, for the part you own")
                 }
+            } else if simpleDebt {
+                HStack(spacing: 8) {
+                    Field(label: "Started", text: $propertyDate, prompt: "2021-06-01").frame(width: 130)
+                    Field(label: costCurrency.isEmpty ? "Original amount" : "Original amount, \(costCurrency)", text: $propertyPaid, prompt: "Optional")
+                }
             }
             ForEach($lots) { $lot in
-                LotEditor(lot: $lot, style: simpleDebt ? .debt : simpleBank || simpleDeposit ? .bank : simpleProperty ? .property : isBond ? .face : isGold ? .gold : .units,
+                LotEditor(lot: $lot, style: simpleBank || simpleDeposit ? .bank : simpleProperty || simpleDebt ? .property : isBond ? .face : isGold ? .gold : .units,
                           currency: costCurrency, removable: lots.count > 1) {
                     lots.removeAll { $0.id == lot.id }
                 }
             }
-            if simpleProperty {
+            if simpleProperty || simpleDebt {
                 Button("Split with another owner", action: addOwner)
                     .buttonStyle(QuietButtonStyle(tint: Ink.text))
                     .padding(.leading, -10)
@@ -698,7 +719,7 @@ struct HoldingEditor: View {
                 : simpleBank
                 ? "Optional: whose account it is. For a business account, the business can be the owner."
                 : simpleDebt
-                ? "Optional: when the debt started and how much it was for, which draws its past on the chart. Pick the account it belongs to, or who owes it."
+                ? "Optional: when the debt started and how much it was for, which draws its past on the chart. Pick who owes it. For a debt shared between owners, each one's share is a percent of the whole; an empty share is all of it."
                 : isGold
                 ? "Each entry is one kind of item: how many, what one weighs, and its karat. It is valued as the pure gold in it at today's gold price, so jewellery counts for its gold only. For a coin sold by its gold content, such as a 1 oz Krugerrand or Eagle, enter 1 oz at 24k."
                 : isBond
@@ -783,13 +804,18 @@ struct HoldingEditor: View {
     }
     private var isDebt: Bool { kind == .manual && preset == .debt }
 
-    /// A debt entered the usual way: one entry with no quantity to speak of.
-    /// Anything else (several lots, a quantity typed in the spreadsheet) is
-    /// shown as ordinary lots so nothing is hidden.
+    /// A debt entered the usual way: taken out in one go, with one entry per
+    /// owner whose quantity is that owner's share of it.
     private var simpleDebt: Bool {
-        guard isDebt, lots.count == 1 else { return false }
-        let quantity = lots[0].quantity.trimmingCharacters(in: .whitespaces)
-        return quantity.isEmpty || parseNumber(quantity) == 1
+        guard isDebt, !lots.isEmpty else { return false }
+        return Set(lots.compactMap { $0.original }.map { $0.purchaseDate ?? "" }).count <= 1
+    }
+
+    /// What a mortgage can be on: the properties in the portfolio.
+    private var properties: [HoldingView] {
+        (model.view?.holdings ?? []).filter {
+            !$0.debt && $0.id != existing?.id && $0.assetType.caseInsensitiveCompare("Real estate") == .orderedSame
+        }
     }
 
     private var isProperty: Bool { kind == .manual && preset == .property }
@@ -862,7 +888,7 @@ struct HoldingEditor: View {
             let typed = lot.share.replacingOccurrences(of: "%", with: "").trimmingCharacters(in: .whitespaces)
             if typed.isEmpty {
                 if lots.count == 1 { return 1 }
-                throw FormError("Enter each owner's share of the property.")
+                throw FormError("Enter each owner's share.")
             }
             guard let percent = parseNumber(typed), percent > 0, percent <= 100 else {
                 throw FormError("A share is a percent between 0 and 100.")
@@ -899,7 +925,7 @@ struct HoldingEditor: View {
             entry.cost = plain(terms.paid)
             return [entry]
         }
-        if simpleDebt || simpleBank {
+        if simpleBank {
             var entry = lots[0]
             entry.quantity = "1"
             return [entry]
@@ -911,7 +937,7 @@ struct HoldingEditor: View {
                 return entry
             }
         }
-        guard simpleProperty else { return lots }
+        guard simpleProperty || simpleDebt else { return lots }
         let shares = try ownedShares()
         let total = shares.reduce(0, +)
         var paid: Double?
@@ -1032,6 +1058,10 @@ struct HoldingEditor: View {
         } else if holding.debt, holding.priceSource == "manual" {
             preset = .debt
             rate = holding.yieldPct.map(plain) ?? ""
+            securedBy = model.view?.holdings.first { $0.id == holding.securedBy }?.key ?? ""
+            propertyDate = holding.lots.first?.purchaseDate ?? ""
+            let costs = holding.lots.compactMap(\.costBasis)
+            propertyPaid = !costs.isEmpty && costs.count == holding.lots.count ? plain(costs.reduce(0, +)) : ""
         } else if holding.priceSource == "manual", !holding.debt, holding.assetType.caseInsensitiveCompare("Cash") == .orderedSame,
                   holding.lots.count == 1, holding.lots[0].quantity == 1 {
             preset = .bank
@@ -1051,7 +1081,7 @@ struct HoldingEditor: View {
         theme = holding.theme
         debt = holding.debt
         lots = holding.lots.map(LotDraft.init)
-        if preset == .property {
+        if preset == .property || preset == .debt {
             // Each entry is an owner; its quantity is the share owned.
             let alone = holding.lots.count == 1 && holding.lots[0].quantity == 1
             for index in lots.indices where !alone {
@@ -1182,7 +1212,8 @@ struct HoldingEditor: View {
             price: price,
             yieldPct: isDebt || isBank || isDeposit ? try interest() : nil,
             incomeMonthly: isProperty ? try monthlyIncome() : nil,
-            bond: isBond || isDeposit ? try bondTerms() : nil
+            bond: isBond || isDeposit ? try bondTerms() : nil,
+            securedBy: isDebt && !securedBy.isEmpty ? securedBy : nil
         )
         try await model.addHolding(holding, lots: try savedLots().map { try $0.asNew() })
     }
@@ -1206,6 +1237,10 @@ struct HoldingEditor: View {
         } else if holding.bond != nil {
             changes.clearBond = true
         }
+        // Only a debt entered with the preset is secured by something.
+        let securedBefore = model.view?.holdings.first { $0.id == holding.securedBy }?.key ?? ""
+        let securedNow = isDebt ? securedBy : ""
+        if securedNow.caseInsensitiveCompare(securedBefore) != .orderedSame { changes.securedBy = securedNow }
         if isProperty {
             let typed = try monthlyIncome()
             if typed != holding.incomeMonthly {

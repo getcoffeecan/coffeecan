@@ -68,6 +68,8 @@ pub struct NewHolding {
     pub income_monthly: Option<f64>,
     /// Set to make the holding a bond.
     pub bond: Option<BondTerms>,
+    /// For a debt: the key of the holding it is secured by.
+    pub secured_by: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -109,6 +111,8 @@ pub struct HoldingPatch {
     /// `Some(Some(terms))` makes the holding a bond or replaces its terms;
     /// `Some(None)` makes it a plain holding again.
     pub bond: Option<Option<BondTerms>>,
+    /// The key of the holding a debt is secured by; an empty string clears it.
+    pub secured_by: Option<String>,
 }
 
 /// Changes to a lot. `None` leaves a field alone; `Some(None)` clears it.
@@ -237,6 +241,17 @@ fn check_date(date: Option<&str>) -> Result<()> {
         }
         _ => Ok(()),
     }
+}
+
+/// The key of the holding a debt is secured by, as the sheet spells it.
+/// `own` is the id of the debt itself, which cannot secure itself.
+fn security_key(book: &Book, key: &str, own: Option<&str>) -> Result<String> {
+    let wanted = model::normalize_key(key);
+    book.holdings
+        .iter()
+        .find(|h| model::normalize_key(&h.key) == wanted && Some(h.id.as_str()) != own)
+        .map(|h| h.key.clone())
+        .ok_or_else(|| Error::InvalidInput(format!("there is no holding called {}", key.trim())))
 }
 
 fn check_bond(terms: &BondTerms) -> Result<()> {
@@ -529,6 +544,10 @@ pub fn add_holding(
         writer.set_bond(Some(terms))?;
     }
     writer.set("yield_pct", optional_number(new.yield_pct));
+    if let Some(security) = new.secured_by.as_deref().filter(|s| !s.trim().is_empty()) {
+        let security = security_key(book, security, None)?;
+        writer.set("secured_by", Cell::Text(&security));
+    }
     writer.set("income_monthly", optional_number(new.income_monthly));
     requests.extend(writer.requests);
     requests.push(layout::row_metadata_request(
@@ -556,6 +575,7 @@ pub fn add_holding(
 
 fn blank_holding() -> Holding {
     Holding {
+        secured_by: String::new(),
         id: String::new(),
         row: 0,
         key: String::new(),
@@ -590,9 +610,34 @@ pub fn update_holding(
     let mut writer = RowWriter::new(holdings, holding.row - 1);
     let mut requests = Vec::new();
 
+    if let Some(security) = &patch.secured_by {
+        if security.trim().is_empty() {
+            writer.set("secured_by", Cell::Blank);
+        } else {
+            let security = security_key(book, security, Some(id))?;
+            writer.set("secured_by", Cell::Text(&security));
+        }
+    }
     if let Some(key) = &patch.key {
         let key = clean_key(key, book, Some(id))?;
         writer.set("key", Cell::Text(&key));
+        // Debts secured by this holding follow its new name.
+        if let Some(column) = holdings.column("secured_by") {
+            let old = model::normalize_key(&holding.key);
+            for other in &book.holdings {
+                if other.id != holding.id
+                    && !other.secured_by.is_empty()
+                    && model::normalize_key(&other.secured_by) == old
+                {
+                    requests.push(layout::set_cells_request(
+                        holdings.sheet_id,
+                        other.row - 1,
+                        column,
+                        &[Cell::Text(&key)],
+                    ));
+                }
+            }
+        }
         let lots_tab = the_tab(sheet, tab::LOTS)?;
         if let Some(column) = lots_tab.column("holding") {
             for lot in &holding.lots {
@@ -1065,6 +1110,7 @@ mod tests {
 
     fn ticker(key: &str) -> NewHolding {
         NewHolding {
+            secured_by: None,
             key: key.into(),
             name: None,
             asset_type: "Stocks".into(),
@@ -1324,6 +1370,78 @@ mod tests {
             update_holding(&sheet, &book, &aapl.id, &same).is_ok(),
             "a holding may keep its own name"
         );
+    }
+
+    #[test]
+    fn a_debt_names_what_secures_it_and_follows_a_rename() {
+        let (sheet, mut book) = loaded();
+        let aapl = book
+            .holdings
+            .iter()
+            .find(|h| h.key == "AAPL")
+            .unwrap()
+            .clone();
+        let other = book
+            .holdings
+            .iter()
+            .find(|h| h.key != "AAPL")
+            .unwrap()
+            .clone();
+
+        // Written as the sheet spells the key, whatever the case typed.
+        let link = HoldingPatch {
+            secured_by: Some(" aapl ".into()),
+            ..Default::default()
+        };
+        let written = writes(&update_holding(&sheet, &book, &other.id, &link).unwrap());
+        let column = 19;
+        assert!(written.contains(&(
+            1,
+            other.row as i64 - 1,
+            column,
+            json!({"stringValue": "AAPL"})
+        )));
+
+        // Nothing can be secured by itself or by a holding that is not there.
+        for bad in ["AAPL", "No such thing"] {
+            let patch = HoldingPatch {
+                secured_by: Some(bad.into()),
+                ..Default::default()
+            };
+            let id = if bad == "AAPL" { &aapl.id } else { &other.id };
+            assert!(update_holding(&sheet, &book, id, &patch).is_err());
+        }
+
+        // Renaming what secures a debt renames it on the debt.
+        book.holdings
+            .iter_mut()
+            .find(|h| h.id == other.id)
+            .unwrap()
+            .secured_by = "AAPL".into();
+        let rename = HoldingPatch {
+            key: Some("NASDAQ:AAPL".into()),
+            ..Default::default()
+        };
+        let written = writes(&update_holding(&sheet, &book, &aapl.id, &rename).unwrap());
+        assert!(written.contains(&(
+            1,
+            other.row as i64 - 1,
+            column,
+            json!({"stringValue": "NASDAQ:AAPL"})
+        )));
+
+        // The view gives the id of what secures it.
+        let view = crate::valuation::value(&book);
+        let seen = view.holdings.iter().find(|h| h.id == other.id).unwrap();
+        assert_eq!(seen.secured_by.as_deref(), Some(aapl.id.as_str()));
+
+        // An empty name clears the link.
+        let clear = HoldingPatch {
+            secured_by: Some(String::new()),
+            ..Default::default()
+        };
+        let written = writes(&update_holding(&sheet, &book, &other.id, &clear).unwrap());
+        assert!(written.contains(&(1, other.row as i64 - 1, column, json!({}))));
     }
 
     #[test]

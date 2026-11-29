@@ -13,7 +13,7 @@
     "index": 0,
     "gridProperties": {
      "rowCount": 10,
-     "columnCount": 19
+     "columnCount": 20
     }
    },
    "data": [
@@ -171,6 +171,14 @@
          },
          "effectiveValue": {
           "stringValue": "CUSIP or ISIN"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Secured by"
+         },
+         "effectiveValue": {
+          "stringValue": "Secured by"
          }
         }
        ]
@@ -714,6 +722,15 @@
          "metadataId": 990000005,
          "metadataKey": "cc.col",
          "metadataValue": "identifier"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 990000200,
+         "metadataKey": "cc.col",
+         "metadataValue": "secured_by"
         }
        ]
       }

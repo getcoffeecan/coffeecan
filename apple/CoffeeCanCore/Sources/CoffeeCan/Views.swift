@@ -418,7 +418,7 @@ struct PortfolioScreen: View {
             VStack(alignment: .leading, spacing: 0) {
                 Eyebrow("Not in the totals").padding(.bottom, 8)
                 ForEach(unvalued, id: \.id) { holding in
-                    HoldingRow(holding: holding, indent: 0) { edit(holding.id) }
+                    HoldingRow(holding: holding, among: view, indent: 0) { edit(holding.id) }
                 }
             }
             .padding(.top, 34)
@@ -463,7 +463,7 @@ struct PortfolioScreen: View {
                         $0.value != nil && grouping.label(of: $0).trimmingCharacters(in: .whitespaces) == line.label
                     }
                     ForEach(members, id: \.id) { holding in
-                        HoldingRow(holding: holding, indent: 26) { edit(holding.id) }
+                        HoldingRow(holding: holding, among: view, indent: 26) { edit(holding.id) }
                     }
                 }
                 Hairline()
@@ -921,6 +921,8 @@ struct HoldingRow: View {
     let holding: HoldingView
     /// When set, the row shows this part of the holding, not all of it.
     var part: Position?
+    /// The portfolio on screen, to find a property's loans and a debt's property.
+    var among: PortfolioView?
     let indent: CGFloat
     let edit: () -> Void
     @State private var hovering = false
@@ -973,15 +975,35 @@ struct HoldingRow: View {
             if let income = holding.incomeMonthly {
                 parts.append("\(Format.money(income)) \(holding.currency) a month")
             }
+            // Loans secured by it, and what is left: shown for the whole
+            // holding only, in the amounts on screen.
+            let loans = (among?.holdings ?? []).filter { $0.debt && $0.securedBy == holding.id }.compactMap(\.value)
+            if part == nil, !loans.isEmpty, let value = holding.value {
+                let owed = loans.reduce(0, +)
+                parts.append("loan \(Format.money(owed))")
+                parts.append("equity \(Format.money(value - owed))")
+                if value > 0 {
+                    parts.append("\((owed / value * 100).formatted(.number.precision(.fractionLength(0))))% loan to value")
+                }
+            }
         } else if isBank {
             // A bank account is its balance.
             if foreign { parts.append(ownPrice) }
             if let rate = holding.yieldPct {
                 parts.append("\(rate.formatted(.number.precision(.fractionLength(0...3))))% interest")
             }
-        } else if holding.debt, holding.quantity == 1 {
-            // A debt is its balance; there is no quantity worth showing.
-            if foreign { parts.append(ownPrice) }
+        } else if holding.debt, holding.priceSource == "manual" {
+            // A debt is its balance; the quantity is the share of it owed.
+            let owed = part?.quantity ?? holding.quantity
+            if owed != 1 {
+                let percent = (owed * 100).formatted(.number.precision(.fractionLength(0...2)))
+                parts.append("\(percent)% of \(ownPrice)")
+            } else if foreign {
+                parts.append(ownPrice)
+            }
+            if let security = (among?.holdings ?? []).first(where: { $0.id == holding.securedBy }) {
+                parts.append("on \(security.name.isEmpty ? security.key : security.name)")
+            }
             if let rate = holding.yieldPct {
                 parts.append("\(rate.formatted(.number.precision(.fractionLength(0...3))))% interest")
             }
@@ -994,7 +1016,7 @@ struct HoldingRow: View {
                 : Format.quantity(quantity)
             parts.append("\(amount) × \(holding.priceSource == "ticker" ? Format.price(holding.price, holding.priceCurrency) : ownPrice)")
         }
-        if let part, part.quantity != holding.quantity, !isProperty {
+        if let part, part.quantity != holding.quantity, !isProperty, !(holding.debt && holding.priceSource == "manual") {
             parts.append("of \(Format.quantity(holding.quantity)) in all")
         }
         return parts.joined(separator: "  ·  ")

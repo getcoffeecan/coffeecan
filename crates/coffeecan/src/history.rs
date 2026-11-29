@@ -940,6 +940,7 @@ mod tests {
         let holding =
             |id: &str, debt: bool, currency: &str, price: f64, quantity: f64, cost: Option<f64>| {
                 Holding {
+                    secured_by: String::new(),
                     id: id.into(),
                     row: 2,
                     key: id.to_uppercase(),

@@ -1447,6 +1447,7 @@ mod tests {
             fake.push(200, body);
         }
         let holding = NewHolding {
+            secured_by: None,
             key: "MSFT".into(),
             name: None,
             asset_type: "Stocks".into(),
