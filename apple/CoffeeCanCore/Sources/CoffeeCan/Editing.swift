@@ -291,7 +291,7 @@ struct HoldingEditor: View {
                     Field(label: "CUSIP or ISIN", text: $identifier, prompt: "Optional")
                     hint("Enter each purchase below as a lot: the face amount, the date and what you paid. With no price, the value is estimated: each lot moves in a straight line from what it cost to its face value at maturity. Type a price from your statement to use that instead.")
                 } else {
-                    Field(label: "Name", text: $name, prompt: "House, savings account, car loan")
+                    Field(label: "Name", text: $name, prompt: "Savings account, private company shares, car loan")
                     alreadyHeld(matching: name)
                     HStack(spacing: 10) {
                         Field(label: "Value per unit", text: $value, prompt: "650,000")
