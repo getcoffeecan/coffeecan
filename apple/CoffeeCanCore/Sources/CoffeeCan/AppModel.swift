@@ -260,8 +260,18 @@ final class AppModel: ObservableObject {
         apply(try await call { core, sheet in try core.deleteAccount(spreadsheetId: sheet, accountId: id) })
     }
 
+    /// A display currency picked while the app was busy; applied when it is free.
+    private var pendingCurrency: String?
+
     func setViewCurrency(_ code: String) {
-        guard let core, let sheet = spreadsheet, !working else { return }
+        guard let core, let sheet = spreadsheet else { return }
+        if working {
+            // Busy (often with history after an edit): do it next, not never.
+            pendingCurrency = code
+            status = "Changing currency when the update is done"
+            return
+        }
+        pendingCurrency = nil
         run("Changing currency") {
             try core.setViewCurrency(spreadsheetId: sheet.id, currency: code)
         } then: { result in
@@ -288,6 +298,10 @@ final class AppModel: ObservableObject {
                     finish(value)
                 case .failure(let error):
                     self.handle(error)
+                }
+                // `finish` may have started the next piece of work.
+                if !self.working, let code = self.pendingCurrency {
+                    self.setViewCurrency(code)
                 }
             }
         }
