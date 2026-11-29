@@ -306,7 +306,7 @@ struct PortfolioScreen: View {
         }
         .onAppear {
             switch ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] {
-            case "add", "bank": editing = .new
+            case "add", "bank", "deposit": editing = .new
             case "edit": editing = model.view?.holdings.first.map(EditorTarget.existing)
             case "property": editing = model.view?.holdings.first { $0.assetType == "Real estate" }.map(EditorTarget.existing)
             case "debt": editing = model.view?.holdings.first { $0.debt }.map(EditorTarget.existing)
@@ -945,7 +945,10 @@ struct HoldingRow: View {
         if let bond = holding.bond {
             // A bond: face amount, price per 100, and when it pays out.
             let quantity = part?.quantity ?? holding.quantity
-            if let price = holding.price {
+            if holding.priceSource == "estimated", bond.couponPct == nil, holding.lots.count == 1, let yearly = holding.yieldPct {
+                // A deposit: its rate says more than a face amount and a price.
+                parts.append("\(yearly.formatted(.number.precision(.fractionLength(0...3))))% a year, estimated")
+            } else if let price = holding.price {
                 let per100 = (price * 100).formatted(.number.precision(.fractionLength(2)))
                 parts.append("\(Format.quantity(quantity)) face at \(per100)\(holding.priceSource == "estimated" ? ", estimated" : "")")
             }

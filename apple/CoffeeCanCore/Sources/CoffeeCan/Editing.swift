@@ -64,6 +64,8 @@ enum ValuePreset {
     case property
     /// A bank account: a balance, and perhaps an interest rate.
     case bank
+    /// A CD or term deposit: an amount locked up at a rate until a date.
+    case deposit
 }
 
 /// What a lot's fields mean for the holding it belongs to.
@@ -192,6 +194,8 @@ struct HoldingEditor: View {
     @State private var debt = false
     @State private var lots: [LotDraft] = []
     @State private var preset = ValuePreset.plain
+    @State private var principal = ""
+    @State private var opened = ""
     @State private var maturity = ""
     @State private var coupon = ""
     @State private var frequency = ""
@@ -305,11 +309,26 @@ struct HoldingEditor: View {
                 Flow(spacing: 6) {
                     Chip(title: "Plain value", selected: preset == .plain) { choose(.plain) }
                     Chip(title: "Bank account", selected: preset == .bank) { choose(.bank) }
+                    Chip(title: "Deposit or CD", selected: preset == .deposit) { choose(.deposit) }
                     Chip(title: "Bond or bill", selected: preset == .bond) { choose(.bond) }
                     Chip(title: "Real estate", selected: preset == .property) { choose(.property) }
                     Chip(title: "Debt", selected: preset == .debt) { choose(.debt) }
                 }
-                if preset == .bank {
+                if preset == .deposit {
+                    Field(label: "Name", text: $name, prompt: "Marcus 12-month CD, fixed deposit 2027")
+                    alreadyHeld(matching: name)
+                    HStack(spacing: 10) {
+                        Field(label: "Amount deposited", text: $principal, prompt: "25,000")
+                        Field(label: "Interest %", text: $rate, prompt: "4.5").frame(width: 110)
+                        currencyField
+                    }
+                    currencyChoices
+                    HStack(spacing: 10) {
+                        Field(label: "Opened", text: $opened, prompt: "2026-05-20")
+                        Field(label: "Matures", text: $maturity, prompt: "2027-05-20")
+                    }
+                    hint("The value is estimated: it grows in a straight line from what you deposited to what it pays at maturity, with the yearly rate compounded once a year. If the interest is paid out to you as it is earned, use Bank account instead, so the value stays at the deposit.")
+                } else if preset == .bank {
                     Field(label: "Name", text: $name, prompt: "Chase checking, Ally savings, Acme LLC checking")
                     alreadyHeld(matching: name)
                     Flow(spacing: 6) {
@@ -519,7 +538,7 @@ struct HoldingEditor: View {
             suggesting("Subtype", $subtype, subtypeSuggestions)
             suggesting("Theme", $theme, themeSuggestions, prompt: "Optional, for example AI or Rental")
             // The debt preset says so already, and a property is never one.
-            if !isDebt && !isProperty && !isBank {
+            if !isDebt && !isProperty && !isBank && !isDeposit {
                 Chip(title: debt ? "Counts as a debt" : "Count as a debt", selected: debt) { debt.toggle() }
             }
         }
@@ -550,7 +569,7 @@ struct HoldingEditor: View {
                 }
             }
             ForEach($lots) { $lot in
-                LotEditor(lot: $lot, style: simpleDebt ? .debt : simpleBank ? .bank : simpleProperty ? .property : isBond ? .face : .units,
+                LotEditor(lot: $lot, style: simpleDebt ? .debt : simpleBank || simpleDeposit ? .bank : simpleProperty ? .property : isBond ? .face : .units,
                           currency: costCurrency, removable: lots.count > 1) {
                     lots.removeAll { $0.id == lot.id }
                 }
@@ -567,6 +586,8 @@ struct HoldingEditor: View {
             }
             hint(simpleProperty
                 ? "When it was bought and what was paid for the part you own, which gives the gain and draws its past on the chart. Each owner's share is a percent of the whole property; an empty share is all of it."
+                : simpleDeposit
+                ? "Optional: the account it is held in, or whose it is."
                 : simpleBank
                 ? "Optional: whose account it is. For a business account, the business can be the owner."
                 : simpleDebt
@@ -618,6 +639,25 @@ struct HoldingEditor: View {
     }
 
     private var isBond: Bool { kind == .manual && preset == .bond }
+    private var isDeposit: Bool { kind == .manual && preset == .deposit }
+    /// A deposit is kept as a bond with one purchase.
+    private var simpleDeposit: Bool { isDeposit && lots.count == 1 }
+
+    /// What a deposit pays at maturity, with the amount put in and the day
+    /// it was opened.
+    private func depositTerms() throws -> (face: Double, paid: Double, opened: String) {
+        guard let paid = parseNumber(principal), paid > 0 else { throw FormError("Enter the amount deposited as a number.") }
+        guard let yearly = try interest() else { throw FormError("Enter the interest rate, as a percent a year.") }
+        let start = opened.trimmingCharacters(in: .whitespaces)
+        guard let from = Dates.parse(start) else { throw FormError("Write the day it was opened as year-month-day, like 2026-05-20.") }
+        guard let to = Dates.parse(maturity.trimmingCharacters(in: .whitespaces)) else {
+            throw FormError("Write the maturity date as year-month-day, like 2027-05-20.")
+        }
+        let years = to.timeIntervalSince(from) / (365.25 * 86400)
+        guard years > 0 else { throw FormError("The maturity date must be after the day it was opened.") }
+        let face = paid * pow(1 + yearly / 100, years)
+        return ((face * 100).rounded() / 100, paid, start)
+    }
     private var isDebt: Bool { kind == .manual && preset == .debt }
 
     /// A debt entered the usual way: one entry with no quantity to speak of.
@@ -657,7 +697,7 @@ struct HoldingEditor: View {
         }
         lots.append(next)
     }
-    private var simpleEntry: Bool { simpleDebt || simpleProperty || simpleBank }
+    private var simpleEntry: Bool { simpleDebt || simpleProperty || simpleBank || simpleDeposit }
 
     private func choose(_ next: ValuePreset) {
         let before = preset
@@ -671,7 +711,14 @@ struct HoldingEditor: View {
             if assetType == "Cash" { assetType = "" }
             if bankKinds.contains(subtype) { subtype = "" }
         }
+        if before == .deposit, next != .deposit {
+            if assetType == "Cash" { assetType = "" }
+            if subtype == "CDs" { subtype = "" }
+        }
         switch next {
+        case .deposit:
+            if assetType.isEmpty { assetType = "Cash" }
+            if subtype.isEmpty { subtype = "CDs" }
         case .bank:
             if assetType.isEmpty { assetType = "Cash" }
         case .debt:
@@ -721,6 +768,14 @@ struct HoldingEditor: View {
     /// property has one entry per owner: the quantity is that owner's share,
     /// and the purchase price is divided between the owners by share.
     private func savedLots() throws -> [LotDraft] {
+        if simpleDeposit {
+            let terms = try depositTerms()
+            var entry = lots[0]
+            entry.quantity = plain(terms.face)
+            entry.date = terms.opened
+            entry.cost = plain(terms.paid)
+            return [entry]
+        }
         if simpleDebt || simpleBank {
             var entry = lots[0]
             entry.quantity = "1"
@@ -754,6 +809,7 @@ struct HoldingEditor: View {
             guard let number = parseNumber(text) else { throw FormError("“\(text)” is not a number for \(what).") }
             return number
         }
+        if isDeposit { return BondTerms(maturityDate: day, couponPct: nil, couponFrequency: nil, identifier: "") }
         return BondTerms(
             maturityDate: day,
             couponPct: try optional(coupon, "the coupon"),
@@ -800,6 +856,10 @@ struct HoldingEditor: View {
                 kind = .manual
                 choose(.bank)
             }
+            if ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] == "deposit" {
+                kind = .manual
+                choose(.deposit)
+            }
             return
         }
         fill(from: holding)
@@ -831,6 +891,14 @@ struct HoldingEditor: View {
             // A bond's price is per 1 of face inside the app and per 100 on
             // screen. An estimated price is shown as an empty field.
             value = holding.priceSource == "estimated" ? "" : holding.price.map { plain(($0 * 100 * 1e6).rounded() / 1e6) } ?? ""
+            // A deposit: one purchase, a yearly rate and no coupon.
+            if holding.priceSource == "estimated", bond.couponPct == nil, holding.lots.count == 1,
+               let yearly = holding.yieldPct, let paid = holding.lots[0].costBasis, let start = holding.lots[0].purchaseDate {
+                preset = .deposit
+                rate = plain(yearly)
+                principal = plain(paid)
+                opened = start
+            }
         } else if holding.debt, holding.priceSource == "manual" {
             preset = .debt
             rate = holding.yieldPct.map(plain) ?? ""
@@ -893,6 +961,9 @@ struct HoldingEditor: View {
             // Turning a holding into a bond or back changes what the price
             // cell means, so it is always written then.
             let wasBond = existing?.bond != nil
+            if preset == .deposit {
+                return wasBond && existing?.priceSource == "estimated" ? nil : .estimated
+            }
             if preset == .bond {
                 if value.trimmingCharacters(in: .whitespaces).isEmpty {
                     return wasBond && existing?.priceSource == "estimated" ? nil : .estimated
@@ -979,9 +1050,9 @@ struct HoldingEditor: View {
             // A ticker takes the currency Google quotes it in.
             currency: kind == .market ? nil : currency,
             price: price,
-            yieldPct: isDebt || isBank ? try interest() : nil,
+            yieldPct: isDebt || isBank || isDeposit ? try interest() : nil,
             incomeMonthly: isProperty ? try monthlyIncome() : nil,
-            bond: isBond ? try bondTerms() : nil
+            bond: isBond || isDeposit ? try bondTerms() : nil
         )
         try await model.addHolding(holding, lots: try savedLots().map { try $0.asNew() })
     }
@@ -995,7 +1066,7 @@ struct HoldingEditor: View {
         if (debt || isDebt) != holding.debt { changes.debt = debt || isDebt }
         if kind != .market, currency.uppercased() != holding.currency { changes.currency = currency }
         changes.price = try priceInput()
-        if isBond {
+        if isBond || isDeposit {
             let terms = try bondTerms()
             let before = holding.bond
             if before == nil || before?.maturityDate != terms.maturityDate || before?.couponPct != terms.couponPct
@@ -1012,7 +1083,7 @@ struct HoldingEditor: View {
                 changes.clearIncome = typed == nil
             }
         }
-        if isDebt || isBank {
+        if isDebt || isBank || isDeposit {
             let typed = try interest()
             if typed != holding.yieldPct {
                 changes.yieldPct = typed

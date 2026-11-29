@@ -40,6 +40,7 @@ pub const ASSET_TYPES: &[AssetType] = &[
             "Savings",
             "Business checking",
             "Money market",
+            "CDs",
             "T-bills",
         ],
     },
