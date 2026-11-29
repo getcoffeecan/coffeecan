@@ -32,6 +32,9 @@ final class AppModel: ObservableObject {
     private var core: CoffeeCan?
     private(set) var spreadsheet: SpreadsheetRef?
 
+    /// Running on the CLI's token (`COFFEECAN_DEV=1`): nothing is remembered.
+    private var development = false
+
     private let defaults = UserDefaults.standard
     private let spreadsheetKey = "spreadsheet"
 
@@ -72,6 +75,7 @@ final class AppModel: ObservableObject {
         guard let id = tokens.currentSpreadsheetID() else { return false }
         core = CoffeeCan(cacheDir: cacheDirectory + "-dev", tokens: tokens)
         account = "development"
+        development = true
         open(SpreadsheetRef(id: id, name: "Coffee Can (dev)", url: "https://docs.google.com/spreadsheets/d/\(id)/edit"), remember: false)
         return true
     }
@@ -115,7 +119,10 @@ final class AppModel: ObservableObject {
 
     // MARK: Finding or creating the spreadsheet
 
-    func findSpreadsheet() {
+    /// Looks in the user's Drive for Coffee Can spreadsheets. At launch a
+    /// single one is opened straight away; with `alwaysChoose` (the user
+    /// asked to switch) the list is shown even when it has one entry.
+    func findSpreadsheet(alwaysChoose: Bool = false) {
         guard let core else { return }
         stage = .finding
         run("Looking for your spreadsheet") {
@@ -123,25 +130,49 @@ final class AppModel: ObservableObject {
         } then: { found in
             switch found.count {
             case 0: self.stage = .needsSpreadsheet
-            case 1: self.open(found[0])
+            case 1 where !alwaysChoose: self.open(found[0])
             default: self.stage = .choosing(found)
             }
         }
     }
 
-    func createSpreadsheet(currency: String) {
+    /// Shows the create screen while a spreadsheet is already open, so a
+    /// second one can be started. `backToPortfolio` undoes it.
+    func startNewSpreadsheet() {
+        problem = nil
+        stage = .needsSpreadsheet
+    }
+
+    /// True when the setup screens were opened from a portfolio that is
+    /// still there to go back to.
+    var canGoBack: Bool { spreadsheet != nil }
+
+    func backToPortfolio() {
+        guard spreadsheet != nil else { return }
+        problem = nil
+        stage = .ready
+    }
+
+    func createSpreadsheet(title: String, currency: String) {
         guard let core else { return }
         let zone = TimeZone.current.identifier
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
         run("Creating your spreadsheet") {
-            try core.createSpreadsheet(title: "Coffee Can", viewCurrency: currency, timeZone: zone)
+            try core.createSpreadsheet(title: name.isEmpty ? "Coffee Can" : name, viewCurrency: currency, timeZone: zone)
         } then: { created in
             self.open(created)
         }
     }
 
     func open(_ sheet: SpreadsheetRef, remember: Bool = true) {
+        if sheet.id != spreadsheet?.id {
+            // Nothing from the previous spreadsheet may stay on screen.
+            history = nil
+            notices = []
+            repairs = []
+        }
         spreadsheet = sheet
-        if remember {
+        if remember && !development {
             defaults.set(["id": sheet.id, "name": sheet.name, "url": sheet.url], forKey: spreadsheetKey)
         }
         stage = .ready
@@ -281,7 +312,7 @@ final class AppModel: ObservableObject {
             problem = error.localizedDescription
         }
         if stage == .finding {
-            stage = .needsSpreadsheet
+            stage = spreadsheet == nil ? .needsSpreadsheet : .ready
         }
     }
 }

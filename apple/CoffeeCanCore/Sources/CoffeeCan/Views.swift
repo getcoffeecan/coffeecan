@@ -80,6 +80,7 @@ let commonCurrencies = ["USD", "EUR", "GBP", "CAD", "AUD", "CHF", "JPY", "AED", 
 struct CreateSpreadsheetView: View {
     @EnvironmentObject private var model: AppModel
     @State private var currency = Locale.current.currency?.identifier ?? "USD"
+    @State private var name = "Coffee Can"
 
     private var choices: [String] {
         commonCurrencies.contains(currency) ? commonCurrencies : [currency] + commonCurrencies
@@ -87,15 +88,19 @@ struct CreateSpreadsheetView: View {
 
     var body: some View {
         Centered {
-            Text("Create your spreadsheet")
+            Text(model.canGoBack ? "New spreadsheet" : "Create your spreadsheet")
                 .font(.system(size: 30, weight: .semibold))
                 .tracking(-0.6)
                 .foregroundStyle(Ink.text)
-            Text("Coffee Can will add a spreadsheet called “Coffee Can” to your Google Drive and keep everything there. You can open and edit it in Google Sheets whenever you like.")
+            Text(model.canGoBack
+                ? "Coffee Can will add another spreadsheet to your Google Drive and open it. The one you have now stays as it is, and you can switch back to it at any time."
+                : "Coffee Can will add a spreadsheet to your Google Drive and keep everything there. You can open and edit it in Google Sheets whenever you like.")
                 .font(.system(size: 15))
                 .lineSpacing(3)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(Ink.muted)
+            Field(label: "Name", text: $name, prompt: "Coffee Can")
+                .frame(maxWidth: 330)
             VStack(spacing: 10) {
                 Eyebrow("Show amounts in")
                 Flow(spacing: 6) {
@@ -105,13 +110,21 @@ struct CreateSpreadsheetView: View {
                 }
                 .frame(maxWidth: 330)
             }
-            Button(model.working ? "Creating" : "Create spreadsheet") { model.createSpreadsheet(currency: currency) }
-                .buttonStyle(PrimaryButtonStyle())
-                .disabled(model.working)
+            Button(model.working ? "Creating" : "Create spreadsheet") {
+                model.createSpreadsheet(title: name, currency: currency)
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(model.working)
             if let problem = model.problem {
                 Text(problem).font(.body13).multilineTextAlignment(.center).foregroundStyle(Ink.alert)
             }
-            AccountLine()
+            if model.canGoBack {
+                Button("Back") { model.backToPortfolio() }
+                    .buttonStyle(QuietButtonStyle())
+                    .disabled(model.working)
+            } else {
+                AccountLine()
+            }
         }
     }
 }
@@ -126,17 +139,28 @@ struct ChooseSpreadsheetView: View {
                 .font(.system(size: 30, weight: .semibold))
                 .tracking(-0.6)
                 .foregroundStyle(Ink.text)
-            Text("More than one Coffee Can spreadsheet is in your Drive. The most recently changed is first.")
+            Text(sheets.count == 1
+                ? "This is the only Coffee Can spreadsheet in your Drive."
+                : "These are the Coffee Can spreadsheets in your Drive. The most recently changed is first.")
                 .font(.system(size: 15))
                 .multilineTextAlignment(.center)
                 .foregroundStyle(Ink.muted)
             VStack(spacing: 4) {
                 ForEach(sheets, id: \.id) { sheet in
-                    Button(sheet.name.isEmpty ? sheet.id : sheet.name) { model.open(sheet) }
-                        .buttonStyle(QuietButtonStyle(tint: Ink.text))
+                    let current = sheet.id == model.spreadsheet?.id
+                    Button((sheet.name.isEmpty ? sheet.id : sheet.name) + (current ? "  ·  open now" : "")) {
+                        model.open(sheet)
+                    }
+                    .buttonStyle(QuietButtonStyle(tint: Ink.text))
                 }
             }
-            AccountLine()
+            Button("New spreadsheet") { model.startNewSpreadsheet() }
+                .buttonStyle(QuietButtonStyle())
+            if model.canGoBack {
+                Button("Back") { model.backToPortfolio() }.buttonStyle(QuietButtonStyle())
+            } else {
+                AccountLine()
+            }
         }
     }
 }
@@ -293,6 +317,8 @@ struct PortfolioScreen: View {
             case "accounts": showingAccounts = true
             case "owner": owner = model.view?.owners.first
             case "byaccount": grouping = .account
+            case "new": model.startNewSpreadsheet()
+            case "switch": model.findSpreadsheet(alwaysChoose: true)
             default: break
             }
         }
@@ -497,6 +523,12 @@ struct AccountPanel: View {
                 Eyebrow("Signed in")
                 Text(model.account ?? "Google account").font(.body13).foregroundStyle(Ink.text).lineLimit(1)
             }
+            if let name = model.spreadsheet?.name, !name.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    Eyebrow("Spreadsheet")
+                    Text(name).font(.body13).foregroundStyle(Ink.text).lineLimit(1)
+                }
+            }
             Hairline()
             VStack(alignment: .leading, spacing: 8) {
                 Eyebrow("Show amounts in")
@@ -519,6 +551,16 @@ struct AccountPanel: View {
                     }
                     .buttonStyle(QuietButtonStyle(tint: Ink.text))
                 }
+                Button("Switch spreadsheet") {
+                    close()
+                    model.findSpreadsheet(alwaysChoose: true)
+                }
+                .buttonStyle(QuietButtonStyle(tint: Ink.text))
+                Button("New spreadsheet") {
+                    close()
+                    model.startNewSpreadsheet()
+                }
+                .buttonStyle(QuietButtonStyle(tint: Ink.text))
                 Button("Sign out") { model.signOut() }.buttonStyle(QuietButtonStyle())
             }
             .padding(.leading, -10)
