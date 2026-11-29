@@ -308,7 +308,7 @@ struct PortfolioScreen: View {
         }
         .onAppear {
             switch ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] {
-            case "add", "bank", "deposit": editing = .new
+            case "add", "bank", "deposit", "fund": editing = .new
             case "edit": editing = model.view?.holdings.first.map(EditorTarget.existing)
             case "property": editing = model.view?.holdings.first { $0.assetType == "Real estate" }.map(EditorTarget.existing)
             case "debt": editing = model.view?.holdings.first { $0.debt }.map(EditorTarget.existing)
@@ -989,6 +989,12 @@ struct HoldingRow: View {
                 if value > 0 {
                     parts.append("\((owed / value * 100).formatted(.number.precision(.fractionLength(0))))% loan to value")
                 }
+            }
+        } else if holding.priceSource == "manual", !holding.debt, holding.price == 1,
+                  holding.subtype.caseInsensitiveCompare("Money market") == .orderedSame {
+            // A money market fund: shares worth 1 each, so only the yield says anything.
+            if let rate = holding.yieldPct {
+                parts.append("\(rate.formatted(.number.precision(.fractionLength(0...3))))% yield")
             }
         } else if isBank {
             // A bank account is its balance.

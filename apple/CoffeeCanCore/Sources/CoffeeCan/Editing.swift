@@ -68,6 +68,8 @@ enum ValuePreset {
     case bank
     /// A CD or term deposit: an amount locked up at a rate until a date.
     case deposit
+    /// A money market fund: every share is worth 1.
+    case fund
 }
 
 /// What a lot's fields mean for the holding it belongs to.
@@ -84,6 +86,8 @@ enum LotStyle {
     case bank
     /// Physical gold: pieces of a weight and karat.
     case gold
+    /// A money market fund: only how many shares, and where.
+    case fund
 }
 
 /// The symbol physical gold is priced with: gold per troy ounce.
@@ -430,12 +434,22 @@ struct HoldingEditor: View {
                     Chip(title: "Plain value", selected: preset == .plain) { choose(.plain) }
                     Chip(title: "Bank account", selected: preset == .bank) { choose(.bank) }
                     Chip(title: "Deposit or CD", selected: preset == .deposit) { choose(.deposit) }
+                    Chip(title: "Money market fund", selected: preset == .fund) { choose(.fund) }
                     Chip(title: "Bond or bill", selected: preset == .bond) { choose(.bond) }
                     Chip(title: "Real estate", selected: preset == .property) { choose(.property) }
                     Chip(title: "Mortgage", selected: preset == .mortgage) { choose(.mortgage) }
                     Chip(title: "Debt", selected: preset == .debt) { choose(.debt) }
                 }
-                if preset == .deposit {
+                if preset == .fund {
+                    Field(label: "Name", text: $name, prompt: "SNSXX, SWVXX, Vanguard Federal Money Market")
+                    alreadyHeld(matching: name)
+                    HStack(spacing: 10) {
+                        Field(label: "Yield %", text: $rate, prompt: "Optional")
+                        currencyField
+                    }
+                    currencyChoices
+                    hint("Every share is worth 1, so the number of shares is the balance. Enter the shares under Details below, one entry for each account that holds the fund. The yield is optional and is kept for the income figures later.")
+                } else if preset == .deposit {
                     Field(label: "Name", text: $name, prompt: "Marcus 12-month CD, fixed deposit 2027")
                     alreadyHeld(matching: name)
                     HStack(spacing: 10) {
@@ -465,7 +479,7 @@ struct HoldingEditor: View {
                     currencyChoices
                     hint(subtype.caseInsensitiveCompare("Business checking") == .orderedSame
                         ? "Enter today's balance and update it here, or in the spreadsheet, when you check in. If you also list the business itself with a value, leave this cash out of that value, or it is counted twice."
-                        : "Enter today's balance and update it here, or in the spreadsheet, when you check in. The interest rate is optional. A money market fund can be entered the same way.")
+                        : "Enter today's balance and update it here, or in the spreadsheet, when you check in. The interest rate is optional.")
                 } else if preset == .property {
                     Field(label: "Name", text: $name, prompt: "Family home, 12 Elm Street rental")
                     alreadyHeld(matching: name)
@@ -658,7 +672,7 @@ struct HoldingEditor: View {
         case .unsupportedExchange:
             ("Google has no prices for this exchange. Use “My own value” instead.", Ink.alert)
         case .notFound:
-            ("Google has no price for “\(check.symbol)”. Check the spelling. If it is right, Google does not cover it: this is common for money market funds and some mutual funds. Use “My own value” instead; a money market fund is 1.00 a share.", Ink.alert)
+            ("Google has no price for “\(check.symbol)”. Check the spelling. If it is right, Google does not cover it: this is common for money market funds and some mutual funds. Use “My own value” instead, which has a preset for money market funds.", Ink.alert)
         }
         return Text(text).font(.body13).foregroundStyle(color).fixedSize(horizontal: false, vertical: true)
     }
@@ -675,7 +689,7 @@ struct HoldingEditor: View {
             suggesting("Subtype", $subtype, subtypeSuggestions)
             suggesting("Theme", $theme, themeSuggestions, prompt: "Optional, for example AI or Rental")
             // The debt preset says so already, and a property is never one.
-            if !isDebt && !isProperty && !isBank && !isDeposit {
+            if !isDebt && !isProperty && !isBank && !isDeposit && !isFund {
                 Chip(title: debt ? "Counts as a debt" : "Count as a debt", selected: debt) { debt.toggle() }
             }
         }
@@ -698,7 +712,7 @@ struct HoldingEditor: View {
 
     private var lotsSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Eyebrow(simpleEntry ? "Details" : isGold ? "Items" : "Lots")
+            Eyebrow(simpleEntry ? "Details" : isGold ? "Items" : isFund ? "Details" : "Lots")
             if simpleProperty {
                 HStack(spacing: 8) {
                     Field(label: "Purchased", text: $propertyDate, prompt: "2019-06-01").frame(width: 130)
@@ -711,7 +725,7 @@ struct HoldingEditor: View {
                 }
             }
             ForEach($lots) { $lot in
-                LotEditor(lot: $lot, style: simpleBank || simpleDeposit ? .bank : simpleProperty || simpleDebt ? .property : isBond ? .face : isGold ? .gold : .units,
+                LotEditor(lot: $lot, style: simpleBank || simpleDeposit ? .bank : simpleProperty || simpleDebt ? .property : isBond ? .face : isGold ? .gold : isFund ? .fund : .units,
                           currency: costCurrency, removable: lots.count > 1) {
                     lots.removeAll { $0.id == lot.id }
                 }
@@ -722,7 +736,7 @@ struct HoldingEditor: View {
                     .padding(.leading, -10)
             }
             if !simpleEntry {
-                Button(isGold ? "Add another item" : "Add a lot") { lots.append(LotDraft(like: lots.last)) }
+                Button(isGold ? "Add another item" : isFund ? "Add another account" : "Add a lot") { lots.append(LotDraft(like: lots.last)) }
                     .buttonStyle(QuietButtonStyle(tint: Ink.text))
                     .padding(.leading, -10)
             }
@@ -734,6 +748,8 @@ struct HoldingEditor: View {
                 ? "Optional: whose account it is. For a business account, the business can be the owner."
                 : simpleDebt
                 ? "Optional: when the debt started and how much it was for, which draws its past on the chart. Pick who owes it. For a debt shared between owners, each one's share is a percent of the whole; an empty share is all of it."
+                : isFund
+                ? "The number of shares in each account, as your statement shows it. Update it here, or in the spreadsheet, when you check in."
                 : isGold
                 ? "Each entry is one kind of item: how many, what one weighs, and its karat. It is valued as the pure gold in it at today's gold price, so jewellery counts for its gold only. For a coin sold by its gold content, such as a 1 oz Krugerrand or Eagle, enter 1 oz at 24k."
                 : isBond
@@ -835,6 +851,7 @@ struct HoldingEditor: View {
 
     private var isProperty: Bool { kind == .manual && preset == .property }
     private var isBank: Bool { kind == .manual && preset == .bank }
+    private var isFund: Bool { kind == .manual && preset == .fund }
     private let bankKinds = ["Checking", "Savings", "Business checking"]
 
     /// A bank account entered the usual way: one entry, a balance, no quantity.
@@ -880,6 +897,10 @@ struct HoldingEditor: View {
             if assetType == "Cash" { assetType = "" }
             if bankKinds.contains(subtype) { subtype = "" }
         }
+        if before == .fund, next != .fund {
+            if assetType == "Cash" { assetType = "" }
+            if subtype == "Money market" { subtype = "" }
+        }
         if before == .deposit, next != .deposit {
             if assetType == "Cash" { assetType = "" }
             if subtype == "CDs" { subtype = "" }
@@ -888,6 +909,9 @@ struct HoldingEditor: View {
         case .deposit:
             if assetType.isEmpty { assetType = "Cash" }
             if subtype.isEmpty { subtype = "CDs" }
+        case .fund:
+            if assetType.isEmpty { assetType = "Cash" }
+            if subtype.isEmpty { subtype = "Money market" }
         case .bank:
             if assetType.isEmpty { assetType = "Cash" }
         case .debt, .mortgage:
@@ -1037,6 +1061,10 @@ struct HoldingEditor: View {
                 kind = .manual
                 choose(.deposit)
             }
+            if ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] == "fund" {
+                kind = .manual
+                choose(.fund)
+            }
             return
         }
         fill(from: holding)
@@ -1084,6 +1112,10 @@ struct HoldingEditor: View {
             propertyDate = holding.lots.first?.purchaseDate ?? ""
             let costs = holding.lots.compactMap(\.costBasis)
             propertyPaid = !costs.isEmpty && costs.count == holding.lots.count ? plain(costs.reduce(0, +)) : ""
+        } else if holding.priceSource == "manual", !holding.debt, holding.price == 1,
+                  holding.subtype.caseInsensitiveCompare("Money market") == .orderedSame {
+            preset = .fund
+            rate = holding.yieldPct.map(plain) ?? ""
         } else if holding.priceSource == "manual", !holding.debt, holding.assetType.caseInsensitiveCompare("Cash") == .orderedSame,
                   holding.lots.count == 1, holding.lots[0].quantity == 1 {
             preset = .bank
@@ -1155,7 +1187,8 @@ struct HoldingEditor: View {
                    let price = existing?.price, abs(price * 100 - number) < 1e-6 { return nil }
                 return .manual(number)
             }
-            guard let number = parseNumber(value) else { throw FormError("Enter the value as a number.") }
+            // A money market fund share is always worth 1.
+            guard let number = preset == .fund ? 1 : parseNumber(value) else { throw FormError("Enter the value as a number.") }
             if !wasBond, existing?.priceSource == "manual", existing?.price == number { return nil }
             return .manual(number)
         case .formula:
@@ -1232,7 +1265,7 @@ struct HoldingEditor: View {
             // A ticker takes the currency Google quotes it in.
             currency: kind == .market ? nil : currency,
             price: price,
-            yieldPct: isDebt || isBank || isDeposit ? try interest() : nil,
+            yieldPct: isDebt || isBank || isDeposit || isFund ? try interest() : nil,
             incomeMonthly: isProperty ? try monthlyIncome() : nil,
             bond: isBond || isDeposit ? try bondTerms() : nil,
             securedBy: isMortgage && !securedBy.isEmpty ? securedBy : nil
@@ -1270,7 +1303,7 @@ struct HoldingEditor: View {
                 changes.clearIncome = typed == nil
             }
         }
-        if isDebt || isBank || isDeposit {
+        if isDebt || isBank || isDeposit || isFund {
             let typed = try interest()
             if typed != holding.yieldPct {
                 changes.yieldPct = typed
@@ -1428,6 +1461,16 @@ struct LotEditor: View {
                         .buttonStyle(QuietButtonStyle())
                         .padding(.bottom, 3)
                         .help("Remove this owner")
+                    }
+                } else if style == .fund {
+                    Field(label: "Shares", text: $lot.quantity, prompt: "12,000")
+                    if removable {
+                        Button(action: remove) {
+                            Image(systemName: "minus").font(.system(size: 11, weight: .bold)).frame(width: 8, height: 14)
+                        }
+                        .buttonStyle(QuietButtonStyle())
+                        .padding(.bottom, 3)
+                        .help("Remove this account")
                     }
                 } else {
                     Field(label: style == .face ? "Face amount" : "Quantity", text: $lot.quantity,
