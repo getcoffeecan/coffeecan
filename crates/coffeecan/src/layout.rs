@@ -104,6 +104,13 @@ pub const TABS: &[TabSpec] = &[
             col("as_of", "As of"),
             col("yield_pct", "Yield %"),
             col("income_monthly", "Monthly income"),
+            // What kind of holding this is beyond a plain one. `bond` means
+            // the columns after it apply and the price is per 100 of face.
+            col("kind", "Kind"),
+            col("maturity_date", "Maturity date"),
+            col("coupon_pct", "Coupon %"),
+            col("coupon_frequency", "Coupons per year"),
+            col("identifier", "CUSIP or ISIN"),
         ],
     },
     TabSpec {

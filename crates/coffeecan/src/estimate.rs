@@ -1,19 +1,27 @@
-//! History for the time before the app was first used, reconstructed once
-//! from purchase dates so a new user sees a chart on day one.
+//! History the app did not log itself, reconstructed from purchase dates:
+//! the time before first use, so a new user sees a chart on day one, and the
+//! days since for a holding that was only entered later.
 //!
 //! It is an estimate and is logged as one. It only knows what is still held
-//! today: lots that have a purchase date. Anything sold before first use,
-//! and any lot without a date, is absent from it.
+//! today: lots that have a purchase date. Anything sold before it was
+//! entered, and any lot without a date, is absent from it.
 //!
 //! For each past date, a lot counts from its purchase date. A ticker holding
 //! is priced from Google's historical data. Anything else (a house, a loan, a
 //! ticker whose history Google would not give) is drawn as a straight line
 //! from what the lot cost on its purchase date to what it is worth today.
+//!
+//! The estimate is kept up to date per holding. Whenever a holding's dated
+//! lots no longer match what was estimated for it (it is new, a lot was
+//! added, a date or quantity changed), that holding alone is estimated
+//! again. The log is append-only and its later rows win, so the new rows
+//! replace the old ones, and a date the holding no longer covers gets a row
+//! with a quantity of zero.
 
 use crate::backfill::{self, Query};
 use crate::dates;
 use crate::history::{FxRow, Log, SnapshotRow, Source};
-use crate::model::{Book, Holding};
+use crate::model::{Book, Holding, Lot};
 use crate::valuation;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -24,100 +32,246 @@ pub const DAILY_DAYS: i64 = 365;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Plan {
-    /// Dates to reconstruct, oldest first. All are before the first logged date.
+    /// Every date that gets rows, oldest first.
     pub dates: Vec<i64>,
     pub queries: Vec<Query>,
+    /// The holdings to estimate again, by id, each with its dates.
+    pub holdings: Vec<(String, Vec<i64>)>,
 }
 
-/// A lot's purchase date, if it has one before `limit`.
-fn purchased_before(holding: &Holding, limit: i64) -> impl Iterator<Item = i64> + '_ {
-    holding.lots.iter().filter_map(move |lot| {
-        lot.purchase_date
-            .as_deref()
-            .and_then(dates::parse_iso)
-            .filter(|p| *p < limit)
-    })
+/// A lot that has a purchase date and holds something.
+struct Dated<'a> {
+    bought: i64,
+    quantity: f64,
+    lot: &'a Lot,
 }
 
-/// Decides whether there is a past to reconstruct and what it needs.
-///
-/// `None` when the estimate was already made, when nothing is logged yet
-/// (the first snapshot comes first), or when no lot was bought before the
-/// first logged date.
-pub fn plan(log: &Log, book: &Book) -> Option<Plan> {
-    if book.history_estimated {
-        return None;
-    }
-    let first_logged = log.rows.iter().map(|r| r.date).min()?;
-    let horizon = first_logged - MAX_YEARS * 365;
-    let earliest = book
-        .holdings
+fn dated(holding: &Holding) -> Vec<Dated<'_>> {
+    holding
+        .lots
         .iter()
-        .flat_map(|h| purchased_before(h, first_logged))
-        .min()?
-        .max(horizon);
-    let daily_from = (first_logged - DAILY_DAYS).max(earliest);
+        .filter_map(|lot| {
+            Some(Dated {
+                bought: lot.purchase_date.as_deref().and_then(dates::parse_iso)?,
+                quantity: lot.quantity.filter(|q| *q != 0.0)?,
+                lot,
+            })
+        })
+        .collect()
+}
 
-    // One point a week (Fridays) for the distant past, then every weekday.
-    let mut days: Vec<i64> = (earliest..daily_from)
-        .filter(|d| dates::weekday(*d) == 4)
-        .collect();
-    days.extend((daily_from..first_logged).filter(|d| dates::is_weekday(*d)));
-    if days.is_empty() {
-        return None;
+/// A row's place in the log: date, account, owner.
+type Place = (i64, String, String);
+
+fn place(day: i64, lot: &Lot) -> Place {
+    (day, lot.account.clone(), lot.owner.clone())
+}
+
+/// The dates the log's own rows cover, and the ones an estimate may fill.
+struct Calendar {
+    /// The first date the app logged itself.
+    first_real: i64,
+    horizon: i64,
+    daily_from: i64,
+    /// Dates from `first_real` to yesterday that have rows of the app's own.
+    real: Vec<i64>,
+}
+
+impl Calendar {
+    /// `None` when the app has logged nothing yet: the first snapshot comes
+    /// first.
+    fn new(log: &Log, today: i64) -> Option<Self> {
+        let own = || log.rows.iter().filter(|r| r.source != Source::Estimate);
+        let first_real = own().map(|r| r.date).min()?;
+        let real: BTreeSet<i64> = own().map(|r| r.date).filter(|d| *d < today).collect();
+        Some(Self {
+            first_real,
+            horizon: first_real - MAX_YEARS * 365,
+            daily_from: first_real - DAILY_DAYS,
+            real: real.into_iter().collect(),
+        })
     }
 
-    // Each series is asked for from just before the point it is first needed.
-    let ranges = |from: i64, symbol: String, scale: f64| {
-        let from = from.max(horizon);
-        let mut out = Vec::new();
-        if from < daily_from {
-            out.push(Query {
-                symbol: symbol.clone(),
-                scale,
-                start: from - 14,
-                end: daily_from + 7,
-                weekly: true,
-            });
-        }
-        out.push(Query {
-            symbol,
-            scale,
-            start: from.max(daily_from) - 7,
-            end: first_logged,
-            weekly: false,
-        });
-        out
+    /// The dates to estimate for something first bought on `from`: one a
+    /// week (Fridays) for the distant past, every weekday for the year
+    /// before first use, and after that the dates the log already has.
+    fn dates(&self, from: i64) -> Vec<i64> {
+        let start = from.max(self.horizon);
+        let mut days: Vec<i64> = (start..self.daily_from)
+            .filter(|d| dates::weekday(*d) == 4)
+            .collect();
+        days.extend(
+            (start.max(self.daily_from)..self.first_real).filter(|d| dates::is_weekday(*d)),
+        );
+        days.extend(self.real.iter().filter(|d| **d >= from));
+        days
+    }
+}
+
+/// The dates a holding should have estimated rows for: every date of the
+/// calendar from its first purchase, less the ones it has rows of the app's
+/// own for.
+fn dates_for(log: &Log, calendar: &Calendar, holding: &Holding, lots: &[Dated]) -> Vec<i64> {
+    let Some(from) = lots.iter().map(|d| d.bought).min() else {
+        return Vec::new();
     };
+    let logged: BTreeSet<i64> = log
+        .rows
+        .iter()
+        .filter(|r| r.holding_id == holding.id && r.source != Source::Estimate)
+        .map(|r| r.date)
+        .collect();
+    calendar
+        .dates(from)
+        .into_iter()
+        .filter(|d| !logged.contains(d))
+        .collect()
+}
+
+/// The quantity each place should show, signed, and whether its cost is known.
+fn expected(holding: &Holding, lots: &[Dated], days: &[i64]) -> BTreeMap<Place, (f64, bool)> {
+    let sign = if holding.debt { -1.0 } else { 1.0 };
+    let mut out: BTreeMap<Place, (f64, bool)> = BTreeMap::new();
+    for day in days {
+        for lot in lots.iter().filter(|d| d.bought <= *day) {
+            let entry = out.entry(place(*day, lot.lot)).or_insert((0.0, true));
+            entry.0 += sign * lot.quantity;
+            entry.1 &= lot.lot.cost_basis.is_some();
+        }
+    }
+    out
+}
+
+fn differs(a: f64, b: f64) -> bool {
+    (a - b).abs() > 1e-9 * a.abs().max(b.abs()).max(1.0)
+}
+
+/// Decides which holdings need estimating and what that needs. `None` when
+/// the estimate matches the lots as they are.
+pub fn plan(log: &Log, book: &Book, today: i64) -> Option<Plan> {
+    let calendar = Calendar::new(log, today)?;
+    let mut estimated: HashMap<&str, BTreeMap<Place, &SnapshotRow>> = HashMap::new();
+    for row in log.rows.iter().filter(|r| r.source == Source::Estimate) {
+        estimated
+            .entry(row.holding_id.as_str())
+            .or_default()
+            .insert((row.date, row.account.clone(), row.owner.clone()), row);
+    }
+
+    let mut holdings = Vec::new();
     let mut queries = Vec::new();
     let mut currencies: BTreeMap<String, i64> = BTreeMap::new();
+    let mut earliest = None;
     for holding in &book.holdings {
-        let Some(from) = purchased_before(holding, first_logged).min() else {
+        let quote = valuation::quote(book, holding);
+        // Without a price today there is nothing to draw towards. It waits.
+        if quote.price.is_none() {
             continue;
-        };
-        let (currency, scale) = holding
-            .quote_currency
-            .as_deref()
-            .map(valuation::quote_unit)
-            .unwrap_or((holding.currency.as_str(), 1.0));
-        if backfill::ticker(book, &holding.id).is_some() {
-            queries.extend(ranges(from, holding.key.clone(), scale));
         }
-        let since = currencies.entry(currency.to_string()).or_insert(from);
-        *since = (*since).min(from);
+        let lots = dated(holding);
+        let days = dates_for(log, &calendar, holding, &lots);
+        let want = expected(holding, &lots, &days);
+        let none = BTreeMap::new();
+        let have = estimated.get(holding.id.as_str()).unwrap_or(&none);
+        let current = want.iter().all(|(place, (quantity, cost_known))| {
+            have.get(place).is_some_and(|row| {
+                !differs(row.quantity, *quantity) && row.cost_basis.is_some() == *cost_known
+            })
+        }) && have
+            .iter()
+            .all(|(place, row)| row.quantity == 0.0 || want.contains_key(place));
+        if current {
+            continue;
+        }
+
+        let from = lots
+            .iter()
+            .map(|d| d.bought)
+            .min()
+            .unwrap_or(calendar.first_real)
+            .max(calendar.horizon);
+        earliest = Some(earliest.map_or(from, |e: i64| e.min(from)));
+        let until = days.last().map_or(calendar.first_real, |last| {
+            (last + 1).max(calendar.first_real)
+        });
+        if !days.is_empty() {
+            if backfill::ticker(book, &holding.id).is_some() {
+                let scale = holding
+                    .quote_currency
+                    .as_deref()
+                    .map_or(1.0, |q| valuation::quote_unit(q).1);
+                queries.extend(ranges(&calendar, from, until, holding.key.clone(), scale));
+            }
+            let since = currencies.entry(quote.currency.clone()).or_insert(from);
+            *since = (*since).min(from);
+        }
+        holdings.push((holding.id.clone(), days));
     }
-    currencies.insert(book.view_currency.clone(), earliest);
+    // Estimated rows of holdings that are gone are taken back out as well.
+    let orphans = estimated.iter().any(|(id, rows)| {
+        !book.holdings.iter().any(|h| h.id == *id) && rows.values().any(|r| r.quantity != 0.0)
+    });
+    if holdings.is_empty() && !orphans {
+        return None;
+    }
+
+    if let Some(earliest) = earliest {
+        currencies.insert(book.view_currency.clone(), earliest);
+    }
     currencies.remove("USD");
+    let last = holdings
+        .iter()
+        .filter_map(|(_, days)| days.last().copied())
+        .max();
     for (currency, from) in currencies {
-        queries.extend(ranges(from, backfill::fx_symbol(&currency), 1.0));
+        if let Some(last) = last {
+            let until = (last + 1).max(calendar.first_real);
+            queries.extend(ranges(
+                &calendar,
+                from,
+                until,
+                backfill::fx_symbol(&currency),
+                1.0,
+            ));
+        }
     }
+    let dates: BTreeSet<i64> = holdings
+        .iter()
+        .flat_map(|(_, days)| days.iter().copied())
+        .collect();
     Some(Plan {
-        dates: days,
+        dates: dates.into_iter().collect(),
         queries,
+        holdings,
     })
 }
 
-/// Builds the estimated rows. `prices` holds the series that came back.
+/// A series from just before `from` up to `until`: weekly for the distant
+/// past when it reaches that far, then daily.
+fn ranges(calendar: &Calendar, from: i64, until: i64, symbol: String, scale: f64) -> Vec<Query> {
+    let mut out = Vec::new();
+    if from < calendar.daily_from {
+        out.push(Query {
+            symbol: symbol.clone(),
+            scale,
+            start: from - 14,
+            end: calendar.daily_from + 7,
+            weekly: true,
+        });
+    }
+    out.push(Query {
+        symbol,
+        scale,
+        start: from.max(calendar.daily_from) - 7,
+        end: until,
+        weekly: false,
+    });
+    out
+}
+
+/// Builds the estimated rows for the holdings in the plan, plus a zero row
+/// for every estimated row they replace without covering. `prices` holds
+/// the series that came back.
 pub fn rows(
     log: &Log,
     book: &Book,
@@ -126,31 +280,18 @@ pub fn rows(
     today: i64,
 ) -> (Vec<SnapshotRow>, Vec<FxRow>) {
     let mut out = Vec::new();
-    for holding in &book.holdings {
+    for (id, days) in &plan.holdings {
+        let Some(holding) = book.holdings.iter().find(|h| h.id == *id) else {
+            continue;
+        };
         let quote = valuation::quote(book, holding);
         let to_row = valuation::convert(book, &holding.currency, &quote.currency);
         let series = backfill::ticker(book, &holding.id).and_then(|h| prices.get(&h.key));
         let rates = prices.get(&backfill::fx_symbol(&quote.currency));
         let sign = if holding.debt { -1.0 } else { 1.0 };
-        struct Dated<'a> {
-            bought: i64,
-            quantity: f64,
-            /// In the row's currency.
-            cost: Option<f64>,
-            lot: &'a crate::model::Lot,
-        }
-        let lots: Vec<Dated> = holding
-            .lots
-            .iter()
-            .filter_map(|lot| {
-                Some(Dated {
-                    bought: lot.purchase_date.as_deref().and_then(dates::parse_iso)?,
-                    quantity: lot.quantity.filter(|q| *q != 0.0)?,
-                    cost: lot.cost_basis.zip(to_row).map(|(cost, fx)| cost * fx),
-                    lot,
-                })
-            })
-            .collect();
+        let lots = dated(holding);
+        // In the row's currency.
+        let cost_of = |d: &Dated| d.lot.cost_basis.zip(to_row).map(|(cost, fx)| cost * fx);
         // The accounts and owners this holding is spread over, in lot order.
         let mut slots: Vec<(&str, &str)> = Vec::new();
         for dated in &lots {
@@ -160,7 +301,7 @@ pub fn rows(
             }
         }
 
-        for day in &plan.dates {
+        for day in days {
             let market = series.and_then(|s| backfill::on_or_before(s, *day));
             for slot in &slots {
                 let held: Vec<&Dated> = lots
@@ -178,7 +319,7 @@ pub fn rows(
                 let value: Option<f64> = held
                     .iter()
                     .map(|d| {
-                        let unit = match (market, quote.price, d.cost) {
+                        let unit = match (market, quote.price, cost_of(d)) {
                             (Some(price), _, _) => price,
                             (None, Some(now), Some(cost)) => {
                                 let then = cost / d.quantity;
@@ -195,7 +336,7 @@ pub fn rows(
                 let Some(value) = value else {
                     continue;
                 };
-                let costs: Vec<f64> = held.iter().filter_map(|d| d.cost).collect();
+                let costs: Vec<f64> = held.iter().filter_map(|d| cost_of(d)).collect();
                 out.push(SnapshotRow {
                     date: *day,
                     holding_id: holding.id.clone(),
@@ -223,17 +364,45 @@ pub fn rows(
             }
         }
     }
-    out.sort_by_key(|row| row.date);
     // Rates only for the dates that ended up with rows.
     let used: BTreeSet<i64> = out.iter().map(|r| r.date).collect();
     let days: Vec<i64> = used.into_iter().collect();
+
+    // What was estimated before and is not any more: holdings estimated again
+    // whose lots no longer cover a date, and holdings that are gone.
+    let written: BTreeSet<(i64, &str, &str, &str)> = out
+        .iter()
+        .map(|r| {
+            let (holding, account, owner) = r.slot();
+            (r.date, holding, account, owner)
+        })
+        .collect();
+    let again = |id: &str| plan.holdings.iter().any(|(planned, _)| planned == id);
+    let gone = |id: &str| !book.holdings.iter().any(|h| h.id == id);
+    let zeroed: Vec<SnapshotRow> = log
+        .rows
+        .iter()
+        .filter(|r| r.source == Source::Estimate && r.quantity != 0.0)
+        .filter(|r| again(&r.holding_id) || gone(&r.holding_id))
+        .filter(|r| {
+            let (holding, account, owner) = r.slot();
+            !written.contains(&(r.date, holding, account, owner))
+        })
+        .map(|r| SnapshotRow {
+            quantity: 0.0,
+            ..r.clone()
+        })
+        .collect();
+    drop(written);
+    out.extend(zeroed);
+    out.sort_by_key(|row| row.date);
     (out, backfill::fx_rows(log, &days, prices))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Lot, PriceSource, Rate};
+    use crate::model::{PriceSource, Rate};
 
     fn day(text: &str) -> i64 {
         dates::parse_iso(text).unwrap()
@@ -271,13 +440,31 @@ mod tests {
             as_of: None,
             yield_pct: None,
             income_monthly: None,
+            bond: None,
             lots,
         }
     }
 
-    /// First logged date is Mon 2 Nov 2026; today is Fri 6 Nov 2026.
+    const TODAY: &str = "2026-11-06";
+
+    /// First logged date is Mon 2 Nov 2026, when everything but MSFT was
+    /// logged; today is Fri 6 Nov 2026.
     fn scene() -> (Log, Book) {
-        let first = SnapshotRow {
+        let logged = |id: &str| SnapshotRow {
+            holding_id: id.into(),
+            ..first_row()
+        };
+        let (log, book) = bare_scene();
+        let rows = ["h_house", "h_loan", "h_vod", "h_cash"]
+            .into_iter()
+            .map(logged)
+            .chain(log.rows)
+            .collect();
+        (Log { rows, fx: log.fx }, book)
+    }
+
+    fn first_row() -> SnapshotRow {
+        SnapshotRow {
             account: String::new(),
             owner: String::new(),
             tax_treatment: String::new(),
@@ -294,7 +481,12 @@ mod tests {
             cost_basis: None,
             income_rate: None,
             source: Source::App,
-        };
+        }
+    }
+
+    /// The same, with only Apple logged on the first day.
+    fn bare_scene() -> (Log, Book) {
+        let first = first_row();
         let mut house = holding(
             "h_house",
             "House",
@@ -385,7 +577,7 @@ mod tests {
     #[test]
     fn plans_weekly_points_for_the_distant_past_and_daily_for_the_last_year() {
         let (log, book) = scene();
-        let plan = plan(&log, &book).unwrap();
+        let plan = plan(&log, &book, day(TODAY)).unwrap();
         let first_logged = day("2026-11-02");
         let daily_from = first_logged - DAILY_DAYS;
         assert_eq!(
@@ -436,27 +628,32 @@ mod tests {
     #[test]
     fn there_is_nothing_to_estimate_twice_or_without_a_dated_lot() {
         let (log, mut book) = scene();
+        let today = day(TODAY);
         assert_eq!(
-            plan(&Log::default(), &book),
+            plan(&Log::default(), &book, today),
             None,
             "the first snapshot comes first"
         );
-        book.history_estimated = true;
-        assert_eq!(plan(&log, &book), None);
-        book.history_estimated = false;
+        // Once its rows are in the log there is nothing left to do.
+        let first = plan(&log, &book, today).unwrap();
+        let (rows, fx) = rows(&log, &book, &first, &HashMap::new(), today);
+        let mut done = log.clone();
+        done.merge(rows, fx);
+        assert_eq!(plan(&done, &book, today), None);
+
         for holding in &mut book.holdings {
             for lot in &mut holding.lots {
                 lot.purchase_date = None;
             }
         }
-        assert_eq!(plan(&log, &book), None);
+        assert_eq!(plan(&log, &book, today), None);
     }
 
     #[test]
     fn the_estimate_reaches_back_ten_years_at_most() {
         let (log, mut book) = scene();
         book.holdings[1].lots[0].purchase_date = Some("1995-03-01".into());
-        let plan = plan(&log, &book).unwrap();
+        let plan = plan(&log, &book, day(TODAY)).unwrap();
         let horizon = day("2026-11-02") - MAX_YEARS * 365;
         assert!(*plan.dates.first().unwrap() >= horizon);
         assert!(plan.queries.iter().all(|q| q.start >= horizon - 14));
@@ -465,8 +662,8 @@ mod tests {
     #[test]
     fn rows_price_tickers_from_history_and_draw_a_line_for_the_rest() {
         let (log, book) = scene();
-        let plan = plan(&log, &book).unwrap();
-        let today = day("2026-11-06");
+        let plan = plan(&log, &book, day(TODAY)).unwrap();
+        let today = day(TODAY);
         let prices = HashMap::from([
             (
                 "AAPL".to_string(),
@@ -548,5 +745,86 @@ mod tests {
             .iter()
             .any(|r| r.currency == "GBP" && r.date == day("2026-10-30") && r.to_usd == 1.30));
         assert!(fx.iter().all(|r| r.date < day("2026-11-02")));
+    }
+
+    /// Everything estimated once, as the log has it afterwards.
+    fn estimated() -> (Log, Book) {
+        let (mut log, book) = scene();
+        let today = day(TODAY);
+        let first = plan(&log, &book, today).unwrap();
+        let (rows, fx) = rows(&log, &book, &first, &HashMap::new(), today);
+        log.merge(rows, fx);
+        (log, book)
+    }
+
+    #[test]
+    fn a_holding_added_later_is_estimated_by_itself() {
+        let (log, mut book) = estimated();
+        let today = day(TODAY);
+        // A fund bought a month before first use, entered only now.
+        book.holdings.push(holding(
+            "h_fund",
+            "VTI",
+            PriceSource::Ticker,
+            200.0,
+            vec![lot(10.0, Some("2026-10-05"), Some(1900.0))],
+        ));
+        let plan = plan(&log, &book, today).unwrap();
+        assert_eq!(plan.holdings.len(), 1);
+        assert_eq!(plan.holdings[0].0, "h_fund");
+        let symbols: Vec<&str> = plan.queries.iter().map(|q| q.symbol.as_str()).collect();
+        assert_eq!(symbols, vec!["VTI", "CURRENCY:EURUSD"]);
+        // From its purchase, through the day the app first logged (when it
+        // was not known yet), up to yesterday at most.
+        assert_eq!(*plan.dates.first().unwrap(), day("2026-10-05"));
+        assert_eq!(*plan.dates.last().unwrap(), day("2026-11-02"));
+
+        let (rows, _) = rows(&log, &book, &plan, &HashMap::new(), today);
+        assert!(rows.iter().all(|r| r.holding_id == "h_fund"));
+        assert!(rows.iter().any(|r| r.date == day("2026-11-02")));
+        assert!(rows.iter().all(|r| r.quantity == 10.0));
+    }
+
+    #[test]
+    fn a_changed_lot_replaces_the_estimate_and_takes_back_what_no_longer_holds() {
+        let (log, mut book) = estimated();
+        let today = day(TODAY);
+        // The first Apple lot turns out to have been bought a week later,
+        // and was 12 shares, not 10.
+        book.holdings[0].lots[0].purchase_date = Some("2026-10-22".into());
+        book.holdings[0].lots[0].quantity = Some(12.0);
+        let plan = plan(&log, &book, today).unwrap();
+        assert_eq!(plan.holdings.len(), 1);
+        assert_eq!(plan.holdings[0].0, "h_aapl");
+
+        let (rows, _) = rows(&log, &book, &plan, &HashMap::new(), today);
+        let on = |date: &str| rows.iter().find(|r| r.date == day(date)).unwrap();
+        // The week it was not held yet is zeroed, not left as it was.
+        assert_eq!(on("2026-10-16").quantity, 0.0);
+        assert_eq!(on("2026-10-23").quantity, 12.0);
+        assert_eq!(on("2026-10-28").quantity, 17.0);
+
+        let mut after = log.clone();
+        after.merge(rows, Vec::new());
+        assert_eq!(super::plan(&after, &book, today), None);
+    }
+
+    #[test]
+    fn a_deleted_holding_leaves_the_estimate() {
+        let (log, mut book) = estimated();
+        let today = day(TODAY);
+        book.holdings.retain(|h| h.id != "h_house");
+        let plan = plan(&log, &book, today).unwrap();
+        assert!(plan.holdings.is_empty());
+        assert!(plan.queries.is_empty());
+        let (rows, _) = rows(&log, &book, &plan, &HashMap::new(), today);
+        assert!(!rows.is_empty());
+        assert!(rows
+            .iter()
+            .all(|r| r.holding_id == "h_house" && r.quantity == 0.0));
+
+        let mut after = log.clone();
+        after.merge(rows, Vec::new());
+        assert_eq!(super::plan(&after, &book, today), None);
     }
 }

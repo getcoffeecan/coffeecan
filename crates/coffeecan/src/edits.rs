@@ -29,6 +29,24 @@ pub enum PriceInput {
     Manual(f64),
     /// The user's own formula, starting with `=`.
     Formula(String),
+    /// Bonds only: leave the price empty and let the app work the value out
+    /// from what each lot cost and the face value paid at maturity.
+    Estimated,
+}
+
+/// The terms of a bond, bill, note or CD. A holding with terms is a bond:
+/// its lots' quantities are face amounts and a typed price is per 100 of face.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct BondTerms {
+    /// `YYYY-MM-DD`.
+    pub maturity_date: String,
+    /// Annual coupon as a percent of face. `None` for bills.
+    pub coupon_pct: Option<f64>,
+    /// Coupon payments per year.
+    pub coupon_frequency: Option<f64>,
+    /// CUSIP or ISIN. May be empty.
+    pub identifier: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -47,6 +65,8 @@ pub struct NewHolding {
     pub price: PriceInput,
     pub yield_pct: Option<f64>,
     pub income_monthly: Option<f64>,
+    /// Set to make the holding a bond.
+    pub bond: Option<BondTerms>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -80,6 +100,9 @@ pub struct HoldingPatch {
     pub price: Option<PriceInput>,
     pub yield_pct: Option<Option<f64>>,
     pub income_monthly: Option<Option<f64>>,
+    /// `Some(Some(terms))` makes the holding a bond or replaces its terms;
+    /// `Some(None)` makes it a plain holding again.
+    pub bond: Option<Option<BondTerms>>,
 }
 
 /// Changes to a lot. `None` leaves a field alone; `Some(None)` clears it.
@@ -185,6 +208,26 @@ fn check_date(date: Option<&str>) -> Result<()> {
     }
 }
 
+fn check_bond(terms: &BondTerms) -> Result<()> {
+    if !model::is_iso_date(&terms.maturity_date) {
+        return invalid(format!(
+            "'{}' is not a maturity date in YYYY-MM-DD form",
+            terms.maturity_date
+        ));
+    }
+    if let Some(coupon) = terms.coupon_pct {
+        if !coupon.is_finite() || !(0.0..=100.0).contains(&coupon) {
+            return invalid("the coupon is a percent between 0 and 100");
+        }
+    }
+    if let Some(frequency) = terms.coupon_frequency {
+        if !frequency.is_finite() || frequency <= 0.0 || frequency > 366.0 {
+            return invalid("coupons per year must be a positive number");
+        }
+    }
+    Ok(())
+}
+
 fn optional_number(value: Option<f64>) -> Cell<'static> {
     value.map_or(Cell::Blank, Cell::Number)
 }
@@ -224,9 +267,48 @@ impl<'a> RowWriter<'a> {
             .map(|column| formulas::a1(column, self.row))
     }
 
+    /// Writes the bond columns, or clears them for a plain holding.
+    fn set_bond(&mut self, terms: Option<&BondTerms>) -> Result<()> {
+        match terms {
+            Some(terms) => {
+                check_bond(terms)?;
+                self.set("kind", Cell::Text(model::KIND_BOND));
+                self.set("maturity_date", Cell::Text(&terms.maturity_date));
+                self.set("coupon_pct", optional_number(terms.coupon_pct));
+                self.set("coupon_frequency", optional_number(terms.coupon_frequency));
+                let identifier = terms.identifier.trim();
+                self.set(
+                    "identifier",
+                    if identifier.is_empty() {
+                        Cell::Blank
+                    } else {
+                        Cell::Text(identifier)
+                    },
+                );
+            }
+            None => {
+                for column in [
+                    "kind",
+                    "maturity_date",
+                    "coupon_pct",
+                    "coupon_frequency",
+                    "identifier",
+                ] {
+                    self.set(column, Cell::Blank);
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Writes the price cell and, for a ticker, the quote formulas beside it.
     fn set_price(&mut self, price: &PriceInput) -> Result<()> {
         match price {
+            PriceInput::Estimated => {
+                for column in ["price", "change", "quote_currency", "as_of"] {
+                    self.set(column, Cell::Blank);
+                }
+            }
             PriceInput::Manual(value) => {
                 self.set("price", Cell::Number(check_number("price", *value)?))
             }
@@ -383,7 +465,13 @@ pub fn add_holding(
     if let Some(code) = &currency {
         writer.set("currency", Cell::Text(code));
     }
+    if new.price == PriceInput::Estimated && new.bond.is_none() {
+        return invalid("only a bond can have its value estimated");
+    }
     writer.set_price(&new.price)?;
+    if let Some(terms) = &new.bond {
+        writer.set_bond(Some(terms))?;
+    }
     writer.set("yield_pct", optional_number(new.yield_pct));
     writer.set("income_monthly", optional_number(new.income_monthly));
     requests.extend(writer.requests);
@@ -429,6 +517,7 @@ fn blank_holding() -> Holding {
         as_of: None,
         yield_pct: None,
         income_monthly: None,
+        bond: None,
         lots: Vec::new(),
     }
 }
@@ -485,8 +574,23 @@ pub fn update_holding(
     if let Some(code) = &patch.currency {
         writer.set("currency", Cell::Text(&clean_currency(code)?));
     }
-    if let Some(price) = &patch.price {
-        writer.set_price(price)?;
+    let will_be_bond = match &patch.bond {
+        Some(terms) => terms.is_some(),
+        None => holding.bond.is_some(),
+    };
+    match &patch.price {
+        Some(PriceInput::Estimated) if !will_be_bond => {
+            return invalid("only a bond can have its value estimated");
+        }
+        Some(price) => writer.set_price(price)?,
+        // A bond turned back into a plain holding cannot stay estimated.
+        None if !will_be_bond && holding.price_source == Some(model::PriceSource::Estimated) => {
+            return invalid("enter a value for the holding");
+        }
+        None => {}
+    }
+    if let Some(terms) = &patch.bond {
+        writer.set_bond(terms.as_ref())?;
     }
     for (column, name, value) in [
         ("yield_pct", "yield", patch.yield_pct),
@@ -898,6 +1002,7 @@ mod tests {
             price: PriceInput::Ticker,
             yield_pct: None,
             income_monthly: None,
+            bond: None,
         }
     }
 
@@ -1382,5 +1487,84 @@ mod tests {
             set_view_currency(&sheet, "euro"),
             Err(Error::InvalidInput(_))
         ));
+    }
+
+    fn bill() -> NewHolding {
+        NewHolding {
+            key: "T-bill 2027-05-20".into(),
+            asset_type: "Cash".into(),
+            subtype: "T-bills".into(),
+            theme: String::new(),
+            currency: Some("USD".into()),
+            price: PriceInput::Estimated,
+            bond: Some(BondTerms {
+                maturity_date: "2027-05-20".into(),
+                coupon_pct: None,
+                coupon_frequency: None,
+                identifier: " 912797XX1 ".into(),
+            }),
+            ..ticker("")
+        }
+    }
+
+    #[test]
+    fn a_bond_is_written_with_its_terms_and_an_empty_price() {
+        let (sheet, book) = loaded();
+        let requests = add_holding(&sheet, &book, &bill(), &[], "h_bond1", &[]).unwrap();
+        let written = writes(&requests);
+        let at = |column: i64| {
+            written
+                .iter()
+                .find(|(_, _, c, _)| *c == column)
+                .map(|(_, _, _, value)| value.clone())
+        };
+        // The bond columns are the last five: kind, maturity, coupon,
+        // coupons per year, identifier.
+        assert_eq!(at(14), Some(json!({"stringValue": "bond"})));
+        assert_eq!(at(15), Some(json!({"stringValue": "2027-05-20"})));
+        assert_eq!(at(18), Some(json!({"stringValue": "912797XX1"})));
+        // Estimated: the price cell (column I) is written empty.
+        assert_eq!(at(8), Some(json!({})));
+    }
+
+    #[test]
+    fn bond_terms_are_checked_and_only_a_bond_can_be_estimated() {
+        let (sheet, book) = loaded();
+        let add = |holding: &NewHolding| add_holding(&sheet, &book, holding, &[], "h_x", &[]);
+
+        let mut plain = bill();
+        plain.bond = None;
+        assert!(matches!(add(&plain), Err(Error::InvalidInput(_))));
+
+        let mut bad_date = bill();
+        bad_date.bond.as_mut().unwrap().maturity_date = "May 2027".into();
+        assert!(matches!(add(&bad_date), Err(Error::InvalidInput(_))));
+
+        let mut bad_coupon = bill();
+        bad_coupon.bond.as_mut().unwrap().coupon_pct = Some(-1.0);
+        assert!(matches!(add(&bad_coupon), Err(Error::InvalidInput(_))));
+
+        // An existing plain holding cannot be switched to an estimate
+        // without becoming a bond, and can with terms.
+        let id = book.holdings[0].id.clone();
+        let estimate = HoldingPatch {
+            price: Some(PriceInput::Estimated),
+            ..HoldingPatch::default()
+        };
+        assert!(matches!(
+            update_holding(&sheet, &book, &id, &estimate),
+            Err(Error::InvalidInput(_))
+        ));
+        let as_bond = HoldingPatch {
+            bond: Some(bill().bond),
+            ..estimate
+        };
+        let written = writes(&update_holding(&sheet, &book, &id, &as_bond).unwrap());
+        assert!(
+            written
+                .iter()
+                .any(|(_, _, column, value)| *column == 14
+                    && value == &json!({"stringValue": "bond"}))
+        );
     }
 }

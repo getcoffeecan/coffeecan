@@ -5,7 +5,7 @@
 //! sign-in and hands the core access tokens through [`AccessTokens`].
 
 use crate::{
-    catalog, edits, Engine, Error, History, HoldingPatch, LotPatch, NewHolding, NewLot,
+    catalog, edits, BondTerms, Engine, Error, History, HoldingPatch, LotPatch, NewHolding, NewLot,
     PortfolioView, PriceInput, SpreadsheetRef, SymbolCheck, TokenProvider,
 };
 use std::sync::Arc;
@@ -160,6 +160,12 @@ pub struct HoldingChanges {
     pub income_monthly: Option<f64>,
     #[uniffi(default = false)]
     pub clear_income: bool,
+    /// Makes the holding a bond, or replaces its terms.
+    #[uniffi(default = None)]
+    pub bond: Option<BondTerms>,
+    /// Makes a bond a plain holding again.
+    #[uniffi(default = false)]
+    pub clear_bond: bool,
 }
 
 /// Changes to a lot. A field left `nil` is not touched. Purchase date and
@@ -222,6 +228,7 @@ impl From<HoldingChanges> for HoldingPatch {
             price: changes.price,
             yield_pct: patch(changes.yield_pct, changes.clear_yield),
             income_monthly: patch(changes.income_monthly, changes.clear_income),
+            bond: patch(changes.bond, changes.clear_bond),
         }
     }
 }

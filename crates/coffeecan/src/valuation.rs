@@ -79,7 +79,8 @@ pub struct HoldingView {
     pub debt: bool,
     /// The holding's own currency: what its cost basis is in.
     pub currency: String,
-    /// `ticker`, `manual`, `formula`, or `None` when there is no price.
+    /// `ticker`, `manual`, `formula`, `estimated` (a bond valued from its
+    /// cost and maturity), or `None` when there is no price.
     pub price_source: Option<String>,
     pub quantity: f64,
     /// Per unit, in `price_currency`, converted from minor units.
@@ -101,7 +102,24 @@ pub struct HoldingView {
     /// Why there is no price today, when there is none. The holding may
     /// still have a value, from the last logged price (`price_date`).
     pub problem: Option<String>,
+    /// Set when the holding is a bond. Its quantity is then a face amount
+    /// and `price` is per 1 of face.
+    #[serde(default)]
+    pub bond: Option<BondView>,
     pub lots: Vec<LotView>,
+}
+
+/// A bond's terms, for the editor and the holding row.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct BondView {
+    /// `YYYY-MM-DD`, or `None` when the sheet has none.
+    pub maturity_date: Option<String>,
+    /// Annual coupon as a percent of face.
+    pub coupon_pct: Option<f64>,
+    pub coupon_frequency: Option<f64>,
+    /// CUSIP or ISIN; may be empty.
+    pub identifier: String,
 }
 
 /// Totals over a set of holdings. Debts count negative in `value` and
@@ -282,6 +300,7 @@ fn value_holding(
                 PriceSource::Ticker => "ticker",
                 PriceSource::Manual => "manual",
                 PriceSource::Formula => "formula",
+                PriceSource::Estimated => "estimated",
             }
             .to_string()
         }),
@@ -303,6 +322,12 @@ fn value_holding(
         as_of: holding.as_of.clone(),
         price_date,
         problem,
+        bond: holding.bond.as_ref().map(|b| BondView {
+            maturity_date: b.maturity_date.clone(),
+            coupon_pct: b.coupon_pct,
+            coupon_frequency: b.coupon_frequency,
+            identifier: b.identifier.clone(),
+        }),
         lots: holding
             .lots
             .iter()
@@ -656,6 +681,7 @@ mod tests {
             as_of: None,
             yield_pct: None,
             income_monthly: None,
+            bond: None,
             lots,
         }
     }

@@ -313,6 +313,7 @@ struct PortfolioScreen: View {
             switch ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] {
             case "add": editing = .new
             case "edit": editing = model.view?.holdings.first.map(EditorTarget.existing)
+            case "bond": editing = model.view?.holdings.first { $0.bond != nil }.map(EditorTarget.existing)
             case "account": showingAccount = true
             case "accounts": showingAccounts = true
             case "owner": owner = model.view?.owners.first
@@ -829,7 +830,15 @@ struct HoldingRow: View {
     private var detail: String {
         var parts: [String] = []
         if holding.name != holding.key, !holding.key.isEmpty { parts.append(holding.key) }
-        if holding.price != nil {
+        if let bond = holding.bond {
+            // A bond: face amount, price per 100, and when it pays out.
+            let quantity = part?.quantity ?? holding.quantity
+            if let price = holding.price {
+                let per100 = (price * 100).formatted(.number.precision(.fractionLength(2)))
+                parts.append("\(Format.quantity(quantity)) face at \(per100)\(holding.priceSource == "estimated" ? ", estimated" : "")")
+            }
+            if let maturity = bond.maturityDate { parts.append("matures \(maturity)") }
+        } else if holding.price != nil {
             let quantity = part?.quantity ?? holding.quantity
             parts.append("\(Format.quantity(quantity)) × \(Format.price(holding.price, holding.priceCurrency))")
         }

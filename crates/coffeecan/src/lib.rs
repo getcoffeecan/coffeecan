@@ -27,14 +27,17 @@ pub mod valuation;
 uniffi::setup_scaffolding!();
 
 pub use edits::{
-    AccountPatch, HoldingPatch, HoldingSave, LotPatch, NewAccount, NewHolding, NewLot, PriceInput,
+    AccountPatch, BondTerms, HoldingPatch, HoldingSave, LotPatch, NewAccount, NewHolding, NewLot,
+    PriceInput,
 };
 pub use error::{Error, Result};
 pub use google::{Google, TokenProvider};
 pub use history::{Change, History, HoldingChange, Recap, Series};
 pub use model::{Book, Holding, Lot, Notice, PriceSource};
 pub use repair::Repair;
-pub use valuation::{AccountView, HoldingView, LastPrice, Line, LotView, PortfolioView, Position};
+pub use valuation::{
+    AccountView, BondView, HoldingView, LastPrice, Line, LotView, PortfolioView, Position,
+};
 
 use serde_json::json;
 use std::path::PathBuf;
@@ -511,10 +514,11 @@ impl Engine {
             }
         }
 
-        // Once per spreadsheet: reconstruct the time before first use from
-        // purchase dates. Marked done only when its rows were written.
+        // Reconstruct from purchase dates what the app did not log itself,
+        // for the holdings whose dated lots have changed since it was last
+        // done (all of them the first time).
         let mut dates_estimated = 0;
-        if let Some(plan) = estimate::plan(&log, book) {
+        if let Some(plan) = estimate::plan(&log, book, today) {
             let estimated =
                 self.fetch_series(spreadsheet_id, &plan.queries)
                     .and_then(|(prices, missing)| {
@@ -1453,6 +1457,7 @@ mod tests {
             price: PriceInput::Ticker,
             yield_pct: None,
             income_monthly: None,
+            bond: None,
         };
         let lot = NewLot {
             quantity: 2.0,
@@ -1588,22 +1593,33 @@ mod tests {
         assert_eq!(fake.sent().len(), 2);
     }
 
-    /// The synced recording with the first-use estimate marked as done, so
-    /// history tests exercise one thing at a time.
+    /// The synced recording with the purchase dates taken off its lots, so
+    /// there is no past to reconstruct and history tests exercise one thing
+    /// at a time.
     fn settled_sheet() -> String {
         let mut sheet = raw::testing::synced();
-        let settings = sheet["sheets"]
+        let tagged = |holder: &serde_json::Value, key: &str, value: &str| {
+            holder["developerMetadata"].as_array().is_some_and(|tags| {
+                tags.iter()
+                    .any(|t| t["metadataKey"] == key && t["metadataValue"] == value)
+            })
+        };
+        let lots = sheet["sheets"]
             .as_array_mut()
             .unwrap()
             .iter_mut()
-            .find(|s| s["properties"]["title"] == "Settings")
+            .find(|s| tagged(s, "cc.tab", "lots"))
             .unwrap();
-        for row in settings["data"][0]["rowData"].as_array_mut().unwrap() {
-            if row["values"][0]["effectiveValue"]["stringValue"] == "history_estimated" {
-                let done = json!({"userEnteredValue": {"stringValue": "2026-11-29"}, "effectiveValue": {"stringValue": "2026-11-29"}});
-                let cells = row["values"].as_array_mut().unwrap();
-                cells.truncate(1);
-                cells.push(done);
+        let data = &mut lots["data"][0];
+        let column = data["columnMetadata"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|c| tagged(c, "cc.col", "purchase_date"))
+            .unwrap();
+        for row in data["rowData"].as_array_mut().unwrap().iter_mut().skip(1) {
+            if let Some(cell) = row["values"].get_mut(column) {
+                *cell = json!({});
             }
         }
         sheet.to_string()

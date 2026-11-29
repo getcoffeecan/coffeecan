@@ -13,7 +13,7 @@
     "index": 0,
     "gridProperties": {
      "rowCount": 10,
-     "columnCount": 14
+     "columnCount": 19
     }
    },
    "data": [
@@ -131,6 +131,46 @@
          },
          "effectiveValue": {
           "stringValue": "Yield %"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Kind"
+         },
+         "effectiveValue": {
+          "stringValue": "Kind"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Maturity date"
+         },
+         "effectiveValue": {
+          "stringValue": "Maturity date"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Coupon %"
+         },
+         "effectiveValue": {
+          "stringValue": "Coupon %"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Coupons per year"
+         },
+         "effectiveValue": {
+          "stringValue": "Coupons per year"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "CUSIP or ISIN"
+         },
+         "effectiveValue": {
+          "stringValue": "CUSIP or ISIN"
          }
         }
        ]
@@ -843,6 +883,51 @@
          "metadataId": 1180031874,
          "metadataKey": "cc.col",
          "metadataValue": "yield_pct"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 990000001,
+         "metadataKey": "cc.col",
+         "metadataValue": "kind"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 990000002,
+         "metadataKey": "cc.col",
+         "metadataValue": "maturity_date"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 990000003,
+         "metadataKey": "cc.col",
+         "metadataValue": "coupon_pct"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 990000004,
+         "metadataKey": "cc.col",
+         "metadataValue": "coupon_frequency"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 990000005,
+         "metadataKey": "cc.col",
+         "metadataValue": "identifier"
         }
        ]
       }

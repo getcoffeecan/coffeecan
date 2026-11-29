@@ -3,6 +3,7 @@
 //! Building never fails. Anything the user needs to look at becomes a
 //! [`Notice`], and the affected value is left out instead of guessed.
 
+use crate::dates;
 use crate::formulas;
 use crate::layout::{self, meta, setting, tab};
 use crate::raw::{Cell, Computed, Entered, Row, Spreadsheet, Tab, EMPTY_CELL};
@@ -18,6 +19,27 @@ pub enum PriceSource {
     Manual,
     /// Any other formula the user wrote.
     Formula,
+    /// A bond with an empty price cell: worked out by the app from what each
+    /// lot cost and the face value paid at maturity.
+    Estimated,
+}
+
+/// The value of [`Holding::kind`] cell that marks a bond.
+pub const KIND_BOND: &str = "bond";
+
+/// The terms of a bond, bill, note or anything else that pays its face value
+/// on a set date. A lot's quantity is the face amount bought, and the price
+/// cell holds the price per 100 of face, as brokers quote it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Bond {
+    /// ISO date. `None` when the cell is empty or not a date.
+    pub maturity_date: Option<String>,
+    /// Annual coupon as a percent of face. `None` for bills.
+    pub coupon_pct: Option<f64>,
+    /// Coupon payments per year.
+    pub coupon_frequency: Option<f64>,
+    /// CUSIP, ISIN or whatever identifies the issue. May be empty.
+    pub identifier: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -74,7 +96,9 @@ pub struct Holding {
     pub currency: String,
     /// `None` when the price cell is empty.
     pub price_source: Option<PriceSource>,
-    /// Per unit, in the unit Google quotes (pence for London listings).
+    /// Per unit, in the unit Google quotes (pence for London listings). For
+    /// a bond, per 1 of face: the cell's per-100 price divided by 100, or the
+    /// app's estimate when the cell is empty.
     pub price: Option<f64>,
     pub price_error: Option<String>,
     /// Day change per unit, same unit as `price`.
@@ -87,6 +111,8 @@ pub struct Holding {
     pub yield_pct: Option<f64>,
     /// Net income per month, in the holding's currency.
     pub income_monthly: Option<f64>,
+    /// Set when the holding is a bond.
+    pub bond: Option<Bond>,
     pub lots: Vec<Lot>,
 }
 
@@ -163,6 +189,10 @@ pub enum Notice {
     DuplicateAccount { name: String, rows: Vec<usize> },
     /// A row of the Accounts tab has no name.
     UnnamedAccount { row: usize },
+    /// A bond has no maturity date, or one that is not a date.
+    NoMaturity { row: usize, key: String },
+    /// A bond's maturity date has passed. `date` is ISO.
+    Matured { key: String, date: String },
 }
 
 impl std::fmt::Display for Notice {
@@ -219,6 +249,13 @@ impl std::fmt::Display for Notice {
                 )
             }
             Notice::UnnamedAccount { row } => write!(f, "The account on row {row} has no name."),
+            Notice::NoMaturity { row, key } => {
+                write!(f, "{key} (row {row}) is a bond but has no maturity date.")
+            }
+            Notice::Matured { key, date } => write!(
+                f,
+                "{key} matured on {date}. If it has been paid out, remove it or move it to cash."
+            ),
         }
     }
 }
@@ -358,13 +395,20 @@ fn build_holding(reader: &Reader, row: &Row, id: &str, notices: &mut Vec<Notice>
         }
         _ => Some(PriceSource::Manual),
     };
-    let price = price_cell.number();
+    let bond = build_bond(reader, row, &key, notices);
+    // A bond's price is entered per 100 of face. An empty cell is not a
+    // missing price for a bond: the app estimates it once the lots are known.
+    let price = price_cell
+        .number()
+        .map(|p| if bond.is_some() { p / 100.0 } else { p });
     let price_error = match (&price_cell.computed, price_source) {
         (_, None) => {
-            notices.push(Notice::NoPrice {
-                row: at,
-                key: key.clone(),
-            });
+            if bond.is_none() {
+                notices.push(Notice::NoPrice {
+                    row: at,
+                    key: key.clone(),
+                });
+            }
             None
         }
         (Computed::Number(_), _) => None,
@@ -433,8 +477,99 @@ fn build_holding(reader: &Reader, row: &Row, id: &str, notices: &mut Vec<Notice>
             .and_then(datetime_from_serial),
         yield_pct: reader.number(row, "yield_pct", notices),
         income_monthly: reader.number(row, "income_monthly", notices),
+        bond,
         lots: Vec::new(),
         key,
+    }
+}
+
+/// A date cell: a real date, or ISO text. `Err` holds what was found instead.
+fn date_of(cell: &Cell) -> std::result::Result<Option<String>, String> {
+    let date = match &cell.computed {
+        Computed::Empty => return Ok(None),
+        Computed::Number(serial) => date_from_serial(*serial),
+        _ => cell.text().filter(|t| is_iso_date(t)),
+    };
+    date.map(Some).ok_or_else(|| {
+        cell.text()
+            .or(cell.error().map(str::to_string))
+            .unwrap_or_default()
+    })
+}
+
+fn build_bond(reader: &Reader, row: &Row, key: &str, notices: &mut Vec<Notice>) -> Option<Bond> {
+    if !reader
+        .text(row, "kind")
+        .trim()
+        .eq_ignore_ascii_case(KIND_BOND)
+    {
+        return None;
+    }
+    let maturity_date = date_of(reader.cell(row, "maturity_date")).unwrap_or(None);
+    if maturity_date.is_none() {
+        notices.push(Notice::NoMaturity {
+            row: row.index + 1,
+            key: key.to_string(),
+        });
+    }
+    Some(Bond {
+        maturity_date,
+        coupon_pct: reader.number(row, "coupon_pct", notices),
+        coupon_frequency: reader.number(row, "coupon_frequency", notices),
+        identifier: reader.text(row, "identifier"),
+    })
+}
+
+/// What a bond is worth per 1 of face on `today`, from its lots: each lot
+/// moves in a straight line from what it cost on its purchase date to its
+/// face value at maturity. A lot with no cost counts at face; one with a cost
+/// but no date stays at cost until maturity.
+pub fn accreted_price(lots: &[Lot], maturity: i64, today: i64) -> f64 {
+    let mut face = 0.0;
+    let mut value = 0.0;
+    for lot in lots {
+        let Some(quantity) = lot.quantity.filter(|q| *q != 0.0) else {
+            continue;
+        };
+        let bought = lot.purchase_date.as_deref().and_then(dates::parse_iso);
+        face += quantity;
+        value += match (lot.cost_basis, bought) {
+            _ if today >= maturity => quantity,
+            (Some(cost), Some(bought)) if bought < maturity => {
+                let done = (today - bought) as f64 / (maturity - bought) as f64;
+                cost + (quantity - cost) * done.clamp(0.0, 1.0)
+            }
+            (Some(cost), _) => cost,
+            (None, _) => quantity,
+        };
+    }
+    if face == 0.0 {
+        1.0
+    } else {
+        value / face
+    }
+}
+
+/// Gives bonds with an empty price cell their estimated price, and notes the
+/// ones that have matured.
+fn settle_bonds(holdings: &mut [Holding], today: i64, notices: &mut Vec<Notice>) {
+    for holding in holdings {
+        let Some(maturity) = holding.bond.as_ref().and_then(|b| b.maturity_date.clone()) else {
+            continue;
+        };
+        let Some(day) = dates::parse_iso(&maturity) else {
+            continue;
+        };
+        if holding.price_source.is_none() {
+            holding.price = Some(accreted_price(&holding.lots, day, today));
+            holding.price_source = Some(PriceSource::Estimated);
+        }
+        if today >= day {
+            notices.push(Notice::Matured {
+                key: holding.key.clone(),
+                date: maturity,
+            });
+        }
     }
 }
 
@@ -445,22 +580,16 @@ fn build_lot(
     accounts: &[Account],
     notices: &mut Vec<Notice>,
 ) -> Lot {
-    let date_cell = reader.cell(row, "purchase_date");
-    let purchase_date = match &date_cell.computed {
-        Computed::Empty => None,
-        Computed::Number(serial) => date_from_serial(*serial),
-        _ => date_cell.text().filter(|t| is_iso_date(t)),
+    let purchase_date = match date_of(reader.cell(row, "purchase_date")) {
+        Ok(date) => date,
+        Err(found) => {
+            notices.push(Notice::BadDate {
+                row: row.index + 1,
+                found,
+            });
+            None
+        }
     };
-    if purchase_date.is_none() && date_cell.computed != Computed::Empty {
-        let found = date_cell
-            .text()
-            .or(date_cell.error().map(str::to_string))
-            .unwrap_or_default();
-        notices.push(Notice::BadDate {
-            row: row.index + 1,
-            found,
-        });
-    }
     // A lot in an account takes the account's owner and tax treatment. A lot
     // naming an account that does not exist keeps the name as a label.
     let named = reader.text(row, "account");
@@ -697,6 +826,10 @@ pub fn build(
             }
         }
     }
+
+    // Bonds are valued as of the sheet's own "today" when it is known.
+    let today = sheet_now.map_or_else(dates::today_utc, |now| now.floor() as i64);
+    settle_bonds(&mut holdings, today, &mut notices);
 
     Built {
         book: Book {
@@ -1073,5 +1206,78 @@ mod tests {
         // Lots named AAPL go to the first AAPL.
         assert_eq!(built.book.holdings[0].lots.len(), 2);
         assert!(built.book.holdings[1].lots.is_empty());
+    }
+
+    fn bond_lot(quantity: f64, date: Option<&str>, cost: Option<f64>) -> Lot {
+        Lot {
+            quantity: Some(quantity),
+            purchase_date: date.map(str::to_string),
+            cost_basis: cost,
+            ..Lot::default()
+        }
+    }
+
+    #[test]
+    fn a_bond_moves_from_cost_to_face_in_a_straight_line() {
+        let day = |text| dates::parse_iso(text).unwrap();
+        let maturity = day("2027-01-01");
+        // Bought at 96 per 100, 100 days before maturity.
+        let lots = [bond_lot(10_000.0, Some("2026-09-23"), Some(9_600.0))];
+        let at = |today| accreted_price(&lots, maturity, day(today));
+        assert!((at("2026-09-23") - 0.96).abs() < 1e-9);
+        assert!((at("2026-11-12") - 0.98).abs() < 1e-9);
+        assert_eq!(at("2027-01-01"), 1.0);
+        assert_eq!(at("2028-06-01"), 1.0);
+        // Before the purchase it is not worth less than it cost.
+        assert!((at("2026-01-01") - 0.96).abs() < 1e-9);
+
+        // A premium bond comes down to face the same way.
+        let premium = [bond_lot(1_000.0, Some("2026-09-23"), Some(1_040.0))];
+        assert!((accreted_price(&premium, maturity, day("2026-11-12")) - 1.02).abs() < 1e-9);
+
+        // No cost counts at face; a cost without a date stays at cost. The
+        // price is the average over the face amount of all lots.
+        let mixed = [
+            bond_lot(1_000.0, None, None),
+            bond_lot(1_000.0, None, Some(900.0)),
+        ];
+        assert!((accreted_price(&mixed, maturity, day("2026-11-12")) - 0.95).abs() < 1e-9);
+        assert_eq!(accreted_price(&[], maturity, day("2026-11-12")), 1.0);
+    }
+
+    #[test]
+    fn bonds_without_a_typed_price_are_estimated_and_matured_ones_are_noted() {
+        let today = dates::parse_iso("2026-11-12").unwrap();
+        let bond = |key: &str, maturity: &str, price: Option<f64>| Holding {
+            key: key.into(),
+            price,
+            price_source: price.map(|_| PriceSource::Manual),
+            bond: Some(Bond {
+                maturity_date: Some(maturity.into()),
+                ..Bond::default()
+            }),
+            lots: vec![bond_lot(10_000.0, Some("2026-09-23"), Some(9_600.0))],
+            ..built_from(|_| {}).book.holdings[0].clone()
+        };
+        let mut holdings = vec![
+            bond("Bill", "2027-01-01", None),
+            bond("Typed", "2027-01-01", Some(0.9925)),
+            bond("Old", "2026-10-01", None),
+        ];
+        let mut notices = Vec::new();
+        settle_bonds(&mut holdings, today, &mut notices);
+        assert_eq!(holdings[0].price_source, Some(PriceSource::Estimated));
+        assert!((holdings[0].price.unwrap() - 0.98).abs() < 1e-9);
+        // A typed price is left alone.
+        assert_eq!(holdings[1].price_source, Some(PriceSource::Manual));
+        assert_eq!(holdings[1].price, Some(0.9925));
+        assert_eq!(holdings[2].price, Some(1.0));
+        assert_eq!(
+            notices,
+            vec![Notice::Matured {
+                key: "Old".into(),
+                date: "2026-10-01".into()
+            }]
+        );
     }
 }

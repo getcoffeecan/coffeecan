@@ -53,6 +53,13 @@ func plain(_ value: Double) -> String {
     value.formatted(.number.grouping(.never).precision(.fractionLength(0...8)))
 }
 
+/// What an own-value holding is, which decides what the form asks for.
+enum ValuePreset {
+    case plain
+    /// A bond, bill, note or CD: it pays its face value on a set date.
+    case bond
+}
+
 /// One lot as the form holds it.
 struct LotDraft: Identifiable {
     let id = UUID()
@@ -162,6 +169,11 @@ struct HoldingEditor: View {
     @State private var theme = ""
     @State private var debt = false
     @State private var lots: [LotDraft] = []
+    @State private var preset = ValuePreset.plain
+    @State private var maturity = ""
+    @State private var coupon = ""
+    @State private var frequency = ""
+    @State private var identifier = ""
 
     @State private var check: SymbolCheck?
     @State private var checking = false
@@ -260,13 +272,33 @@ struct HoldingEditor: View {
                     hint("Prices come from Google Finance. Look the symbol up to see what Google has for it.")
                 }
             case .manual:
-                Field(label: "Name", text: $name, prompt: "House, savings account, car loan")
-                alreadyHeld(matching: name)
-                HStack(spacing: 10) {
-                    Field(label: "Value per unit", text: $value, prompt: "650,000")
-                    Field(label: "Currency", text: $currency).frame(width: 96)
+                Flow(spacing: 6) {
+                    Chip(title: "Plain value", selected: preset == .plain) { preset = .plain }
+                    Chip(title: "Bond or bill", selected: preset == .bond) { preset = .bond }
                 }
-                hint("You keep this value up to date yourself, here or in the spreadsheet.")
+                if preset == .bond {
+                    Field(label: "Name", text: $name, prompt: "T-bill May 2027, City 4% 2034")
+                    alreadyHeld(matching: name)
+                    HStack(spacing: 10) {
+                        Field(label: "Matures", text: $maturity, prompt: "2027-05-20")
+                        Field(label: "Coupon %", text: $coupon, prompt: "None")
+                        Field(label: "Per year", text: $frequency, prompt: "2").frame(width: 84)
+                    }
+                    HStack(spacing: 10) {
+                        Field(label: "Price per 100", text: $value, prompt: "Estimated if empty")
+                        Field(label: "Currency", text: $currency).frame(width: 96)
+                    }
+                    Field(label: "CUSIP or ISIN", text: $identifier, prompt: "Optional")
+                    hint("Enter each purchase below as a lot: the face amount, the date and what you paid. With no price, the value is estimated: each lot moves in a straight line from what it cost to its face value at maturity. Type a price from your statement to use that instead.")
+                } else {
+                    Field(label: "Name", text: $name, prompt: "House, savings account, car loan")
+                    alreadyHeld(matching: name)
+                    HStack(spacing: 10) {
+                        Field(label: "Value per unit", text: $value, prompt: "650,000")
+                        Field(label: "Currency", text: $currency).frame(width: 96)
+                    }
+                    hint("You keep this value up to date yourself, here or in the spreadsheet.")
+                }
             case .formula:
                 Field(label: "Name", text: $name)
                 alreadyHeld(matching: name)
@@ -389,12 +421,14 @@ struct HoldingEditor: View {
         VStack(alignment: .leading, spacing: 14) {
             Eyebrow("Lots")
             ForEach($lots) { $lot in
-                LotEditor(lot: $lot) { lots.removeAll { $0.id == lot.id } }
+                LotEditor(lot: $lot, face: isBond) { lots.removeAll { $0.id == lot.id } }
             }
             Button("Add a lot") { lots.append(LotDraft(like: lots.last)) }
                 .buttonStyle(QuietButtonStyle(tint: Ink.text))
                 .padding(.leading, -10)
-            hint("Each lot is one purchase: how many, when, what it cost in total, and where it is held. For a house or an account balance, use a quantity of 1.")
+            hint(isBond
+                ? "Each lot is one purchase: the face amount (what it pays at maturity), when you bought it, what you paid in total, and where it is held."
+                : "Each lot is one purchase: how many, when, what it cost in total, and where it is held. For a house or an account balance, use a quantity of 1.")
         }
     }
 
@@ -425,6 +459,27 @@ struct HoldingEditor: View {
         }
         .padding(.horizontal, 28)
         .padding(.vertical, 16)
+    }
+
+    private var isBond: Bool { kind == .manual && preset == .bond }
+
+    /// The bond terms as typed. Throws a sentence the form can show.
+    private func bondTerms() throws -> BondTerms {
+        let day = maturity.trimmingCharacters(in: .whitespaces)
+        guard Dates.parse(day) != nil else {
+            throw FormError("Write the maturity date as year-month-day, like 2027-05-20.")
+        }
+        func optional(_ text: String, _ what: String) throws -> Double? {
+            if text.trimmingCharacters(in: .whitespaces).isEmpty { return nil }
+            guard let number = parseNumber(text) else { throw FormError("“\(text)” is not a number for \(what).") }
+            return number
+        }
+        return BondTerms(
+            maturityDate: day,
+            couponPct: try optional(coupon, "the coupon"),
+            couponFrequency: try optional(frequency, "coupons per year"),
+            identifier: identifier.trimmingCharacters(in: .whitespaces)
+        )
     }
 
     // MARK: Suggestions
@@ -483,6 +538,18 @@ struct HoldingEditor: View {
         symbol = holding.key
         name = holding.key
         value = holding.price.map(plain) ?? ""
+        if let bond = holding.bond {
+            preset = .bond
+            maturity = bond.maturityDate ?? ""
+            coupon = bond.couponPct.map(plain) ?? ""
+            frequency = bond.couponFrequency.map(plain) ?? ""
+            identifier = bond.identifier
+            // A bond's price is per 1 of face inside the app and per 100 on
+            // screen. An estimated price is shown as an empty field.
+            value = holding.priceSource == "estimated" ? "" : holding.price.map { plain(($0 * 100 * 1e6).rounded() / 1e6) } ?? ""
+        } else {
+            preset = .plain
+        }
         currency = holding.currency
         assetType = holding.assetType
         subtype = holding.subtype
@@ -519,8 +586,20 @@ struct HoldingEditor: View {
         case .market:
             return existing?.priceSource == "ticker" ? nil : .ticker
         case .manual:
+            // Turning a holding into a bond or back changes what the price
+            // cell means, so it is always written then.
+            let wasBond = existing?.bond != nil
+            if preset == .bond {
+                if value.trimmingCharacters(in: .whitespaces).isEmpty {
+                    return wasBond && existing?.priceSource == "estimated" ? nil : .estimated
+                }
+                guard let number = parseNumber(value) else { throw FormError("Enter the price per 100 as a number, or leave it empty.") }
+                if wasBond, existing?.priceSource == "manual",
+                   let price = existing?.price, abs(price * 100 - number) < 1e-6 { return nil }
+                return .manual(number)
+            }
             guard let number = parseNumber(value) else { throw FormError("Enter the value as a number.") }
-            if existing?.priceSource == "manual", existing?.price == number { return nil }
+            if !wasBond, existing?.priceSource == "manual", existing?.price == number { return nil }
             return .manual(number)
         case .formula:
             let text = formula.trimmingCharacters(in: .whitespaces)
@@ -597,7 +676,8 @@ struct HoldingEditor: View {
             currency: kind == .market ? nil : currency,
             price: price,
             yieldPct: nil,
-            incomeMonthly: nil
+            incomeMonthly: nil,
+            bond: isBond ? try bondTerms() : nil
         )
         try await model.addHolding(holding, lots: try lots.map { try $0.asNew() })
     }
@@ -611,6 +691,16 @@ struct HoldingEditor: View {
         if debt != holding.debt { changes.debt = debt }
         if kind != .market, currency.uppercased() != holding.currency { changes.currency = currency }
         changes.price = try priceInput()
+        if isBond {
+            let terms = try bondTerms()
+            let before = holding.bond
+            if before == nil || before?.maturityDate != terms.maturityDate || before?.couponPct != terms.couponPct
+                || before?.couponFrequency != terms.couponFrequency || before?.identifier != terms.identifier {
+                changes.bond = terms
+            }
+        } else if holding.bond != nil {
+            changes.clearBond = true
+        }
 
         var edits: [LotEdit] = []
         var added: [NewLot] = []
@@ -647,6 +737,8 @@ struct HoldingEditor: View {
 struct LotEditor: View {
     @EnvironmentObject private var model: AppModel
     @Binding var lot: LotDraft
+    /// The holding is a bond: the quantity is a face amount.
+    var face = false
     let remove: () -> Void
     @State private var choosing = false
     @State private var creating = false
@@ -665,7 +757,7 @@ struct LotEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .bottom, spacing: 8) {
-                Field(label: "Quantity", text: $lot.quantity, prompt: "1").frame(width: 96)
+                Field(label: face ? "Face amount" : "Quantity", text: $lot.quantity, prompt: face ? "10,000" : "1").frame(width: 96)
                 Field(label: "Bought", text: $lot.date, prompt: "2024-03-15").frame(width: 120)
                 Field(label: "Total cost", text: $lot.cost, prompt: "Optional")
                 Button(action: remove) {

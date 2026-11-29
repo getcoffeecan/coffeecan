@@ -615,7 +615,13 @@ pub fn for_owner(history: &History, owner: &str) -> History {
 /// used for dates that have no logged rate.
 pub fn build(log: &Log, view_currency: &str, view_to_usd_today: Option<f64>) -> History {
     let mut by_date: BTreeMap<i64, Vec<&SnapshotRow>> = BTreeMap::new();
-    for row in &log.rows {
+    // A zeroed estimate row only takes an older estimate back out. It must
+    // not put a date on the chart by itself.
+    for row in log
+        .rows
+        .iter()
+        .filter(|r| r.source != Source::Estimate || r.quantity != 0.0)
+    {
         by_date.entry(row.date).or_default().push(row);
     }
     let is_usd = view_currency == "USD";
@@ -951,6 +957,7 @@ mod tests {
                     as_of: None,
                     yield_pct: None,
                     income_monthly: None,
+                    bond: None,
                     lots: vec![Lot {
                         account: String::new(),
                         owner: String::new(),

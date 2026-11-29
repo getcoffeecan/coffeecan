@@ -3,7 +3,9 @@
 mod auth;
 
 use coffeecan::transport::UreqTransport;
-use coffeecan::{CreateOptions, Engine, HoldingPatch, LotPatch, NewHolding, NewLot, PriceInput};
+use coffeecan::{
+    BondTerms, CreateOptions, Engine, HoldingPatch, LotPatch, NewHolding, NewLot, PriceInput,
+};
 use serde_json::json;
 use std::sync::Arc;
 
@@ -176,6 +178,7 @@ fn run(args: &[String]) -> Result<(), String> {
                     .find(|(k, _)| k == name)
                     .map(|(_, v)| v.clone())
             };
+            let bond = bond_terms(&get)?;
             let holding = NewHolding {
                 key: key.clone(),
                 name: get("name"),
@@ -184,9 +187,14 @@ fn run(args: &[String]) -> Result<(), String> {
                 theme: get("theme").unwrap_or_default(),
                 debt: get("debt").is_some_and(|v| v == "true"),
                 currency: get("currency"),
-                price: price_input(get("manual"), get("formula"))?.unwrap_or(PriceInput::Ticker),
+                price: price_input(get("manual"), get("formula"))?.unwrap_or(if bond.is_some() {
+                    PriceInput::Estimated
+                } else {
+                    PriceInput::Ticker
+                }),
                 yield_pct: get("yield").map(|v| number(&v)).transpose()?,
                 income_monthly: get("income").map(|v| number(&v)).transpose()?,
+                bond,
             };
             let lots = fields
                 .iter()
@@ -259,6 +267,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 price: price_input(get("manual"), get("formula"))?.or(ticker),
                 yield_pct: optional("yield")?,
                 income_monthly: optional("income")?,
+                bond: bond_terms(&get)?.map(Some),
             };
             print_brief(
                 &engine()
@@ -442,6 +451,20 @@ fn number(text: &str) -> Result<f64, String> {
         .replace(',', "")
         .parse()
         .map_err(|_| format!("'{text}' is not a number"))
+}
+
+/// Bond terms from `maturity=`, `coupon=`, `frequency=` and `cusip=`. A
+/// holding given a maturity date is a bond.
+fn bond_terms(get: &dyn Fn(&str) -> Option<String>) -> Result<Option<BondTerms>, String> {
+    let Some(maturity_date) = get("maturity") else {
+        return Ok(None);
+    };
+    Ok(Some(BondTerms {
+        maturity_date,
+        coupon_pct: get("coupon").map(|v| number(&v)).transpose()?,
+        coupon_frequency: get("frequency").map(|v| number(&v)).transpose()?,
+        identifier: get("cusip").unwrap_or_default(),
+    }))
 }
 
 fn price_input(
