@@ -313,6 +313,7 @@ struct PortfolioScreen: View {
             switch ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] {
             case "add": editing = .new
             case "edit": editing = model.view?.holdings.first.map(EditorTarget.existing)
+            case "property": editing = model.view?.holdings.first { $0.assetType == "Real estate" }.map(EditorTarget.existing)
             case "debt": editing = model.view?.holdings.first { $0.debt }.map(EditorTarget.existing)
             case "bond": editing = model.view?.holdings.first { $0.bond != nil }.map(EditorTarget.existing)
             case "account": showingAccount = true
@@ -839,6 +840,16 @@ struct HoldingRow: View {
                 parts.append("\(Format.quantity(quantity)) face at \(per100)\(holding.priceSource == "estimated" ? ", estimated" : "")")
             }
             if let maturity = bond.maturityDate { parts.append("matures \(maturity)") }
+        } else if holding.priceSource == "manual", !holding.debt, holding.lots.count == 1,
+                  holding.assetType.caseInsensitiveCompare("Real estate") == .orderedSame {
+            // A property: the share owned when it is not all of it, and its income.
+            if holding.quantity != 1 {
+                let percent = (holding.quantity * 100).formatted(.number.precision(.fractionLength(0...2)))
+                parts.append("\(percent)% of \(Format.price(holding.price, holding.priceCurrency))")
+            }
+            if let income = holding.incomeMonthly {
+                parts.append("\(Format.money(income)) \(holding.currency) a month")
+            }
         } else if holding.debt, holding.quantity == 1 {
             // A debt is its balance; there is no quantity worth showing.
             if let rate = holding.yieldPct {

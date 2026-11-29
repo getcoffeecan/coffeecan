@@ -105,6 +105,9 @@ pub struct HoldingView {
     /// Annual yield as a percent of value. For a debt, its interest rate.
     #[serde(default)]
     pub yield_pct: Option<f64>,
+    /// Net income per month, in the holding's currency.
+    #[serde(default)]
+    pub income_monthly: Option<f64>,
     /// Set when the holding is a bond. Its quantity is then a face amount
     /// and `price` is per 1 of face.
     #[serde(default)]
@@ -326,6 +329,7 @@ fn value_holding(
         price_date,
         problem,
         yield_pct: holding.yield_pct,
+        income_monthly: holding.income_monthly,
         bond: holding.bond.as_ref().map(|b| BondView {
             maturity_date: b.maturity_date.clone(),
             coupon_pct: b.coupon_pct,

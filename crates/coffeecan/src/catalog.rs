@@ -40,7 +40,13 @@ pub const ASSET_TYPES: &[AssetType] = &[
     AssetType {
         name: "Real estate",
         debt: false,
-        subtypes: &["Private real estate", "Public REIT real estate"],
+        subtypes: &[
+            "Primary home",
+            "Rental property",
+            "Land",
+            "Private real estate",
+            "Public REIT real estate",
+        ],
     },
     AssetType {
         name: "Gold",

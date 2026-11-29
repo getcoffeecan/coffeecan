@@ -60,6 +60,8 @@ enum ValuePreset {
     case bond
     /// Money owed: a mortgage, a loan, a credit line.
     case debt
+    /// A property owned outright or in part.
+    case property
 }
 
 /// What a lot's fields mean for the holding it belongs to.
@@ -70,6 +72,8 @@ enum LotStyle {
     case face
     /// A debt: when it started and what it was for; there is no quantity.
     case debt
+    /// A property: when it was bought and for how much.
+    case property
 }
 
 /// One lot as the form holds it.
@@ -187,6 +191,8 @@ struct HoldingEditor: View {
     @State private var frequency = ""
     @State private var identifier = ""
     @State private var rate = ""
+    @State private var share = ""
+    @State private var income = ""
 
     @State private var check: SymbolCheck?
     @State private var checking = false
@@ -288,9 +294,22 @@ struct HoldingEditor: View {
                 Flow(spacing: 6) {
                     Chip(title: "Plain value", selected: preset == .plain) { choose(.plain) }
                     Chip(title: "Bond or bill", selected: preset == .bond) { choose(.bond) }
+                    Chip(title: "Real estate", selected: preset == .property) { choose(.property) }
                     Chip(title: "Debt", selected: preset == .debt) { choose(.debt) }
                 }
-                if preset == .debt {
+                if preset == .property {
+                    Field(label: "Name", text: $name, prompt: "Family home, 12 Elm Street rental")
+                    alreadyHeld(matching: name)
+                    HStack(spacing: 10) {
+                        Field(label: "Property value", text: $value, prompt: "650,000")
+                        Field(label: "Currency", text: $currency).frame(width: 96)
+                    }
+                    HStack(spacing: 10) {
+                        Field(label: "Your share %", text: $share, prompt: "100").frame(width: 130)
+                        Field(label: "Net monthly income", text: $income, prompt: "Optional, for rentals")
+                    }
+                    hint("The value of the whole property today, which you keep up to date yourself. If you own part of it, enter your share; the income is your part, after costs. A mortgage on it is added separately as a debt.")
+                } else if preset == .debt {
                     Field(label: "Name", text: $name, prompt: "Mortgage, pledged asset line, car loan")
                     alreadyHeld(matching: name)
                     HStack(spacing: 10) {
@@ -421,8 +440,8 @@ struct HoldingEditor: View {
                 }
             suggesting("Subtype", $subtype, subtypeSuggestions)
             suggesting("Theme", $theme, themeSuggestions, prompt: "Optional, for example AI or Rental")
-            // The debt preset says so already.
-            if !isDebt {
+            // The debt preset says so already, and a property is never one.
+            if !isDebt && !isProperty {
                 Chip(title: debt ? "Counts as a debt" : "Count as a debt", selected: debt) { debt.toggle() }
             }
         }
@@ -445,18 +464,20 @@ struct HoldingEditor: View {
 
     private var lotsSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Eyebrow(simpleDebt ? "Details" : "Lots")
+            Eyebrow(simpleEntry ? "Details" : "Lots")
             ForEach($lots) { $lot in
-                LotEditor(lot: $lot, style: simpleDebt ? .debt : isBond ? .face : .units) {
+                LotEditor(lot: $lot, style: simpleDebt ? .debt : simpleProperty ? .property : isBond ? .face : .units) {
                     lots.removeAll { $0.id == lot.id }
                 }
             }
-            if !simpleDebt {
+            if !simpleEntry {
                 Button("Add a lot") { lots.append(LotDraft(like: lots.last)) }
                     .buttonStyle(QuietButtonStyle(tint: Ink.text))
                     .padding(.leading, -10)
             }
-            hint(simpleDebt
+            hint(simpleProperty
+                ? "When you bought it and what you paid for your share, which gives the gain and draws its past on the chart. Pick who owns it."
+                : simpleDebt
                 ? "Optional: when the debt started and how much it was for, which draws its past on the chart. Pick the account it belongs to, or who owes it."
                 : isBond
                 ? "Each lot is one purchase: the face amount (what it pays at maturity), when you bought it, what you paid in total, and where it is held."
@@ -505,17 +526,47 @@ struct HoldingEditor: View {
         return quantity.isEmpty || parseNumber(quantity) == 1
     }
 
+    private var isProperty: Bool { kind == .manual && preset == .property }
+
+    /// A property entered the usual way: one purchase, whose quantity is the
+    /// share owned.
+    private var simpleProperty: Bool { isProperty && lots.count == 1 }
+    private var simpleEntry: Bool { simpleDebt || simpleProperty }
+
     private func choose(_ next: ValuePreset) {
         let before = preset
         preset = next
-        if next == .debt {
-            debt = true
-            if assetType.isEmpty { assetType = "Debt" }
-            if lots.isEmpty { lots = [LotDraft()] }
-        } else if before == .debt {
+        if before == .debt, next != .debt {
             debt = false
             if assetType == "Debt" { assetType = "" }
         }
+        if before == .property, next != .property, assetType == "Real estate" { assetType = "" }
+        switch next {
+        case .debt:
+            debt = true
+            if assetType.isEmpty { assetType = "Debt" }
+        case .property:
+            if assetType.isEmpty { assetType = "Real estate" }
+        default:
+            break
+        }
+        if lots.isEmpty { lots = [LotDraft()] }
+    }
+
+    /// The share owned as a fraction, from the percent typed. Empty is all of it.
+    private func ownedShare() throws -> Double {
+        if share.trimmingCharacters(in: .whitespaces).isEmpty { return 1 }
+        guard let percent = parseNumber(share.replacingOccurrences(of: "%", with: "")), percent > 0, percent <= 100 else {
+            throw FormError("Your share is a percent between 0 and 100.")
+        }
+        return percent / 100
+    }
+
+    /// The monthly income as typed, or nil when the field is empty.
+    private func monthlyIncome() throws -> Double? {
+        if income.trimmingCharacters(in: .whitespaces).isEmpty { return nil }
+        guard let number = parseNumber(income) else { throw FormError("“\(income)” is not a number for the monthly income.") }
+        return number
     }
 
     /// The interest rate as typed, or nil when the field is empty.
@@ -525,11 +576,12 @@ struct HoldingEditor: View {
         return number
     }
 
-    /// Lots as they are saved: a debt's single entry has a quantity of 1.
-    private var savedLots: [LotDraft] {
-        guard simpleDebt else { return lots }
+    /// Lots as they are saved: a debt's single entry has a quantity of 1, a
+    /// property's has the share owned.
+    private func savedLots() throws -> [LotDraft] {
+        guard simpleEntry else { return lots }
         var entry = lots[0]
-        entry.quantity = "1"
+        entry.quantity = simpleProperty ? plain(try ownedShare()) : "1"
         return [entry]
     }
 
@@ -620,6 +672,13 @@ struct HoldingEditor: View {
         } else if holding.debt, holding.priceSource == "manual" {
             preset = .debt
             rate = holding.yieldPct.map(plain) ?? ""
+        } else if holding.priceSource == "manual", holding.assetType.caseInsensitiveCompare("Real estate") == .orderedSame {
+            preset = .property
+            income = holding.incomeMonthly.map(plain) ?? ""
+            // One purchase: its quantity is the share owned.
+            if holding.lots.count == 1, let owned = holding.lots[0].quantity, owned != 1 {
+                share = plain((owned * 100 * 1e6).rounded() / 1e6)
+            }
         } else {
             preset = .plain
         }
@@ -749,10 +808,10 @@ struct HoldingEditor: View {
             currency: kind == .market ? nil : currency,
             price: price,
             yieldPct: isDebt ? try interest() : nil,
-            incomeMonthly: nil,
+            incomeMonthly: isProperty ? try monthlyIncome() : nil,
             bond: isBond ? try bondTerms() : nil
         )
-        try await model.addHolding(holding, lots: try savedLots.map { try $0.asNew() })
+        try await model.addHolding(holding, lots: try savedLots().map { try $0.asNew() })
     }
 
     private func update(_ holding: HoldingView) async throws {
@@ -774,6 +833,13 @@ struct HoldingEditor: View {
         } else if holding.bond != nil {
             changes.clearBond = true
         }
+        if isProperty {
+            let typed = try monthlyIncome()
+            if typed != holding.incomeMonthly {
+                changes.incomeMonthly = typed
+                changes.clearIncome = typed == nil
+            }
+        }
         if isDebt {
             let typed = try interest()
             if typed != holding.yieldPct {
@@ -784,7 +850,7 @@ struct HoldingEditor: View {
 
         var edits: [LotEdit] = []
         var added: [NewLot] = []
-        for lot in savedLots {
+        for lot in try savedLots() {
             if let original = lot.original {
                 if let changed = try lot.changes() {
                     edits.append(LotEdit(lotId: original.id, changes: changed))
@@ -839,6 +905,9 @@ struct LotEditor: View {
                 if style == .debt {
                     Field(label: "Started", text: $lot.date, prompt: "2021-06-01").frame(width: 130)
                     Field(label: "Original amount", text: $lot.cost, prompt: "Optional")
+                } else if style == .property {
+                    Field(label: "Purchased", text: $lot.date, prompt: "2019-06-01").frame(width: 130)
+                    Field(label: "What you paid", text: $lot.cost, prompt: "For your share")
                 } else {
                     Field(label: style == .face ? "Face amount" : "Quantity", text: $lot.quantity,
                           prompt: style == .face ? "10,000" : "1").frame(width: 96)
