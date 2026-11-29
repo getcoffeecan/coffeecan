@@ -345,7 +345,8 @@ struct PortfolioScreen: View {
                     // Everything below shows one owner's part when one is picked.
                     let view = owner.map { scopeToOwner(view: whole, owner: $0) } ?? whole
                     switch section {
-                    case .overview: content(view)
+                    // Redrawn when balances are hidden or shown.
+                    case .overview: Group { content(view) }.id(model.hideBalances)
                     case .composition: CompositionView(view: view, whole: whole).padding(.top, 34)
                     }
                 } else {
@@ -489,6 +490,15 @@ struct TopBar: View {
             .buttonStyle(QuietButtonStyle())
             .disabled(model.working)
             .help("Get fresh prices")
+
+            Button {
+                model.hideBalances.toggle()
+            } label: {
+                Image(systemName: model.hideBalances ? "eye.slash" : "eye").font(.system(size: 12, weight: .semibold))
+                    .frame(width: 18)
+            }
+            .buttonStyle(QuietButtonStyle(tint: model.hideBalances ? Ink.text : Ink.muted))
+            .help(model.hideBalances ? "Show balances" : "Hide balances")
 
             Button("Add", action: add)
                 .buttonStyle(PrimaryButtonStyle())
@@ -924,6 +934,8 @@ struct HoldingRow: View {
     private var detail: String {
         var parts: [String] = []
         if holding.name != holding.key, !holding.key.isEmpty { parts.append(holding.key) }
+        // A price the user set gives the balance away; a quoted one does not.
+        let ownPrice = Format.hidden ? Format.dots : Format.price(holding.price, holding.priceCurrency)
         if let bond = holding.bond {
             // A bond: face amount, price per 100, and when it pays out.
             let quantity = part?.quantity ?? holding.quantity
@@ -938,23 +950,23 @@ struct HoldingRow: View {
             let owned = part?.quantity ?? holding.quantity
             if owned != 1 {
                 let percent = (owned * 100).formatted(.number.precision(.fractionLength(0...2)))
-                parts.append("\(percent)% of \(Format.price(holding.price, holding.priceCurrency))")
+                parts.append("\(percent)% of \(ownPrice)")
             } else if foreign {
                 // Entered in another currency than the one on screen: show it as entered.
-                parts.append(Format.price(holding.price, holding.priceCurrency))
+                parts.append(ownPrice)
             }
             if let income = holding.incomeMonthly {
                 parts.append("\(Format.money(income)) \(holding.currency) a month")
             }
         } else if holding.debt, holding.quantity == 1 {
             // A debt is its balance; there is no quantity worth showing.
-            if foreign { parts.append(Format.price(holding.price, holding.priceCurrency)) }
+            if foreign { parts.append(ownPrice) }
             if let rate = holding.yieldPct {
                 parts.append("\(rate.formatted(.number.precision(.fractionLength(0...3))))% interest")
             }
         } else if holding.price != nil {
             let quantity = part?.quantity ?? holding.quantity
-            parts.append("\(Format.quantity(quantity)) × \(Format.price(holding.price, holding.priceCurrency))")
+            parts.append("\(Format.quantity(quantity)) × \(holding.priceSource == "ticker" ? Format.price(holding.price, holding.priceCurrency) : ownPrice)")
         }
         if let part, part.quantity != holding.quantity, !isProperty {
             parts.append("of \(Format.quantity(holding.quantity)) in all")

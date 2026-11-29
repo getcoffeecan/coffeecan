@@ -230,8 +230,14 @@ struct Flow: Layout {
 }
 
 enum Format {
+    /// When set, amounts and quantities are written as dots. Percentages
+    /// and prices per unit still show. Set through `AppModel.hideBalances`.
+    nonisolated(unsafe) static var hidden = false
+    static let dots = "•••••"
+
     static func money(_ value: Double?) -> String {
         guard let value else { return "–" }
+        if hidden { return dots }
         // Rounds to a whole number; a value that rounds to zero has no sign.
         let rounded = value.rounded()
         return (rounded == 0 ? 0 : rounded).formatted(.number.precision(.fractionLength(0)))
@@ -239,6 +245,7 @@ enum Format {
 
     static func signedMoney(_ value: Double?) -> String {
         guard let value else { return "–" }
+        if hidden { return dots }
         return value.formatted(.number.precision(.fractionLength(0)).sign(strategy: .always(includingZero: false)))
     }
 
@@ -248,7 +255,8 @@ enum Format {
     }
 
     static func quantity(_ value: Double) -> String {
-        value.formatted(.number.precision(.fractionLength(0...6)))
+        if hidden { return dots }
+        return value.formatted(.number.precision(.fractionLength(0...6)))
     }
 
     static func price(_ value: Double?, _ currency: String) -> String {

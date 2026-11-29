@@ -232,6 +232,7 @@ struct CompositionView: View {
     /// The whole portfolio, so colours stay put when the owner changes.
     let whole: PortfolioView
 
+    @EnvironmentObject private var model: AppModel
     @State private var first = Dimension.type
     @State private var second: Dimension?
     @State private var hidden: [Dimension: Set<String>] = [:]
@@ -260,7 +261,8 @@ struct CompositionView: View {
                 TreemapView(slices: slices, hover: $hover)
                     .frame(height: 380)
                     .padding(.top, 10)
-                table(slices).padding(.top, 34)
+                    .id(model.hideBalances)
+                table(slices).padding(.top, 34).id(model.hideBalances)
                 if view.debts > 0 {
                     Text("Shares are of assets. Debts of \(Format.money(view.debts)) \(view.viewCurrency) are not in this picture.")
                         .font(.body13).foregroundStyle(Ink.muted)

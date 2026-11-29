@@ -27,6 +27,16 @@ final class AppModel: ObservableObject {
     @Published var status = ""
     @Published var working = false
     @Published var problem: String?
+    /// Amounts are written as dots while this is on. Remembered between launches.
+    @Published var hideBalances = UserDefaults.standard.bool(forKey: "hideBalances") {
+        didSet {
+            Format.hidden = hideBalances
+            // A development run that forces it must not change the real setting.
+            if ProcessInfo.processInfo.environment["COFFEECAN_HIDE"] == nil {
+                UserDefaults.standard.set(hideBalances, forKey: "hideBalances")
+            }
+        }
+    }
 
     private var session: GoogleSession?
     private var core: CoffeeCan?
@@ -47,6 +57,8 @@ final class AppModel: ObservableObject {
     // MARK: Launch and sign-in
 
     func start() {
+        if ProcessInfo.processInfo.environment["COFFEECAN_HIDE"] != nil { hideBalances = true }
+        Format.hidden = hideBalances
         guard stage == .signedOut else { return }
         if startForDevelopment() { return }
         if let restored = GoogleSession.restore() {
