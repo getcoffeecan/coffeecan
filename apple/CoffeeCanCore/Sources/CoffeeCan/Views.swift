@@ -267,6 +267,8 @@ struct PortfolioScreen: View {
     @State private var owner: String?
     @State private var showingAccounts = false
     @State private var section = AppSection.overview
+    /// Counts clicks beside the holding editor, which asks before it closes.
+    @State private var closeRequests = 0
 
     var body: some View {
         ZStack(alignment: .trailing) {
@@ -283,9 +285,9 @@ struct PortfolioScreen: View {
             if let target = editing {
                 Ink.text.opacity(0.12)
                     .ignoresSafeArea()
-                    .onTapGesture { editing = nil }
+                    .onTapGesture { closeRequests += 1 }
                     .transition(.opacity)
-                HoldingEditor(target: target) { editing = nil }
+                HoldingEditor(target: target, closeRequests: closeRequests) { editing = nil }
                     .id(target.id)
                     .transition(.move(edge: .trailing))
             }

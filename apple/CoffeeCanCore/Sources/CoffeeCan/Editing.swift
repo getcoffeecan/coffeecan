@@ -252,8 +252,13 @@ struct FormError: LocalizedError {
 struct HoldingEditor: View {
     @EnvironmentObject private var model: AppModel
     let target: EditorTarget
+    /// Goes up each time something outside asks the editor to close.
+    var closeRequests = 0
     let close: () -> Void
 
+    /// The form as it was when it opened, to tell whether anything was typed.
+    @State private var opening: String?
+    @State private var confirmingClose = false
     @State private var kind = PriceKind.market
     @State private var symbol = ""
     @State private var name = ""
@@ -298,6 +303,31 @@ struct HoldingEditor: View {
 
     private func dismiss() { close() }
 
+    /// Everything typed into the form, as one string to compare.
+    private var typed: String {
+        let fields = [kind.rawValue, "\(preset)", symbol, name, value, formula, currency, assetType, subtype, theme,
+                      "\(debt)", principal, opened, maturity, coupon, frequency, identifier, rate, propertyDate,
+                      propertyPaid, income]
+        let entries = lots.map {
+            [$0.quantity, $0.date, $0.cost, $0.account, $0.owner, $0.share, $0.note, $0.count, $0.weight, $0.unit, $0.karat]
+                .joined(separator: "\u{1F}")
+        }
+        return (fields + entries).joined(separator: "\u{1E}")
+    }
+
+    /// Closes the form, unless that would throw away something typed: then
+    /// it asks first. Escape never discards; asked again, it keeps editing.
+    private func attemptClose() {
+        if saving { return }
+        if confirmingClose {
+            confirmingClose = false
+        } else if let opening, typed != opening {
+            confirmingClose = true
+        } else {
+            close()
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
@@ -305,7 +335,7 @@ struct HoldingEditor: View {
                     .font(.system(size: 20, weight: .semibold)).tracking(-0.3)
                     .foregroundStyle(Ink.text).lineLimit(1)
                 Spacer()
-                Button(action: close) {
+                Button(action: attemptClose) {
                     Image(systemName: "xmark").font(.system(size: 11, weight: .bold))
                 }
                 .buttonStyle(QuietButtonStyle())
@@ -337,7 +367,12 @@ struct HoldingEditor: View {
         .frame(maxHeight: .infinity)
         .background(Ink.background)
         .overlay(alignment: .leading) { Rectangle().fill(Ink.line).frame(width: 1) }
-        .onAppear(perform: load)
+        .onAppear {
+            load()
+            // Once the fields have taken their starting values.
+            DispatchQueue.main.async { opening = typed }
+        }
+        .onChange(of: closeRequests) { attemptClose() }
     }
 
     // MARK: Sections
@@ -677,6 +712,15 @@ struct HoldingEditor: View {
             if let problem {
                 Text(problem).font(.body13).foregroundStyle(Ink.alert).fixedSize(horizontal: false, vertical: true)
             }
+            if confirmingClose {
+                HStack(spacing: 4) {
+                    Text("Close without saving what you typed?").font(.body13).foregroundStyle(Ink.text)
+                    Spacer()
+                    Button("Discard") { close() }.buttonStyle(QuietButtonStyle(tint: Ink.alert))
+                    Button("Keep editing") { confirmingClose = false }.buttonStyle(PrimaryButtonStyle())
+                }
+            }
+            if !confirmingClose {
             HStack(spacing: 4) {
                 if existing != nil {
                     if confirmingDelete {
@@ -696,6 +740,7 @@ struct HoldingEditor: View {
                     .disabled(saving || checking)
             }
             .padding(.leading, existing == nil ? 0 : -10)
+            }
         }
         .padding(.horizontal, 28)
         .padding(.vertical, 16)
