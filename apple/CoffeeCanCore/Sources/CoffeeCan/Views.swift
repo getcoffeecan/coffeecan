@@ -828,6 +828,12 @@ struct HoldingRow: View {
     let indent: CGFloat
     let edit: () -> Void
     @State private var hovering = false
+    @EnvironmentObject private var model: AppModel
+
+    /// The holding is in another currency than the amounts on screen.
+    private var foreign: Bool {
+        holding.price != nil && holding.priceCurrency != (model.view?.viewCurrency ?? holding.priceCurrency)
+    }
 
     private var detail: String {
         var parts: [String] = []
@@ -846,12 +852,16 @@ struct HoldingRow: View {
             if holding.quantity != 1 {
                 let percent = (holding.quantity * 100).formatted(.number.precision(.fractionLength(0...2)))
                 parts.append("\(percent)% of \(Format.price(holding.price, holding.priceCurrency))")
+            } else if foreign {
+                // Entered in another currency than the one on screen: show it as entered.
+                parts.append(Format.price(holding.price, holding.priceCurrency))
             }
             if let income = holding.incomeMonthly {
                 parts.append("\(Format.money(income)) \(holding.currency) a month")
             }
         } else if holding.debt, holding.quantity == 1 {
             // A debt is its balance; there is no quantity worth showing.
+            if foreign { parts.append(Format.price(holding.price, holding.priceCurrency)) }
             if let rate = holding.yieldPct {
                 parts.append("\(rate.formatted(.number.precision(.fractionLength(0...3))))% interest")
             }
