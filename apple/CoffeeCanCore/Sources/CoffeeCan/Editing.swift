@@ -706,8 +706,9 @@ struct HoldingEditor: View {
     private var costCurrency: String {
         if kind == .market {
             if let existing, existing.key.caseInsensitiveCompare(symbol) == .orderedSame { return existing.currency }
-            if let check, check.symbol.caseInsensitiveCompare(symbol) == .orderedSame { return check.currency ?? "" }
-            return ""
+            if let check, check.symbol.caseInsensitiveCompare(symbol) == .orderedSame, let quoted = check.currency { return quoted }
+            // Gold is quoted in dollars, looked up or not.
+            return isGold ? "USD" : ""
         }
         return currency.trimmingCharacters(in: .whitespaces).uppercased()
     }
