@@ -546,12 +546,12 @@ struct HoldingEditor: View {
             if simpleProperty {
                 HStack(spacing: 8) {
                     Field(label: "Purchased", text: $propertyDate, prompt: "2019-06-01").frame(width: 130)
-                    Field(label: "What you paid", text: $propertyPaid, prompt: "In total, for the part you own")
+                    Field(label: costCurrency.isEmpty ? "What you paid" : "What you paid, \(costCurrency)", text: $propertyPaid, prompt: "In total, for the part you own")
                 }
             }
             ForEach($lots) { $lot in
                 LotEditor(lot: $lot, style: simpleDebt ? .debt : simpleBank ? .bank : simpleProperty ? .property : isBond ? .face : .units,
-                          removable: lots.count > 1) {
+                          currency: costCurrency, removable: lots.count > 1) {
                     lots.removeAll { $0.id == lot.id }
                 }
             }
@@ -604,6 +604,17 @@ struct HoldingEditor: View {
         }
         .padding(.horizontal, 28)
         .padding(.vertical, 16)
+    }
+
+    /// The currency costs are entered in: the holding's own. For a symbol
+    /// that is the one Google quotes it in, known once it is looked up.
+    private var costCurrency: String {
+        if kind == .market {
+            if let existing, existing.key.caseInsensitiveCompare(symbol) == .orderedSame { return existing.currency }
+            if let check, check.symbol.caseInsensitiveCompare(symbol) == .orderedSame { return check.currency ?? "" }
+            return ""
+        }
+        return currency.trimmingCharacters(in: .whitespaces).uppercased()
     }
 
     private var isBond: Bool { kind == .manual && preset == .bond }
@@ -1045,6 +1056,8 @@ struct LotEditor: View {
     @EnvironmentObject private var model: AppModel
     @Binding var lot: LotDraft
     var style = LotStyle.units
+    /// The currency the cost is entered in; empty when not known yet.
+    var currency = ""
     /// Whether the entry can be taken away (the last owner of a property cannot).
     var removable = true
     let remove: () -> Void
@@ -1070,7 +1083,7 @@ struct LotEditor: View {
                     EmptyView()
                 } else if style == .debt {
                     Field(label: "Started", text: $lot.date, prompt: "2021-06-01").frame(width: 130)
-                    Field(label: "Original amount", text: $lot.cost, prompt: "Optional")
+                    Field(label: currency.isEmpty ? "Original amount" : "Original amount, \(currency)", text: $lot.cost, prompt: "Optional")
                 } else if style == .property {
                     Field(label: "Share %", text: $lot.share, prompt: "100").frame(width: 96)
                     Spacer()
@@ -1086,7 +1099,7 @@ struct LotEditor: View {
                     Field(label: style == .face ? "Face amount" : "Quantity", text: $lot.quantity,
                           prompt: style == .face ? "10,000" : "1").frame(width: 96)
                     Field(label: "Bought", text: $lot.date, prompt: "2024-03-15").frame(width: 120)
-                    Field(label: "Total cost", text: $lot.cost, prompt: "Optional")
+                    Field(label: currency.isEmpty ? "Total cost" : "Total cost, \(currency)", text: $lot.cost, prompt: "Optional")
                     Button(action: remove) {
                         Image(systemName: "minus").font(.system(size: 11, weight: .bold)).frame(width: 8, height: 14)
                     }
