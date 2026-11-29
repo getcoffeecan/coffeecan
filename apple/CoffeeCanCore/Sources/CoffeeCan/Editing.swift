@@ -39,8 +39,45 @@ enum Dates {
         return formatter
     }()
 
+    /// When set, dates are typed and shown the American way, 10/16/2019.
+    /// The spreadsheet always holds year-month-day. Set through
+    /// `AppModel.usDates`.
+    nonisolated(unsafe) static var us = false
+
     static func iso(_ date: Date) -> String { formatter.string(from: date) }
-    static func parse(_ text: String) -> Date? { formatter.date(from: text) }
+
+    /// Reads a date as typed. Year-month-day is always understood; month/day/year
+    /// only when that is the chosen format, since 3/4 means two things.
+    static func parse(_ text: String) -> Date? {
+        let text = text.trimmingCharacters(in: .whitespaces)
+        if let date = formatter.date(from: text) { return date }
+        guard us else { return nil }
+        let parts = text.split(separator: "/", omittingEmptySubsequences: false).map { Int($0) }
+        guard parts.count == 3, let month = parts[0], let day = parts[1], var year = parts[2],
+              (1...12).contains(month), (1...31).contains(day) else { return nil }
+        // Two digits: 69 and under is this century.
+        if year < 100 { year += year < 70 ? 2000 : 1900 }
+        guard (1000...9999).contains(year) else { return nil }
+        let written = String(format: "%04d-%02d-%02d", year, month, day)
+        // Refuses the 31st of a short month, which would roll over.
+        guard let date = formatter.date(from: written), formatter.string(from: date) == written else { return nil }
+        return date
+    }
+
+    /// A date as typed, as the spreadsheet holds it: year-month-day.
+    static func normal(_ text: String) -> String? { parse(text).map(iso) }
+
+    /// A year-month-day date in the chosen format, for fields, examples and rows.
+    static func show(_ text: String) -> String {
+        guard us, let date = formatter.date(from: text) else { return text }
+        let parts = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: date)
+        return "\(parts.month ?? 0)/\(parts.day ?? 0)/\(parts.year ?? 0)"
+    }
+
+    /// How to write a date, for a message: the format's name and an example.
+    static func hint(_ example: String) -> String {
+        "\(us ? "month/day/year" : "year-month-day"), like \(show(example))"
+    }
 }
 
 /// A number typed by the user. Accepts thousands separators.
@@ -169,7 +206,7 @@ struct LotDraft: Identifiable {
         original = lot
         quantity = lot.quantity.map(plain) ?? ""
         cost = lot.costBasis.map(plain) ?? ""
-        date = lot.purchaseDate ?? ""
+        date = lot.purchaseDate.map(Dates.show) ?? ""
         account = lot.account
         // In an account the owner is the account's, not the lot's.
         owner = lot.account.isEmpty ? lot.owner : ""
@@ -199,10 +236,10 @@ struct LotDraft: Identifiable {
         }
         let day = date.trimmingCharacters(in: .whitespaces)
         if !day.isEmpty, Dates.parse(day) == nil {
-            throw FormError("Write the purchase date as year-month-day, like 2024-03-15.")
+            throw FormError("Write the purchase date as \(Dates.hint("2024-03-15")).")
         }
         let label = note.trimmingCharacters(in: .whitespaces)
-        return NewLot(quantity: quantity, purchaseDate: day.isEmpty ? nil : day, costBasis: parseNumber(cost),
+        return NewLot(quantity: quantity, purchaseDate: day.isEmpty ? nil : Dates.normal(day), costBasis: parseNumber(cost),
                       account: account.isEmpty ? nil : account, owner: ownOwner.isEmpty ? nil : ownOwner,
                       pieces: pieces, note: label.isEmpty ? nil : label)
     }
@@ -459,8 +496,8 @@ struct HoldingEditor: View {
                     }
                     currencyChoices
                     HStack(spacing: 10) {
-                        Field(label: "Opened", text: $opened, prompt: "2026-05-20")
-                        Field(label: "Matures", text: $maturity, prompt: "2027-05-20")
+                        Field(label: "Opened", text: $opened, prompt: Dates.show("2026-05-20"))
+                        Field(label: "Matures", text: $maturity, prompt: Dates.show("2027-05-20"))
                     }
                     hint("The value is estimated: it grows in a straight line from what you deposited to what it pays at maturity, with the yearly rate compounded once a year. If the interest is paid out to you as it is earned, use Bank account instead, so the value stays at the deposit.")
                 } else if preset == .bank {
@@ -520,7 +557,7 @@ struct HoldingEditor: View {
                     Field(label: "Name", text: $name, prompt: "T-bill May 2027, City 4% 2034")
                     alreadyHeld(matching: name)
                     HStack(spacing: 10) {
-                        Field(label: "Matures", text: $maturity, prompt: "2027-05-20")
+                        Field(label: "Matures", text: $maturity, prompt: Dates.show("2027-05-20"))
                         Field(label: "Coupon %", text: $coupon, prompt: "None")
                         Field(label: "Per year", text: $frequency, prompt: "2").frame(width: 84)
                     }
@@ -715,12 +752,12 @@ struct HoldingEditor: View {
             Eyebrow(simpleEntry ? "Details" : isGold ? "Items" : isFund ? "Details" : "Lots")
             if simpleProperty {
                 HStack(spacing: 8) {
-                    Field(label: "Purchased", text: $propertyDate, prompt: "2019-06-01").frame(width: 130)
+                    Field(label: "Purchased", text: $propertyDate, prompt: Dates.show("2019-06-01")).frame(width: 130)
                     Field(label: costCurrency.isEmpty ? "What you paid" : "What you paid, \(costCurrency)", text: $propertyPaid, prompt: "In total, for the part you own")
                 }
             } else if simpleDebt {
                 HStack(spacing: 8) {
-                    Field(label: "Started", text: $propertyDate, prompt: "2021-06-01").frame(width: 130)
+                    Field(label: "Started", text: $propertyDate, prompt: Dates.show("2021-06-01")).frame(width: 130)
                     Field(label: costCurrency.isEmpty ? "Original amount" : "Original amount, \(costCurrency)", text: $propertyPaid, prompt: "Optional")
                 }
             }
@@ -823,9 +860,9 @@ struct HoldingEditor: View {
         guard let paid = parseNumber(principal), paid > 0 else { throw FormError("Enter the amount deposited as a number.") }
         guard let yearly = try interest() else { throw FormError("Enter the interest rate, as a percent a year.") }
         let start = opened.trimmingCharacters(in: .whitespaces)
-        guard let from = Dates.parse(start) else { throw FormError("Write the day it was opened as year-month-day, like 2026-05-20.") }
+        guard let from = Dates.parse(start) else { throw FormError("Write the day it was opened as \(Dates.hint("2026-05-20")).") }
         guard let to = Dates.parse(maturity.trimmingCharacters(in: .whitespaces)) else {
-            throw FormError("Write the maturity date as year-month-day, like 2027-05-20.")
+            throw FormError("Write the maturity date as \(Dates.hint("2027-05-20")).")
         }
         let years = to.timeIntervalSince(from) / (365.25 * 86400)
         guard years > 0 else { throw FormError("The maturity date must be after the day it was opened.") }
@@ -1001,9 +1038,9 @@ struct HoldingEditor: View {
 
     /// The bond terms as typed. Throws a sentence the form can show.
     private func bondTerms() throws -> BondTerms {
-        let day = maturity.trimmingCharacters(in: .whitespaces)
-        guard Dates.parse(day) != nil else {
-            throw FormError("Write the maturity date as year-month-day, like 2027-05-20.")
+        // Kept as year-month-day, however it was typed.
+        guard let day = Dates.normal(maturity) else {
+            throw FormError("Write the maturity date as \(Dates.hint("2027-05-20")).")
         }
         func optional(_ text: String, _ what: String) throws -> Double? {
             if text.trimmingCharacters(in: .whitespaces).isEmpty { return nil }
@@ -1089,7 +1126,7 @@ struct HoldingEditor: View {
         value = holding.price.map(plain) ?? ""
         if let bond = holding.bond {
             preset = .bond
-            maturity = bond.maturityDate ?? ""
+            maturity = bond.maturityDate.map(Dates.show) ?? ""
             coupon = bond.couponPct.map(plain) ?? ""
             frequency = bond.couponFrequency.map(plain) ?? ""
             identifier = bond.identifier
@@ -1102,14 +1139,14 @@ struct HoldingEditor: View {
                 preset = .deposit
                 rate = plain(yearly)
                 principal = plain(paid)
-                opened = start
+                opened = Dates.show(start)
             }
         } else if holding.debt, holding.priceSource == "manual" {
             let onProperty = holding.securedBy != nil || holding.subtype.caseInsensitiveCompare("Mortgage") == .orderedSame
             preset = onProperty ? .mortgage : .debt
             rate = holding.yieldPct.map(plain) ?? ""
             securedBy = model.view?.holdings.first { $0.id == holding.securedBy }?.key ?? ""
-            propertyDate = holding.lots.first?.purchaseDate ?? ""
+            propertyDate = holding.lots.first?.purchaseDate.map(Dates.show) ?? ""
             let costs = holding.lots.compactMap(\.costBasis)
             propertyPaid = !costs.isEmpty && costs.count == holding.lots.count ? plain(costs.reduce(0, +)) : ""
         } else if holding.priceSource == "manual", !holding.debt, holding.price == 1,
@@ -1123,7 +1160,7 @@ struct HoldingEditor: View {
         } else if holding.priceSource == "manual", holding.assetType.caseInsensitiveCompare("Real estate") == .orderedSame {
             preset = .property
             income = holding.incomeMonthly.map(plain) ?? ""
-            propertyDate = holding.lots.first?.purchaseDate ?? ""
+            propertyDate = holding.lots.first?.purchaseDate.map(Dates.show) ?? ""
             let costs = holding.lots.compactMap(\.costBasis)
             propertyPaid = !costs.isEmpty && costs.count == holding.lots.count ? plain(costs.reduce(0, +)) : ""
         } else {
@@ -1404,7 +1441,7 @@ struct LotEditor: View {
             Field(label: "Troy ounces of pure gold", text: $lot.quantity, prompt: "1")
         }
         HStack(alignment: .bottom, spacing: 8) {
-            Field(label: "Bought", text: $lot.date, prompt: "2024-03-15").frame(width: 120)
+            Field(label: "Bought", text: $lot.date, prompt: Dates.show("2024-03-15")).frame(width: 120)
             Field(label: currency.isEmpty ? "Total cost" : "Total cost, \(currency)", text: $lot.cost, prompt: "Optional")
         }
         if weighed, let ounces = goldDraft.fineOunces {
@@ -1449,7 +1486,7 @@ struct LotEditor: View {
                 if style == .bank || style == .gold {
                     EmptyView()
                 } else if style == .debt {
-                    Field(label: "Started", text: $lot.date, prompt: "2021-06-01").frame(width: 130)
+                    Field(label: "Started", text: $lot.date, prompt: Dates.show("2021-06-01")).frame(width: 130)
                     Field(label: currency.isEmpty ? "Original amount" : "Original amount, \(currency)", text: $lot.cost, prompt: "Optional")
                 } else if style == .property {
                     Field(label: "Share %", text: $lot.share, prompt: "100").frame(width: 96)
@@ -1475,7 +1512,7 @@ struct LotEditor: View {
                 } else {
                     Field(label: style == .face ? "Face amount" : "Quantity", text: $lot.quantity,
                           prompt: style == .face ? "10,000" : "1").frame(width: 96)
-                    Field(label: "Bought", text: $lot.date, prompt: "2024-03-15").frame(width: 120)
+                    Field(label: "Bought", text: $lot.date, prompt: Dates.show("2024-03-15")).frame(width: 120)
                     Field(label: currency.isEmpty ? "Total cost" : "Total cost, \(currency)", text: $lot.cost, prompt: "Optional")
                     Button(action: remove) {
                         Image(systemName: "minus").font(.system(size: 11, weight: .bold)).frame(width: 8, height: 14)

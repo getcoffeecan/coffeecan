@@ -27,6 +27,17 @@ final class AppModel: ObservableObject {
     @Published var status = ""
     @Published var working = false
     @Published var problem: String?
+    /// Dates are typed and shown as 10/16/2019 while this is on. Remembered
+    /// between launches. The spreadsheet holds year-month-day either way.
+    @Published var usDates = UserDefaults.standard.bool(forKey: "usDates") {
+        didSet {
+            Dates.us = usDates
+            // A development run that forces it must not change the real setting.
+            if ProcessInfo.processInfo.environment["COFFEECAN_US_DATES"] == nil {
+                UserDefaults.standard.set(usDates, forKey: "usDates")
+            }
+        }
+    }
     /// Amounts are written as dots while this is on. Remembered between launches.
     @Published var hideBalances = UserDefaults.standard.bool(forKey: "hideBalances") {
         didSet {
@@ -59,6 +70,8 @@ final class AppModel: ObservableObject {
     func start() {
         if ProcessInfo.processInfo.environment["COFFEECAN_HIDE"] != nil { hideBalances = true }
         Format.hidden = hideBalances
+        if ProcessInfo.processInfo.environment["COFFEECAN_US_DATES"] != nil { usDates = true }
+        Dates.us = usDates
         guard stage == .signedOut else { return }
         if startForDevelopment() { return }
         if let restored = GoogleSession.restore() {

@@ -351,7 +351,7 @@ struct PortfolioScreen: View {
                     let view = owner.map { scopeToOwner(view: whole, owner: $0) } ?? whole
                     switch section {
                     // Redrawn when balances are hidden or shown.
-                    case .overview: Group { content(view) }.id(model.hideBalances)
+                    case .overview: Group { content(view) }.id("\(model.hideBalances) \(model.usDates)")
                     case .composition: CompositionView(view: view, whole: whole).padding(.top, 34)
                     case .performance: PerformanceView(view: view) { edit($0) }.padding(.top, 34)
                     }
@@ -639,6 +639,13 @@ struct AccountPanel: View {
                             close()
                         }
                     }
+                }
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Eyebrow("Write dates as")
+                HStack(spacing: 5) {
+                    Chip(title: "2019-10-16", selected: !model.usDates) { model.usDates = false }
+                    Chip(title: "10/16/2019", selected: model.usDates) { model.usDates = true }
                 }
             }
             Hairline()
@@ -964,7 +971,7 @@ struct HoldingRow: View {
                 let per100 = (price * 100).formatted(.number.precision(.fractionLength(2)))
                 parts.append("\(Format.quantity(quantity)) face at \(per100)\(holding.priceSource == "estimated" ? ", estimated" : "")")
             }
-            if let maturity = bond.maturityDate { parts.append("matures \(maturity)") }
+            if let maturity = bond.maturityDate { parts.append("matures \(Dates.show(maturity))") }
         } else if isProperty {
             // A property: the share owned when it is not all of it, and its income.
             // In an owner's view, that owner's share.
