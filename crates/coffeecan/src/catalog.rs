@@ -17,6 +17,7 @@ pub const ASSET_TYPES: &[AssetType] = &[
         debt: false,
         subtypes: &[
             "US stocks",
+            "International markets stocks",
             "Developed markets stocks",
             "Emerging markets stocks",
         ],
