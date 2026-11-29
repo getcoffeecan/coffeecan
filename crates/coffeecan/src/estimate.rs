@@ -410,6 +410,8 @@ mod tests {
 
     fn lot(quantity: f64, date: Option<&str>, cost: Option<f64>) -> Lot {
         Lot {
+            pieces: None,
+            note: String::new(),
             account: String::new(),
             owner: String::new(),
             tax_treatment: String::new(),

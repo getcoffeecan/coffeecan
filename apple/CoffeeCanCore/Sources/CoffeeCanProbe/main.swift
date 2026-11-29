@@ -59,8 +59,8 @@ do {
     if CommandLine.arguments.contains("--edits") {
         let holding = NewHolding(key: "Probe test", name: nil, assetType: "Other", subtype: "", theme: "", debt: false,
                                  currency: "USD", price: .manual(100), yieldPct: nil, incomeMonthly: nil, bond: nil)
-        let lots = [NewLot(quantity: 1, purchaseDate: "2025-01-15", costBasis: 80, account: nil, owner: "Probe owner"),
-                    NewLot(quantity: 2, purchaseDate: nil, costBasis: 150, account: nil, owner: nil)]
+        let lots = [NewLot(quantity: 1, purchaseDate: "2025-01-15", costBasis: 80, account: nil, owner: "Probe owner", pieces: nil, note: nil),
+                    NewLot(quantity: 2, purchaseDate: nil, costBasis: 150, account: nil, owner: nil, pieces: nil, note: nil)]
         let added = try core.addHolding(spreadsheetId: sheet, holding: holding, lots: lots)
         let made = added.result.view.holdings.first { $0.id == added.id }!
         print("added \(made.key): quantity \(made.quantity), value \(money(made.value)), \(made.lots.count) lots")
@@ -69,7 +69,7 @@ do {
             spreadsheetId: sheet, holdingId: added.id,
             changes: HoldingChanges(key: "Probe renamed", theme: "Testing", price: .manual(110)),
             lotEdits: [LotEdit(lotId: made.lots[0].id, changes: LotChanges(quantity: 4, clearPurchaseDate: true))],
-            newLots: [NewLot(quantity: 5, purchaseDate: "2026-02-01", costBasis: 500, account: nil, owner: nil)],
+            newLots: [NewLot(quantity: 5, purchaseDate: "2026-02-01", costBasis: 500, account: nil, owner: nil, pieces: nil, note: nil)],
             deletedLots: [made.lots[1].id])
         let after = saved.view.holdings.first { $0.id == added.id }!
         print("saved \(after.key) [\(after.theme)]: quantity \(after.quantity), value \(money(after.value)), lots: " +

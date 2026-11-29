@@ -6,7 +6,7 @@
 
 use crate::{
     catalog, edits, BondTerms, Engine, Error, History, HoldingPatch, LotPatch, NewHolding, NewLot,
-    PortfolioView, PriceInput, SpreadsheetRef, SymbolCheck, TokenProvider,
+    Pieces, PortfolioView, PriceInput, SpreadsheetRef, SymbolCheck, TokenProvider,
 };
 use std::sync::Arc;
 
@@ -188,6 +188,15 @@ pub struct LotChanges {
     /// The owner, for a lot outside any account. An empty string clears it.
     #[uniffi(default = None)]
     pub owner: Option<String>,
+    /// Physical gold by weight; sets the quantity too.
+    #[uniffi(default = None)]
+    pub pieces: Option<Pieces>,
+    /// Clears the weight and leaves the quantity alone.
+    #[uniffi(default = false)]
+    pub clear_pieces: bool,
+    /// What the lot is. An empty string clears it.
+    #[uniffi(default = None)]
+    pub note: Option<String>,
 }
 
 /// Changes to an account. A field left `nil` is not touched.
@@ -241,6 +250,8 @@ impl From<LotChanges> for LotPatch {
             cost_basis: patch(changes.cost_basis, changes.clear_cost_basis),
             account: changes.account,
             owner: changes.owner,
+            pieces: patch(changes.pieces, changes.clear_pieces),
+            note: changes.note,
         }
     }
 }

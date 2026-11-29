@@ -17,6 +17,44 @@ pub fn quote_unit(quote_currency: &str) -> (&str, f64) {
     }
 }
 
+/// Physical gold as it is weighed: so many pieces of a weight and purity.
+/// A lot that has this takes its quantity from it, in troy ounces of pure
+/// gold, which is what the gold price is quoted for.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct Pieces {
+    pub count: f64,
+    /// The weight of one piece, in `unit`.
+    pub weight: f64,
+    /// `g`, `oz` (troy ounces), `tola` or `kg`.
+    pub unit: String,
+    /// Purity out of 24.
+    pub karat: f64,
+}
+
+pub const GRAMS_PER_TROY_OUNCE: f64 = 31.103_476_8;
+
+impl Pieces {
+    /// Grams in one of `unit`, or `None` for a unit that is not known.
+    pub fn grams_per(unit: &str) -> Option<f64> {
+        match unit.trim().to_ascii_lowercase().as_str() {
+            "" | "g" | "gram" | "grams" => Some(1.0),
+            "oz" | "ozt" | "oz t" | "troy oz" | "troy ounce" | "troy ounces" => {
+                Some(GRAMS_PER_TROY_OUNCE)
+            }
+            "tola" | "tolas" => Some(11.663_803_8),
+            "kg" | "kilo" | "kilogram" | "kilograms" => Some(1000.0),
+            _ => None,
+        }
+    }
+
+    /// The pure metal in troy ounces, or `None` when the unit is not known.
+    pub fn fine_troy_ounces(&self) -> Option<f64> {
+        let grams = Self::grams_per(&self.unit)?;
+        Some(self.count * self.weight * grams * self.karat / 24.0 / GRAMS_PER_TROY_OUNCE)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct LotView {
@@ -32,6 +70,12 @@ pub struct LotView {
     pub owner: String,
     #[serde(default)]
     pub tax_treatment: String,
+    /// Set for physical gold entered by weight.
+    #[serde(default)]
+    pub pieces: Option<Pieces>,
+    /// What the lot is, in the user's words. May be empty.
+    #[serde(default)]
+    pub note: String,
 }
 
 /// The part of a holding that sits in one account under one owner. A holding
@@ -347,6 +391,8 @@ fn value_holding(
                 account: l.account.clone(),
                 owner: l.owner.clone(),
                 tax_treatment: l.tax_treatment.clone(),
+                pieces: l.pieces.clone(),
+                note: l.note.clone(),
             })
             .collect(),
     };
@@ -659,6 +705,8 @@ mod tests {
 
     fn lot(quantity: f64, cost: Option<f64>) -> Lot {
         Lot {
+            pieces: None,
+            note: String::new(),
             account: String::new(),
             owner: String::new(),
             tax_treatment: String::new(),
@@ -879,6 +927,8 @@ mod tests {
 
     fn held(quantity: f64, cost: f64, account: &str, owner: &str, tax: &str) -> Lot {
         Lot {
+            pieces: None,
+            note: String::new(),
             id: format!("l_{account}"),
             row: 2,
             quantity: Some(quantity),

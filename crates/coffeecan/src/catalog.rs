@@ -121,7 +121,7 @@ pub const SYMBOLS: &[Symbol] = &[
     },
     Symbol {
         symbol: "COMEX:GCW00",
-        label: "Gold, per troy ounce",
+        label: "Physical gold",
         asset_type: "Gold",
         subtype: "Physical gold",
         note: "A futures price, close to spot but not the same. Google sometimes withholds it.",

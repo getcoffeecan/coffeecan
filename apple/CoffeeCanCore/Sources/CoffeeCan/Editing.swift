@@ -80,7 +80,15 @@ enum LotStyle {
     case property
     /// A bank account: only whose it is.
     case bank
+    /// Physical gold: pieces of a weight and karat.
+    case gold
 }
+
+/// The symbol physical gold is priced with: gold per troy ounce.
+let goldSymbol = "COMEX:GCW00"
+
+/// Weights gold is entered in, and the grams in one of each.
+let goldUnits: [(name: String, grams: Double)] = [("g", 1), ("oz", 31.1034768), ("tola", 11.6638038), ("kg", 1000)]
 
 /// One lot as the form holds it.
 struct LotDraft: Identifiable {
@@ -97,6 +105,51 @@ struct LotDraft: Identifiable {
     var owner = ""
     /// Properties only: this owner's share of the whole property, in percent.
     var share = ""
+    /// What the lot is, in the user's words.
+    var note = ""
+    /// Physical gold: how many pieces, what one weighs, in what, and how pure.
+    var count = ""
+    var weight = ""
+    var unit = "g"
+    var karat = ""
+    /// Set while the holding is physical gold.
+    var gold = false
+
+    /// Entered by weight: a gold lot, unless it came from the sheet as a
+    /// plain quantity.
+    var weighed: Bool { gold && (original == nil || original?.pieces != nil) }
+
+    /// The pieces as typed. Throws a sentence the form can show.
+    func pieces() throws -> Pieces? {
+        guard weighed else { return nil }
+        let typedCount = count.trimmingCharacters(in: .whitespaces)
+        guard let number = typedCount.isEmpty ? 1 : parseNumber(typedCount), number > 0 else {
+            throw FormError("“\(count)” is not a number of pieces.")
+        }
+        guard let each = parseNumber(weight), each > 0 else { throw FormError("Enter what one piece weighs.") }
+        let typedKarat = karat.lowercased().replacingOccurrences(of: "k", with: "")
+        guard let purity = parseNumber(typedKarat), purity > 0, purity <= 24 else {
+            throw FormError("Enter the karat, a number up to 24.")
+        }
+        return Pieces(count: number, weight: each, unit: unit, karat: purity)
+    }
+
+    /// The pure gold in troy ounces, when enough is typed to tell.
+    var fineOunces: Double? {
+        guard let pieces = try? pieces(), let grams = goldUnits.first(where: { $0.name == pieces.unit })?.grams else { return nil }
+        return pieces.count * pieces.weight * grams * pieces.karat / 24 / 31.1034768
+    }
+
+    /// One line saying what the lot is, for a gold lot that is folded away.
+    var goldSummary: String {
+        var parts: [String] = []
+        if !note.trimmingCharacters(in: .whitespaces).isEmpty { parts.append(note.trimmingCharacters(in: .whitespaces)) }
+        if let pieces = try? pieces() {
+            parts.append("\(plain(pieces.count)) × \(plain(pieces.weight)) \(pieces.unit), \(plain(pieces.karat))k")
+        }
+        if !weighed, let ounces = parseNumber(quantity) { parts.append("\(plain(ounces)) oz of pure gold") }
+        return parts.isEmpty ? "New item" : parts.joined(separator: "  ·  ")
+    }
 
     init() {}
 
@@ -114,18 +167,27 @@ struct LotDraft: Identifiable {
         account = lot.account
         // In an account the owner is the account's, not the lot's.
         owner = lot.account.isEmpty ? lot.owner : ""
+        note = lot.note
+        if let pieces = lot.pieces {
+            count = plain(pieces.count)
+            weight = plain(pieces.weight)
+            unit = goldUnits.first { $0.name == pieces.unit.lowercased() }?.name ?? pieces.unit
+            karat = plain(pieces.karat)
+        }
     }
 
     /// Nothing has been typed into it.
     var isEmpty: Bool {
-        [quantity, date, cost].allSatisfy { $0.trimmingCharacters(in: .whitespaces).isEmpty }
+        [quantity, date, cost, weight, note].allSatisfy { $0.trimmingCharacters(in: .whitespaces).isEmpty }
     }
 
     private var ownOwner: String { account.isEmpty ? owner.trimmingCharacters(in: .whitespaces) : "" }
 
     /// The lot as a new row. Throws a sentence the form can show.
     func asNew() throws -> NewLot {
-        guard let quantity = parseNumber(quantity) else { throw FormError("Each lot needs a quantity.") }
+        let pieces = try pieces()
+        // By weight, the quantity is the pure gold in troy ounces.
+        guard let quantity = pieces == nil ? parseNumber(quantity) : fineOunces else { throw FormError("Each lot needs a quantity.") }
         if !cost.trimmingCharacters(in: .whitespaces).isEmpty, parseNumber(cost) == nil {
             throw FormError("“\(cost)” is not a number.")
         }
@@ -133,8 +195,10 @@ struct LotDraft: Identifiable {
         if !day.isEmpty, Dates.parse(day) == nil {
             throw FormError("Write the purchase date as year-month-day, like 2024-03-15.")
         }
+        let label = note.trimmingCharacters(in: .whitespaces)
         return NewLot(quantity: quantity, purchaseDate: day.isEmpty ? nil : day, costBasis: parseNumber(cost),
-                      account: account.isEmpty ? nil : account, owner: ownOwner.isEmpty ? nil : ownOwner)
+                      account: account.isEmpty ? nil : account, owner: ownOwner.isEmpty ? nil : ownOwner,
+                      pieces: pieces, note: label.isEmpty ? nil : label)
     }
 
     /// What changed against the lot in the sheet, if anything.
@@ -143,8 +207,16 @@ struct LotDraft: Identifiable {
         let new = try asNew()
         var changes = LotChanges()
         var changed = false
-        if new.quantity != original.quantity {
+        if new.pieces != original.pieces {
+            changes.pieces = new.pieces
+            changes.clearPieces = new.pieces == nil
+            changed = true
+        } else if new.pieces == nil, new.quantity != original.quantity {
             changes.quantity = new.quantity
+            changed = true
+        }
+        if (new.note ?? "") != original.note {
+            changes.note = new.note ?? ""
             changed = true
         }
         if new.purchaseDate != original.purchaseDate {
@@ -561,7 +633,7 @@ struct HoldingEditor: View {
 
     private var lotsSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Eyebrow(simpleEntry ? "Details" : "Lots")
+            Eyebrow(simpleEntry ? "Details" : isGold ? "Items" : "Lots")
             if simpleProperty {
                 HStack(spacing: 8) {
                     Field(label: "Purchased", text: $propertyDate, prompt: "2019-06-01").frame(width: 130)
@@ -569,7 +641,7 @@ struct HoldingEditor: View {
                 }
             }
             ForEach($lots) { $lot in
-                LotEditor(lot: $lot, style: simpleDebt ? .debt : simpleBank || simpleDeposit ? .bank : simpleProperty ? .property : isBond ? .face : .units,
+                LotEditor(lot: $lot, style: simpleDebt ? .debt : simpleBank || simpleDeposit ? .bank : simpleProperty ? .property : isBond ? .face : isGold ? .gold : .units,
                           currency: costCurrency, removable: lots.count > 1) {
                     lots.removeAll { $0.id == lot.id }
                 }
@@ -580,7 +652,7 @@ struct HoldingEditor: View {
                     .padding(.leading, -10)
             }
             if !simpleEntry {
-                Button("Add a lot") { lots.append(LotDraft(like: lots.last)) }
+                Button(isGold ? "Add another item" : "Add a lot") { lots.append(LotDraft(like: lots.last)) }
                     .buttonStyle(QuietButtonStyle(tint: Ink.text))
                     .padding(.leading, -10)
             }
@@ -592,6 +664,8 @@ struct HoldingEditor: View {
                 ? "Optional: whose account it is. For a business account, the business can be the owner."
                 : simpleDebt
                 ? "Optional: when the debt started and how much it was for, which draws its past on the chart. Pick the account it belongs to, or who owes it."
+                : isGold
+                ? "Each entry is one kind of item: how many, what one weighs, and its karat. It is valued as the pure gold in it at today's gold price, so jewellery counts for its gold only. For a coin sold by its gold content, such as a 1 oz Krugerrand or Eagle, enter 1 oz at 24k."
                 : isBond
                 ? "Each lot is one purchase: the face amount (what it pays at maturity), when you bought it, what you paid in total, and where it is held."
                 : "Each lot is one purchase: how many, when, what it cost in total, and where it is held. For a house or an account balance, use a quantity of 1.")
@@ -639,6 +713,9 @@ struct HoldingEditor: View {
     }
 
     private var isBond: Bool { kind == .manual && preset == .bond }
+    private var isGold: Bool {
+        kind == .market && symbol.trimmingCharacters(in: .whitespaces).caseInsensitiveCompare(goldSymbol) == .orderedSame
+    }
     private var isDeposit: Bool { kind == .manual && preset == .deposit }
     /// A deposit is kept as a bond with one purchase.
     private var simpleDeposit: Bool { isDeposit && lots.count == 1 }
@@ -780,6 +857,13 @@ struct HoldingEditor: View {
             var entry = lots[0]
             entry.quantity = "1"
             return [entry]
+        }
+        if isGold {
+            return lots.map { lot in
+                var entry = lot
+                entry.gold = true
+                return entry
+            }
         }
         guard simpleProperty else { return lots }
         let shares = try ownedShares()
@@ -1147,10 +1231,86 @@ struct LotEditor: View {
         return lot.owner.isEmpty ? "Not in an account" : "Not in an account  ·  \(lot.owner)"
     }
 
+    /// A gold lot is folded to one line until it is clicked. A new one starts open.
+    @State private var folded: Bool?
+
+    private var weighed: Bool { style == .gold && (lot.original == nil || lot.original?.pieces != nil) }
+    private var isFolded: Bool { folded ?? (lot.original != nil) }
+
+    @ViewBuilder
+    private var goldFields: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            Field(label: "Description", text: $lot.note, prompt: "Wedding bangles, Krugerrands, 100 g bar")
+            Button(action: remove) {
+                Image(systemName: "minus").font(.system(size: 11, weight: .bold)).frame(width: 8, height: 14)
+            }
+            .buttonStyle(QuietButtonStyle())
+            .padding(.bottom, 3)
+            .help("Remove this item")
+        }
+        if weighed {
+            HStack(alignment: .bottom, spacing: 8) {
+                Field(label: "Count", text: $lot.count, prompt: "1").frame(width: 70)
+                Field(label: "Weight each, \(lot.unit)", text: $lot.weight, prompt: "10")
+                Field(label: "Karat", text: $lot.karat, prompt: "22").frame(width: 80)
+            }
+            Flow(spacing: 5) {
+                ForEach(goldUnits, id: \.name) { unit in
+                    Chip(title: unit.name, selected: lot.unit == unit.name) { lot.unit = unit.name }
+                }
+                Color.clear.frame(width: 8, height: 1)
+                ForEach(["24", "22", "21", "18", "14"], id: \.self) { karat in
+                    Chip(title: "\(karat)k", selected: lot.karat == karat) { lot.karat = karat }
+                }
+            }
+        } else {
+            // Entered in the spreadsheet as a plain quantity: keep it that way.
+            Field(label: "Troy ounces of pure gold", text: $lot.quantity, prompt: "1")
+        }
+        HStack(alignment: .bottom, spacing: 8) {
+            Field(label: "Bought", text: $lot.date, prompt: "2024-03-15").frame(width: 120)
+            Field(label: currency.isEmpty ? "Total cost" : "Total cost, \(currency)", text: $lot.cost, prompt: "Optional")
+        }
+        if weighed, let ounces = goldDraft.fineOunces {
+            let grams = ounces * 31.1034768
+            Text("\(grams.formatted(.number.precision(.fractionLength(0...2)))) g of pure gold, \(ounces.formatted(.number.precision(.fractionLength(0...4)))) troy oz")
+                .font(.body13).foregroundStyle(Ink.muted)
+        }
+    }
+
+    /// The lot as it will be saved, to work its gold out.
+    private var goldDraft: LotDraft {
+        var draft = lot
+        draft.gold = true
+        return draft
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if style == .gold {
+                Button {
+                    folded = !isFolded
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(Ink.faint)
+                            .rotationEffect(.degrees(isFolded ? 0 : 90))
+                        Text(goldDraft.goldSummary).font(.system(size: 13, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
+                        Spacer(minLength: 0)
+                        if isFolded, let ounces = goldDraft.fineOunces {
+                            Text("\((ounces * 31.1034768).formatted(.number.precision(.fractionLength(0...1)))) g pure")
+                                .font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.muted)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                if !isFolded { goldFields }
+            }
+            if style != .gold || !isFolded {
             HStack(alignment: .bottom, spacing: 8) {
-                if style == .bank {
+                if style == .bank || style == .gold {
                     EmptyView()
                 } else if style == .debt {
                     Field(label: "Started", text: $lot.date, prompt: "2021-06-01").frame(width: 130)
@@ -1222,6 +1382,7 @@ struct LotEditor: View {
                     }
                 }
                 .padding(.bottom, 4)
+            }
             }
             Hairline()
         }

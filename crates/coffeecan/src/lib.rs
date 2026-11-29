@@ -36,7 +36,7 @@ pub use history::{Change, History, HoldingChange, Recap, Series};
 pub use model::{Book, Holding, Lot, Notice, PriceSource};
 pub use repair::Repair;
 pub use valuation::{
-    AccountView, BondView, HoldingView, LastPrice, Line, LotView, PortfolioView, Position,
+    AccountView, BondView, HoldingView, LastPrice, Line, LotView, Pieces, PortfolioView, Position,
 };
 
 use serde_json::json;
@@ -1460,6 +1460,8 @@ mod tests {
             bond: None,
         };
         let lot = NewLot {
+            pieces: None,
+            note: None,
             quantity: 2.0,
             purchase_date: None,
             cost_basis: Some(900.0),

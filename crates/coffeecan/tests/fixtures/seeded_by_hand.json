@@ -735,7 +735,7 @@
     "index": 1,
     "gridProperties": {
      "rowCount": 12,
-     "columnCount": 7
+     "columnCount": 12
     }
    },
    "data": [
@@ -797,6 +797,46 @@
          },
          "effectiveValue": {
           "stringValue": "Owner"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Pieces"
+         },
+         "effectiveValue": {
+          "stringValue": "Pieces"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Weight each"
+         },
+         "effectiveValue": {
+          "stringValue": "Weight each"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Weight unit"
+         },
+         "effectiveValue": {
+          "stringValue": "Weight unit"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Karat"
+         },
+         "effectiveValue": {
+          "stringValue": "Karat"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Note"
+         },
+         "effectiveValue": {
+          "stringValue": "Note"
          }
         }
        ]
@@ -1182,6 +1222,51 @@
          "metadataId": 900006,
          "metadataKey": "cc.col",
          "metadataValue": "owner"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 990000100,
+         "metadataKey": "cc.col",
+         "metadataValue": "pieces"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 990000101,
+         "metadataKey": "cc.col",
+         "metadataValue": "unit_weight"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 990000102,
+         "metadataKey": "cc.col",
+         "metadataValue": "weight_unit"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 990000103,
+         "metadataKey": "cc.col",
+         "metadataValue": "karat"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 990000104,
+         "metadataKey": "cc.col",
+         "metadataValue": "note"
         }
        ]
       }

@@ -8,6 +8,7 @@ use crate::formulas;
 use crate::layout::{self, meta, setting, tab};
 use crate::raw::{Cell, Computed, Entered, Row, Spreadsheet, Tab, EMPTY_CELL};
 use crate::repair::{Plan, Repair};
+use crate::valuation::Pieces;
 use std::collections::{BTreeMap, HashMap};
 
 /// Where a holding's price comes from, inferred from its price cell.
@@ -60,6 +61,10 @@ pub struct Lot {
     pub owner: String,
     /// The account's tax treatment. Empty for lots outside any account.
     pub tax_treatment: String,
+    /// Physical gold as it is weighed, when the lot was entered that way.
+    pub pieces: Option<Pieces>,
+    /// What the lot is, in the user's words. May be empty.
+    pub note: String,
 }
 
 /// Where assets are held: a brokerage account, a bank account, a pension.
@@ -573,6 +578,20 @@ fn settle_bonds(holdings: &mut [Holding], today: i64, notices: &mut Vec<Notice>)
     }
 }
 
+/// The weight columns of a lot, when it has a weight and a purity. A missing
+/// count is one piece; a missing unit is grams.
+fn build_pieces(reader: &Reader, row: &Row, notices: &mut Vec<Notice>) -> Option<Pieces> {
+    let weight = reader.number(row, "unit_weight", notices)?;
+    let karat = reader.number(row, "karat", notices)?;
+    let unit = reader.text(row, "weight_unit").trim().to_string();
+    Some(Pieces {
+        count: reader.number(row, "pieces", notices).unwrap_or(1.0),
+        weight,
+        unit: if unit.is_empty() { "g".into() } else { unit },
+        karat,
+    })
+}
+
 fn build_lot(
     reader: &Reader,
     row: &Row,
@@ -625,6 +644,8 @@ fn build_lot(
         account,
         owner,
         tax_treatment,
+        pieces: build_pieces(reader, row, notices),
+        note: reader.text(row, "note").trim().to_string(),
     }
 }
 

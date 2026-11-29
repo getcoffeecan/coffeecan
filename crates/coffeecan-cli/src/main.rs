@@ -29,6 +29,7 @@ usage: coffeecan <command>
   rm HOLDING-ID                delete a holding and its lots
   add-lot HOLDING-ID QTY [YYYY-MM-DD] [COST] [ACCOUNT] [OWNER]
   set-lot LOT-ID [quantity=Q] [date=YYYY-MM-DD] [cost=C] [account=A] [owner=O]
+                               [pieces=COUNT,WEIGHT,UNIT,KARAT] [note=TEXT]
                                (an empty value clears date, cost, account or owner)
   rm-lot LOT-ID
   accounts                     list accounts with their owner, tax treatment and value
@@ -202,6 +203,8 @@ fn run(args: &[String]) -> Result<(), String> {
                 .map(|(_, v)| {
                     let parts: Vec<&str> = v.split(',').collect();
                     Ok(NewLot {
+                        pieces: None,
+                        note: None,
                         quantity: number(parts[0])?,
                         purchase_date: parts
                             .get(1)
@@ -289,6 +292,8 @@ fn run(args: &[String]) -> Result<(), String> {
             let usage =
                 "usage: coffeecan add-lot HOLDING-ID QTY [YYYY-MM-DD] [COST] [ACCOUNT] [OWNER]";
             let lot = NewLot {
+                pieces: None,
+                note: None,
                 quantity: number(args.get(2).ok_or(usage)?)?,
                 purchase_date: args.get(3).filter(|d| !d.is_empty()).cloned(),
                 cost_basis: args
@@ -332,6 +337,25 @@ fn run(args: &[String]) -> Result<(), String> {
                     .transpose()?,
                 account: get("account"),
                 owner: get("owner"),
+                // pieces=COUNT,WEIGHT,UNIT,KARAT; an empty value clears it.
+                pieces: get("pieces")
+                    .map(|v| {
+                        if v.is_empty() {
+                            return Ok(None);
+                        }
+                        let parts: Vec<&str> = v.split(',').collect();
+                        if parts.len() != 4 {
+                            return Err("pieces=COUNT,WEIGHT,UNIT,KARAT".to_string());
+                        }
+                        Ok(Some(coffeecan::Pieces {
+                            count: number(parts[0])?,
+                            weight: number(parts[1])?,
+                            unit: parts[2].to_string(),
+                            karat: number(parts[3])?,
+                        }))
+                    })
+                    .transpose()?,
+                note: get("note"),
             };
             print_brief(
                 &engine()

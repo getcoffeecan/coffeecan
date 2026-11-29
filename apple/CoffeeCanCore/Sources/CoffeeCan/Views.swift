@@ -311,6 +311,7 @@ struct PortfolioScreen: View {
             case "property": editing = model.view?.holdings.first { $0.assetType == "Real estate" }.map(EditorTarget.existing)
             case "debt": editing = model.view?.holdings.first { $0.debt }.map(EditorTarget.existing)
             case "bond": editing = model.view?.holdings.first { $0.bond != nil }.map(EditorTarget.existing)
+            case "gold": editing = model.view?.holdings.first { $0.key == goldSymbol }.map(EditorTarget.existing)
             case "account": showingAccount = true
             case "accounts": showingAccounts = true
             case "owner": owner = model.view?.owners.first
@@ -984,7 +985,12 @@ struct HoldingRow: View {
             }
         } else if holding.price != nil {
             let quantity = part?.quantity ?? holding.quantity
-            parts.append("\(Format.quantity(quantity)) × \(holding.priceSource == "ticker" ? Format.price(holding.price, holding.priceCurrency) : ownPrice)")
+            // Physical gold is counted in troy ounces of pure gold.
+            let gold = holding.key.caseInsensitiveCompare(goldSymbol) == .orderedSame
+            let amount = gold && !Format.hidden
+                ? "\(quantity.formatted(.number.precision(.fractionLength(0...3)))) oz pure gold"
+                : Format.quantity(quantity)
+            parts.append("\(amount) × \(holding.priceSource == "ticker" ? Format.price(holding.price, holding.priceCurrency) : ownPrice)")
         }
         if let part, part.quantity != holding.quantity, !isProperty {
             parts.append("of \(Format.quantity(holding.quantity)) in all")

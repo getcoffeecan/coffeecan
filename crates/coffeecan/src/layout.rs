@@ -128,6 +128,14 @@ pub const TABS: &[TabSpec] = &[
             // Who owns it, for lots held outside any account. A lot in an
             // account takes the account's owner.
             col("owner", "Owner"),
+            // Physical metal: how many pieces, what each weighs and how pure
+            // it is. The quantity is then the pure metal in troy ounces.
+            col("pieces", "Pieces"),
+            col("unit_weight", "Weight each"),
+            col("weight_unit", "Weight unit"),
+            col("karat", "Karat"),
+            // What the lot is, in the user's words.
+            col("note", "Note"),
         ],
     },
     TabSpec {

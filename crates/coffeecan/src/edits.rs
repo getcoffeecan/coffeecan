@@ -17,6 +17,7 @@ use crate::formulas;
 use crate::layout::{self, meta, setting, tab, Cell};
 use crate::model::{self, Book, Holding, Lot};
 use crate::raw::{Spreadsheet, Tab};
+use crate::valuation::Pieces;
 use serde_json::Value;
 
 /// Where a holding's price comes from.
@@ -83,6 +84,11 @@ pub struct NewLot {
     /// Who owns the lot, when it is held outside any account. A lot in an
     /// account takes the account's owner.
     pub owner: Option<String>,
+    /// Physical gold by weight. When set, the quantity written is the pure
+    /// gold in troy ounces, whatever `quantity` says.
+    pub pieces: Option<Pieces>,
+    /// What the lot is, in the user's words.
+    pub note: Option<String>,
 }
 
 /// Changes to a holding. `None` leaves a field alone. For the two optional
@@ -115,6 +121,11 @@ pub struct LotPatch {
     pub account: Option<String>,
     /// An empty string clears it.
     pub owner: Option<String>,
+    /// `Some(Some(pieces))` sets the weight and, from it, the quantity;
+    /// `Some(None)` clears the weight and leaves the quantity alone.
+    pub pieces: Option<Option<Pieces>>,
+    /// An empty string clears it.
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -191,8 +202,28 @@ fn known_account(book: &Book, name: &str) -> Result<String> {
         .ok_or_else(|| Error::InvalidInput(format!("there is no account called {name}")))
 }
 
+/// The pure gold in troy ounces, for pieces that make sense.
+fn fine_ounces(pieces: &Pieces) -> Result<f64> {
+    let positive = |n: f64| n.is_finite() && n > 0.0;
+    if !positive(pieces.count) || !positive(pieces.weight) {
+        return invalid("the count and the weight must be positive numbers");
+    }
+    if !positive(pieces.karat) || pieces.karat > 24.0 {
+        return invalid("the karat is a number up to 24");
+    }
+    pieces.fine_troy_ounces().ok_or_else(|| {
+        Error::InvalidInput(format!(
+            "'{}' is not a weight unit; use g, oz, tola or kg",
+            pieces.unit
+        ))
+    })
+}
+
 fn check_lot(lot: &NewLot) -> Result<()> {
     check_number("quantity", lot.quantity)?;
+    if let Some(pieces) = &lot.pieces {
+        fine_ounces(pieces)?;
+    }
     if let Some(cost) = lot.cost_basis {
         check_number("cost basis", cost)?;
     }
@@ -268,6 +299,22 @@ impl<'a> RowWriter<'a> {
     }
 
     /// Writes the bond columns, or clears them for a plain holding.
+    fn set_pieces(&mut self, pieces: Option<&Pieces>) {
+        match pieces {
+            Some(pieces) => {
+                self.set("pieces", Cell::Number(pieces.count));
+                self.set("unit_weight", Cell::Number(pieces.weight));
+                self.set("weight_unit", Cell::Text(pieces.unit.trim()));
+                self.set("karat", Cell::Number(pieces.karat));
+            }
+            None => {
+                for column in ["pieces", "unit_weight", "weight_unit", "karat"] {
+                    self.set(column, Cell::Blank);
+                }
+            }
+        }
+    }
+
     fn set_bond(&mut self, terms: Option<&BondTerms>) -> Result<()> {
         match terms {
             Some(terms) => {
@@ -379,7 +426,16 @@ fn lot_row(
     }
     writer.set("id", Cell::Text(id));
     writer.set("holding", Cell::Text(&holding.key));
-    writer.set("quantity", Cell::Number(lot.quantity));
+    match &lot.pieces {
+        Some(pieces) => {
+            writer.set("quantity", Cell::Number(fine_ounces(pieces)?));
+            writer.set_pieces(Some(pieces));
+        }
+        None => writer.set("quantity", Cell::Number(lot.quantity)),
+    }
+    if let Some(note) = lot.note.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+        writer.set("note", Cell::Text(note));
+    }
     writer.set(
         "purchase_date",
         lot.purchase_date.as_deref().map_or(Cell::Blank, Cell::Text),
@@ -660,6 +716,23 @@ pub fn update_lot(
         writer.set(
             "quantity",
             Cell::Number(check_number("quantity", quantity)?),
+        );
+    }
+    if let Some(pieces) = &patch.pieces {
+        if let Some(pieces) = pieces {
+            writer.set("quantity", Cell::Number(fine_ounces(pieces)?));
+        }
+        writer.set_pieces(pieces.as_ref());
+    }
+    if let Some(note) = &patch.note {
+        let note = note.trim();
+        writer.set(
+            "note",
+            if note.is_empty() {
+                Cell::Blank
+            } else {
+                Cell::Text(note)
+            },
         );
     }
     if let Some(date) = &patch.purchase_date {
@@ -1008,12 +1081,90 @@ mod tests {
 
     fn lot(quantity: f64) -> NewLot {
         NewLot {
+            pieces: None,
+            note: None,
             quantity,
             purchase_date: Some("2025-01-15".into()),
             cost_basis: Some(1000.0),
             account: None,
             owner: None,
         }
+    }
+
+    #[test]
+    fn gold_by_weight_writes_its_pure_ounces_as_the_quantity() {
+        let (sheet, book) = loaded();
+        // Two 22 karat bangles of 15.55 g: 28.5 g of pure gold, 0.9166 oz.
+        let bangles = NewLot {
+            pieces: Some(Pieces {
+                count: 2.0,
+                weight: 15.551_738_4,
+                unit: "g".into(),
+                karat: 22.0,
+            }),
+            note: Some(" Wedding bangles ".into()),
+            ..lot(0.0)
+        };
+        let requests = add_holding(
+            &sheet,
+            &book,
+            &ticker("COMEX:GCZ99"),
+            &[bangles],
+            "h_new01",
+            &["l_new01".into()],
+        )
+        .unwrap();
+        let written = writes(&requests);
+        let quantity = written
+            .iter()
+            .find(|(sheet, row, column, _)| (*sheet, *row, *column) == (2, 10, 2))
+            .and_then(|(_, _, _, value)| value["numberValue"].as_f64())
+            .unwrap();
+        assert!((quantity - 22.0 / 24.0).abs() < 1e-9);
+        assert!(written.contains(&(2, 10, 7, json!({"numberValue": 2.0}))));
+        assert!(written.contains(&(2, 10, 9, json!({"stringValue": "g"}))));
+        assert!(written.contains(&(2, 10, 10, json!({"numberValue": 22.0}))));
+        assert!(written.contains(&(2, 10, 11, json!({"stringValue": "Wedding bangles"}))));
+
+        // A unit nobody knows, or a karat past 24, is refused.
+        for (unit, karat) in [("stone", 22.0), ("g", 25.0)] {
+            let bad = NewLot {
+                pieces: Some(Pieces {
+                    count: 1.0,
+                    weight: 10.0,
+                    unit: unit.into(),
+                    karat,
+                }),
+                ..lot(0.0)
+            };
+            assert!(add_holding(
+                &sheet,
+                &book,
+                &ticker("COMEX:GCZ99"),
+                &[bad],
+                "h_new01",
+                &["l_new01".into()]
+            )
+            .is_err());
+        }
+    }
+
+    #[test]
+    fn one_troy_ounce_or_a_tola_of_pure_gold() {
+        let of = |count: f64, weight: f64, unit: &str, karat: f64| {
+            Pieces {
+                count,
+                weight,
+                unit: unit.into(),
+                karat,
+            }
+            .fine_troy_ounces()
+            .unwrap()
+        };
+        assert!((of(3.0, 1.0, "oz", 24.0) - 3.0).abs() < 1e-12);
+        assert!((of(1.0, 1.0, "kg", 24.0) - 32.150_746_6).abs() < 1e-6);
+        assert!((of(1.0, 1.0, "Tola", 24.0) - 0.375).abs() < 1e-9);
+        assert!((of(1.0, 31.103_476_8, "g", 18.0) - 0.75).abs() < 1e-12);
     }
 
     #[test]
@@ -1111,6 +1262,8 @@ mod tests {
         plain.price = PriceInput::Formula("SUM(1,2)".into());
         assert!(matches!(add(&plain, &[]), Err(Error::InvalidInput(m)) if m.contains("'='")));
         let dated = NewLot {
+            pieces: None,
+            note: None,
             quantity: 1.0,
             purchase_date: Some("15/01/2025".into()),
             cost_basis: None,
@@ -1121,6 +1274,8 @@ mod tests {
             matches!(add(&ticker("MSFT"), &[dated]), Err(Error::InvalidInput(m)) if m.contains("YYYY-MM-DD"))
         );
         let nan = NewLot {
+            pieces: None,
+            note: None,
             quantity: f64::NAN,
             purchase_date: None,
             cost_basis: None,
