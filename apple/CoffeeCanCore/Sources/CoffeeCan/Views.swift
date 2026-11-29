@@ -251,8 +251,8 @@ enum Grouping: String, CaseIterable, Identifiable {
 /// Widths of the three figure columns, shared by header and rows.
 private enum Column {
     static let value: CGFloat = 120
-    static let gain: CGFloat = 170
-    static let today: CGFloat = 150
+    static let gain: CGFloat = 160
+    static let today: CGFloat = 180
 }
 
 struct PortfolioScreen: View {
@@ -863,6 +863,9 @@ private struct Figures: View {
                 Text(Format.percent(pct)).font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.muted)
                     .frame(minWidth: 46, alignment: .trailing)
             }
+            // Figures are never broken over two lines.
+            .lineLimit(1)
+            .fixedSize()
         } else {
             Text("–").font(.figure).foregroundStyle(Ink.faint)
         }
