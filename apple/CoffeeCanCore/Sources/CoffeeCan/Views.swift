@@ -77,6 +77,20 @@ struct SignInView: View {
 
 let commonCurrencies = ["USD", "EUR", "GBP", "CAD", "AUD", "CHF", "JPY", "AED", "SGD", "INR"]
 
+/// Every currency code offered when one is typed.
+let allCurrencies = [
+    "AED", "AFN", "ALL", "AMD", "ANG", "AOA", "ARS", "AUD", "AWG", "AZN", "BAM", "BBD", "BDT", "BGN", "BHD", "BIF",
+    "BMD", "BND", "BOB", "BRL", "BSD", "BTN", "BWP", "BYN", "BZD", "CAD", "CDF", "CHF", "CLP", "CNY", "COP", "CRC",
+    "CUP", "CVE", "CZK", "DJF", "DKK", "DOP", "DZD", "EGP", "ERN", "ETB", "EUR", "FJD", "FKP", "GBP", "GEL", "GHS",
+    "GIP", "GMD", "GNF", "GTQ", "GYD", "HKD", "HNL", "HTG", "HUF", "IDR", "ILS", "INR", "IQD", "IRR", "ISK", "JMD",
+    "JOD", "JPY", "KES", "KGS", "KHR", "KMF", "KRW", "KWD", "KYD", "KZT", "LAK", "LBP", "LKR", "LRD", "LSL", "LYD",
+    "MAD", "MDL", "MGA", "MKD", "MMK", "MNT", "MOP", "MRU", "MUR", "MVR", "MWK", "MXN", "MYR", "MZN", "NAD", "NGN",
+    "NIO", "NOK", "NPR", "NZD", "OMR", "PAB", "PEN", "PGK", "PHP", "PKR", "PLN", "PYG", "QAR", "RON", "RSD", "RUB",
+    "RWF", "SAR", "SBD", "SCR", "SDG", "SEK", "SGD", "SHP", "SLE", "SOS", "SRD", "SSP", "STN", "SYP", "SZL", "THB",
+    "TJS", "TMT", "TND", "TOP", "TRY", "TTD", "TWD", "TZS", "UAH", "UGX", "USD", "UYU", "UZS", "VES", "VND", "VUV",
+    "WST", "XAF", "XCD", "XOF", "XPF", "YER", "ZAR", "ZMW", "ZWL",
+]
+
 struct CreateSpreadsheetView: View {
     @EnvironmentObject private var model: AppModel
     @State private var currency = Locale.current.currency?.identifier ?? "USD"
@@ -835,6 +849,12 @@ struct HoldingRow: View {
         holding.price != nil && holding.priceCurrency != (model.view?.viewCurrency ?? holding.priceCurrency)
     }
 
+    /// Entered with the real estate preset: its quantity is a share owned.
+    private var isProperty: Bool {
+        holding.priceSource == "manual" && !holding.debt
+            && holding.assetType.caseInsensitiveCompare("Real estate") == .orderedSame
+    }
+
     private var detail: String {
         var parts: [String] = []
         if holding.name != holding.key, !holding.key.isEmpty { parts.append(holding.key) }
@@ -846,11 +866,12 @@ struct HoldingRow: View {
                 parts.append("\(Format.quantity(quantity)) face at \(per100)\(holding.priceSource == "estimated" ? ", estimated" : "")")
             }
             if let maturity = bond.maturityDate { parts.append("matures \(maturity)") }
-        } else if holding.priceSource == "manual", !holding.debt, holding.lots.count == 1,
-                  holding.assetType.caseInsensitiveCompare("Real estate") == .orderedSame {
+        } else if isProperty {
             // A property: the share owned when it is not all of it, and its income.
-            if holding.quantity != 1 {
-                let percent = (holding.quantity * 100).formatted(.number.precision(.fractionLength(0...2)))
+            // In an owner's view, that owner's share.
+            let owned = part?.quantity ?? holding.quantity
+            if owned != 1 {
+                let percent = (owned * 100).formatted(.number.precision(.fractionLength(0...2)))
                 parts.append("\(percent)% of \(Format.price(holding.price, holding.priceCurrency))")
             } else if foreign {
                 // Entered in another currency than the one on screen: show it as entered.
@@ -869,7 +890,7 @@ struct HoldingRow: View {
             let quantity = part?.quantity ?? holding.quantity
             parts.append("\(Format.quantity(quantity)) × \(Format.price(holding.price, holding.priceCurrency))")
         }
-        if let part, part.quantity != holding.quantity {
+        if let part, part.quantity != holding.quantity, !isProperty {
             parts.append("of \(Format.quantity(holding.quantity)) in all")
         }
         return parts.joined(separator: "  ·  ")

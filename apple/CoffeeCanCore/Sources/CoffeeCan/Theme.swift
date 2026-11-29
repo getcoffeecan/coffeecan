@@ -151,7 +151,13 @@ struct Field: View {
     @Binding var text: String
     var prompt = ""
     var monospaced = false
+    /// Turns what is typed into upper case, for codes and symbols.
+    var uppercase = false
+    /// Most characters the field takes.
+    var limit: Int?
     var onSubmit: () -> Void = {}
+    /// Told when the field gains or loses the cursor.
+    var onFocus: (Bool) -> Void = { _ in }
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -163,6 +169,12 @@ struct Field: View {
                 .foregroundStyle(Ink.text)
                 .focused($focused)
                 .onSubmit(onSubmit)
+                .onChange(of: focused) { onFocus(focused) }
+                .onChange(of: text) {
+                    var cleaned = uppercase ? text.uppercased() : text
+                    if let limit, cleaned.count > limit { cleaned = String(cleaned.prefix(limit)) }
+                    if cleaned != text { text = cleaned }
+                }
                 .padding(.horizontal, 11)
                 .padding(.vertical, 9)
                 .background(RoundedRectangle(cornerRadius: 8).fill(focused ? Ink.background : Ink.surface))
