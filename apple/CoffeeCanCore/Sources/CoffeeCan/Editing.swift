@@ -319,13 +319,22 @@ struct HoldingEditor: View {
         return (fields + entries).joined(separator: "\u{1E}")
     }
 
+    /// Whether anything was written into a new holding's form. Picking a
+    /// preset, a type or a currency is not writing: those are a click to redo.
+    private var hasText: Bool {
+        let fields = [symbol, name, value, formula, theme, principal, opened, maturity, coupon, frequency, identifier,
+                      rate, propertyDate, propertyPaid, income]
+        let entries = lots.flatMap { [$0.quantity, $0.date, $0.cost, $0.share, $0.note, $0.count, $0.weight, $0.karat, $0.owner] }
+        return (fields + entries).contains { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+    }
+
     /// Closes the form, unless that would throw away something typed: then
     /// it asks first. Escape never discards; asked again, it keeps editing.
     private func attemptClose() {
         if saving { return }
         if confirmingClose {
             confirmingClose = false
-        } else if let opening, typed != opening {
+        } else if existing == nil ? hasText : (opening.map { typed != $0 } ?? false) {
             confirmingClose = true
         } else {
             close()
