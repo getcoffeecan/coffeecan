@@ -312,6 +312,7 @@ struct PortfolioScreen: View {
             case "edit": editing = model.view?.holdings.first.map(EditorTarget.existing)
             case "property": editing = model.view?.holdings.first { $0.assetType == "Real estate" }.map(EditorTarget.existing)
             case "debt": editing = model.view?.holdings.first { $0.debt }.map(EditorTarget.existing)
+            case "plaindebt": editing = model.view?.holdings.first { $0.debt && $0.securedBy == nil && $0.subtype != "Mortgage" }.map(EditorTarget.existing)
             case "bond": editing = model.view?.holdings.first { $0.bond != nil }.map(EditorTarget.existing)
             case "gold": editing = model.view?.holdings.first { $0.key == goldSymbol }.map(EditorTarget.existing)
             case "account": showingAccount = true
