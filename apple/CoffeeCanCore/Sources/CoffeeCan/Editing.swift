@@ -535,8 +535,11 @@ struct HoldingEditor: View {
                         currencyField
                     }
                     currencyChoices
-                    Field(label: "Net monthly income", text: $income, kind: .number, prompt: "Optional, for rentals")
-                    hint("The value of the whole property today, which you keep up to date yourself. Who owns it, and how much of it, is set under Details. The income is for the part you own, after costs. A mortgage on it is added separately as a debt.")
+                    if !paysNothing {
+                        Field(label: "Net monthly income", text: $income, kind: .number, prompt: "Optional, for rentals")
+                    }
+                    Chip(title: "Pays no income", selected: paysNothing) { paysNothing.toggle() }
+                    hint("The value of the whole property today, which you keep up to date yourself. Who owns it, and how much of it, is set under Details. The income is for the part you own, after costs; for land, a flip or a home you live in, pick “Pays no income” and the Income view will not ask about it. A mortgage on it is added separately as a debt.")
                 } else if preset == .debt || preset == .mortgage {
                     Field(label: "Name", text: $name, prompt: preset == .mortgage ? "Mortgage on 12 Elm Street" : "Pledged asset line, car loan, credit card")
                     alreadyHeld(matching: name)
@@ -1053,6 +1056,8 @@ struct HoldingEditor: View {
 
     /// The monthly income as typed, or nil when the field is empty.
     private func monthlyIncome() throws -> Double? {
+        // A property that pays nothing is kept as an income of zero.
+        if paysNothing { return 0 }
         if income.trimmingCharacters(in: .whitespaces).isEmpty { return nil }
         guard let number = parseNumber(income) else { throw FormError("“\(income)” is not a number for the monthly income.") }
         return number
@@ -1231,7 +1236,8 @@ struct HoldingEditor: View {
             rate = holding.yieldPct.map(plain) ?? ""
         } else if holding.priceSource == "manual", holding.assetType.caseInsensitiveCompare("Real estate") == .orderedSame {
             preset = .property
-            income = holding.incomeMonthly.map(plain) ?? ""
+            paysNothing = holding.incomeMonthly == 0
+            income = paysNothing ? "" : holding.incomeMonthly.map(plain) ?? ""
             propertyDate = holding.lots.first?.purchaseDate.map(Dates.show) ?? ""
             let costs = holding.lots.compactMap(\.costBasis)
             propertyPaid = !costs.isEmpty && costs.count == holding.lots.count ? plain(costs.reduce(0, +)) : ""
