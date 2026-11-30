@@ -188,6 +188,18 @@ fn earns_interest(holding: &HoldingView) -> bool {
         && (subtype.contains("money market") || subtype.contains("saving"))
 }
 
+/// A business that is owned, or money lent privately: both usually pay
+/// their owner something, whatever they are valued at. Private credit is
+/// known by its type or subtype, as the user wrote it.
+fn pays_owners(holding: &HoldingView) -> bool {
+    let kind = holding.asset_type.trim().to_ascii_lowercase();
+    let subtype = holding.subtype.trim().to_ascii_lowercase();
+    kind == "business ownership"
+        || [kind.as_str(), subtype.as_str()]
+            .iter()
+            .any(|label| label.contains("credit") || label.contains("lending"))
+}
+
 /// Whether income is paid in the calendar month of `month`.
 fn pays_in(holding: &HoldingView, month: i64) -> bool {
     holding.pay_months.is_empty()
@@ -279,7 +291,7 @@ pub fn income(view: &PortfolioView, query: &IncomeQuery, today: i64) -> Income {
         let Some(method) = method(holding, today) else {
             let wanting = if earns_interest(holding) {
                 Some("rate")
-            } else if performance::income_likely(holding) {
+            } else if performance::income_likely(holding) || pays_owners(holding) {
                 Some("payout")
             } else {
                 None
@@ -618,8 +630,26 @@ mod tests {
             900.0,
             vec![lot(1.0, None, "Ann")],
         );
+        // A business and a private loan fund, with nothing entered.
+        let shop = holding(
+            "Shop",
+            "Business ownership",
+            "manual",
+            900.0,
+            vec![lot(1.0, None, "Ann")],
+        );
+        let mut credit = holding(
+            "Loan fund",
+            "Other",
+            "manual",
+            900.0,
+            vec![lot(1.0, None, "Ann")],
+        );
+        credit.subtype = "Private credit".into();
         let result = run(
-            vec![house, stock, coin, growth, loan, fund, checking],
+            vec![
+                house, stock, coin, growth, loan, fund, checking, shop, credit,
+            ],
             Cut::Owner,
             "2026-11-30",
         );
@@ -636,7 +666,15 @@ mod tests {
             .iter()
             .map(|m| (m.name.as_str(), m.wanting.as_str()))
             .collect();
-        assert_eq!(missing, vec![("AAA", "payout"), ("SNSXX", "rate")]);
+        assert_eq!(
+            missing,
+            vec![
+                ("AAA", "payout"),
+                ("SNSXX", "rate"),
+                ("Shop", "payout"),
+                ("Loan fund", "payout")
+            ]
+        );
     }
 
     #[test]

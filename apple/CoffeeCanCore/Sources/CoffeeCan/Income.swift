@@ -360,7 +360,7 @@ private struct MissingLine: View {
                     Text(row.name).font(.system(size: 14)).foregroundStyle(Ink.text).lineLimit(1)
                     Text(row.wanting == "rate"
                          ? "No yield entered. Open it to add the rate it pays."
-                         : "No yield or dividend. If it pays one, open it to add it.")
+                         : "No income entered. If it pays any, open it to add a yield or a yearly amount.")
                         .font(.system(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
                 }
                 Spacer(minLength: 12)
