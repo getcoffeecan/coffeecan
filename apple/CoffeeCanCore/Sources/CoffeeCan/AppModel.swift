@@ -65,7 +65,30 @@ final class AppModel: ObservableObject {
     /// inside them.
     @Published private(set) var profiles: [SpreadsheetRef] = []
 
+    /// Ids of spreadsheets taken off the profiles on this Mac. They stay in
+    /// the user's Drive; looking there again does not bring them back
+    /// until they are asked for.
+    @Published private(set) var removedProfiles: [String] = []
+    private let removedKey = "removedProfiles"
+
+    /// Takes a spreadsheet off the profiles. The spreadsheet itself is not
+    /// touched. The one that is open cannot be removed.
+    func removeProfile(_ sheet: SpreadsheetRef) {
+        guard sheet.id != spreadsheet?.id else { return }
+        profiles.removeAll { $0.id == sheet.id }
+        if !removedProfiles.contains(sheet.id) { removedProfiles.append(sheet.id) }
+        saveProfiles()
+    }
+
+    /// Forgets which profiles were removed and looks in Drive again.
+    func restoreRemovedProfiles() {
+        removedProfiles = []
+        saveProfiles()
+        refreshProfiles()
+    }
+
     private func loadProfiles() {
+        removedProfiles = defaults.stringArray(forKey: removedKey) ?? []
         let saved = defaults.array(forKey: profilesKey) as? [[String: String]] ?? []
         profiles = saved.compactMap { entry in
             entry["id"].map { SpreadsheetRef(id: $0, name: entry["name"] ?? "", url: entry["url"] ?? "") }
@@ -75,6 +98,7 @@ final class AppModel: ObservableObject {
     private func saveProfiles() {
         guard !development else { return }
         defaults.set(profiles.map { ["id": $0.id, "name": $0.name, "url": $0.url] }, forKey: profilesKey)
+        defaults.set(removedProfiles, forKey: removedKey)
     }
 
     /// Adds a spreadsheet to the profiles, or brings its name up to date.
@@ -84,6 +108,8 @@ final class AppModel: ObservableObject {
         } else {
             profiles.append(sheet)
         }
+        // Opening one that was removed puts it back.
+        removedProfiles.removeAll { $0 == sheet.id }
         saveProfiles()
     }
 
@@ -95,7 +121,7 @@ final class AppModel: ObservableObject {
         run("Looking for your spreadsheets") {
             try core.findSpreadsheets()
         } then: { found in
-            var all = found
+            var all = found.filter { !self.removedProfiles.contains($0.id) }
             if let open = self.spreadsheet, !all.contains(where: { $0.id == open.id }) { all.insert(open, at: 0) }
             self.profiles = all
             self.saveProfiles()
@@ -168,7 +194,9 @@ final class AppModel: ObservableObject {
         spreadsheet = nil
         defaults.removeObject(forKey: spreadsheetKey)
         defaults.removeObject(forKey: profilesKey)
+        defaults.removeObject(forKey: removedKey)
         profiles = []
+        removedProfiles = []
         account = nil
         view = nil
         history = nil

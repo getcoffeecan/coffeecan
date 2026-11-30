@@ -793,6 +793,8 @@ struct SettingsView: View {
                                 Button("Open in Google Sheets") { NSWorkspace.shared.open(url) }.buttonStyle(QuietButtonStyle())
                             }
                             if !current {
+                                Button("Remove") { model.removeProfile(sheet) }.buttonStyle(QuietButtonStyle())
+                                    .help("Takes it off this list and the menu. The spreadsheet stays in your Google Drive.")
                                 Button("Switch to it") { model.open(sheet) }.buttonStyle(QuietButtonStyle(tint: Ink.text))
                             }
                         }
@@ -805,6 +807,14 @@ struct SettingsView: View {
                     Button("Look in your Drive for others") { model.refreshProfiles() }.buttonStyle(QuietButtonStyle())
                 }
                 .padding(.leading, -10)
+                if !model.removedProfiles.isEmpty {
+                    let count = model.removedProfiles.count
+                    HStack(spacing: 2) {
+                        Text("\(count) profile\(count == 1 ? "" : "s") removed from this app. The spreadsheet\(count == 1 ? " is" : "s are") still in your Drive.")
+                            .font(.system(size: 12)).foregroundStyle(Ink.muted)
+                        Button("Show again") { model.restoreRemovedProfiles() }.buttonStyle(QuietButtonStyle())
+                    }
+                }
             }
             part("Accounts and owners") {
                 Text("Where things are held, who owns them and how they are taxed.")
