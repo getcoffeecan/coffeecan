@@ -41,7 +41,8 @@ struct IncomeView: View {
     @EnvironmentObject private var model: AppModel
     /// How many months after this one the table starts.
     @State private var offset = 0
-    @State private var by = Dimension.holding
+    /// Remembered between launches.
+    @AppStorage("incomeBy") private var by = Dimension.holding
     @State private var expanded: Set<String> = []
     /// Whether what matures is assumed to be put to work again. Kept between launches.
     @AppStorage("incomeReinvest") private var reinvest = true
@@ -87,6 +88,7 @@ struct IncomeView: View {
             }
         }
         .onAppear {
+            if Device.development { by = .holding }
             // Development only: COFFEECAN_OFFSET=-6 starts the table six months back.
             if let months = ProcessInfo.processInfo.environment["COFFEECAN_OFFSET"].flatMap({ Int($0) }) { offset = months }
         }

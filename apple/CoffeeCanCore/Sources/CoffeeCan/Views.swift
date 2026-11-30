@@ -271,7 +271,8 @@ private enum Column {
 
 struct PortfolioScreen: View {
     @EnvironmentObject private var model: AppModel
-    @State private var grouping = Grouping.type
+    /// Remembered between launches.
+    @AppStorage("overviewGrouping") private var grouping = Grouping.type
     @State private var expanded: Set<String> = []
     @State private var editing: EditorTarget?
     @State private var showingAccount = false
@@ -382,6 +383,7 @@ struct PortfolioScreen: View {
             if let owner, !owners.contains(owner) { self.owner = nil }
         }
         .onAppear {
+            if Device.development { grouping = .type }
             switch ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] {
             case "add", "bank", "deposit", "fund": editing = .new
             case "edit": editing = model.view?.holdings.first.map(EditorTarget.existing)

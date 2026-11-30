@@ -22,6 +22,9 @@ enum Device {
     static let panelWidth: CGFloat? = phone ? nil : 460
     /// Space between a table row's content and its edge.
     static let rowEdge: CGFloat = phone ? 2 : 12
+    /// A development run (COFFEECAN_DEV=1): choices remembered between launches
+    /// start from their defaults, so a screenshot does not depend on the last run.
+    static let development = ProcessInfo.processInfo.environment["COFFEECAN_DEV"] == "1"
     /// Development only: COFFEECAN_BOTTOM=1 opens pages scrolled to their end,
     /// to check in a screenshot what a phone's screen does not reach.
     static let scrollStart: UnitPoint? = ProcessInfo.processInfo.environment["COFFEECAN_BOTTOM"] == nil ? nil : .bottom

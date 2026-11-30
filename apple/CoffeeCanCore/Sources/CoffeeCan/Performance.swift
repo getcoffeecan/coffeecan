@@ -89,7 +89,8 @@ struct PerformanceView: View {
 
     @EnvironmentObject private var model: AppModel
     @State private var period = PerformancePeriod.all
-    @State private var by = Dimension.type
+    /// Holding by holding unless another cut was picked. Remembered between launches.
+    @AppStorage("performanceBy") private var by = Dimension.holding
     @State private var hidden: [Dimension: Set<String>] = [:]
     @State private var filtering = false
     @State private var sort = PerformanceColumn.value
@@ -149,10 +150,16 @@ struct PerformanceView: View {
         }
         .onAppear {
             let show = ProcessInfo.processInfo.environment["COFFEECAN_SHOW"]
+            // The development states that open groups need groups to open.
+            if Device.development { by = .holding }
             if show == "performanceopen" || show == "performancelots" {
-                expanded = Set(result.groups.map(\.label))
+                // These states open groups, so they need a cut that has some.
+                by = .type
+                let grouped = performance(view: view, history: model.history,
+                                          query: PerformanceQuery(from: period.start(), by: Dimension.type.cut, hidden: []))
+                expanded = Set(grouped.groups.map(\.label))
+                if show == "performancelots" { openLots = Set(lotKeys(grouped)) }
             }
-            if show == "performancelots" { openLots = Set(lotKeys(result)) }
             if let forced = ProcessInfo.processInfo.environment["COFFEECAN_PERIOD"],
                let wanted = PerformancePeriod.allCases.first(where: { $0.rawValue == forced }) {
                 period = wanted
