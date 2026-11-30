@@ -43,6 +43,9 @@ struct IncomeView: View {
     @State private var offset = 0
     @State private var by = Dimension.holding
     @State private var expanded: Set<String> = []
+    /// Holdings being marked as paying nothing, and what went wrong if it failed.
+    @State private var marking: Set<String> = []
+    @State private var markProblem: String?
 
     private let shown = 12
     private let totalWidth: CGFloat = 64
@@ -62,10 +65,13 @@ struct IncomeView: View {
                     .font(.body14).foregroundStyle(Ink.muted)
                     .frame(maxWidth: 520, minHeight: 160, alignment: .leading)
             } else {
-                headline(year).padding(.top, 18).id(model.hideBalances)
-                notes(long).padding(.top, 18)
-                IncomeBars(months: long.months, amounts: Array(long.amounts), window: first..<(first + shown))
-                    .padding(.top, 28).id(model.hideBalances)
+                // Development only: COFFEECAN_TABLE_ONLY leaves the top off, to fit a screenshot.
+                if ProcessInfo.processInfo.environment["COFFEECAN_TABLE_ONLY"] == nil {
+                    headline(year).padding(.top, 18).id(model.hideBalances)
+                    notes(long).padding(.top, 18)
+                    IncomeBars(months: long.months, amounts: Array(long.amounts), window: first..<(first + shown))
+                        .padding(.top, 28).id(model.hideBalances)
+                }
                 controls(first).padding(.top, 34)
                 table(result).padding(.top, 14).id(model.hideBalances)
             }
@@ -254,11 +260,36 @@ struct IncomeView: View {
     private func missing(_ rows: [IncomeMissing]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Eyebrow("Nothing entered for").padding(.horizontal, 12).padding(.bottom, 8)
+            if let markProblem {
+                Text(markProblem).font(.body13).foregroundStyle(Ink.alert)
+                    .padding(.horizontal, 12).padding(.bottom, 8)
+            }
             Hairline()
             ForEach(rows, id: \.holdingId) { row in
-                MissingLine(row: row) { edit(row.holdingId) }
+                MissingLine(row: row, busy: marking.contains(row.holdingId), open: { edit(row.holdingId) }) { markAsPayingNothing(row) }
                 Hairline()
             }
+        }
+    }
+
+    /// Writes down that the holding pays nothing, which takes it off the
+    /// list: a monthly income of zero on a property, a yield (or interest
+    /// rate) of zero on anything else.
+    private func markAsPayingNothing(_ row: IncomeMissing) {
+        guard let holding = view.holdings.first(where: { $0.id == row.holdingId }) else { return }
+        var changes = HoldingChanges()
+        let property = holding.priceSource == "manual" && holding.bond == nil
+            && holding.assetType.caseInsensitiveCompare("Real estate") == .orderedSame
+        if property { changes.incomeMonthly = 0 } else { changes.yieldPct = 0 }
+        marking.insert(row.holdingId)
+        markProblem = nil
+        Task {
+            do {
+                try await model.saveHolding(id: row.holdingId, changes: changes, lotEdits: [], newLots: [], deleted: [])
+            } catch {
+                markProblem = "\(row.name) was not changed: \(error.localizedDescription)"
+            }
+            marking.remove(row.holdingId)
         }
     }
 }
@@ -343,35 +374,48 @@ private struct IncomeLine: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(action == nil)
+        // Not disabled: that would grey the total row out.
+        .allowsHitTesting(action != nil)
         .onHover { hovering = $0 }
     }
 }
 
 private struct MissingLine: View {
     let row: IncomeMissing
-    let action: () -> Void
+    /// Being saved as paying nothing.
+    let busy: Bool
+    let open: () -> Void
+    let payNothing: () -> Void
     @State private var hovering = false
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 0) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(row.name).font(.system(size: 14)).foregroundStyle(Ink.text).lineLimit(1)
-                    Text(row.wanting == "rate"
-                         ? "No rate entered. Open it to add the rate it pays, or 0 if it pays none."
-                         : "No income entered. Open it to add a yield or a yearly amount, or mark it as paying none.")
-                        .font(.system(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
+        HStack(spacing: 8) {
+            Button(action: open) {
+                HStack(spacing: 0) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(row.name).font(.system(size: 14)).foregroundStyle(Ink.text).lineLimit(1)
+                        Text(row.wanting == "rate"
+                             ? "No interest rate entered. Open it to add one."
+                             : "No income entered. Open it to add a yield or a yearly amount.")
+                            .font(.system(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
+                    }
+                    Spacer(minLength: 12)
+                    Text(Format.money(row.value)).font(.figure).foregroundStyle(Ink.muted)
                 }
-                Spacer(minLength: 12)
-                Text(Format.money(row.value)).font(.figure).foregroundStyle(Ink.muted)
+                .padding(.vertical, 9)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .background(RoundedRectangle(cornerRadius: 10).fill(hovering ? Ink.surface : .clear))
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            Button(busy ? "Saving" : row.wanting == "rate" ? "Pays no interest" : "Pays no income", action: payNothing)
+                .buttonStyle(QuietButtonStyle())
+                .disabled(busy)
+                .frame(width: 128, alignment: .trailing)
+                .help(row.wanting == "rate"
+                      ? "Sets its interest rate to 0 and takes it off this list"
+                      : "Marks it as paying no income and takes it off this list")
         }
-        .buttonStyle(.plain)
+        .padding(.leading, 12)
+        .background(RoundedRectangle(cornerRadius: 10).fill(hovering ? Ink.surface : .clear))
         .onHover { hovering = $0 }
     }
 }
