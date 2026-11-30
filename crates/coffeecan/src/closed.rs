@@ -1,0 +1,514 @@
+//! Positions that have been sold: what each lot cost, what it fetched and
+//! what it paid while it was held, kept after the holding itself is gone.
+//!
+//! A sale moves a lot, or part of one, to the Closed tab as a row that
+//! stands on its own: it carries the holding's name and labels, the account
+//! and owner, and the lot's share of every payment recorded while it was
+//! held. Nothing else in the sheet is needed to read it later.
+
+use crate::dates;
+use crate::model::{self, Book, Holding, Lot};
+use crate::performance::{xirr, Flow};
+use crate::valuation::PortfolioView;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// A lot's share of one payment received while it was held.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct ClosedPayment {
+    /// `YYYY-MM-DD`.
+    pub date: String,
+    pub amount: f64,
+}
+
+/// A lot that was sold, as the Closed tab holds it. Amounts are in
+/// `currency`.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct ClosedLot {
+    /// The holding's symbol or name when it was sold.
+    pub holding: String,
+    pub name: String,
+    pub asset_type: String,
+    pub subtype: String,
+    pub theme: String,
+    pub account: String,
+    pub owner: String,
+    pub tax_treatment: String,
+    pub quantity: f64,
+    /// `YYYY-MM-DD`, when it is known.
+    pub purchase_date: Option<String>,
+    /// What the part sold had cost.
+    pub cost: Option<f64>,
+    /// `YYYY-MM-DD`.
+    pub sale_date: String,
+    /// What the sale brought in, in all.
+    pub proceeds: f64,
+    /// What it paid while held. The sum of `payments` when there are any.
+    pub income: f64,
+    pub payments: Vec<ClosedPayment>,
+    pub currency: String,
+    pub note: String,
+    /// View currency per unit of `currency`, today. Filled in for the view.
+    #[serde(default)]
+    pub to_view: Option<f64>,
+}
+
+/// The payments as a cell holds them: `2026-03-01: 45; 2026-09-01: 60`.
+pub fn payments_cell(payments: &[ClosedPayment]) -> String {
+    payments
+        .iter()
+        .map(|p| format!("{}: {}", p.date, p.amount))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// Reads [`payments_cell`] back. A part that is not a date and an amount is
+/// passed over.
+pub fn parse_payments(text: &str) -> Vec<ClosedPayment> {
+    text.split(';')
+        .filter_map(|part| {
+            let (date, amount) = part.split_once(':')?;
+            let date = date.trim();
+            dates::parse_iso(date)?;
+            let amount: f64 = amount.trim().replace(',', "").parse().ok()?;
+            amount.is_finite().then(|| ClosedPayment {
+                date: date.to_string(),
+                amount,
+            })
+        })
+        .collect()
+}
+
+/// One lot, or part of one, being sold.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct Sale {
+    pub lot_id: String,
+    /// How much of the lot is sold: no more than it holds.
+    pub quantity: f64,
+    /// What this part fetched, in the holding's currency.
+    pub proceeds: f64,
+}
+
+/// How much of a holding was held on `day`: the lots it has now that were
+/// bought by then, and what has since been sold but was still held. A lot
+/// with no purchase date counts as held all along.
+pub fn held_on(lots: &[(f64, Option<i64>)], sold: &[(f64, Option<i64>, i64)], day: i64) -> f64 {
+    let open: f64 = lots
+        .iter()
+        .filter(|(_, bought)| bought.is_none_or(|b| b <= day))
+        .map(|(quantity, _)| quantity)
+        .sum();
+    let gone: f64 = sold
+        .iter()
+        .filter(|(_, bought, sale)| bought.is_none_or(|b| b <= day) && day < *sale)
+        .map(|(quantity, _, _)| quantity)
+        .sum();
+    open + gone
+}
+
+/// To the cent: a share of an amount has no end otherwise.
+fn cents(amount: f64) -> f64 {
+    (amount * 100.0).round() / 100.0
+}
+
+/// The rows for the Closed tab when `sales` of `holding` are made on
+/// `date`: each with the lot's share of what the holding is recorded as
+/// having paid between its purchase and the sale.
+pub fn closed_rows(
+    book: &Book,
+    holding: &Holding,
+    sales: &[(&Lot, f64, f64)],
+    date: &str,
+    note: &str,
+) -> Vec<ClosedLot> {
+    let key = model::normalize_key(&holding.key);
+    let day_of = |text: Option<&str>| text.and_then(dates::parse_iso);
+    let sale_day = dates::parse_iso(date).unwrap_or(i64::MAX);
+    let lots: Vec<(f64, Option<i64>)> = holding
+        .lots
+        .iter()
+        .map(|l| {
+            (
+                l.quantity.unwrap_or(0.0),
+                day_of(l.purchase_date.as_deref()),
+            )
+        })
+        .collect();
+    let sold: Vec<(f64, Option<i64>, i64)> = book
+        .closed
+        .iter()
+        .filter(|c| model::normalize_key(&c.holding) == key)
+        .filter_map(|c| {
+            Some((
+                c.quantity,
+                day_of(c.purchase_date.as_deref()),
+                dates::parse_iso(&c.sale_date)?,
+            ))
+        })
+        .collect();
+    sales
+        .iter()
+        .map(|(lot, quantity, proceeds)| {
+            let bought = day_of(lot.purchase_date.as_deref());
+            let whole = lot.quantity.unwrap_or(0.0);
+            let part = if whole != 0.0 { quantity / whole } else { 0.0 };
+            let payments: Vec<ClosedPayment> = book
+                .distributions
+                .iter()
+                .filter(|d| model::normalize_key(&d.holding) == key)
+                .filter_map(|d| {
+                    let day = dates::parse_iso(&d.date)?;
+                    if bought.is_some_and(|b| day < b) || day > sale_day {
+                        return None;
+                    }
+                    let held = held_on(&lots, &sold, day);
+                    (held > 0.0).then(|| ClosedPayment {
+                        date: d.date.clone(),
+                        amount: cents(d.amount * quantity / held),
+                    })
+                })
+                .collect();
+            ClosedLot {
+                holding: holding.key.clone(),
+                name: holding.name.clone(),
+                asset_type: holding.asset_type.clone(),
+                subtype: holding.subtype.clone(),
+                theme: holding.theme.clone(),
+                account: lot.account.clone(),
+                owner: lot.owner.clone(),
+                tax_treatment: lot.tax_treatment.clone(),
+                quantity: *quantity,
+                purchase_date: lot.purchase_date.clone(),
+                cost: lot.cost_basis.map(|c| cents(c * part)),
+                sale_date: date.to_string(),
+                proceeds: *proceeds,
+                income: payments.iter().map(|p| p.amount).sum(),
+                payments,
+                currency: holding.currency.clone(),
+                note: note.trim().to_string(),
+                to_view: None,
+            }
+        })
+        .collect()
+}
+
+/// A way to group what was sold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+pub enum ClosedCut {
+    Holding,
+    AssetType,
+    Subtype,
+    Theme,
+    Account,
+    Owner,
+    Tax,
+    /// The year of the sale.
+    Year,
+}
+
+/// The figures for a set of sold lots, in the view currency at today's
+/// exchange rates.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct ClosedMeasure {
+    pub lots: u32,
+    /// Lots with a cost and a purchase date, which the returns are over.
+    pub measured: u32,
+    pub cost: f64,
+    pub proceeds: f64,
+    pub income: f64,
+    /// Proceeds and income less cost, over the measured lots.
+    pub gain: f64,
+    pub simple_pct: Option<f64>,
+    /// The money-weighted return, as a percent a year.
+    pub annual_pct: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct ClosedRow {
+    pub lot: ClosedLot,
+    /// Days from purchase to sale, when both are known.
+    pub days: Option<u32>,
+    pub measure: ClosedMeasure,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct ClosedGroup {
+    pub label: String,
+    pub measure: ClosedMeasure,
+    /// Latest sale first.
+    pub rows: Vec<ClosedRow>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct ClosedReport {
+    pub total: ClosedMeasure,
+    /// Largest gain first.
+    pub groups: Vec<ClosedGroup>,
+    /// How many sold lots there are before the search narrows them.
+    pub all: u32,
+}
+
+/// The dated money of one sold lot, in the view currency: cost out, what it
+/// paid and what it fetched back. `None` without a cost, a purchase date or
+/// an exchange rate.
+fn flows(lot: &ClosedLot) -> Option<Vec<Flow>> {
+    let rate = lot.to_view?;
+    let cost = lot.cost.filter(|c| *c > 0.0)?;
+    let bought = lot.purchase_date.as_deref().and_then(dates::parse_iso)?;
+    let sold = dates::parse_iso(&lot.sale_date)?;
+    let mut flows = vec![Flow {
+        day: bought,
+        amount: -cost * rate,
+    }];
+    if lot.payments.is_empty() {
+        // Only a total is known: it counts on the day of the sale.
+        if lot.income != 0.0 {
+            flows.push(Flow {
+                day: sold,
+                amount: lot.income * rate,
+            });
+        }
+    } else {
+        flows.extend(lot.payments.iter().filter_map(|p| {
+            Some(Flow {
+                day: dates::parse_iso(&p.date)?,
+                amount: p.amount * rate,
+            })
+        }));
+    }
+    flows.push(Flow {
+        day: sold,
+        amount: lot.proceeds * rate,
+    });
+    Some(flows)
+}
+
+fn measure(lots: &[&ClosedLot]) -> ClosedMeasure {
+    let mut result = ClosedMeasure {
+        lots: lots.len() as u32,
+        ..Default::default()
+    };
+    let mut all: Vec<Flow> = Vec::new();
+    for lot in lots {
+        let rate = lot.to_view.unwrap_or(0.0);
+        result.proceeds += lot.proceeds * rate;
+        result.income += lot.income * rate;
+        if let Some(own) = flows(lot) {
+            result.measured += 1;
+            result.cost += lot.cost.unwrap_or(0.0) * rate;
+            result.gain += (lot.proceeds + lot.income - lot.cost.unwrap_or(0.0)) * rate;
+            all.extend(own);
+        }
+    }
+    result.simple_pct = (result.cost > 0.0).then(|| result.gain / result.cost * 100.0);
+    result.annual_pct = xirr(&all).map(|r| r * 100.0);
+    result
+}
+
+fn label(lot: &ClosedLot, by: ClosedCut) -> String {
+    match by {
+        ClosedCut::Holding if lot.name.trim().is_empty() => lot.holding.trim().to_string(),
+        ClosedCut::Holding => lot.name.trim().to_string(),
+        ClosedCut::AssetType => lot.asset_type.trim().to_string(),
+        ClosedCut::Subtype => lot.subtype.trim().to_string(),
+        ClosedCut::Theme => lot.theme.trim().to_string(),
+        ClosedCut::Account => lot.account.trim().to_string(),
+        ClosedCut::Owner => lot.owner.trim().to_string(),
+        ClosedCut::Tax => lot.tax_treatment.trim().to_string(),
+        ClosedCut::Year => lot.sale_date.chars().take(4).collect(),
+    }
+}
+
+/// What was sold, grouped, with returns. `search` keeps the lots whose name,
+/// labels, account, owner, dates or note contain every word of it; `owner`
+/// keeps one owner's.
+pub fn report(
+    view: &PortfolioView,
+    by: ClosedCut,
+    search: &str,
+    owner: Option<&str>,
+) -> ClosedReport {
+    let words: Vec<String> = search
+        .split_whitespace()
+        .map(|w| w.to_lowercase())
+        .collect();
+    let kept: Vec<&ClosedLot> = view
+        .closed
+        .iter()
+        .filter(|lot| owner.is_none_or(|o| lot.owner.trim() == o.trim()))
+        .filter(|lot| {
+            let text = [
+                lot.holding.as_str(),
+                &lot.name,
+                &lot.asset_type,
+                &lot.subtype,
+                &lot.theme,
+                &lot.account,
+                &lot.owner,
+                &lot.tax_treatment,
+                &lot.sale_date,
+                lot.purchase_date.as_deref().unwrap_or(""),
+                &lot.note,
+            ]
+            .join(" ")
+            .to_lowercase();
+            words.iter().all(|w| text.contains(w))
+        })
+        .collect();
+    let mut by_label: BTreeMap<String, Vec<&ClosedLot>> = BTreeMap::new();
+    for lot in &kept {
+        by_label.entry(label(lot, by)).or_default().push(lot);
+    }
+    let mut groups: Vec<ClosedGroup> = by_label
+        .into_iter()
+        .map(|(label, mut lots)| {
+            lots.sort_by(|a, b| b.sale_date.cmp(&a.sale_date).then(a.name.cmp(&b.name)));
+            ClosedGroup {
+                label,
+                measure: measure(&lots),
+                rows: lots
+                    .iter()
+                    .map(|lot| ClosedRow {
+                        lot: (*lot).clone(),
+                        days: lot
+                            .purchase_date
+                            .as_deref()
+                            .and_then(dates::parse_iso)
+                            .zip(dates::parse_iso(&lot.sale_date))
+                            .map(|(bought, sold)| (sold - bought).max(0) as u32),
+                        measure: measure(&[lot]),
+                    })
+                    .collect(),
+            }
+        })
+        .collect();
+    if by == ClosedCut::Year {
+        groups.sort_by(|a, b| b.label.cmp(&a.label));
+    } else {
+        groups.sort_by(|a, b| {
+            b.measure
+                .gain
+                .total_cmp(&a.measure.gain)
+                .then_with(|| a.label.cmp(&b.label))
+        });
+    }
+    ClosedReport {
+        total: measure(&kept),
+        groups,
+        all: view.closed.len() as u32,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn close(a: f64, b: f64) -> bool {
+        (a - b).abs() < 1e-6
+    }
+
+    fn sold(
+        name: &str,
+        kind: &str,
+        bought: Option<&str>,
+        cost: Option<f64>,
+        date: &str,
+        proceeds: f64,
+    ) -> ClosedLot {
+        ClosedLot {
+            holding: name.into(),
+            name: name.into(),
+            asset_type: kind.into(),
+            quantity: 10.0,
+            purchase_date: bought.map(str::to_string),
+            cost,
+            sale_date: date.into(),
+            proceeds,
+            currency: "USD".into(),
+            to_view: Some(1.0),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_sold_lot_is_measured_from_purchase_to_sale_with_what_it_paid() {
+        // 1,000 in, 50 a year later, 1,160 back after two years.
+        let mut lot = sold(
+            "AAA",
+            "Stocks",
+            Some("2024-01-01"),
+            Some(1000.0),
+            "2026-01-01",
+            1160.0,
+        );
+        lot.payments = vec![ClosedPayment {
+            date: "2025-01-01".into(),
+            amount: 50.0,
+        }];
+        lot.income = 50.0;
+        // A loss, and one with no cost that cannot be measured.
+        let loser = sold(
+            "BBB",
+            "Crypto",
+            Some("2025-01-01"),
+            Some(500.0),
+            "2025-07-01",
+            400.0,
+        );
+        let unknown = sold("CCC", "Stocks", None, None, "2026-03-01", 300.0);
+        let view = PortfolioView {
+            closed: vec![lot, loser, unknown],
+            ..Default::default()
+        };
+        let all = report(&view, ClosedCut::Holding, "", None);
+        assert_eq!((all.total.lots, all.total.measured, all.all), (3, 2, 3));
+        assert!(close(all.total.cost, 1500.0));
+        assert!(close(all.total.proceeds, 1860.0));
+        assert!(close(all.total.income, 50.0));
+        // 210 on the first, minus 100 on the second.
+        assert!(close(all.total.gain, 110.0));
+        // Largest gain first.
+        let names: Vec<&str> = all.groups.iter().map(|g| g.label.as_str()).collect();
+        assert_eq!(names, vec!["AAA", "CCC", "BBB"]);
+        let first = &all.groups[0].rows[0];
+        assert_eq!(first.days, Some(731));
+        assert!(close(first.measure.simple_pct.unwrap(), 21.0));
+        // 21% over two years with a payment halfway: a little over 10% a year.
+        let yearly = first.measure.annual_pct.unwrap();
+        assert!(yearly > 10.0 && yearly < 10.5, "{yearly}");
+        assert!(all.groups[1].rows[0].measure.simple_pct.is_none());
+
+        // By year, latest first; and a search narrows it.
+        let years = report(&view, ClosedCut::Year, "", None);
+        let labels: Vec<&str> = years.groups.iter().map(|g| g.label.as_str()).collect();
+        assert_eq!(labels, vec!["2026", "2025"]);
+        let found = report(&view, ClosedCut::AssetType, "crypto 2025", None);
+        assert_eq!((found.total.lots, found.all), (1, 3));
+        assert!(close(found.total.gain, -100.0));
+    }
+
+    #[test]
+    fn payments_are_read_from_and_written_to_a_cell() {
+        let payments = parse_payments("2026-03-01: 45; 2026-09-01:60.5; nonsense; 2026-13-01: 5");
+        assert_eq!(payments.len(), 2);
+        assert_eq!(payments_cell(&payments), "2026-03-01: 45; 2026-09-01: 60.5");
+    }
+
+    #[test]
+    fn what_was_held_counts_what_has_since_been_sold() {
+        let lots = [(30.0, Some(100)), (10.0, Some(300))];
+        let sold = [(20.0, Some(50), 250)];
+        assert!(close(held_on(&lots, &sold, 200), 50.0));
+        // After the sale, and after the second purchase.
+        assert!(close(held_on(&lots, &sold, 300), 40.0));
+        assert!(close(held_on(&lots, &sold, 60), 20.0));
+    }
+}

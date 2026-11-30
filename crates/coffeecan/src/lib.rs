@@ -7,6 +7,7 @@
 pub mod allocation;
 pub mod backfill;
 pub mod catalog;
+pub mod closed;
 pub mod dates;
 pub mod edits;
 pub mod error;
@@ -879,6 +880,22 @@ impl Engine {
     pub fn delete_account(&self, spreadsheet_id: &str, account_id: &str) -> Result<Synced> {
         self.edit(spreadsheet_id, |sheet, book| {
             edits::delete_account(sheet, book, account_id)
+        })
+    }
+
+    /// Records the sale of lots of a holding, or of parts of them, on
+    /// `date`: they move to the Closed tab with what they paid while held.
+    /// A holding with nothing left is removed.
+    pub fn close_lots(
+        &self,
+        spreadsheet_id: &str,
+        holding_id: &str,
+        date: &str,
+        sales: &[closed::Sale],
+        note: &str,
+    ) -> Result<Synced> {
+        self.edit(spreadsheet_id, |sheet, book| {
+            edits::close_lots(sheet, book, holding_id, date, sales, note)
         })
     }
 

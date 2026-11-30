@@ -174,6 +174,8 @@ pub struct Book {
     /// Income received, from the Distributions tab, in the order of its
     /// rows. Includes payments by holdings that are gone.
     pub distributions: Vec<DistributionRow>,
+    /// What has been sold, from the Closed tab, in the order of its rows.
+    pub closed: Vec<crate::closed::ClosedLot>,
     pub holdings: Vec<Holding>,
     pub accounts: Vec<Account>,
     pub orphan_lots: Vec<OrphanLot>,
@@ -643,6 +645,48 @@ fn build_distributions(sheet: &Spreadsheet) -> Vec<DistributionRow> {
         .collect()
 }
 
+/// The sold lots in the Closed tab. A row with no holding, no readable sale
+/// date or no proceeds is passed over.
+fn build_closed(sheet: &Spreadsheet) -> Vec<crate::closed::ClosedLot> {
+    let Some(tab) = sheet.tab(tab::CLOSED) else {
+        return Vec::new();
+    };
+    let reader = Reader::new(tab, tab::CLOSED);
+    tab.data_rows()
+        .filter_map(|row| {
+            let number = |key: &str| reader.cell(row, key).number().filter(|n| n.is_finite());
+            let holding = reader.text(row, "holding");
+            let sale_date = date_of(reader.cell(row, "sale_date")).ok().flatten()?;
+            let proceeds = number("proceeds")?;
+            let payments = crate::closed::parse_payments(&reader.text(row, "payments"));
+            let currency = Some(reader.text(row, "currency").to_uppercase())
+                .filter(|code| is_currency_code(code))
+                .unwrap_or_else(|| "USD".to_string());
+            (!holding.is_empty()).then(|| crate::closed::ClosedLot {
+                name: reader.text(row, "name"),
+                asset_type: reader.text(row, "type"),
+                subtype: reader.text(row, "subtype"),
+                theme: reader.text(row, "theme"),
+                account: reader.text(row, "account"),
+                owner: reader.text(row, "owner"),
+                tax_treatment: reader.text(row, "tax_treatment"),
+                quantity: number("quantity").unwrap_or(0.0),
+                purchase_date: date_of(reader.cell(row, "purchase_date")).ok().flatten(),
+                cost: number("cost_basis"),
+                // The sum typed in the sheet wins: the user may have corrected it.
+                income: number("income").unwrap_or_else(|| payments.iter().map(|p| p.amount).sum()),
+                payments,
+                sale_date,
+                proceeds,
+                currency,
+                note: reader.text(row, "note"),
+                holding,
+                to_view: None,
+            })
+        })
+        .collect()
+}
+
 /// A cell that says yes: TRUE, a number other than zero, or a word for it.
 fn truthy(value: &Computed) -> bool {
     match value {
@@ -1014,6 +1058,7 @@ pub fn build(
             tax: tax_inputs(&settings),
             plans: build_plans(sheet),
             distributions: build_distributions(sheet),
+            closed: build_closed(sheet),
             holdings,
             accounts,
             orphan_lots,

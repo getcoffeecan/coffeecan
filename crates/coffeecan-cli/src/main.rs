@@ -40,6 +40,9 @@ usage: coffeecan <command>
   set-account ACCOUNT-ID [name=N] [owner=O] [tax=T]
   rm-account ACCOUNT-ID        delete an account that holds nothing
   currency CCC                 change the view currency
+  sell HOLDING-ID YYYY-MM-DD LOT-ID QUANTITY PROCEEDS
+                               record the sale of a lot, or part of one
+  closed [SEARCH]              print what has been sold, with returns
   pay HOLDING-ID YYYY-MM-DD AMOUNT [KIND]
                                record a payment received from a holding
   plans [starter NAME]         print the target allocations; starter adds one from asset types
@@ -461,6 +464,56 @@ fn run(args: &[String]) -> Result<(), String> {
                 &engine()
                     .set_view_currency(&current_or(None)?, code)
                     .map_err(fail)?,
+            );
+            Ok(())
+        }
+        Some("sell") => {
+            let usage = "usage: coffeecan sell HOLDING-ID YYYY-MM-DD LOT-ID QUANTITY PROCEEDS";
+            let id = args.get(1).ok_or(usage)?;
+            let date = args.get(2).ok_or(usage)?;
+            let sale = coffeecan::closed::Sale {
+                lot_id: args.get(3).ok_or(usage)?.clone(),
+                quantity: number(args.get(4).ok_or(usage)?)?,
+                proceeds: number(args.get(5).ok_or(usage)?)?,
+            };
+            print_brief(
+                &engine()
+                    .close_lots(&current_or(None)?, id, date, &[sale], "")
+                    .map_err(fail)?,
+            );
+            Ok(())
+        }
+        Some("closed") => {
+            let synced = engine().sync(&current_or(None)?, false).map_err(fail)?;
+            let search = args.get(1).cloned().unwrap_or_default();
+            let report = coffeecan::closed::report(
+                &synced.view,
+                coffeecan::closed::ClosedCut::Holding,
+                &search,
+                None,
+            );
+            for group in &report.groups {
+                for row in &group.rows {
+                    println!(
+                        "  {:<18} {} -> {}  qty {:<8} cost {:>10} proceeds {:>10} income {:>8} gain {:>10} {:>7} a year",
+                        group.label,
+                        row.lot.purchase_date.as_deref().unwrap_or("-"),
+                        row.lot.sale_date,
+                        row.lot.quantity,
+                        money(Some(row.measure.cost)),
+                        money(Some(row.measure.proceeds)),
+                        money(Some(row.measure.income)),
+                        money(Some(row.measure.gain)),
+                        row.measure
+                            .annual_pct
+                            .map_or("-".to_string(), |p| format!("{p:+.1}%")),
+                    );
+                }
+            }
+            println!(
+                "{} sold lots, gain {}",
+                report.total.lots,
+                money(Some(report.total.gain))
             );
             Ok(())
         }

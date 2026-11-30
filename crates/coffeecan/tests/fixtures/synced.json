@@ -2680,6 +2680,527 @@
      ]
     }
    ]
+  },
+  {
+   "properties": {
+    "sheetId": 62,
+    "title": "Closed",
+    "index": 102,
+    "gridProperties": {
+     "rowCount": 200,
+     "columnCount": 17
+    }
+   },
+   "developerMetadata": [
+    {
+     "metadataId": 940000,
+     "metadataKey": "cc.tab",
+     "metadataValue": "closed"
+    }
+   ],
+   "data": [
+    {
+     "rowData": [
+      {
+       "values": [
+        {
+         "userEnteredValue": {
+          "stringValue": "Holding"
+         },
+         "effectiveValue": {
+          "stringValue": "Holding"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Name"
+         },
+         "effectiveValue": {
+          "stringValue": "Name"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Asset type"
+         },
+         "effectiveValue": {
+          "stringValue": "Asset type"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Subtype"
+         },
+         "effectiveValue": {
+          "stringValue": "Subtype"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Theme"
+         },
+         "effectiveValue": {
+          "stringValue": "Theme"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Account"
+         },
+         "effectiveValue": {
+          "stringValue": "Account"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Owner"
+         },
+         "effectiveValue": {
+          "stringValue": "Owner"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Tax treatment"
+         },
+         "effectiveValue": {
+          "stringValue": "Tax treatment"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Quantity"
+         },
+         "effectiveValue": {
+          "stringValue": "Quantity"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Purchase date"
+         },
+         "effectiveValue": {
+          "stringValue": "Purchase date"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Cost basis"
+         },
+         "effectiveValue": {
+          "stringValue": "Cost basis"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Sale date"
+         },
+         "effectiveValue": {
+          "stringValue": "Sale date"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Proceeds"
+         },
+         "effectiveValue": {
+          "stringValue": "Proceeds"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Income received"
+         },
+         "effectiveValue": {
+          "stringValue": "Income received"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Payments"
+         },
+         "effectiveValue": {
+          "stringValue": "Payments"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Currency"
+         },
+         "effectiveValue": {
+          "stringValue": "Currency"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Note"
+         },
+         "effectiveValue": {
+          "stringValue": "Note"
+         }
+        }
+       ]
+      }
+     ],
+     "rowMetadata": [
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {}
+     ],
+     "columnMetadata": [
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 940010,
+         "metadataKey": "cc.col",
+         "metadataValue": "holding"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 940011,
+         "metadataKey": "cc.col",
+         "metadataValue": "name"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 940012,
+         "metadataKey": "cc.col",
+         "metadataValue": "type"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 940013,
+         "metadataKey": "cc.col",
+         "metadataValue": "subtype"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 940014,
+         "metadataKey": "cc.col",
+         "metadataValue": "theme"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 940015,
+         "metadataKey": "cc.col",
+         "metadataValue": "account"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 940016,
+         "metadataKey": "cc.col",
+         "metadataValue": "owner"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 940017,
+         "metadataKey": "cc.col",
+         "metadataValue": "tax_treatment"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 940018,
+         "metadataKey": "cc.col",
+         "metadataValue": "quantity"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 940019,
+         "metadataKey": "cc.col",
+         "metadataValue": "purchase_date"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 940020,
+         "metadataKey": "cc.col",
+         "metadataValue": "cost_basis"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 940021,
+         "metadataKey": "cc.col",
+         "metadataValue": "sale_date"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 940022,
+         "metadataKey": "cc.col",
+         "metadataValue": "proceeds"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 940023,
+         "metadataKey": "cc.col",
+         "metadataValue": "income"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 940024,
+         "metadataKey": "cc.col",
+         "metadataValue": "payments"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 940025,
+         "metadataKey": "cc.col",
+         "metadataValue": "currency"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 940026,
+         "metadataKey": "cc.col",
+         "metadataValue": "note"
+        }
+       ]
+      }
+     ]
+    }
+   ]
   }
  ],
  "developerMetadata": [

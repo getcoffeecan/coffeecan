@@ -1052,6 +1052,7 @@ mod tests {
             tax: Default::default(),
             plans: Vec::new(),
             distributions: Vec::new(),
+            closed: Vec::new(),
             holdings: vec![
                 vod,
                 house,

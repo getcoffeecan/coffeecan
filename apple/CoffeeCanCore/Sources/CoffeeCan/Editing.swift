@@ -363,6 +363,14 @@ struct HoldingEditor: View {
     @State private var countsAs = ""
     /// Income received from the holding, as typed.
     @State private var payments: [PaymentDraft] = []
+    // Recording a sale. The form is shown when `selling` is on.
+    @State private var selling = false
+    @State private var saleDate = ""
+    @State private var salePrice = ""
+    @State private var saleTotal = ""
+    @State private var saleNote = ""
+    /// How much of each lot is sold, as typed, by lot id.
+    @State private var saleQuantities: [String: String] = [:]
 
     @State private var check: SymbolCheck?
     @State private var checking = false
@@ -448,6 +456,7 @@ struct HoldingEditor: View {
                     }
                     lotsSection
                     if existing != nil, !debt, !isDebt { paymentsSection }
+                    if let holding = existing, !holding.debt, !holding.lots.isEmpty { saleSection(holding) }
                 }
                 .padding(.horizontal, 28)
                 .padding(.bottom, 28)
@@ -1566,6 +1575,112 @@ struct HoldingEditor: View {
         try await model.saveHolding(id: holding.id, changes: changes, lotEdits: edits, newLots: added, deleted: deleted)
         if received != holding.distributions {
             try await model.saveDistributions(holdingId: holding.id, payments: received)
+        }
+    }
+
+    // MARK: Selling
+
+    /// Lots whose quantity is a number of units, which can be sold in part.
+    /// The presets keep shares and balances there, so they are sold whole.
+    private var sellsByUnit: Bool { kind == .market && !isGold }
+
+    private func saleSection(_ holding: HoldingView) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Eyebrow("Sold it?")
+            if !selling {
+                Button("Record a sale") {
+                    selling = true
+                    if saleDate.isEmpty { saleDate = Dates.show(Dates.iso(Date())) }
+                    for lot in holding.lots where saleQuantities[lot.id] == nil {
+                        saleQuantities[lot.id] = lot.quantity.map(plain) ?? ""
+                    }
+                }
+                .buttonStyle(QuietButtonStyle()).padding(.leading, -10)
+            } else {
+                HStack(spacing: 10) {
+                    Field(label: "Sale date", text: $saleDate, kind: .date, prompt: Dates.show("2026-11-20")).frame(width: 130)
+                    if sellsByUnit {
+                        Field(label: costCurrency.isEmpty ? "Price per unit" : "Price per unit, \(costCurrency)", text: $salePrice, kind: .number, prompt: "Or the total")
+                    }
+                    Field(label: costCurrency.isEmpty ? "Total proceeds" : "Total proceeds, \(costCurrency)", text: $saleTotal, kind: .number,
+                          prompt: sellsByUnit ? "Or the price" : "What it fetched")
+                }
+                if sellsByUnit {
+                    ForEach(holding.lots, id: \.id) { lot in
+                        HStack(alignment: .bottom, spacing: 10) {
+                            Field(label: lot.id == holding.lots.first?.id ? "Quantity sold" : "",
+                                  text: Binding(get: { saleQuantities[lot.id] ?? "" }, set: { saleQuantities[lot.id] = $0 }),
+                                  kind: .number, prompt: "0 to keep it")
+                                .frame(width: 130)
+                            Text("of \(Format.quantity(lot.quantity ?? 0))\(lot.purchaseDate.map { ", bought \(Dates.show($0))" } ?? "")\(lot.account.isEmpty ? "" : ", \(lot.account)")")
+                                .font(.body13).foregroundStyle(Ink.muted).lineLimit(1).padding(.bottom, 8)
+                        }
+                    }
+                } else {
+                    hint("This records the sale of all of it.")
+                }
+                Field(label: "Note", text: $saleNote, prompt: "Optional: why you sold, for later")
+                hint("What is sold moves to Closed with its cost, the sale and its share of every payment recorded above, and leaves your portfolio. Other changes on this page are not saved by this button.")
+                HStack(spacing: 6) {
+                    Button(saving ? "Saving" : "Record the sale") { sell(holding) }
+                        .buttonStyle(PrimaryButtonStyle()).disabled(saving)
+                    Button("Cancel") { selling = false }.buttonStyle(QuietButtonStyle()).disabled(saving)
+                }
+            }
+        }
+    }
+
+    /// The lots being sold, with how much of each and what each fetched.
+    private func sales(_ holding: HoldingView) throws -> [Sale] {
+        var parts: [(id: String, quantity: Double)] = []
+        for lot in holding.lots {
+            let whole = lot.quantity ?? 0
+            guard sellsByUnit else {
+                parts.append((lot.id, whole))
+                continue
+            }
+            let typed = (saleQuantities[lot.id] ?? "").trimmingCharacters(in: .whitespaces)
+            if typed.isEmpty { continue }
+            guard let quantity = parseNumber(typed), quantity >= 0 else { throw FormError("“\(typed)” is not a number for the quantity sold.") }
+            if quantity > whole * 1.000000001 { throw FormError("A lot holds \(Format.quantity(whole)); \(Format.quantity(quantity)) is more than that.") }
+            if quantity > 0 { parts.append((lot.id, quantity)) }
+        }
+        let sold = parts.reduce(0) { $0 + $1.quantity }
+        guard sold > 0 else { throw FormError("Enter how much was sold.") }
+        // The total wins when both are typed.
+        let total: Double
+        if let typed = parseNumber(saleTotal) {
+            total = typed
+        } else if sellsByUnit, let price = parseNumber(salePrice) {
+            total = price * sold
+        } else {
+            throw FormError(sellsByUnit ? "Enter the price per unit or the total proceeds." : "Enter what the sale fetched in total.")
+        }
+        guard total >= 0 else { throw FormError("The proceeds cannot be below zero.") }
+        return parts.map { Sale(lotId: $0.id, quantity: $0.quantity, proceeds: total * $0.quantity / sold) }
+    }
+
+    private func sell(_ holding: HoldingView) {
+        problem = nil
+        do {
+            guard let date = Dates.normal(saleDate) else { throw FormError("Write the sale date as \(Dates.hint("2026-11-20")).") }
+            let parts = try sales(holding)
+            saving = true
+            Task {
+                do {
+                    try await model.closeLots(holdingId: holding.id, date: date, sales: parts, note: saleNote)
+                    dismiss()
+                } catch CoffeeCanError.InvalidInput(let message) {
+                    problem = message.prefix(1).uppercased() + message.dropFirst() + "."
+                } catch {
+                    problem = error.localizedDescription
+                }
+                saving = false
+            }
+        } catch let error as FormError {
+            problem = error.message
+        } catch {
+            problem = error.localizedDescription
         }
     }
 

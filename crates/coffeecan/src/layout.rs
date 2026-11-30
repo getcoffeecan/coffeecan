@@ -39,6 +39,7 @@ pub mod tab {
     pub const ACCOUNTS: &str = "accounts";
     pub const TARGETS: &str = "targets";
     pub const DISTRIBUTIONS: &str = "distributions";
+    pub const CLOSED: &str = "closed";
     pub const RATES: &str = "rates";
     pub const SETTINGS: &str = "settings";
     pub const SNAPSHOTS: &str = "snapshots";
@@ -252,6 +253,36 @@ pub const TABS: &[TabSpec] = &[
             col("amount", "Amount"),
             // Free text: dividend, interest, rent, distribution and so on.
             col("kind", "Kind"),
+            col("note", "Note"),
+        ],
+    },
+    // What has been sold: a row per lot, or part of one, that stands on its
+    // own once the holding is gone.
+    TabSpec {
+        key: tab::CLOSED,
+        title: "Closed",
+        initial_rows: 200,
+        columns: &[
+            col("holding", "Holding"),
+            col("name", "Name"),
+            col("type", "Asset type"),
+            col("subtype", "Subtype"),
+            col("theme", "Theme"),
+            col("account", "Account"),
+            col("owner", "Owner"),
+            col("tax_treatment", "Tax treatment"),
+            col("quantity", "Quantity"),
+            col("purchase_date", "Purchase date"),
+            // What the part sold had cost, in `currency`.
+            col("cost_basis", "Cost basis"),
+            col("sale_date", "Sale date"),
+            // What the sale brought in, in all.
+            col("proceeds", "Proceeds"),
+            // What it paid while held, and the payments behind that sum,
+            // such as `2026-03-01: 45; 2026-09-01: 60`.
+            col("income", "Income received"),
+            col("payments", "Payments"),
+            col("currency", "Currency"),
             col("note", "Note"),
         ],
     },

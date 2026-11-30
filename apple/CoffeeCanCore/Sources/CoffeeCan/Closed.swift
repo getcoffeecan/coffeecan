@@ -1,0 +1,224 @@
+// What has been sold: each lot's cost, what it fetched, what it paid while
+// held and the return that makes, to search and to look back on. The rows
+// live in the spreadsheet's Closed tab; the sums are done in the core.
+
+import CoffeeCanCore
+import SwiftUI
+
+private enum ClosedColumn {
+    static let money: CGFloat = 100
+    static let rate: CGFloat = 74
+}
+
+struct ClosedView: View {
+    /// The whole portfolio: sold lots are narrowed to an owner in the core.
+    let view: PortfolioView
+    let owner: String?
+
+    @EnvironmentObject private var model: AppModel
+    @State private var by = ClosedCut.holding
+    @State private var search = ""
+    @State private var expanded: Set<String> = []
+
+    private static let cuts: [(ClosedCut, String)] = [
+        (.holding, "Holding"), (.year, "Year sold"), (.assetType, "Asset type"), (.subtype, "Subtype"),
+        (.theme, "Theme"), (.account, "Account"), (.owner, "Owner"), (.tax, "Tax"),
+    ]
+
+    var body: some View {
+        let result = closedReport(view: view, by: by, search: search, owner: owner)
+        VStack(alignment: .leading, spacing: 0) {
+            Eyebrow("Closed")
+            if result.all == 0 {
+                Text("Nothing sold yet. When you sell something, open it and use “Record a sale” at the bottom of its page: it moves here with what it cost, what it fetched and what it paid you while you held it.")
+                    .font(.body14).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: 560, minHeight: 140, alignment: .leading)
+            } else {
+                headline(result.total).padding(.top, 18).id(model.hideBalances)
+                notes(result).padding(.top, 18)
+                controls.padding(.top, 30)
+                if result.total.lots == 0 {
+                    Text("Nothing sold matches “\(search)”.").font(.body14).foregroundStyle(Ink.muted)
+                        .frame(maxWidth: .infinity, minHeight: 120)
+                } else {
+                    table(result).padding(.top, 14).id(model.hideBalances)
+                }
+            }
+        }
+    }
+
+    // MARK: Headline
+
+    private func headline(_ total: ClosedMeasure) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text(Format.signedMoney(total.gain))
+                    .font(.system(size: 60, weight: .semibold))
+                    .tracking(-2)
+                    .monospacedDigit()
+                    .foregroundStyle(Ink.text)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("realised").font(.system(size: 16, weight: .medium)).foregroundStyle(Ink.muted)
+                    Text("on \(total.measured) sold lot\(total.measured == 1 ? "" : "s")").font(.system(size: 13)).foregroundStyle(Ink.faint)
+                }
+            }
+            HStack(alignment: .top, spacing: 34) {
+                stat("Return in all", total.simplePct.map { Format.percent($0) } ?? "–")
+                stat("A year", total.annualPct.map { Format.percent($0) } ?? "–")
+                stat("Cost", Format.money(total.cost))
+                stat("Proceeds", Format.money(total.proceeds))
+                stat("Income while held", Format.money(total.income))
+            }
+            .padding(.top, 6)
+        }
+    }
+
+    private func stat(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Eyebrow(label)
+            Text(value).font(.system(size: 16, weight: .medium)).monospacedDigit().foregroundStyle(Ink.text)
+        }
+    }
+
+    private func notes(_ result: ClosedReport) -> some View {
+        var lines = ["Gain is proceeds plus income received while held, less cost. The yearly return weighs each amount by its date. Amounts in other currencies are converted at today's rate."]
+        let unmeasured = result.total.lots - result.total.measured
+        if unmeasured > 0 {
+            lines.append("\(unmeasured) sold lot\(unmeasured == 1 ? " has" : "s have") no cost or no purchase date, so \(unmeasured == 1 ? "it is" : "they are") listed but not in the returns. You can fill these in on the Closed tab of your spreadsheet.")
+        }
+        return VStack(alignment: .leading, spacing: 4) {
+            ForEach(lines, id: \.self) { line in
+                Text(line).font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    // MARK: Controls
+
+    private var controls: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Field(label: "", text: $search, prompt: "Search: a name, an account, an owner, a year, a word from a note")
+                .frame(maxWidth: 460)
+            HStack(spacing: 10) {
+                Text("By").font(.body13).foregroundStyle(Ink.faint)
+                Tabs(options: Self.cuts, selection: $by)
+            }
+        }
+    }
+
+    // MARK: Table
+
+    private func table(_ result: ClosedReport) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 0) {
+                Eyebrow(Self.cuts.first { $0.0 == by }?.1 ?? "")
+                Spacer()
+                Eyebrow("Cost").frame(width: ClosedColumn.money, alignment: .trailing)
+                Eyebrow("Proceeds").frame(width: ClosedColumn.money, alignment: .trailing)
+                Eyebrow("Income").frame(width: ClosedColumn.money, alignment: .trailing)
+                Eyebrow("Gain").frame(width: ClosedColumn.money, alignment: .trailing)
+                Eyebrow("Return").frame(width: ClosedColumn.rate, alignment: .trailing)
+                Eyebrow("A year").frame(width: ClosedColumn.rate, alignment: .trailing)
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 8)
+            Hairline()
+            ForEach(result.groups, id: \.label) { group in
+                // A search opens everything it finds.
+                let isOpen = expanded.contains(group.label) || !search.trimmingCharacters(in: .whitespaces).isEmpty
+                ClosedLine(name: group.label.isEmpty ? "None" : group.label,
+                           detail: "\(group.rows.count) sold lot\(group.rows.count == 1 ? "" : "s")",
+                           cost: group.measure.cost, measure: group.measure, strong: true, chevron: isOpen) {
+                    expanded.formSymmetricDifference([group.label])
+                }
+                if isOpen {
+                    ForEach(Array(group.rows.enumerated()), id: \.offset) { _, row in
+                        ClosedLine(name: title(row), detail: detail(row),
+                                   cost: (row.lot.cost ?? 0) * (row.lot.toView ?? 0), measure: row.measure,
+                                   strong: false, chevron: nil, action: nil)
+                    }
+                }
+                Hairline()
+            }
+        }
+        .animation(.snappy(duration: 0.18), value: expanded)
+    }
+
+    /// What the lot was and when it went.
+    private func title(_ row: ClosedRow) -> String {
+        let name = row.lot.name.isEmpty ? row.lot.holding : row.lot.name
+        return by == .holding ? "Sold \(Dates.show(row.lot.saleDate))" : "\(name), sold \(Dates.show(row.lot.saleDate))"
+    }
+
+    private func detail(_ row: ClosedRow) -> String {
+        var parts = [Format.quantity(row.lot.quantity)]
+        if let bought = row.lot.purchaseDate { parts.append("bought \(Dates.show(bought))") }
+        if let days = row.days { parts.append("held \(held(days))") }
+        if !row.lot.account.isEmpty { parts.append(row.lot.account) } else if !row.lot.owner.isEmpty { parts.append(row.lot.owner) }
+        if !row.lot.note.isEmpty { parts.append(row.lot.note) }
+        if row.measure.measured == 0 { parts.append("not in the returns") }
+        return parts.joined(separator: "  ·  ")
+    }
+
+    private func held(_ days: UInt32) -> String {
+        if days < 60 { return "\(days) day\(days == 1 ? "" : "s")" }
+        let months = Int((Double(days) / 30.44).rounded())
+        if months < 24 { return "\(months) months" }
+        let years = Double(days) / 365.25
+        return "\(years.formatted(.number.precision(.fractionLength(1)))) years"
+    }
+}
+
+/// One row of the table: a group, or a sold lot.
+private struct ClosedLine: View {
+    let name: String
+    let detail: String
+    let cost: Double
+    let measure: ClosedMeasure
+    let strong: Bool
+    let chevron: Bool?
+    let action: (() -> Void)?
+    @State private var hovering = false
+
+    var body: some View {
+        let known = measure.measured > 0
+        Button(action: action ?? {}) {
+            HStack(spacing: 0) {
+                if let chevron {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(Ink.faint)
+                        .rotationEffect(.degrees(chevron ? 90 : 0))
+                        .frame(width: 26, alignment: .leading)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(name).font(.system(size: strong ? 15 : 14, weight: strong ? .medium : .regular))
+                        .foregroundStyle(Ink.text).lineLimit(1)
+                    if !detail.isEmpty {
+                        Text(detail).font(.system(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
+                    }
+                }
+                .padding(.leading, chevron == nil ? 26 : 0)
+                Spacer(minLength: 12)
+                figure(cost > 0 ? Format.money(cost) : "–", Ink.muted, ClosedColumn.money)
+                figure(Format.money(measure.proceeds), Ink.text, ClosedColumn.money)
+                figure(abs(measure.income) >= 0.5 ? Format.money(measure.income) : "–", Ink.muted, ClosedColumn.money)
+                figure(known ? Format.signedMoney(measure.gain) : "–", known ? Ink.change(measure.gain) : Ink.faint, ClosedColumn.money)
+                figure(measure.simplePct.map { Format.percent($0) } ?? "–", measure.simplePct == nil ? Ink.faint : Ink.text, ClosedColumn.rate)
+                figure(measure.annualPct.map { Format.percent($0) } ?? "–", measure.annualPct == nil ? Ink.faint : Ink.text, ClosedColumn.rate)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, strong ? 13 : 9)
+            .background(RoundedRectangle(cornerRadius: 10).fill(hovering && action != nil ? Ink.surface : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .allowsHitTesting(action != nil)
+        .onHover { hovering = $0 }
+    }
+
+    private func figure(_ text: String, _ color: Color, _ width: CGFloat) -> some View {
+        Text(text).font(.system(size: 14)).monospacedDigit().foregroundStyle(color)
+            .lineLimit(1).fixedSize().frame(width: width, alignment: .trailing)
+    }
+}

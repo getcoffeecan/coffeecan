@@ -266,6 +266,13 @@ final class AppModel: ObservableObject {
         })
     }
 
+    /// Records a sale: the lots, or parts of them, move to the Closed tab.
+    func closeLots(holdingId: String, date: String, sales: [Sale], note: String) async throws {
+        apply(try await call { core, sheet in
+            try core.closeLots(spreadsheetId: sheet, holdingId: holdingId, date: date, sales: sales, note: note)
+        })
+    }
+
     /// Replaces the payments recorded as received from one holding.
     func saveDistributions(holdingId: String, payments: [Distribution]) async throws {
         apply(try await call { core, sheet in

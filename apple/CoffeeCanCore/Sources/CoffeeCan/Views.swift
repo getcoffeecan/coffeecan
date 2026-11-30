@@ -323,6 +323,7 @@ struct PortfolioScreen: View {
             case "performance", "performanceopen", "performancelots": section = .performance
             case "income": section = .income
             case "taxes": section = .taxes
+            case "closed": section = .closed
             case "stock": editing = model.view?.holdings.first { $0.priceSource == "ticker" && $0.key != goldSymbol && $0.assetType == "Stocks" }.map(EditorTarget.existing)
             case "new": model.startNewSpreadsheet()
             case "switch": model.findSpreadsheet(alwaysChoose: true)
@@ -359,6 +360,7 @@ struct PortfolioScreen: View {
                     case .performance: PerformanceView(view: view) { edit($0) }.padding(.top, 34)
                     case .income: IncomeView(view: view) { edit($0) }.padding(.top, 34)
                     case .taxes: TaxesView(view: view, saved: whole.taxInputs) { edit($0) }.padding(.top, 34)
+                    case .closed: ClosedView(view: whole, owner: owner).padding(.top, 34)
                     }
                 } else {
                     Text(model.problem ?? "Reading your spreadsheet")
@@ -527,6 +529,7 @@ enum AppSection: String, CaseIterable, Identifiable {
     case performance = "Performance"
     case income = "Income"
     case taxes = "Taxes"
+    case closed = "Closed"
 
     var id: String { rawValue }
 }

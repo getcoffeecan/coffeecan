@@ -24,6 +24,7 @@ pub const DATA_TABS: &[&str] = &[
     tab::ACCOUNTS,
     tab::TARGETS,
     tab::DISTRIBUTIONS,
+    tab::CLOSED,
 ];
 
 /// Body for `spreadsheets.getByDataFilter` selecting the data tabs by their

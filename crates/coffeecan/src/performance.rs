@@ -564,18 +564,33 @@ fn recorded_flows(stake: &Stake, start: i64, today: i64) -> Vec<Flow> {
         if day <= start || day > today || day < stake.bought {
             continue;
         }
-        let held: f64 = stake
+        // Those held that day: the lots still here, and what has been
+        // sold since.
+        let day_of = |text: Option<&str>| text.and_then(dates::parse_iso);
+        let lots: Vec<(f64, Option<i64>)> = stake
             .holding
             .lots
             .iter()
-            .filter(|lot| {
-                lot.purchase_date
-                    .as_deref()
-                    .and_then(dates::parse_iso)
-                    .is_none_or(|bought| bought <= day)
+            .map(|lot| {
+                (
+                    lot.quantity.unwrap_or(0.0),
+                    day_of(lot.purchase_date.as_deref()),
+                )
             })
-            .filter_map(|lot| lot.quantity)
-            .sum();
+            .collect();
+        let sold: Vec<(f64, Option<i64>, i64)> = stake
+            .holding
+            .sold
+            .iter()
+            .filter_map(|part| {
+                Some((
+                    part.quantity,
+                    day_of(part.bought.as_deref()),
+                    dates::parse_iso(&part.sold)?,
+                ))
+            })
+            .collect();
+        let held = crate::closed::held_on(&lots, &sold, day);
         if held <= 0.0 {
             continue;
         }
@@ -931,6 +946,7 @@ mod tests {
             not_investable: false,
             counts_as: Vec::new(),
             distributions: Vec::new(),
+            sold: Vec::new(),
             bond: None,
             secured_by: None,
             lots,

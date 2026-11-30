@@ -516,6 +516,7 @@ mod tests {
             tax: Default::default(),
             plans: Vec::new(),
             distributions: Vec::new(),
+            closed: Vec::new(),
             holdings: vec![
                 // The second lot was bought on the 25th, after the last snapshot.
                 holding(

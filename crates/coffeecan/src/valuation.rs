@@ -175,6 +175,10 @@ pub struct HoldingView {
     /// Income actually received from it, oldest first.
     #[serde(default)]
     pub distributions: Vec<Distribution>,
+    /// Parts of it that have been sold, for sharing out what it paid while
+    /// they were still held.
+    #[serde(default)]
+    pub sold: Vec<SoldPart>,
     /// Set when the holding is a bond. Its quantity is then a face amount
     /// and `price` is per 1 of face.
     #[serde(default)]
@@ -184,6 +188,17 @@ pub struct HoldingView {
     #[serde(default)]
     pub secured_by: Option<String>,
     pub lots: Vec<LotView>,
+}
+
+/// A part of a holding that was sold.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct SoldPart {
+    pub quantity: f64,
+    /// `YYYY-MM-DD`, when it is known.
+    pub bought: Option<String>,
+    /// `YYYY-MM-DD`.
+    pub sold: String,
 }
 
 /// One payment of income received from a holding.
@@ -262,6 +277,9 @@ pub struct PortfolioView {
     /// Target allocations, from the Targets tab.
     #[serde(default)]
     pub plans: Vec<crate::allocation::TargetPlan>,
+    /// What has been sold, from the Closed tab. Not narrowed to an owner.
+    #[serde(default)]
+    pub closed: Vec<crate::closed::ClosedLot>,
     pub holdings: Vec<HoldingView>,
     /// Holdings left out of every total because they have no value.
     pub unvalued: u32,
@@ -443,6 +461,18 @@ fn value_holding(
                 .collect();
             paid.sort_by(|a, b| a.date.cmp(&b.date));
             paid
+        },
+        sold: {
+            let key = crate::model::normalize_key(&holding.key);
+            book.closed
+                .iter()
+                .filter(|c| crate::model::normalize_key(&c.holding) == key)
+                .map(|c| SoldPart {
+                    quantity: c.quantity,
+                    bought: c.purchase_date.clone(),
+                    sold: c.sale_date.clone(),
+                })
+                .collect()
         },
         bond: holding.bond.as_ref().map(|b| BondView {
             maturity_date: b.maturity_date.clone(),
@@ -670,6 +700,7 @@ fn assemble(
         owners,
         tax_inputs: Default::default(),
         plans: Vec::new(),
+        closed: Vec::new(),
         holdings,
     }
 }
@@ -714,6 +745,14 @@ pub fn value_with(book: &Book, last: &LastPrices) -> PortfolioView {
     let mut view = assemble(&book.view_currency, holdings, positions, accounts);
     view.tax_inputs = book.tax.clone();
     view.plans = book.plans.clone();
+    view.closed = book
+        .closed
+        .iter()
+        .map(|lot| crate::closed::ClosedLot {
+            to_view: convert(book, &lot.currency, &book.view_currency),
+            ..lot.clone()
+        })
+        .collect();
     view
 }
 
@@ -802,6 +841,7 @@ pub fn scope_to_owner(view: &PortfolioView, owner: &str) -> PortfolioView {
     scoped.owners = view.owners.clone();
     scoped.tax_inputs = view.tax_inputs.clone();
     scoped.plans = view.plans.clone();
+    scoped.closed = view.closed.clone();
     scoped
 }
 
@@ -863,6 +903,7 @@ mod tests {
             tax: Default::default(),
             plans: Vec::new(),
             distributions: Vec::new(),
+            closed: Vec::new(),
             holdings,
             accounts: vec![],
             orphan_lots: vec![],

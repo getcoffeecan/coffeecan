@@ -1178,6 +1178,156 @@ pub fn save_holding(
     Ok(requests)
 }
 
+/// Records the sale of lots of a holding, or of parts of them, on `date`.
+/// Each goes to the Closed tab as a row of its own, with its share of what
+/// the holding paid while it was held. A lot sold whole is deleted; one
+/// sold in part keeps the rest, with its cost reduced in proportion. A
+/// holding with nothing left is deleted.
+pub fn close_lots(
+    sheet: &Spreadsheet,
+    book: &Book,
+    holding_id: &str,
+    date: &str,
+    sales: &[crate::closed::Sale],
+    note: &str,
+) -> Result<Vec<Value>> {
+    let holding = find_holding(book, holding_id)?;
+    if holding.debt {
+        return invalid("a debt is paid off, not sold: change its balance instead");
+    }
+    check_date(Some(date))?;
+    if sales.is_empty() {
+        return invalid("say which lots were sold");
+    }
+    let mut parts: Vec<(&Lot, f64, f64)> = Vec::new();
+    for sale in sales {
+        let Some(lot) = holding.lots.iter().find(|l| l.id == sale.lot_id) else {
+            return invalid(format!(
+                "lot {} does not belong to this holding",
+                sale.lot_id
+            ));
+        };
+        if parts.iter().any(|(other, _, _)| other.id == lot.id) {
+            return invalid("a lot is listed twice");
+        }
+        let whole = lot.quantity.unwrap_or(0.0);
+        if !sale.quantity.is_finite()
+            || sale.quantity <= 0.0
+            || sale.quantity > whole * (1.0 + 1e-9)
+        {
+            return invalid("the quantity sold must be above zero and no more than the lot holds");
+        }
+        if !sale.proceeds.is_finite() || sale.proceeds < 0.0 {
+            return invalid("the proceeds must be a number, zero or more");
+        }
+        if lot
+            .purchase_date
+            .as_deref()
+            .is_some_and(|bought| bought > date)
+        {
+            return invalid("the sale date is before the lot was bought");
+        }
+        let all = sale.quantity >= whole * (1.0 - 1e-9);
+        if lot.pieces.is_some() && !all {
+            return invalid("an item entered by weight is sold whole: change its count first to sell part of it");
+        }
+        parts.push((lot, if all { whole } else { sale.quantity }, sale.proceeds));
+    }
+
+    // The rows for the Closed tab, written under what is there.
+    let closed = the_tab(sheet, tab::CLOSED)?;
+    let rows = crate::closed::closed_rows(book, holding, &parts, date, note);
+    let mut requests = Vec::new();
+    let first = closed.rows.iter().map(|r| r.index + 1).max().unwrap_or(1);
+    if first + rows.len() > closed.row_count {
+        requests.push(layout::append_rows_request(
+            closed.sheet_id,
+            first + rows.len() - closed.row_count,
+        ));
+    }
+    fn text(value: &str) -> Cell<'_> {
+        if value.is_empty() {
+            Cell::Blank
+        } else {
+            Cell::Text(value)
+        }
+    }
+    for (offset, row) in rows.iter().enumerate() {
+        let payments = crate::closed::payments_cell(&row.payments);
+        let cells = [
+            ("holding", text(&row.holding)),
+            ("name", text(&row.name)),
+            ("type", text(&row.asset_type)),
+            ("subtype", text(&row.subtype)),
+            ("theme", text(&row.theme)),
+            ("account", text(&row.account)),
+            ("owner", text(&row.owner)),
+            ("tax_treatment", text(&row.tax_treatment)),
+            ("quantity", Cell::Number(row.quantity)),
+            (
+                "purchase_date",
+                row.purchase_date.as_deref().map_or(Cell::Blank, Cell::Text),
+            ),
+            ("cost_basis", optional_number(row.cost)),
+            ("sale_date", Cell::Text(&row.sale_date)),
+            ("proceeds", Cell::Number(row.proceeds)),
+            ("income", Cell::Number(row.income)),
+            ("payments", text(&payments)),
+            ("currency", text(&row.currency)),
+            ("note", text(&row.note)),
+        ];
+        for (key, cell) in cells {
+            let column = closed.column(key).ok_or_else(|| {
+                Error::Unexpected(format!("the Closed tab has lost its {key} column"))
+            })?;
+            requests.push(layout::set_cells_request(
+                closed.sheet_id,
+                first + offset,
+                column,
+                &[cell],
+            ));
+        }
+    }
+
+    // Then what is left of the holding.
+    let sold_whole = |lot: &Lot| {
+        parts.iter().any(|(sold, quantity, _)| {
+            sold.id == lot.id && *quantity >= lot.quantity.unwrap_or(0.0)
+        })
+    };
+    if holding.lots.iter().all(sold_whole) {
+        requests.extend(delete_holding(sheet, book, holding_id)?);
+        return Ok(requests);
+    }
+    let mut save = HoldingSave {
+        changes: HoldingPatch::default(),
+        lot_changes: Vec::new(),
+        new_lots: Vec::new(),
+        deleted_lots: Vec::new(),
+    };
+    for (lot, quantity, _) in &parts {
+        let whole = lot.quantity.unwrap_or(0.0);
+        if *quantity >= whole {
+            save.deleted_lots.push(lot.id.clone());
+        } else {
+            let kept = (whole - quantity) / whole;
+            save.lot_changes.push((
+                lot.id.clone(),
+                LotPatch {
+                    quantity: Some(whole - quantity),
+                    // To the cent: a third of a cost has no end otherwise.
+                    cost_basis: lot
+                        .cost_basis
+                        .map(|cost| Some((cost * kept * 100.0).round() / 100.0)),
+                    ..Default::default()
+                },
+            ));
+        }
+    }
+    requests.extend(save_holding(sheet, book, holding_id, &save, &[])?);
+    Ok(requests)
+}
+
 /// Replaces the payments recorded for one holding with `payments`. The tab
 /// is written over from the top: everyone else's rows as they were, then
 /// this holding's by date, with any rows left over emptied.

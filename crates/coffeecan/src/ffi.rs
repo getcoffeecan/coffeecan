@@ -387,6 +387,18 @@ pub fn income(view: PortfolioView, query: crate::income::IncomeQuery) -> crate::
     crate::income::income(&view, &query, crate::dates::today_utc())
 }
 
+/// What has been sold, grouped, with returns. `search` narrows it to the
+/// lots that contain every word; `owner` to one owner's. Pure.
+#[uniffi::export]
+pub fn closed_report(
+    view: PortfolioView,
+    by: crate::closed::ClosedCut,
+    search: String,
+    owner: Option<String>,
+) -> crate::closed::ClosedReport {
+    crate::closed::report(&view, by, &search, owner.as_deref())
+}
+
 /// Where the holdings in `view` stand against a target allocation. Pure.
 #[uniffi::export]
 pub fn allocation(
@@ -637,6 +649,22 @@ impl CoffeeCan {
         Ok(self
             .engine
             .delete_account(&spreadsheet_id, &account_id)?
+            .into())
+    }
+
+    /// Records the sale of lots of a holding, or of parts of them, on
+    /// `date`. A holding with nothing left is removed.
+    pub fn close_lots(
+        &self,
+        spreadsheet_id: String,
+        holding_id: String,
+        date: String,
+        sales: Vec<crate::closed::Sale>,
+        note: String,
+    ) -> Result<SyncResult> {
+        Ok(self
+            .engine
+            .close_lots(&spreadsheet_id, &holding_id, &date, &sales, &note)?
             .into())
     }
 
