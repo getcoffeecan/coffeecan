@@ -1527,6 +1527,7 @@ mod tests {
             bond: None,
         };
         let lot = NewLot {
+            planned: false,
             pieces: None,
             note: None,
             quantity: 2.0,

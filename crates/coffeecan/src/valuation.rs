@@ -76,6 +76,9 @@ pub struct LotView {
     /// What the lot is, in the user's words. May be empty.
     #[serde(default)]
     pub note: String,
+    /// Entered ahead of its date and not yet confirmed as made.
+    #[serde(default)]
+    pub planned: bool,
 }
 
 /// The part of a holding that sits in one account under one owner. A holding
@@ -384,6 +387,7 @@ fn lot_view(lot: &crate::model::Lot) -> LotView {
         tax_treatment: lot.tax_treatment.clone(),
         pieces: lot.pieces.clone(),
         note: lot.note.clone(),
+        planned: lot.planned,
     }
 }
 
@@ -896,6 +900,7 @@ mod tests {
 
     fn lot(quantity: f64, cost: Option<f64>) -> Lot {
         Lot {
+            planned: false,
             pieces: None,
             note: String::new(),
             account: String::new(),
@@ -1132,6 +1137,7 @@ mod tests {
 
     fn held(quantity: f64, cost: f64, account: &str, owner: &str, tax: &str) -> Lot {
         Lot {
+            planned: false,
             pieces: None,
             note: String::new(),
             id: format!("l_{account}"),

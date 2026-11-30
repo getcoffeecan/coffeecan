@@ -30,7 +30,7 @@ usage: coffeecan <command>
                                secured (the key of what secures a debt; empty clears)
   rm HOLDING-ID                delete a holding and its lots
   add-lot HOLDING-ID QTY [YYYY-MM-DD] [COST] [ACCOUNT] [OWNER]
-  set-lot LOT-ID [quantity=Q] [date=YYYY-MM-DD] [cost=C] [account=A] [owner=O]
+  set-lot LOT-ID [quantity=Q] [date=YYYY-MM-DD] [cost=C] [account=A] [owner=O] [planned=true|false]
                                [pieces=COUNT,WEIGHT,UNIT,KARAT] [note=TEXT]
                                (an empty value clears date, cost, account or owner)
   rm-lot LOT-ID
@@ -231,6 +231,8 @@ fn run(args: &[String]) -> Result<(), String> {
                     Ok(NewLot {
                         pieces: None,
                         note: None,
+                        // A lot dated ahead is a payment still to be made.
+                        planned: ahead(parts.get(1).copied()),
                         quantity: number(parts[0])?,
                         purchase_date: parts
                             .get(1)
@@ -328,6 +330,7 @@ fn run(args: &[String]) -> Result<(), String> {
             let lot = NewLot {
                 pieces: None,
                 note: None,
+                planned: ahead(args.get(3).map(String::as_str)),
                 quantity: number(args.get(2).ok_or(usage)?)?,
                 purchase_date: args.get(3).filter(|d| !d.is_empty()).cloned(),
                 cost_basis: args
@@ -358,6 +361,7 @@ fn run(args: &[String]) -> Result<(), String> {
                     .map(|(_, v)| v.clone())
             };
             let patch = LotPatch {
+                planned: get("planned").map(|v| v == "true"),
                 quantity: get("quantity").map(|v| number(&v)).transpose()?,
                 purchase_date: get("date").map(|v| Some(v).filter(|v| !v.is_empty())),
                 cost_basis: get("cost")
@@ -490,6 +494,19 @@ fn run(args: &[String]) -> Result<(), String> {
                     item.name,
                     item.days
                         .map_or("never".to_string(), |d| format!("{d} days"))
+                );
+            }
+            for payment in &found.unconfirmed {
+                println!(
+                    "  {:<10} {:<10} {:<28} to confirm, planned for {}: {} {}",
+                    payment.holding_id,
+                    payment.kind,
+                    payment.name,
+                    payment.date,
+                    payment
+                        .amount
+                        .map_or("no amount".to_string(), |a| format!("{a:.0}")),
+                    payment.currency
                 );
             }
             for payment in &found.upcoming {
@@ -806,6 +823,12 @@ fn price_input(
 }
 
 /// One line per holding with its lots, for checking the effect of an edit.
+/// Whether a date, `YYYY-MM-DD`, is after today.
+fn ahead(date: Option<&str>) -> bool {
+    date.and_then(coffeecan::dates::parse_iso)
+        .is_some_and(|day| day > coffeecan::dates::today_utc())
+}
+
 fn print_brief(synced: &coffeecan::Synced) {
     let view = &synced.view;
     println!(
@@ -831,7 +854,8 @@ fn print_brief(synced: &coffeecan::Synced) {
                 .as_ref()
                 .map_or(String::new(), |p| format!("  ! {p}")),
         );
-        for lot in &h.lots {
+        // With them, payments entered ahead of their date.
+        for lot in h.lots.iter().chain(&h.scheduled) {
             let held = match (lot.account.is_empty(), lot.owner.is_empty()) {
                 (true, true) => String::new(),
                 (true, false) => format!("  owner {}", lot.owner),

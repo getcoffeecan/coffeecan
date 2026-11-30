@@ -184,6 +184,22 @@ struct LotDraft: Identifiable {
     var karat = ""
     /// Set while the holding is physical gold.
     var gold = false
+    /// Set for a payment that can be entered ahead of its date: a capital
+    /// call, or an instalment on a property under construction.
+    var plansAhead = false
+    /// A schedule row read from the sheet that is still to be confirmed, and
+    /// its date and amount as they were then: once either is changed, the
+    /// row says what was actually paid.
+    var planned = false
+    var plannedAs = ""
+
+    /// Whether the row, as typed, is still a plan: dated ahead, or dated
+    /// in the past, never confirmed and left as it was.
+    func staysPlanned(date day: String?, amount: Double?) -> Bool {
+        guard plansAhead, let day else { return false }
+        if day > Dates.iso(Date()) { return true }
+        return planned && plannedAs == "\(day)|\(amount.map(plain) ?? "")"
+    }
 
     /// Entered by weight: a gold lot, unless it came from the sheet as a
     /// plain quantity.
@@ -238,6 +254,8 @@ struct LotDraft: Identifiable {
         // In an account the owner is the account's, not the lot's.
         owner = lot.account.isEmpty ? lot.owner : ""
         note = lot.note
+        planned = lot.planned
+        plannedAs = "\(lot.purchaseDate ?? "")|\(lot.costBasis.map(plain) ?? "")"
         if let pieces = lot.pieces {
             count = plain(pieces.count)
             weight = plain(pieces.weight)
@@ -266,9 +284,11 @@ struct LotDraft: Identifiable {
             throw FormError("Write the purchase date as \(Dates.hint("2024-03-15")).")
         }
         let label = note.trimmingCharacters(in: .whitespaces)
-        return NewLot(quantity: quantity, purchaseDate: day.isEmpty ? nil : Dates.normal(day), costBasis: parseNumber(cost),
+        let dated = day.isEmpty ? nil : Dates.normal(day)
+        return NewLot(quantity: quantity, purchaseDate: dated, costBasis: parseNumber(cost),
                       account: account.isEmpty ? nil : account, owner: ownOwner.isEmpty ? nil : ownOwner,
-                      pieces: pieces, note: label.isEmpty ? nil : label)
+                      pieces: pieces, note: label.isEmpty ? nil : label,
+                      planned: staysPlanned(date: dated, amount: parseNumber(cost)))
     }
 
     /// What changed against the lot in the sheet, if anything.
@@ -287,6 +307,10 @@ struct LotDraft: Identifiable {
         }
         if (new.note ?? "") != original.note {
             changes.note = new.note ?? ""
+            changed = true
+        }
+        if new.planned != original.planned {
+            changes.planned = new.planned
             changed = true
         }
         if new.purchaseDate != original.purchaseDate {
@@ -499,10 +523,10 @@ struct HoldingEditor: View {
                         name = trial
                         contract = "2,000,000"
                         currency = "USD"
-                        lots = ["10|2026-03-01|Deposit", "40|2027-09-01|", "50|2029-01-15|Handover"].map { text in
+                        lots = ["200,000|2026-03-01|Deposit", "800,000|2027-09-01|", "1,000,000|2029-01-15|Handover"].map { text in
                             let parts = text.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
                             var entry = LotDraft()
-                            (entry.share, entry.date, entry.note) = (parts[0], Dates.show(parts[1]), parts[2])
+                            (entry.cost, entry.date, entry.note) = (parts[0], Dates.show(parts[1]), parts[2])
                             return entry
                         }
                     } else if lots.count > 1 {
@@ -993,7 +1017,7 @@ struct HoldingEditor: View {
                     .padding(.leading, -10)
             }
             if isOffPlan {
-                Text(scheduleSummary).font(.body13).monospacedDigit().foregroundStyle(scheduleTotal > 100.0001 ? Ink.alert : Ink.muted)
+                Text(scheduleSummary).font(.body13).monospacedDigit().foregroundStyle(scheduleTooMuch ? Ink.alert : Ink.muted)
                     .fixedSize(horizontal: false, vertical: true)
                 Eyebrow("Owners").padding(.top, 10)
                 ForEach($planOwners) { $owner in
@@ -1013,7 +1037,7 @@ struct HoldingEditor: View {
                 .padding(.leading, -10)
             }
             hint(isOffPlan
-                ? "One entry for each payment: its share of the price and the day it is due. A payment dated ahead waits for its day and then counts by itself; the Review page brings it up as it nears. If a date slips, change it here. Each owner's share is a percent of the whole property; an empty share is all of it."
+                ? "One entry for each payment: the amount, and the day it was paid or is due. A payment dated ahead waits for its day; the Review page brings it up as it nears, and afterwards asks what was actually paid and when. Until you answer it counts as paid as planned. You can also change an amount or a date here at any time. Each owner's share is a percent of the whole property; an empty share is all of it."
                 : simpleProperty
                 ? "When it was bought and what was paid for the part you own, which gives the gain and draws its past on the chart. Each owner's share is a percent of the whole property; an empty share is all of it."
                 : simpleDeposit
@@ -1025,7 +1049,7 @@ struct HoldingEditor: View {
                 : isFund
                 ? "The number of shares in each account, as your statement shows it. Update it here, or in the spreadsheet, when you check in."
                 : isPrivate
-                ? "One entry for each capital call: the day you paid and how much. The fund's value is shared between the calls by what each one paid in. A call you know is coming can be entered with its date ahead: it waits for its day, and the Review page brings it up as it nears."
+                ? "One entry for each capital call: the day you paid and how much. The fund's value is shared between the calls by what each one paid in. A call you know is coming can be entered with its date ahead: it waits for its day, the Review page brings it up as it nears, and afterwards asks what was actually paid."
                 : isGold
                 ? "Each entry is one kind of item: how many, what one weighs, and its karat. It is valued as the pure gold in it at today's gold price, so jewellery counts for its gold only. For a coin sold by its gold content, such as a 1 oz Krugerrand or Eagle, enter 1 oz at 24k."
                 : isBond
@@ -1131,24 +1155,31 @@ struct HoldingEditor: View {
     private var isPrivate: Bool { kind == .manual && preset == .privateFund }
     private var isOffPlan: Bool { kind == .manual && preset == .offPlan }
 
-    /// The percent of the price the schedule adds up to.
+    /// What the schedule adds up to, in the holding's currency.
     private var scheduleTotal: Double {
-        lots.compactMap { parseNumber($0.share.replacingOccurrences(of: "%", with: "")) }.reduce(0, +)
+        lots.compactMap { parseNumber($0.cost) }.reduce(0, +)
+    }
+
+    /// Whether the schedule asks for more than the property costs.
+    private var scheduleTooMuch: Bool {
+        guard let price = parseNumber(contract), price > 0 else { return false }
+        return scheduleTotal > price * 1.000001
     }
 
     /// One line under the schedule: how much of the price it covers, and how
-    /// much of that is due by today.
+    /// much of that falls due by today.
     private var scheduleSummary: String {
         let today = Dates.iso(Date())
-        let due = lots.filter { (Dates.normal($0.date) ?? "9999") <= today }
-            .compactMap { parseNumber($0.share.replacingOccurrences(of: "%", with: "")) }.reduce(0, +)
-        let percent: (Double) -> String = { "\($0.formatted(.number.precision(.fractionLength(0...2))))%" }
-        var text = "The schedule adds up to \(percent(scheduleTotal)) of the price"
-        if scheduleTotal > 100.0001 { return text + ", which is more than all of it." }
-        text += "; \(percent(due)) is due by today"
-        if let price = parseNumber(contract), price > 0, !Format.hidden {
-            text += ", \(Format.money(price * due / 100)) \(costCurrency)"
+        let due = lots.filter { (Dates.normal($0.date) ?? "9999") <= today }.compactMap { parseNumber($0.cost) }.reduce(0, +)
+        let amount: (Double) -> String = { Format.hidden ? Format.dots : "\(Format.money($0)) \(costCurrency)" }
+        guard let price = parseNumber(contract), price > 0 else {
+            return "The schedule adds up to \(amount(scheduleTotal))."
         }
+        let percent: (Double) -> String = { "\(($0 / price * 100).formatted(.number.precision(.fractionLength(0...1))))%" }
+        if scheduleTooMuch { return "The schedule adds up to \(amount(scheduleTotal)), which is more than the price." }
+        var text = "The schedule adds up to \(amount(scheduleTotal)), \(percent(scheduleTotal)) of the price"
+        text += "; \(amount(due)), \(percent(due)), is dated today or earlier and counts as paid"
+        if price - scheduleTotal > 0.5 { text += ". \(amount(price - scheduleTotal)) is not on the schedule yet" }
         return text + "."
     }
 
@@ -1184,31 +1215,33 @@ struct HoldingEditor: View {
         }
         var rows: [NewLot] = []
         for (index, payment) in lots.enumerated() {
-            let typed = payment.share.replacingOccurrences(of: "%", with: "").trimmingCharacters(in: .whitespaces)
-            guard let percent = parseNumber(typed), percent > 0, percent <= 100 else {
-                throw FormError("Payment \(index + 1): enter its share of the price as a percent.")
+            guard let amount = parseNumber(payment.cost), amount > 0 else {
+                throw FormError("Payment \(index + 1): enter its amount as a number.")
             }
             guard let day = Dates.normal(payment.date) else {
-                throw FormError("Payment \(index + 1): write the day it is due as \(Dates.hint("2027-06-01")).")
+                throw FormError("Payment \(index + 1): write its date as \(Dates.hint("2027-06-01")).")
             }
             let label = payment.note.trimmingCharacters(in: .whitespaces)
+            var entry = payment
+            entry.plansAhead = true
+            let planned = entry.staysPlanned(date: day, amount: amount)
             for owner in owners {
-                let part = percent / 100 * owner.share / owned
-                rows.append(NewLot(quantity: (part * 1e10).rounded() / 1e10, purchaseDate: day,
-                                   costBasis: (price * part * 100).rounded() / 100,
+                let part = (amount * owner.share / owned * 100).rounded() / 100
+                rows.append(NewLot(quantity: (part / price * 1e10).rounded() / 1e10, purchaseDate: day, costBasis: part,
                                    account: owner.account.isEmpty ? nil : owner.account,
                                    owner: owner.owner.isEmpty ? nil : owner.owner,
-                                   pieces: nil, note: label.isEmpty ? nil : label))
+                                   pieces: nil, note: label.isEmpty ? nil : label, planned: planned))
             }
         }
-        guard scheduleTotal <= 100.0001 else { throw FormError("The payments add up to more than the whole price.") }
+        guard !scheduleTooMuch else { throw FormError("The payments add up to more than the contract price.") }
         return rows
     }
 
     /// Whether the rows in the sheet already say what the form says.
     private func sameInstalments(_ rows: [NewLot], as held: [LotView]) -> Bool {
-        let wanted = rows.map { "\($0.purchaseDate ?? "")|\(plain($0.quantity))|\(plain($0.costBasis ?? 0))|\($0.account ?? "")|\($0.owner ?? "")|\($0.note ?? "")" }.sorted()
-        let found = held.map { "\($0.purchaseDate ?? "")|\(plain($0.quantity ?? 0))|\(plain($0.costBasis ?? 0))|\($0.account)|\($0.account.isEmpty ? $0.owner : "")|\($0.note)" }.sorted()
+        // The share of the price follows from the amount, so it is not compared.
+        let wanted = rows.map { "\($0.purchaseDate ?? "")|\(plain($0.costBasis ?? 0))|\($0.account ?? "")|\($0.owner ?? "")|\($0.note ?? "")|\($0.planned)" }.sorted()
+        let found = held.map { "\($0.purchaseDate ?? "")|\(plain($0.costBasis ?? 0))|\($0.account)|\($0.account.isEmpty ? $0.owner : "")|\($0.note)|\($0.planned)" }.sorted()
         return wanted == found
     }
 
@@ -1237,23 +1270,28 @@ struct HoldingEditor: View {
             owners[index].quantity = ""
         }
         planOwners = owners.isEmpty ? [LotDraft()] : owners
-        // Payments, by day and what they are for, each with its share of the price.
+        // Payments, by day and what they are for, each with its amount.
         var payments: [LotDraft] = []
+        var sums: [Double] = []
         for row in rows.sorted(by: { ($0.purchaseDate ?? "") < ($1.purchaseDate ?? "") }) {
             let day = row.purchaseDate.map(Dates.show) ?? ""
+            let amount = row.costBasis ?? (row.quantity ?? 0) * plan.contractPrice
             if let index = payments.firstIndex(where: { $0.date == day && $0.note == row.note }) {
-                payments[index].quantity = plain((parseNumber(payments[index].quantity) ?? 0) + (row.quantity ?? 0))
+                sums[index] += amount
+                payments[index].planned = payments[index].planned || row.planned
             } else {
                 var entry = LotDraft()
                 entry.date = day
                 entry.note = row.note
-                entry.quantity = plain(row.quantity ?? 0)
+                entry.planned = row.planned
                 payments.append(entry)
+                sums.append(amount)
             }
         }
         for index in payments.indices {
-            payments[index].share = plain(((parseNumber(payments[index].quantity) ?? 0) * 100 * 1e6).rounded() / 1e6)
-            payments[index].quantity = ""
+            let amount = (sums[index] * 100).rounded() / 100
+            payments[index].cost = plain(amount)
+            payments[index].plannedAs = "\(Dates.normal(payments[index].date) ?? "")|\(plain(amount))"
         }
         lots = payments.isEmpty ? [LotDraft()] : payments
         contract = plain(plan.contractPrice)
@@ -1392,6 +1430,8 @@ struct HoldingEditor: View {
             return zip(lots, paid).map { lot, amount in
                 var entry = lot
                 entry.quantity = plain(amount / total)
+                // A call dated ahead is a plan until it is confirmed.
+                entry.plansAhead = true
                 return entry
             }
         }
@@ -2183,9 +2223,9 @@ struct LotEditor: View {
                         .help("Remove this owner")
                     }
                 } else if style == .instalment {
-                    Field(label: "% of price", text: $lot.share, kind: .percent, prompt: "10").frame(width: 84)
-                    Field(label: "Due", text: $lot.date, kind: .date, prompt: Dates.show("2027-06-01")).frame(width: 124)
-                    Field(label: "What for", text: $lot.note, prompt: "Deposit, handover")
+                    Field(label: currency.isEmpty ? "Amount" : "Amount, \(currency)", text: $lot.cost, kind: .number, prompt: "100,000")
+                    Field(label: "Date", text: $lot.date, kind: .date, prompt: Dates.show("2027-06-01")).frame(width: 124)
+                    Field(label: "What for", text: $lot.note, prompt: "Deposit").frame(width: Device.phone ? 84 : 110)
                     if removable {
                         Button(action: remove) {
                             Image(systemName: "minus").font(.ui(size: 11, weight: .bold)).frame(width: 8, height: 14)

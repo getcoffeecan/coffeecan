@@ -229,6 +229,9 @@ pub struct LotChanges {
     /// What the lot is. An empty string clears it.
     #[uniffi(default = None)]
     pub note: Option<String>,
+    /// Whether it is still a payment to be confirmed.
+    #[uniffi(default = None)]
+    pub planned: Option<bool>,
 }
 
 /// Changes to an account. A field left `nil` is not touched.
@@ -292,6 +295,7 @@ impl From<LotChanges> for LotPatch {
             owner: changes.owner,
             pieces: patch(changes.pieces, changes.clear_pieces),
             note: changes.note,
+            planned: changes.planned,
         }
     }
 }

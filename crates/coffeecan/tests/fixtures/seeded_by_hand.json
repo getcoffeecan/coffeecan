@@ -888,7 +888,7 @@
     "index": 1,
     "gridProperties": {
      "rowCount": 12,
-     "columnCount": 12
+     "columnCount": 13
     }
    },
    "data": [
@@ -990,6 +990,14 @@
          },
          "effectiveValue": {
           "stringValue": "Note"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Planned"
+         },
+         "effectiveValue": {
+          "stringValue": "Planned"
          }
         }
        ]
@@ -1420,6 +1428,15 @@
          "metadataId": 990000104,
          "metadataKey": "cc.col",
          "metadataValue": "note"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 990000370,
+         "metadataKey": "cc.col",
+         "metadataValue": "planned"
         }
        ]
       }

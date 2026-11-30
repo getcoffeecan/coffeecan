@@ -107,6 +107,9 @@ pub struct NewLot {
     pub pieces: Option<Pieces>,
     /// What the lot is, in the user's words.
     pub note: Option<String>,
+    /// A payment entered ahead of its date, to be confirmed when it comes.
+    #[cfg_attr(feature = "ffi", uniffi(default = false))]
+    pub planned: bool,
 }
 
 /// Changes to a holding. `None` leaves a field alone. For the two optional
@@ -156,6 +159,8 @@ pub struct LotPatch {
     pub pieces: Option<Option<Pieces>>,
     /// An empty string clears it.
     pub note: Option<String>,
+    /// Whether it is still a payment to be confirmed.
+    pub planned: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -523,6 +528,9 @@ fn lot_row(
     }
     if let Some(note) = lot.note.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
         writer.set("note", Cell::Text(note));
+    }
+    if lot.planned {
+        writer.set("planned", Cell::Bool(true));
     }
     writer.set(
         "purchase_date",
@@ -928,6 +936,16 @@ pub fn update_lot(
             writer.set("quantity", Cell::Number(fine_ounces(pieces)?));
         }
         writer.set_pieces(pieces.as_ref());
+    }
+    if let Some(planned) = patch.planned {
+        writer.set(
+            "planned",
+            if planned {
+                Cell::Bool(true)
+            } else {
+                Cell::Blank
+            },
+        );
     }
     if let Some(note) = &patch.note {
         let note = note.trim();
@@ -1759,6 +1777,7 @@ mod tests {
 
     fn lot(quantity: f64) -> NewLot {
         NewLot {
+            planned: false,
             pieces: None,
             note: None,
             quantity,
@@ -1940,6 +1959,7 @@ mod tests {
         plain.price = PriceInput::Formula("SUM(1,2)".into());
         assert!(matches!(add(&plain, &[]), Err(Error::InvalidInput(m)) if m.contains("'='")));
         let dated = NewLot {
+            planned: false,
             pieces: None,
             note: None,
             quantity: 1.0,
@@ -1952,6 +1972,7 @@ mod tests {
             matches!(add(&ticker("MSFT"), &[dated]), Err(Error::InvalidInput(m)) if m.contains("YYYY-MM-DD"))
         );
         let nan = NewLot {
+            planned: false,
             pieces: None,
             note: None,
             quantity: f64::NAN,

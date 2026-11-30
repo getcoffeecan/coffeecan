@@ -65,6 +65,8 @@ pub struct Lot {
     pub pieces: Option<Pieces>,
     /// What the lot is, in the user's words. May be empty.
     pub note: String,
+    /// Entered ahead of its date and not yet confirmed as made.
+    pub planned: bool,
 }
 
 /// Where assets are held: a brokerage account, a bank account, a pension.
@@ -679,10 +681,11 @@ fn settle_scheduled(holdings: &mut [Holding], today: i64) {
         if let Some(plan) = &holding.off_plan {
             let price = plan.contract_price;
             for lot in &mut holding.lots {
-                // Either figure stands for the other: 0.1 of the price, or its amount.
+                // The amount is what counts, and the share follows from it. A
+                // row with only a share (0.1 of the price) gets its amount.
                 match (lot.quantity, lot.cost_basis) {
                     (Some(share), None) => lot.cost_basis = Some(share * price),
-                    (None, Some(amount)) => lot.quantity = Some(amount / price),
+                    (_, Some(amount)) => lot.quantity = Some(amount / price),
                     _ => {}
                 }
             }
@@ -697,7 +700,6 @@ fn settle_scheduled(holdings: &mut [Holding], today: i64) {
             std::mem::take(&mut holding.lots).into_iter().partition(due);
         scheduled.sort_by(|a, b| a.purchase_date.cmp(&b.purchase_date));
         holding.lots = paid;
-        let waiting = !scheduled.is_empty();
         holding.scheduled = scheduled;
 
         if let Some(plan) = holding.off_plan.as_mut() {
@@ -708,14 +710,13 @@ fn settle_scheduled(holdings: &mut [Holding], today: i64) {
                 holding.price = Some((value - unpaid) / share);
             }
         } else {
+            // Each call owns the part of the fund that it paid for.
             let total: f64 = holding.lots.iter().filter_map(|l| l.cost_basis).sum();
             let costed = holding
                 .lots
                 .iter()
                 .all(|l| l.cost_basis.is_some_and(|c| c > 0.0));
-            let sum: f64 = holding.lots.iter().filter_map(|l| l.quantity).sum();
-            // Only when the sheet's own figures no longer add up to the fund.
-            if costed && total > 0.0 && (waiting || (sum - 1.0).abs() > 1e-6) {
+            if costed && total > 0.0 {
                 for lot in &mut holding.lots {
                     lot.quantity = lot.cost_basis.map(|cost| cost / total);
                 }
@@ -947,6 +948,7 @@ fn build_lot(
         tax_treatment,
         pieces: build_pieces(reader, row, notices),
         note: reader.text(row, "note").trim().to_string(),
+        planned: truthy(&reader.cell(row, "planned").computed),
     }
 }
 

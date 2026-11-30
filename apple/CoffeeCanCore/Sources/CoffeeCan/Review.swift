@@ -40,7 +40,8 @@ struct ReviewView: View {
         let payments = model.duePayments(in: view).filter { !settled.contains($0.key) }
         let waiting = found.stale.filter { !settled.contains($0.holdingId) }
         let result = (maturing: found.maturing, stale: waiting, gaps: found.gaps)
-        let left = found.maturing.count + waiting.count + payments.count + found.upcoming.count
+        let asked = found.unconfirmed.filter { !settled.contains(confirmKey($0)) }
+        let left = found.maturing.count + waiting.count + payments.count + found.upcoming.count + asked.count
         VStack(alignment: .leading, spacing: 0) {
             Eyebrow("Review")
             headline(left: left).padding(.top, 18)
@@ -59,6 +60,14 @@ struct ReviewView: View {
                 section("Payments coming up") {
                     ForEach(Array(found.upcoming.enumerated()), id: \.offset) { _, payment in
                         coming(payment)
+                        Hairline()
+                    }
+                }
+            }
+            if !asked.isEmpty {
+                section("Payments to confirm") {
+                    ForEach(asked, id: \.self) { payment in
+                        unconfirmed(payment)
                         Hairline()
                     }
                 }
@@ -116,6 +125,19 @@ struct ReviewView: View {
         }
         .animation(.snappy(duration: 0.22), value: done)
         .animation(.snappy(duration: 0.22), value: left)
+        .onAppear {
+            // Development only: COFFEECAN_TRY_CONFIRM="amount|date" confirms the
+            // first payment asked about with those figures. Dev sheet only.
+            if Device.development, let trial = ProcessInfo.processInfo.environment["COFFEECAN_TRY_CONFIRM"],
+               let first = review(view: view).unconfirmed.first {
+                let parts = trial.split(separator: "|").map(String.init)
+                if parts.count == 2 {
+                    paidAmount[confirmKey(first)] = parts[0]
+                    paidDate[confirmKey(first)] = Dates.show(parts[1])
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { confirm(first) }
+                }
+            }
+        }
     }
 
     // MARK: Headline
@@ -220,7 +242,7 @@ struct ReviewView: View {
                 if let amount = payment.amount, Device.phone {
                     Text("\(Format.money(amount)) \(payment.currency)").font(.ui(size: 13)).monospacedDigit().foregroundStyle(Ink.text)
                 }
-                Text("\(what) \(when), on \(Dates.show(payment.date))\(whose). Counted as paid from that day; open it if the date has moved.")
+                Text("\(what) \(when), on \(Dates.show(payment.date))\(whose). Afterwards this page asks what was paid; open it if the date has already moved.")
                     .font(.ui(size: 12)).foregroundStyle(Ink.muted).lineLimit(Device.phone ? 4 : 1)
                     .multilineTextAlignment(.leading)
             }
@@ -231,6 +253,90 @@ struct ReviewView: View {
             Button("Open") { edit(payment.holdingId) }.buttonStyle(QuietButtonStyle())
         }
         .padding(.horizontal, Device.rowEdge).padding(.vertical, 10)
+    }
+
+    private func confirmKey(_ payment: UpcomingPayment) -> String { "confirm|\(payment.holdingId)|\(payment.date)" }
+
+    /// A scheduled payment whose day has come: what was paid, and when.
+    private func unconfirmed(_ payment: UpcomingPayment) -> some View {
+        let key = confirmKey(payment)
+        let working = busy.contains(key)
+        let what = payment.kind == "call" ? "Capital call" : "Instalment"
+        let planned = payment.amount.map(plain) ?? ""
+        return Row(spacing: Device.phone ? 8 : 10, inset: 30) {
+            Image(systemName: "calendar.badge.checkmark").font(.ui(size: 14)).foregroundStyle(Ink.muted).frame(width: 22)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(payment.name).font(.ui(size: 14, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
+                Text("\(what) planned for \(Dates.show(payment.date)). What was paid, and when?")
+                    .font(.ui(size: 12)).foregroundStyle(Ink.muted).lineLimit(Device.phone ? 3 : 1).multilineTextAlignment(.leading)
+            }
+            if Device.phone {
+                Spacer(minLength: 4)
+                Button("Open") { edit(payment.holdingId) }.buttonStyle(QuietButtonStyle())
+            }
+        } controls: {
+            if !model.hideBalances {
+                Field(label: "", text: Binding(get: { paidAmount[key] ?? planned }, set: { paidAmount[key] = $0 }),
+                      kind: .number, prompt: planned)
+                    .frame(width: Device.phone ? 100 : 120)
+                if !Device.phone {
+                    Text(payment.currency).font(.ui(size: 12)).foregroundStyle(Ink.faint).frame(width: 30, alignment: .leading)
+                }
+            }
+            Field(label: "", text: Binding(get: { paidDate[key] ?? Dates.show(payment.date) }, set: { paidDate[key] = $0 }),
+                  kind: .date, prompt: Dates.show(payment.date))
+                .frame(width: Device.phone ? 124 : 112)
+            if Device.phone { Spacer(minLength: 0) }
+            Button(working ? "Saving" : "Confirm") { confirm(payment) }
+                .buttonStyle(QuietButtonStyle(tint: Ink.text)).disabled(working)
+            if !Device.phone { Button("Open") { edit(payment.holdingId) }.buttonStyle(QuietButtonStyle()) }
+        }
+        .padding(.horizontal, Device.rowEdge).padding(.vertical, Device.phone ? 12 : 8)
+    }
+
+    /// Writes what was actually paid onto the rows of a scheduled payment,
+    /// which then stop being a plan. A date still ahead keeps it one.
+    private func confirm(_ payment: UpcomingPayment) {
+        let key = confirmKey(payment)
+        guard let holding = view.holdings.first(where: { $0.id == payment.holdingId }) else { return }
+        let rows = holding.lots.filter { $0.planned && $0.purchaseDate == payment.date }
+        let before = rows.compactMap(\.costBasis).reduce(0, +)
+        guard let amount = parseNumber(paidAmount[key] ?? payment.amount.map(plain) ?? ""), amount > 0 else {
+            problem = "Enter what was paid for \(payment.name) as a number, or open it to change the schedule."
+            return
+        }
+        guard let date = Dates.normal(paidDate[key] ?? Dates.show(payment.date)) else {
+            problem = "Write the day \(payment.name) was paid as \(Dates.hint(payment.date))."
+            return
+        }
+        let later = date > Dates.iso(Date())
+        let edits = rows.map { row -> LotEdit in
+            var changes = LotChanges()
+            if date != row.purchaseDate { changes.purchaseDate = date }
+            if before > 0, abs(amount - before) > 0.005, let cost = row.costBasis {
+                changes.costBasis = (cost * amount / before * 100).rounded() / 100
+            }
+            // Moved to a day still to come, it stays a plan.
+            if !later { changes.planned = false }
+            return LotEdit(lotId: row.id, changes: changes)
+        }
+        settled.insert(key)
+        busy.insert(key)
+        done.append(Finished(id: key, name: payment.name,
+                             what: later ? "moved to \(Dates.show(date))" : "confirmed \(Format.money(amount)) \(payment.currency)"))
+        problem = nil
+        Task {
+            do {
+                try await model.saveHolding(id: holding.id, changes: HoldingChanges(), lotEdits: edits, newLots: [], deleted: [])
+                paidAmount[key] = nil
+                paidDate[key] = nil
+            } catch {
+                settled.remove(key)
+                done.removeAll { $0.id == key }
+                problem = "\(payment.name) was not saved: \(error.localizedDescription)"
+            }
+            busy.remove(key)
+        }
     }
 
     private static let months = ["January", "February", "March", "April", "May", "June", "July", "August",

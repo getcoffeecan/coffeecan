@@ -90,7 +90,13 @@ pub struct Review {
     /// Scheduled payments coming up, soonest first.
     #[serde(default)]
     pub upcoming: Vec<UpcomingPayment>,
-    /// How many things are due: `maturing`, `stale` and `upcoming` together.
+    /// Scheduled payments whose day has come and that nobody has confirmed:
+    /// they count as made as planned until someone says what was paid, and
+    /// when. Oldest first; `days` is zero or below.
+    #[serde(default)]
+    pub unconfirmed: Vec<UpcomingPayment>,
+    /// How many things are due: `maturing`, `stale`, `upcoming` and
+    /// `unconfirmed` together.
     pub due: u32,
 }
 
@@ -104,41 +110,48 @@ pub fn review(view: &PortfolioView, today: i64) -> Review {
     let mut maturing = Vec::new();
     let mut stale = Vec::new();
     let mut upcoming = Vec::new();
+    let mut unconfirmed: Vec<UpcomingPayment> = Vec::new();
     for holding in &view.holdings {
-        // One reminder for each day: a payment split between owners is one payment.
-        let mut days: Vec<UpcomingPayment> = Vec::new();
-        for lot in &holding.scheduled {
-            let Some(day) = lot.purchase_date.as_deref().and_then(dates::parse_iso) else {
-                continue;
-            };
-            if day - today > PAYMENT_DAYS {
-                continue;
-            }
-            match days.iter_mut().find(|p| p.days == day - today) {
-                Some(found) => {
-                    found.amount = found.amount.zip(lot.cost_basis).map(|(a, b)| a + b);
-                    if found.owner != lot.owner {
-                        found.owner.clear();
+        // One entry for each day: a payment split between owners is one payment.
+        let kind = if holding.off_plan.is_some() {
+            "instalment"
+        } else {
+            "call"
+        };
+        let gather = |lots: &mut dyn Iterator<Item = &crate::valuation::LotView>| {
+            let mut days: Vec<UpcomingPayment> = Vec::new();
+            for lot in lots {
+                let Some(day) = lot.purchase_date.as_deref().and_then(dates::parse_iso) else {
+                    continue;
+                };
+                match days.iter_mut().find(|p| p.days == day - today) {
+                    Some(found) => {
+                        found.amount = found.amount.zip(lot.cost_basis).map(|(a, b)| a + b);
+                        if found.owner != lot.owner {
+                            found.owner.clear();
+                        }
                     }
+                    None => days.push(UpcomingPayment {
+                        holding_id: holding.id.clone(),
+                        name: display_name(holding),
+                        kind: kind.to_string(),
+                        date: dates::iso(day),
+                        days: day - today,
+                        amount: lot.cost_basis,
+                        currency: holding.currency.clone(),
+                        owner: lot.owner.clone(),
+                    }),
                 }
-                None => days.push(UpcomingPayment {
-                    holding_id: holding.id.clone(),
-                    name: display_name(holding),
-                    kind: if holding.off_plan.is_some() {
-                        "instalment"
-                    } else {
-                        "call"
-                    }
-                    .to_string(),
-                    date: dates::iso(day),
-                    days: day - today,
-                    amount: lot.cost_basis,
-                    currency: holding.currency.clone(),
-                    owner: lot.owner.clone(),
-                }),
             }
+            days
+        };
+        upcoming.extend(gather(&mut holding.scheduled.iter().filter(|lot| {
+            let day = lot.purchase_date.as_deref().and_then(dates::parse_iso);
+            day.is_some_and(|day| day - today <= PAYMENT_DAYS)
+        })));
+        if holding.off_plan.is_some() || holding.commitment.is_some() {
+            unconfirmed.extend(gather(&mut holding.lots.iter().filter(|lot| lot.planned)));
         }
-        upcoming.append(&mut days);
         if holding.quantity == 0.0 {
             continue;
         }
@@ -251,12 +264,14 @@ pub fn review(view: &PortfolioView, today: i64) -> Review {
             .collect(),
     );
     upcoming.sort_by(|a, b| a.days.cmp(&b.days).then_with(|| a.name.cmp(&b.name)));
+    unconfirmed.sort_by(|a, b| a.days.cmp(&b.days).then_with(|| a.name.cmp(&b.name)));
     Review {
-        due: (maturing.len() + stale.len() + upcoming.len()) as u32,
+        due: (maturing.len() + stale.len() + upcoming.len() + unconfirmed.len()) as u32,
         maturing,
         stale,
         gaps,
         upcoming,
+        unconfirmed,
     }
 }
 
@@ -309,6 +324,7 @@ mod tests {
             bond: None,
             secured_by: None,
             lots: vec![LotView {
+                planned: false,
                 id: format!("l_{name}"),
                 quantity: Some(quantity),
                 purchase_date: Some("2020-01-01".into()),
@@ -326,6 +342,7 @@ mod tests {
     fn scheduled_payments_come_up_as_their_day_nears() {
         let today = day("2026-12-01");
         let ahead = |date: &str, amount: f64| LotView {
+            planned: false,
             id: format!("l_{date}"),
             quantity: Some(0.1),
             purchase_date: Some(date.into()),
@@ -370,6 +387,20 @@ mod tests {
         );
         assert_eq!(result.upcoming[1].amount, Some(300_000.0));
         assert_eq!(result.due, 2);
+        assert!(result.unconfirmed.is_empty());
+
+        // The day comes: the payment counts, and is asked about until confirmed.
+        let mut view = view;
+        let mut due = view.holdings[0].scheduled.remove(0);
+        due.planned = true;
+        view.holdings[0].lots.push(due);
+        let later = review(&view, day("2026-12-22"));
+        let asked: Vec<(&str, i64, Option<f64>)> = later
+            .unconfirmed
+            .iter()
+            .map(|p| (p.name.as_str(), p.days, p.amount))
+            .collect();
+        assert_eq!(asked, vec![("Tower flat", -2, Some(300_000.0))]);
     }
 
     #[test]

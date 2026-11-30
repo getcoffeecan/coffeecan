@@ -172,6 +172,11 @@ pub const TABS: &[TabSpec] = &[
             col("karat", "Karat"),
             // What the lot is, in the user's words.
             col("note", "Note"),
+            // TRUE while the row is a payment entered ahead of its date that
+            // has not been confirmed as made: an instalment on a property
+            // under construction, or a capital call. The app asks about it
+            // once its date has come, and clears this when told.
+            col("planned", "Planned"),
         ],
     },
     TabSpec {

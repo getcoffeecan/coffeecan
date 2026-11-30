@@ -900,6 +900,7 @@ mod tests {
 
     fn lot(id: &str, quantity: f64, bought: Option<&str>, cost: Option<f64>) -> LotView {
         LotView {
+            planned: false,
             id: id.into(),
             quantity: Some(quantity),
             purchase_date: bought.map(str::to_string),

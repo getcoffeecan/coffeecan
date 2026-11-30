@@ -1028,6 +1028,7 @@ mod tests {
                     scheduled: Vec::new(),
                     bond: None,
                     lots: vec![Lot {
+                        planned: false,
                         pieces: None,
                         note: String::new(),
                         account: String::new(),
@@ -1172,6 +1173,7 @@ mod tests {
     fn a_holding_in_two_accounts_is_logged_once_per_account() {
         let mut b = book();
         let in_account = |quantity: f64, cost: f64, account: &str, owner: &str, tax: &str| Lot {
+            planned: false,
             pieces: None,
             note: String::new(),
             id: "l_x".into(),
