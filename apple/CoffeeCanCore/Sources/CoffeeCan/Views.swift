@@ -333,6 +333,7 @@ struct PortfolioScreen: View {
             case "income": section = .income
             case "taxes": section = .taxes
             case "closed": section = .closed
+            case "settings": section = .settings
             case "stock": editing = model.view?.holdings.first { $0.priceSource == "ticker" && $0.key != goldSymbol && $0.assetType == "Stocks" }.map(EditorTarget.existing)
             case "new": model.startNewSpreadsheet()
             case "switch": model.findSpreadsheet(alwaysChoose: true)
@@ -370,6 +371,12 @@ struct PortfolioScreen: View {
                     case .income: IncomeView(view: view) { edit($0) }.padding(.top, 34)
                     case .taxes: TaxesView(view: view, saved: whole.taxInputs) { edit($0) }.padding(.top, 34)
                     case .closed: ClosedView(view: whole, owner: owner).padding(.top, 34)
+                    case .settings:
+                        SettingsView {
+                            showingAccount = false
+                            showingAccounts = true
+                        }
+                        .padding(.top, 34)
                     }
                 } else {
                     Text(model.problem ?? "Reading your spreadsheet")
@@ -539,6 +546,7 @@ enum AppSection: String, CaseIterable, Identifiable {
     case income = "Income"
     case taxes = "Taxes"
     case closed = "Closed"
+    case settings = "Settings"
 
     var id: String { rawValue }
 }
@@ -557,7 +565,8 @@ struct Sidebar: View {
             Text("Coffee Can").font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.text)
                 .padding(.leading, 10)
             VStack(spacing: 2) {
-                ForEach(AppSection.allCases) { item in
+                // Settings is reached by the cog below, not from this list.
+                ForEach(AppSection.allCases.filter { $0 != .settings }) { item in
                     SidebarItem(title: item.rawValue, selected: section == item) { section = item }
                 }
             }
@@ -572,27 +581,40 @@ struct Sidebar: View {
                 }
             }
             Spacer(minLength: 20)
-            Button {
-                showingAccount.toggle()
-            } label: {
-                HStack(spacing: 8) {
-                    Text(String((model.account ?? "?").prefix(1)).uppercased())
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Ink.text)
-                        .frame(width: 28, height: 28)
-                        .background(Circle().fill(showingAccount ? Ink.surface : .clear))
-                        .overlay(Circle().strokeBorder(Ink.line, lineWidth: 1))
-                    Text(model.spreadsheet?.name ?? "Account")
-                        .font(.system(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
-                    Spacer(minLength: 0)
+            HStack(spacing: 4) {
+                Button {
+                    showingAccount.toggle()
+                } label: {
+                    HStack(spacing: 8) {
+                        ProfileTile(sheet: model.spreadsheet, size: 28)
+                        Text(model.spreadsheet?.name ?? "Profile")
+                            .font(.system(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.leading, 6)
+                    .contentShape(Rectangle())
                 }
-                .padding(.leading, 6)
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .help("Switch profile")
+                Button {
+                    showingAccount = false
+                    section = .settings
+                } label: {
+                    Image(systemName: "gearshape").font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(section == .settings ? Ink.text : Ink.muted)
+                        .frame(width: 28, height: 28)
+                        .background(Circle().fill(section == .settings ? Ink.surface : .clear))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Settings")
             }
-            .buttonStyle(.plain)
             .overlay(alignment: .bottomLeading) {
                 if showingAccount {
-                    AccountPanel(manageAccounts: manageAccounts) { showingAccount = false }
+                    ProfileMenu(manage: {
+                        showingAccount = false
+                        section = .settings
+                    }) { showingAccount = false }
                         .offset(y: -38)
                         .transition(.opacity)
                 }
@@ -629,90 +651,194 @@ struct SidebarItem: View {
     }
 }
 
-/// The flat panel under the account button: who is signed in, the
-/// spreadsheet, the view currency, and sign-out.
-struct AccountPanel: View {
+/// A profile's mark: a coloured square with the first letter of its name.
+/// The colour comes from the spreadsheet's id, so it never changes.
+struct ProfileTile: View {
+    let sheet: SpreadsheetRef?
+    let size: CGFloat
+
+    private var hue: Color {
+        guard let id = sheet?.id, !id.isEmpty else { return Hues.other }
+        // A plain sum of the characters: the same on every launch.
+        let sum = id.unicodeScalars.reduce(0) { ($0 &+ Int($1.value)) % 9973 }
+        return Hues.order[sum % Hues.order.count]
+    }
+
+    var body: some View {
+        let name = sheet?.name.trimmingCharacters(in: .whitespaces) ?? ""
+        Text(String(name.isEmpty ? "?" : name.prefix(1)).uppercased())
+            .font(.system(size: size * 0.42, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .background(RoundedRectangle(cornerRadius: size * 0.24).fill(hue))
+    }
+}
+
+/// The panel over the profile button: the profiles, to switch between, and
+/// nothing else. Everything that used to be here is in Settings.
+struct ProfileMenu: View {
     @EnvironmentObject private var model: AppModel
-    @EnvironmentObject private var lock: AppLock
-    let manageAccounts: () -> Void
+    let manage: () -> Void
     let close: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 3) {
-                Eyebrow("Signed in")
-                Text(model.account ?? "Google account").font(.body13).foregroundStyle(Ink.text).lineLimit(1)
-            }
-            if let name = model.spreadsheet?.name, !name.isEmpty {
-                VStack(alignment: .leading, spacing: 3) {
-                    Eyebrow("Spreadsheet")
-                    Text(name).font(.body13).foregroundStyle(Ink.text).lineLimit(1)
-                }
-            }
-            Hairline()
-            VStack(alignment: .leading, spacing: 8) {
-                Eyebrow("Show amounts in")
-                Flow(spacing: 5) {
-                    ForEach(commonCurrencies, id: \.self) { code in
-                        Chip(title: code, selected: code == model.view?.viewCurrency) {
-                            model.setViewCurrency(code)
-                            close()
-                        }
-                    }
-                }
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                Eyebrow("Lock the app")
-                HStack(spacing: 5) {
-                    Chip(title: "Off", selected: !lock.enabled) { lock.setEnabled(false) }
-                    Chip(title: "Touch ID or password", selected: lock.enabled) { lock.setEnabled(true) }
-                    if lock.enabled {
-                        Button("Lock now") {
-                            close()
-                            lock.lock()
-                        }
-                        .buttonStyle(QuietButtonStyle())
-                    }
-                }
-                if let problem = lock.problem {
-                    Text(problem).font(.system(size: 12)).foregroundStyle(Ink.alert).fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                Eyebrow("Dates in the app")
-                HStack(spacing: 5) {
-                    Chip(title: "2019-10-16", selected: !model.usDates) { model.usDates = false }
-                    Chip(title: "10/16/2019", selected: model.usDates) { model.usDates = true }
-                }
-            }
-            Hairline()
-            VStack(alignment: .leading, spacing: 0) {
-                Button("Accounts and owners", action: manageAccounts).buttonStyle(QuietButtonStyle(tint: Ink.text))
-                if let url = model.spreadsheet.flatMap({ URL(string: $0.url) }) {
-                    Button("Open the spreadsheet") {
-                        NSWorkspace.shared.open(url)
+            Eyebrow("Profiles")
+            Flow(spacing: 12) {
+                ForEach(model.profiles, id: \.id) { sheet in
+                    ProfileChoice(sheet: sheet, current: sheet.id == model.spreadsheet?.id) {
                         close()
+                        if sheet.id != model.spreadsheet?.id { model.open(sheet) }
                     }
-                    .buttonStyle(QuietButtonStyle(tint: Ink.text))
                 }
-                Button("Switch spreadsheet") {
-                    close()
-                    model.findSpreadsheet(alwaysChoose: true)
-                }
-                .buttonStyle(QuietButtonStyle(tint: Ink.text))
-                Button("New spreadsheet") {
-                    close()
-                    model.startNewSpreadsheet()
-                }
-                .buttonStyle(QuietButtonStyle(tint: Ink.text))
-                Button("Sign out") { model.signOut() }.buttonStyle(QuietButtonStyle())
             }
-            .padding(.leading, -10)
+            Hairline()
+            Button("Manage profiles", action: manage)
+                .buttonStyle(QuietButtonStyle()).padding(.leading, -10)
         }
         .padding(16)
-        .frame(width: 270, alignment: .leading)
+        .frame(width: 286, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 12).fill(Ink.background))
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Ink.line, lineWidth: 1))
+    }
+}
+
+/// One profile in the menu: its tile with its name underneath.
+private struct ProfileChoice: View {
+    let sheet: SpreadsheetRef
+    let current: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 7) {
+                ProfileTile(sheet: sheet, size: 56)
+                    .padding(3)
+                    .overlay(RoundedRectangle(cornerRadius: 17).strokeBorder(current ? Ink.text : (hovering ? Ink.line : .clear), lineWidth: 1.5))
+                Text(sheet.name.isEmpty ? "Untitled" : sheet.name)
+                    .font(.system(size: 11, weight: current ? .semibold : .regular))
+                    .foregroundStyle(current || hovering ? Ink.text : Ink.muted)
+                    .lineLimit(2).multilineTextAlignment(.center)
+                    .frame(width: 74)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(current ? "Open now" : "Switch to \(sheet.name)")
+    }
+}
+
+/// Settings, as a page: how things are shown, the lock, the profiles, the
+/// accounts and owners, and the Google account with sign-out at the end.
+struct SettingsView: View {
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var lock: AppLock
+    let manageAccounts: () -> Void
+    @State private var confirmingSignOut = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 34) {
+            Eyebrow("Settings")
+            part("Display") {
+                VStack(alignment: .leading, spacing: 8) {
+                    label("Show amounts in")
+                    Flow(spacing: 5) {
+                        ForEach(commonCurrencies, id: \.self) { code in
+                            Chip(title: code, selected: code == model.view?.viewCurrency) { model.setViewCurrency(code) }
+                        }
+                    }
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    label("Dates in the app")
+                    HStack(spacing: 5) {
+                        Chip(title: "2019-10-16", selected: !model.usDates) { model.usDates = false }
+                        Chip(title: "10/16/2019", selected: model.usDates) { model.usDates = true }
+                    }
+                }
+            }
+            part("Privacy") {
+                VStack(alignment: .leading, spacing: 8) {
+                    label("Lock the app")
+                    HStack(spacing: 5) {
+                        Chip(title: "Off", selected: !lock.enabled) { lock.setEnabled(false) }
+                        Chip(title: "Touch ID or password", selected: lock.enabled) { lock.setEnabled(true) }
+                        if lock.enabled {
+                            Button("Lock now") { lock.lock() }.buttonStyle(QuietButtonStyle())
+                        }
+                    }
+                    Text("Asked for when the app opens, after five minutes in the background, and when the Mac sleeps.")
+                        .font(.system(size: 12)).foregroundStyle(Ink.muted)
+                    if let problem = lock.problem {
+                        Text(problem).font(.system(size: 12)).foregroundStyle(Ink.alert).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            part("Profiles") {
+                Text("Each profile is its own spreadsheet in your Google Drive, with its own holdings and history.")
+                    .font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 0) {
+                    Hairline()
+                    ForEach(model.profiles, id: \.id) { sheet in
+                        let current = sheet.id == model.spreadsheet?.id
+                        HStack(spacing: 12) {
+                            ProfileTile(sheet: sheet, size: 32)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(sheet.name.isEmpty ? "Untitled" : sheet.name).font(.system(size: 14, weight: .medium)).foregroundStyle(Ink.text)
+                                if current { Text("Open now").font(.system(size: 12)).foregroundStyle(Ink.muted) }
+                            }
+                            Spacer(minLength: 12)
+                            if let url = URL(string: sheet.url), !sheet.url.isEmpty {
+                                Button("Open in Google Sheets") { NSWorkspace.shared.open(url) }.buttonStyle(QuietButtonStyle())
+                            }
+                            if !current {
+                                Button("Switch to it") { model.open(sheet) }.buttonStyle(QuietButtonStyle(tint: Ink.text))
+                            }
+                        }
+                        .padding(.vertical, 10)
+                        Hairline()
+                    }
+                }
+                HStack(spacing: 4) {
+                    Button("New profile") { model.startNewSpreadsheet() }.buttonStyle(QuietButtonStyle(tint: Ink.text))
+                    Button("Look in your Drive for others") { model.refreshProfiles() }.buttonStyle(QuietButtonStyle())
+                }
+                .padding(.leading, -10)
+            }
+            part("Accounts and owners") {
+                Text("Where things are held, who owns them and how they are taxed.")
+                    .font(.body13).foregroundStyle(Ink.muted)
+                Button("Manage accounts and owners", action: manageAccounts)
+                    .buttonStyle(QuietButtonStyle(tint: Ink.text)).padding(.leading, -10)
+            }
+            part("Google account") {
+                Text("Signed in as \(model.account ?? "your Google account").").font(.body13).foregroundStyle(Ink.muted)
+                if confirmingSignOut {
+                    HStack(spacing: 6) {
+                        Text("Sign out on this Mac? Your spreadsheets stay as they are.").font(.body13).foregroundStyle(Ink.text)
+                        Button("Sign out") { model.signOut() }.buttonStyle(QuietButtonStyle(tint: Ink.alert))
+                        Button("Stay signed in") { confirmingSignOut = false }.buttonStyle(QuietButtonStyle())
+                    }
+                } else {
+                    Button("Sign out") { confirmingSignOut = true }
+                        .buttonStyle(QuietButtonStyle()).padding(.leading, -10)
+                }
+            }
+        }
+        .frame(maxWidth: 640, alignment: .leading)
+    }
+
+    private func label(_ text: String) -> some View {
+        Text(text).font(.body13).foregroundStyle(Ink.text)
+    }
+
+    /// One part of the page: its name, a rule, and what is in it.
+    private func part<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(title).font(.system(size: 20, weight: .semibold)).tracking(-0.3).foregroundStyle(Ink.text)
+            content()
+        }
     }
 }
 

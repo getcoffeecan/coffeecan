@@ -58,6 +58,49 @@ final class AppModel: ObservableObject {
 
     private let defaults = UserDefaults.standard
     private let spreadsheetKey = "spreadsheet"
+    private let profilesKey = "profiles"
+
+    /// The spreadsheets this Mac has opened, to switch between: each one is
+    /// a profile. Only the name, id and address are kept, nothing from
+    /// inside them.
+    @Published private(set) var profiles: [SpreadsheetRef] = []
+
+    private func loadProfiles() {
+        let saved = defaults.array(forKey: profilesKey) as? [[String: String]] ?? []
+        profiles = saved.compactMap { entry in
+            entry["id"].map { SpreadsheetRef(id: $0, name: entry["name"] ?? "", url: entry["url"] ?? "") }
+        }
+    }
+
+    private func saveProfiles() {
+        guard !development else { return }
+        defaults.set(profiles.map { ["id": $0.id, "name": $0.name, "url": $0.url] }, forKey: profilesKey)
+    }
+
+    /// Adds a spreadsheet to the profiles, or brings its name up to date.
+    private func rememberProfile(_ sheet: SpreadsheetRef) {
+        if let index = profiles.firstIndex(where: { $0.id == sheet.id }) {
+            if !sheet.name.isEmpty { profiles[index] = sheet }
+        } else {
+            profiles.append(sheet)
+        }
+        saveProfiles()
+    }
+
+    /// Asks Google for the Coffee Can spreadsheets in the user's Drive and
+    /// makes them the profiles. The one that is open stays in any case.
+    func refreshProfiles() {
+        // A development run uses another sign-in, and has no business listing.
+        guard let core, !development else { return }
+        run("Looking for your spreadsheets") {
+            try core.findSpreadsheets()
+        } then: { found in
+            var all = found
+            if let open = self.spreadsheet, !all.contains(where: { $0.id == open.id }) { all.insert(open, at: 0) }
+            self.profiles = all
+            self.saveProfiles()
+        }
+    }
 
     private var cacheDirectory: String {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -124,6 +167,8 @@ final class AppModel: ObservableObject {
         core = nil
         spreadsheet = nil
         defaults.removeObject(forKey: spreadsheetKey)
+        defaults.removeObject(forKey: profilesKey)
+        profiles = []
         account = nil
         view = nil
         history = nil
@@ -133,6 +178,7 @@ final class AppModel: ObservableObject {
 
     private func adopt(_ session: GoogleSession) {
         self.session = session
+        loadProfiles()
         core = CoffeeCan(cacheDir: cacheDirectory, tokens: session)
         Task { account = await session.accountEmail() }
         if let saved = defaults.dictionary(forKey: spreadsheetKey) as? [String: String], let id = saved["id"] {
@@ -197,6 +243,7 @@ final class AppModel: ObservableObject {
             repairs = []
         }
         spreadsheet = sheet
+        rememberProfile(sheet)
         if remember && !development {
             defaults.set(["id": sheet.id, "name": sheet.name, "url": sheet.url], forKey: spreadsheetKey)
         }
