@@ -43,6 +43,8 @@ struct IncomeView: View {
     @State private var offset = 0
     @State private var by = Dimension.holding
     @State private var expanded: Set<String> = []
+    /// Whether what matures is assumed to be put to work again. Kept between launches.
+    @AppStorage("incomeReinvest") private var reinvest = true
     /// Holdings being marked as paying nothing, and what went wrong if it failed.
     @State private var marking: Set<String> = []
     @State private var markProblem: String?
@@ -52,10 +54,10 @@ struct IncomeView: View {
 
     var body: some View {
         let first = Months.now + offset
-        let result = income(view: view, query: IncomeQuery(start: Months.name(first), months: UInt32(shown), by: by.cut, hidden: []))
+        let result = income(view: view, query: IncomeQuery(start: Months.name(first), months: UInt32(shown), by: by.cut, hidden: [], reinvest: reinvest))
         // The bars cover two years from now, or as far as the table has gone.
         let span = max(24, offset + shown)
-        let long = income(view: view, query: IncomeQuery(start: nil, months: UInt32(span), by: .assetType, hidden: []))
+        let long = income(view: view, query: IncomeQuery(start: nil, months: UInt32(span), by: .assetType, hidden: [], reinvest: reinvest))
         let year = long.amounts.prefix(12).reduce(0, +)
 
         VStack(alignment: .leading, spacing: 0) {
@@ -119,9 +121,12 @@ struct IncomeView: View {
     }
 
     private func notes(_ result: Income) -> some View {
-        var lines = ["A forecast from today's balances, rates, dividends and exchange rates, before tax. Nothing is assumed reinvested, and what has matured stops paying."]
+        var lines = ["A forecast from today's balances, rates, dividends and exchange rates, before tax."]
+        lines.append(reinvest
+            ? "When something matures, what you paid for it is assumed to be put to work again at the rate it had. The gain, and all other income, is not assumed reinvested."
+            : "Nothing is assumed reinvested: what has matured stops paying.")
         if result.estimated {
-            lines.append("Amounts in grey are worked out from a yield: the year's total is about right, the months are a guess.")
+            lines.append("Amounts in grey are estimates: income worked out from a yield, where the months are a guess, and what the principal of a maturity would earn if reinvested.")
         }
         return VStack(alignment: .leading, spacing: 4) {
             ForEach(lines, id: \.self) { line in
@@ -143,6 +148,8 @@ struct IncomeView: View {
                 Text("\(Months.long(first)) to \(Months.long(first + shown - 1))")
                     .font(.body13).monospacedDigit().foregroundStyle(Ink.muted)
                 step("chevron.right", "Six months later", enabled: offset < 108) { offset += 6 }
+                Chip(title: "Assume principal is reinvested at maturity", selected: reinvest) { reinvest.toggle() }
+                    .padding(.leading, 12)
             }
             .padding(.leading, -8)
         }
@@ -190,7 +197,7 @@ struct IncomeView: View {
                 ForEach(result.groups, id: \.label) { group in
                     if by == .holding, let row = group.holdings.first {
                         IncomeLine(name: row.name, detail: detail(row), amounts: row.amounts, total: row.total,
-                                   grey: row.estimated, matures: row.matures, principal: row.principal, strong: false,
+                                   grey: row.estimated, greyFrom: row.reinvestedFrom, matures: row.matures, principal: row.principal, strong: false,
                                    chevron: nil, nameWidth: nameWidth, cell: cell, totalWidth: totalWidth) { edit(row.holdingId) }
                     } else {
                         let isOpen = expanded.contains(group.label)
@@ -203,7 +210,7 @@ struct IncomeView: View {
                         if isOpen {
                             ForEach(group.holdings, id: \.holdingId) { row in
                                 IncomeLine(name: row.name, detail: detail(row), amounts: row.amounts, total: row.total,
-                                           grey: row.estimated, matures: row.matures, principal: row.principal, strong: false,
+                                           grey: row.estimated, greyFrom: row.reinvestedFrom, matures: row.matures, principal: row.principal, strong: false,
                                            chevron: nil, indent: 20, nameWidth: nameWidth, cell: cell, totalWidth: totalWidth) { edit(row.holdingId) }
                             }
                         }
@@ -234,6 +241,12 @@ struct IncomeView: View {
 
     /// How the holding pays, in a few words.
     private func detail(_ row: IncomeRow) -> String {
+        let base = source(row)
+        guard let rate = row.reinvestPct else { return base }
+        return "\(base), then \(rate.formatted(.number.precision(.fractionLength(0...1))))%"
+    }
+
+    private func source(_ row: IncomeRow) -> String {
         let holding = view.holdings.first { $0.id == row.holdingId }
         let rate = holding?.yieldPct.map { "\($0.formatted(.number.precision(.fractionLength(0...2))))%" }
         let months = holding?.payMonths ?? []
@@ -315,6 +328,8 @@ private struct IncomeLine: View {
     let total: Double
     /// Worked out from a yield.
     let grey: Bool
+    /// The first month that is a guess at what a maturity earns reinvested.
+    var greyFrom: UInt32?
     let matures: UInt32?
     let principal: Double
     let strong: Bool
@@ -350,9 +365,10 @@ private struct IncomeLine: View {
                 .frame(width: nameWidth, alignment: .leading)
                 ForEach(Array(amounts.enumerated()), id: \.offset) { index, amount in
                     let ends = matures == UInt32(index)
+                    let guessed = grey || greyFrom.map { UInt32(index) >= $0 } ?? false
                     Text(compact(amount, tight: cell < 44))
                         .font(.system(size: 12, weight: strong ? .medium : .regular)).monospacedDigit()
-                        .foregroundStyle(grey ? Ink.muted : Ink.text)
+                        .foregroundStyle(guessed ? Ink.muted : Ink.text)
                         .lineLimit(1).minimumScaleFactor(0.75)
                         .padding(.bottom, 2)
                         // The month it matures is underlined.

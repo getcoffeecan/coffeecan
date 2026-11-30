@@ -33,6 +33,10 @@ pub struct IncomeQuery {
     pub months: u32,
     pub by: Cut,
     pub hidden: Vec<HiddenLabel>,
+    /// Assume that the principal of a matured bond, bill or deposit (what
+    /// was paid for it, not the gain) goes on earning at the rate it had,
+    /// month by month.
+    pub reinvest: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -53,6 +57,11 @@ pub struct IncomeRow {
     pub matures: Option<u32>,
     /// What comes back that month besides the income.
     pub principal: f64,
+    /// The place in `amounts` from which the amounts are a guess: what the
+    /// money paid out at maturity would earn if put to work again.
+    pub reinvested_from: Option<u32>,
+    /// The yearly rate assumed for that, as a percent.
+    pub reinvest_pct: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -90,7 +99,8 @@ pub struct Income {
     /// Largest total first.
     pub groups: Vec<IncomeGroup>,
     pub missing: Vec<IncomeMissing>,
-    /// Some amount shown comes from a yield on a quoted holding.
+    /// Some amount shown comes from a yield on a quoted holding, or from
+    /// assuming a maturity is reinvested.
     pub estimated: bool,
 }
 
@@ -124,13 +134,47 @@ enum Method {
         /// payments. Zero months means the payments do not fall on whole
         /// months, and a twelfth of the year's coupon counts every month.
         coupon: Option<(f64, i64)>,
+        /// The yearly rate, as a fraction, that what was paid for it is
+        /// assumed to earn once it has matured. `None` assumes nothing.
+        reinvest: Option<f64>,
     },
     Monthly(f64),
     Dividend(f64),
     Yield(f64),
 }
 
-fn method(holding: &HoldingView, today: i64) -> Option<Method> {
+/// The yearly rate a bond was bought at, as a fraction: the stated rate for a
+/// deposit, what the purchases imply for a bill, the coupon otherwise.
+fn bought_at(holding: &HoldingView) -> Option<f64> {
+    if let Some(rate) = holding.yield_pct.filter(|y| *y > 0.0) {
+        return Some(rate / 100.0);
+    }
+    let bond = holding.bond.as_ref()?;
+    if let Some(coupon) = bond.coupon_pct.filter(|c| *c > 0.0) {
+        return Some(coupon / 100.0);
+    }
+    // No coupon: each purchase grows from its cost to its face by maturity.
+    let maturity = bond.maturity_date.as_deref().and_then(dates::parse_iso)?;
+    let (mut weighted, mut face) = (0.0, 0.0);
+    for lot in &holding.lots {
+        let quantity = lot.quantity.unwrap_or(0.0);
+        let bought = lot.purchase_date.as_deref().and_then(dates::parse_iso);
+        let (Some(cost), Some(bought)) = (lot.cost_basis.filter(|c| *c > 0.0), bought) else {
+            continue;
+        };
+        if quantity <= 0.0 || maturity <= bought {
+            continue;
+        }
+        let years = (maturity - bought) as f64 / 365.0;
+        weighted += quantity * ((quantity / cost).powf(1.0 / years) - 1.0);
+        face += quantity;
+    }
+    (face > 0.0)
+        .then(|| weighted / face)
+        .filter(|r| r.is_finite() && *r > 0.0)
+}
+
+fn method(holding: &HoldingView, today: i64, reinvest: bool) -> Option<Method> {
     if let Some(bond) = &holding.bond {
         let day = bond.maturity_date.as_deref().and_then(dates::parse_iso);
         let coupon = bond.coupon_pct.filter(|c| *c > 0.0).map(|pct| {
@@ -149,6 +193,7 @@ fn method(holding: &HoldingView, today: i64) -> Option<Method> {
             maturity: day.map(month_of),
             over: day.is_some_and(|d| d < today),
             coupon,
+            reinvest: bought_at(holding).filter(|_| reinvest),
         });
     }
     if let Some(amount) = holding.income_monthly.filter(|a| *a != 0.0) {
@@ -215,9 +260,17 @@ fn pays(
             maturity,
             over,
             coupon,
+            reinvest,
         } => {
-            if *over || maturity.is_some_and(|m| month > m) {
+            if *over {
                 return (0.0, 0.0);
+            }
+            if maturity.is_some_and(|m| month > m) {
+                // Matured: what was paid for it, put to work again at the
+                // same rate. The gain is taken as spent, to stay on the
+                // careful side.
+                let principal = lot.cost_basis.filter(|c| *c > 0.0).unwrap_or(quantity);
+                return (reinvest.map_or(0.0, |r| principal * r / 12.0 * rate), 0.0);
             }
             let mut amount = match (coupon, maturity) {
                 (Some((each, 0)), _) | (Some((each, _)), None) => quantity * each * rate,
@@ -269,7 +322,7 @@ pub fn income(view: &PortfolioView, query: &IncomeQuery, today: i64) -> Income {
     let mut by_label: BTreeMap<String, BTreeMap<usize, Paid>> = BTreeMap::new();
     let mut missing = Vec::new();
     for (index, holding) in view.holdings.iter().enumerate().filter(|(_, h)| !h.debt) {
-        let Some(method) = method(holding, today) else {
+        let Some(method) = method(holding, today, query.reinvest) else {
             // Anything owned may pay something: a fund, a partnership, a
             // business. Only gold is not asked about.
             let kind = holding.asset_type.trim();
@@ -342,7 +395,7 @@ pub fn income(view: &PortfolioView, query: &IncomeQuery, today: i64) -> Income {
         };
         for (index, paid) in holdings {
             let holding = &view.holdings[index];
-            let Some(method) = method(holding, today) else {
+            let Some(method) = method(holding, today, query.reinvest) else {
                 continue;
             };
             let source = source(holding, &method);
@@ -354,11 +407,26 @@ pub fn income(view: &PortfolioView, query: &IncomeQuery, today: i64) -> Income {
                 } => months.iter().position(|month| *month == m && m >= now),
                 _ => None,
             };
+            let (reinvested_from, reinvest_pct) = match method {
+                Method::Bond {
+                    maturity: Some(m),
+                    over: false,
+                    reinvest: Some(rate),
+                    ..
+                } => (
+                    months
+                        .iter()
+                        .position(|month| *month > m && *month >= now)
+                        .map(|p| p as u32),
+                    Some(rate * 100.0),
+                ),
+                _ => (None, None),
+            };
             let total: f64 = paid.amounts.iter().sum();
             for (sum, amount) in group.amounts.iter_mut().zip(&paid.amounts) {
                 *sum += amount;
             }
-            result.estimated |= source == "yield" && total != 0.0;
+            result.estimated |= (source == "yield" && total != 0.0) || reinvested_from.is_some();
             group.holdings.push(IncomeRow {
                 holding_id: holding.id.clone(),
                 name: performance::display_name(holding),
@@ -372,6 +440,8 @@ pub fn income(view: &PortfolioView, query: &IncomeQuery, today: i64) -> Income {
                     0.0
                 },
                 amounts: paid.amounts,
+                reinvested_from,
+                reinvest_pct: reinvest_pct.filter(|_| reinvested_from.is_some()),
             });
         }
         group.total = group.amounts.iter().sum();
@@ -463,6 +533,7 @@ mod tests {
             months: 12,
             by,
             hidden: Vec::new(),
+            reinvest: false,
         };
         income(&view, &query, dates::parse_iso(today).unwrap())
     }
@@ -667,6 +738,54 @@ mod tests {
     }
 
     #[test]
+    fn a_maturity_can_be_assumed_reinvested_at_the_rate_it_had() {
+        // A bill: 10,000 of face bought for 9,523.81 a year before it is due,
+        // which is 5% a year.
+        let mut first = lot(10_000.0, Some(9_523.809_523_8), "");
+        first.purchase_date = Some("2026-03-01".into());
+        let mut bill = holding("Bill", "Bonds", "estimated", 0.98, vec![first]);
+        bill.bond = Some(BondView {
+            maturity_date: Some("2027-03-01".into()),
+            coupon_pct: None,
+            coupon_frequency: None,
+            identifier: String::new(),
+        });
+        let view = PortfolioView {
+            view_currency: "USD".into(),
+            holdings: vec![bill],
+            ..Default::default()
+        };
+        let mut query = IncomeQuery {
+            start: None,
+            months: 12,
+            by: Cut::AssetType,
+            hidden: Vec::new(),
+            reinvest: true,
+        };
+        let today = dates::parse_iso("2026-10-01").unwrap();
+        let result = income(&view, &query, today);
+        let row = only(&result);
+        // October first; it matures in March, the sixth month shown.
+        assert_eq!(row.matures, Some(5));
+        assert!((row.amounts[5] - 476.19).abs() < 0.01);
+        assert_eq!(row.reinvested_from, Some(6));
+        assert!((row.reinvest_pct.unwrap() - 5.0).abs() < 1e-6);
+        // The 9,523.81 paid, not the gain, at 5% a year: 39.68 a month for
+        // the six months after.
+        assert!((row.amounts[6] - 39.682_539).abs() < 1e-3);
+        assert!((row.total - (476.19 + 6.0 * 39.682_539)).abs() < 0.01);
+        assert!(result.estimated);
+
+        // Without the assumption it stops at maturity.
+        query.reinvest = false;
+        let result = income(&view, &query, today);
+        let row = only(&result);
+        assert_eq!(row.reinvested_from, None);
+        assert!(close(row.amounts[6], 0.0));
+        assert!(!result.estimated);
+    }
+
+    #[test]
     fn months_before_this_one_are_empty() {
         let mut bank = holding(
             "Savings",
@@ -686,6 +805,7 @@ mod tests {
             months: 4,
             by: Cut::AssetType,
             hidden: Vec::new(),
+            reinvest: false,
         };
         let result = income(&view, &query, dates::parse_iso("2026-11-30").unwrap());
         assert_eq!(
