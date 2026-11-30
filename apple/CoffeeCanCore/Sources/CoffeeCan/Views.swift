@@ -208,11 +208,14 @@ enum Grouping: String, CaseIterable, Identifiable {
     case account = "Account"
     case owner = "Owner"
     case tax = "Tax"
+    /// No groups: one row per holding, largest first.
+    case holding = "Holding"
 
     var id: String { rawValue }
 
     func lines(in view: PortfolioView) -> [Line] {
         switch self {
+        case .holding: []
         case .type: view.byType
         case .subtype: view.bySubtype
         case .theme: view.byTheme
@@ -392,6 +395,7 @@ struct PortfolioScreen: View {
             case "accounts": showingAccounts = true
             case "owner": owner = model.view?.owners.first
             case "byaccount": grouping = .account
+            case "byholding": grouping = .holding
             case "composition", "nested", "targets", "targetsedit": section = .composition
             case "performance", "performanceopen", "performancelots": section = .performance
             case "income": section = .income
@@ -480,7 +484,7 @@ struct PortfolioScreen: View {
     private func content(_ view: PortfolioView) -> some View {
         Hero(view: view).padding(.top, pageTop)
 
-        let compact = ["open", "byaccount"].contains(ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] ?? "")
+        let compact = ["open", "byaccount", "byholding"].contains(ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] ?? "")
         if let whole = model.history, whole.dates.count > 1, !compact {
             let history = owner.map { historyForOwner(history: whole, owner: $0) } ?? whole
             if history.dates.count > 1 {
@@ -565,6 +569,17 @@ struct PortfolioScreen: View {
             .padding(.horizontal, Column.edge)
             .padding(.bottom, 8)
             Hairline()
+            if grouping == .holding {
+                // Everything on its own row, largest first; debts, being negative, come last.
+                let signed: (HoldingView) -> Double = { ($0.value ?? 0) * ($0.debt ? -1 : 1) }
+                let all = view.holdings.filter { $0.value != nil }.sorted {
+                    signed($0) != signed($1) ? signed($0) > signed($1) : $0.name < $1.name
+                }
+                ForEach(all, id: \.id) { holding in
+                    HoldingRow(holding: holding, among: view, indent: 0, today: showToday) { edit(holding.id) }
+                    Hairline()
+                }
+            }
             ForEach(lines, id: \.label) { line in
                 let key = "\(grouping.rawValue)/\(line.label)"
                 let isOpen = expanded.contains(key)
