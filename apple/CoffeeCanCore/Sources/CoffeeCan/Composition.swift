@@ -236,7 +236,7 @@ struct CompositionView: View {
     @EnvironmentObject private var model: AppModel
     @State private var first = Dimension.type
     @State private var second: Dimension?
-    @State private var hidden: [Dimension: Set<String>] = [:]
+    @State private var facets = Facets()
     @State private var filtering = false
     @State private var hover: String?
     /// The breakdown, or the portfolio against a target plan.
@@ -248,9 +248,7 @@ struct CompositionView: View {
         let net = atEquity(view: view)
         let loose = unsecuredDebts(view: view)
         let everything = Atom.assets(in: net)
-        let atoms = everything.filter { atom in
-            Dimension.filters.allSatisfy { !(hidden[$0]?.contains(atom.label($0)) ?? false) }
-        }
+        let atoms = everything.filter { atom in facets.shows(atom.label) }
         let hues = Hues.assign(Set(Atom.assets(in: whole).map { $0.label(first) }), for: first)
         let secured = view.debts - loose
         let slices = Slice.cut(atoms, by: first, then: second, hues: hues)
@@ -301,13 +299,18 @@ struct CompositionView: View {
                 second = .subtype
                 filtering = true
             }
+            // Development only: COFFEECAN_FILTER="Asset type:Stocks,Crypto" starts narrowed, with the rows closed.
+            if let preset = ProcessInfo.processInfo.environment["COFFEECAN_FILTER"]?.split(separator: ":", maxSplits: 1).map(String.init),
+               preset.count == 2, let dimension = Dimension.filters.first(where: { $0.rawValue == preset[0] }) {
+                for label in preset[1].split(separator: ",") { facets.toggle(dimension, String(label)) }
+                filtering = false
+            }
         }
     }
 
     // MARK: Controls
 
     private func controls(_ everything: [Atom]) -> some View {
-        let hiddenCount = hidden.values.reduce(0) { $0 + $1.count }
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 Text("By").font(.body13).foregroundStyle(Ink.faint).frame(width: 34, alignment: .leading)
@@ -324,35 +327,7 @@ struct CompositionView: View {
                     + Dimension.allCases.filter { $0 != first }.map { (Dimension?.some($0), $0.rawValue) },
                      selection: $second)
             }
-            HStack(spacing: 4) {
-                Button(hiddenCount == 0 ? "Filter" : "Filter, \(hiddenCount) hidden") { filtering.toggle() }
-                    .buttonStyle(QuietButtonStyle(tint: hiddenCount == 0 ? Ink.muted : Ink.text))
-                if hiddenCount > 0 {
-                    Button("Show everything") { hidden = [:] }.buttonStyle(QuietButtonStyle())
-                }
-            }
-            .padding(.leading, -10)
-            if filtering {
-                VStack(alignment: .leading, spacing: 12) {
-                    ForEach(Dimension.filters) { dimension in
-                        let labels = Set(everything.map { $0.label(dimension) }).sorted()
-                        if labels.count > 1 {
-                            VStack(alignment: .leading, spacing: 7) {
-                                Eyebrow(dimension.title)
-                                Flow(spacing: 5) {
-                                    ForEach(labels, id: \.self) { label in
-                                        let off = hidden[dimension]?.contains(label) ?? false
-                                        Chip(title: label, selected: !off) {
-                                            if off { hidden[dimension]?.remove(label) } else { hidden[dimension, default: []].insert(label) }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                .padding(.top, 2)
-            }
+            FacetFilter(labels: Atom.labels(of: everything), facets: $facets, open: $filtering)
         }
         .padding(.leading, -11)
         .padding(.leading, 11)

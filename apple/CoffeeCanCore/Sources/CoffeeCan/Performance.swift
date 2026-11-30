@@ -91,7 +91,7 @@ struct PerformanceView: View {
     @State private var period = PerformancePeriod.all
     /// Holding by holding unless another cut was picked. Remembered between launches.
     @AppStorage("performanceBy") private var by = Dimension.holding
-    @State private var hidden: [Dimension: Set<String>] = [:]
+    @State private var facets = Facets()
     @State private var filtering = false
     @State private var sort = PerformanceColumn.value
     @State private var ascending = false
@@ -106,7 +106,7 @@ struct PerformanceView: View {
         let query = PerformanceQuery(
             from: period.start(),
             by: by.cut,
-            hidden: hidden.flatMap { dimension, labels in
+            hidden: facets.hidden(among: Atom.labels(of: everything)).flatMap { dimension, labels in
                 // Things without a label are shown under a stand-in name.
                 labels.map { HiddenLabel(cut: dimension.cut, label: $0 == dimension.unlabelled ? "" : $0) }
             })
@@ -262,7 +262,6 @@ struct PerformanceView: View {
     }
 
     private func controls(_ everything: [Atom], _ result: Performance) -> some View {
-        let hiddenCount = hidden.values.reduce(0) { $0 + $1.count }
         let withLots = lotKeys(result)
         let allOpen = !withLots.isEmpty && withLots.allSatisfy(openLots.contains)
         return VStack(alignment: .leading, spacing: 12) {
@@ -270,12 +269,7 @@ struct PerformanceView: View {
                 Text("By").font(.body13).foregroundStyle(Ink.faint)
                 Tabs(options: (Dimension.primary + [.holding]).map { ($0, $0.rawValue) }, selection: $by)
             }
-            HStack(spacing: 4) {
-                Button(hiddenCount == 0 ? "Filter" : "Filter, \(hiddenCount) hidden") { filtering.toggle() }
-                    .buttonStyle(QuietButtonStyle(tint: hiddenCount == 0 ? Ink.muted : Ink.text))
-                if hiddenCount > 0 {
-                    Button("Show everything") { hidden = [:] }.buttonStyle(QuietButtonStyle())
-                }
+            FacetFilter(labels: Atom.labels(of: everything), facets: $facets, open: $filtering) {
                 if !withLots.isEmpty {
                     Button(allOpen ? "Hide lots" : "Show all lots") {
                         if allOpen {
@@ -287,27 +281,6 @@ struct PerformanceView: View {
                     }
                     .buttonStyle(QuietButtonStyle())
                     .help(allOpen ? "Fold the lots back into their holdings" : "Show every holding lot by lot")
-                }
-            }
-            .padding(.leading, -10)
-            if filtering {
-                VStack(alignment: .leading, spacing: 12) {
-                    ForEach(Dimension.filters) { dimension in
-                        let labels = Set(everything.map { $0.label(dimension) }).sorted()
-                        if labels.count > 1 {
-                            VStack(alignment: .leading, spacing: 7) {
-                                Eyebrow(dimension.title)
-                                Flow(spacing: 5) {
-                                    ForEach(labels, id: \.self) { label in
-                                        let off = hidden[dimension]?.contains(label) ?? false
-                                        Chip(title: label, selected: !off) {
-                                            if off { hidden[dimension]?.remove(label) } else { hidden[dimension, default: []].insert(label) }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
                 }
             }
         }
