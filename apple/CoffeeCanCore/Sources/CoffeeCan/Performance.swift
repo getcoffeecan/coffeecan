@@ -95,6 +95,8 @@ struct PerformanceView: View {
     @State private var sort = PerformanceColumn.value
     @State private var ascending = false
     @State private var expanded: Set<String> = []
+    /// Holdings whose lots are shown, by group and holding.
+    @State private var openLots: Set<String> = []
 
     var body: some View {
         let everything = Atom.assets(in: view)
@@ -115,6 +117,7 @@ struct PerformanceView: View {
                 Spacer()
                 Tabs(options: PerformancePeriod.allCases.map { ($0, $0.rawValue) }, selection: $period)
             }
+            let tableOnly = ProcessInfo.processInfo.environment["COFFEECAN_TABLE_ONLY"] != nil
             if result.total.lots == 0 {
                 Text(everything.isEmpty
                      ? "Nothing to measure yet. Add what you own first."
@@ -122,12 +125,14 @@ struct PerformanceView: View {
                     .font(.body14).foregroundStyle(Ink.muted)
                     .frame(maxWidth: .infinity, minHeight: 200)
             } else {
-                headline(result).padding(.top, 18).id(model.hideBalances)
-                notes(result).padding(.top, 18)
-                if result.chart.dates.count > 2 {
+                if !tableOnly {
+                    headline(result).padding(.top, 18).id(model.hideBalances)
+                    notes(result).padding(.top, 18)
+                }
+                if result.chart.dates.count > 2, !tableOnly {
                     PerformanceChartView(chart: result.chart).padding(.top, 28).id(model.hideBalances)
                 }
-                controls(everything).padding(.top, 34)
+                controls(everything, result).padding(.top, 34)
                 table(result).padding(.top, 14).id(model.hideBalances)
             }
             if !result.leftOut.isEmpty {
@@ -135,9 +140,11 @@ struct PerformanceView: View {
             }
         }
         .onAppear {
-            if ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] == "performanceopen" {
+            let show = ProcessInfo.processInfo.environment["COFFEECAN_SHOW"]
+            if show == "performanceopen" || show == "performancelots" {
                 expanded = Set(result.groups.map(\.label))
             }
+            if show == "performancelots" { openLots = Set(lotKeys(result)) }
             if let forced = ProcessInfo.processInfo.environment["COFFEECAN_PERIOD"],
                let wanted = PerformancePeriod.allCases.first(where: { $0.rawValue == forced }) {
                 period = wanted
@@ -204,8 +211,21 @@ struct PerformanceView: View {
 
     // MARK: Controls
 
-    private func controls(_ everything: [Atom]) -> some View {
+    private func lotKey(_ group: PerformanceGroup, _ row: PerformanceRow) -> String {
+        "\(group.label)|\(row.holdingId)"
+    }
+
+    /// Every holding on screen that has more than one lot to show.
+    private func lotKeys(_ result: Performance) -> [String] {
+        result.groups.flatMap { group in
+            group.holdings.filter { $0.lots.count > 1 }.map { lotKey(group, $0) }
+        }
+    }
+
+    private func controls(_ everything: [Atom], _ result: Performance) -> some View {
         let hiddenCount = hidden.values.reduce(0) { $0 + $1.count }
+        let withLots = lotKeys(result)
+        let allOpen = !withLots.isEmpty && withLots.allSatisfy(openLots.contains)
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 Text("By").font(.body13).foregroundStyle(Ink.faint)
@@ -216,6 +236,18 @@ struct PerformanceView: View {
                     .buttonStyle(QuietButtonStyle(tint: hiddenCount == 0 ? Ink.muted : Ink.text))
                 if hiddenCount > 0 {
                     Button("Show everything") { hidden = [:] }.buttonStyle(QuietButtonStyle())
+                }
+                if !withLots.isEmpty {
+                    Button(allOpen ? "Hide lots" : "Show all lots") {
+                        if allOpen {
+                            openLots = []
+                        } else {
+                            expanded.formUnion(result.groups.map(\.label))
+                            openLots = Set(withLots)
+                        }
+                    }
+                    .buttonStyle(QuietButtonStyle())
+                    .help(allOpen ? "Fold the lots back into their holdings" : "Show every holding lot by lot")
                 }
             }
             .padding(.leading, -10)
@@ -278,23 +310,41 @@ struct PerformanceView: View {
                 // Grouped by holding, a group is one holding: nothing to open.
                 let single = by == .holding
                 let isOpen = expanded.contains(group.label)
-                PerformanceLine(name: group.label.isEmpty ? by.unlabelled : group.label,
-                                detail: single ? sinceText(group.measure) : "\(group.holdings.count) holding\(group.holdings.count == 1 ? "" : "s")",
-                                mark: single && (group.holdings.first?.incomeLikely ?? false),
-                                measure: group.measure, strong: true, chevron: single ? nil : isOpen) {
-                    if single {
-                        if let id = group.holdings.first?.holdingId { edit(id) }
-                    } else if isOpen {
-                        expanded.remove(group.label)
-                    } else {
-                        expanded.insert(group.label)
+                if single, let row = group.holdings.first {
+                    let key = lotKey(group, row)
+                    let lotsOpen = openLots.contains(key)
+                    PerformanceLine(name: group.label, detail: sinceText(group.measure), mark: row.incomeLikely,
+                                    measure: group.measure, strong: true,
+                                    chevron: row.lots.count > 1 ? lotsOpen : nil, slot: 26,
+                                    toggle: { openLots.formSymmetricDifference([key]) }) {
+                        edit(row.holdingId)
                     }
-                }
-                if isOpen, !single {
-                    ForEach(group.holdings, id: \.holdingId) { row in
-                        PerformanceLine(name: row.name, detail: sinceText(row.measure), mark: row.incomeLikely,
-                                        measure: row.measure, strong: false, chevron: nil, indent: 26) {
-                            edit(row.holdingId)
+                    if lotsOpen, row.lots.count > 1 {
+                        ForEach(row.lots, id: \.lotId) { lot in
+                            LotLine(lot: lot, among: row.lots, indent: 26) { edit(row.holdingId) }
+                        }
+                    }
+                } else {
+                    PerformanceLine(name: group.label.isEmpty ? by.unlabelled : group.label,
+                                    detail: "\(group.holdings.count) holding\(group.holdings.count == 1 ? "" : "s")",
+                                    mark: false, measure: group.measure, strong: true, chevron: isOpen, slot: 26) {
+                        expanded.formSymmetricDifference([group.label])
+                    }
+                    if isOpen {
+                        ForEach(group.holdings, id: \.holdingId) { row in
+                            let key = lotKey(group, row)
+                            let lotsOpen = openLots.contains(key)
+                            PerformanceLine(name: row.name, detail: sinceText(row.measure), mark: row.incomeLikely,
+                                            measure: row.measure, strong: false,
+                                            chevron: row.lots.count > 1 ? lotsOpen : nil, slot: 20, indent: 26,
+                                            toggle: { openLots.formSymmetricDifference([key]) }) {
+                                edit(row.holdingId)
+                            }
+                            if lotsOpen, row.lots.count > 1 {
+                                ForEach(row.lots, id: \.lotId) { lot in
+                                    LotLine(lot: lot, among: row.lots, indent: 46) { edit(row.holdingId) }
+                                }
+                            }
                         }
                     }
                 }
@@ -302,6 +352,7 @@ struct PerformanceView: View {
             }
         }
         .animation(.snappy(duration: 0.18), value: expanded)
+        .animation(.snappy(duration: 0.18), value: openLots)
     }
 
     private func sinceText(_ measure: Measure) -> String {
@@ -332,22 +383,43 @@ private struct PerformanceLine: View {
     let mark: Bool
     let measure: Measure
     let strong: Bool
-    /// Whether the group is open; nil for a row that does not open.
+    /// Whether the row is open; nil for a row that does not open.
     let chevron: Bool?
+    /// The room kept for the chevron, so names line up with or without one.
+    var slot: CGFloat = 0
     var indent: CGFloat = 0
+    /// What the chevron does when that differs from the rest of the row.
+    var toggle: (() -> Void)?
     let action: () -> Void
     @State private var hovering = false
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 0) {
-                if let chevron {
+        HStack(spacing: 0) {
+            if let chevron {
+                Button(action: toggle ?? action) {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(Ink.faint)
+                        .foregroundStyle(toggle == nil ? Ink.faint : Ink.muted)
                         .rotationEffect(.degrees(chevron ? 90 : 0))
-                        .frame(width: 26, alignment: .leading)
+                        .frame(width: slot, alignment: .leading)
+                        .frame(maxHeight: .infinity)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .help(toggle == nil ? "" : (chevron ? "Hide the lots" : "Show the lots"))
+            } else {
+                Color.clear.frame(width: slot, height: 1)
+            }
+            Button(action: action) { content }.buttonStyle(.plain)
+        }
+        .padding(.leading, indent)
+        .padding(.horizontal, 12)
+        .background(RoundedRectangle(cornerRadius: 10).fill(hovering ? Ink.surface : .clear))
+        .onHover { hovering = $0 }
+    }
+
+    private var content: some View {
+            HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(name)
                         .font(.system(size: strong ? 15 : 14, weight: strong ? .medium : .regular))
@@ -357,7 +429,6 @@ private struct PerformanceLine: View {
                         Text(line).font(.system(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
                     }
                 }
-                .padding(.leading, indent)
                 Spacer(minLength: 12)
                 figure(Format.money(measure.moneyIn), Ink.muted, .moneyIn)
                 figure(Format.money(measure.value), Ink.text, .value)
@@ -365,18 +436,82 @@ private struct PerformanceLine: View {
                 figure(measure.simplePct.map { Format.percent($0) } ?? "–", Ink.text, .simple)
                 figure(measure.shownAnnual.map { Format.percent($0) } ?? "–", measure.shownAnnual == nil ? Ink.faint : Ink.text, .annual)
             }
-            .padding(.horizontal, 12)
             .padding(.vertical, strong ? 13 : 9)
-            .background(RoundedRectangle(cornerRadius: 10).fill(hovering ? Ink.surface : .clear))
             .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
     }
 
     private func figure(_ text: String, _ color: Color, _ column: PerformanceColumn) -> some View {
         Text(text)
             .font(.system(size: 14, weight: strong && column == .value ? .medium : .regular)).monospacedDigit()
+            .foregroundStyle(color)
+            .lineLimit(1)
+            .fixedSize()
+            .frame(width: column.width, alignment: .trailing)
+    }
+}
+
+/// One lot under its holding. A lot that cannot be measured shows why.
+private struct LotLine: View {
+    let lot: PerformanceLot
+    /// The holding's other lots: what differs between them is worth saying.
+    let among: [PerformanceLot]
+    let indent: CGFloat
+    let action: () -> Void
+    @State private var hovering = false
+
+    private var detail: String {
+        var parts: [String] = []
+        if !lot.note.isEmpty { parts.append(lot.note) }
+        if !lot.owner.isEmpty, Set(among.map(\.owner)).count > 1 { parts.append(lot.owner) }
+        if !lot.account.isEmpty, Set(among.map(\.account)).count > 1 { parts.append(lot.account) }
+        if let each = lot.unitCost {
+            parts.append("\(Format.quantity(lot.quantity)) at \(Format.price(each, lot.currency))")
+        }
+        switch lot.reason {
+        case "no_date": parts.append("not measured: no purchase date")
+        case "no_cost": parts.append("not measured: no cost")
+        default: break
+        }
+        // Over a period, a lot held before it began is measured from its start.
+        if let since = lot.measure?.since, since != lot.bought {
+            parts.append("measured from \(Dates.show(since))")
+        }
+        return parts.joined(separator: "  ·  ")
+    }
+
+    var body: some View {
+        let measure = lot.measure
+        Button(action: action) {
+            HStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(lot.bought.map(Dates.show) ?? "No date")
+                        .font(.system(size: 13)).monospacedDigit()
+                        .foregroundStyle(measure == nil ? Ink.faint : Ink.text).lineLimit(1)
+                    if !detail.isEmpty {
+                        Text(detail).font(.system(size: 12)).foregroundStyle(measure == nil ? Ink.faint : Ink.muted).lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 12)
+                figure(measure.map { Format.money($0.moneyIn) } ?? "–", measure == nil ? Ink.faint : Ink.muted, .moneyIn)
+                figure(Format.money(lot.value), measure == nil ? Ink.faint : Ink.text, .value)
+                figure(measure.map { Format.signedMoney($0.gain) } ?? "–", measure.map { Ink.change($0.gain) } ?? Ink.faint, .gain)
+                figure(measure?.simplePct.map { Format.percent($0) } ?? "–", measure?.simplePct == nil ? Ink.faint : Ink.text, .simple)
+                figure(measure?.shownAnnual.map { Format.percent($0) } ?? "–", measure?.shownAnnual == nil ? Ink.faint : Ink.text, .annual)
+            }
+            .padding(.leading, indent)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(RoundedRectangle(cornerRadius: 10).fill(hovering ? Ink.surface : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(measure == nil ? "Open the holding to fill this in" : "Open the holding")
+    }
+
+    private func figure(_ text: String, _ color: Color, _ column: PerformanceColumn) -> some View {
+        Text(text)
+            .font(.system(size: 13)).monospacedDigit()
             .foregroundStyle(color)
             .lineLimit(1)
             .fixedSize()

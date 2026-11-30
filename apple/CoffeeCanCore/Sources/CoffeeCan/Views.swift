@@ -320,7 +320,7 @@ struct PortfolioScreen: View {
             case "owner": owner = model.view?.owners.first
             case "byaccount": grouping = .account
             case "composition", "nested": section = .composition
-            case "performance", "performanceopen": section = .performance
+            case "performance", "performanceopen", "performancelots": section = .performance
             case "new": model.startNewSpreadsheet()
             case "switch": model.findSpreadsheet(alwaysChoose: true)
             default: break
