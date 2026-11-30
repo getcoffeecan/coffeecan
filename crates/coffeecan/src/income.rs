@@ -69,6 +69,9 @@ pub struct IncomeMissing {
     pub holding_id: String,
     pub name: String,
     pub value: Option<f64>,
+    /// What is wanting: `rate` for cash that earns interest, such as a money
+    /// market fund or a savings account, or `payout` for a yield or dividend.
+    pub wanting: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -174,6 +177,14 @@ fn source(holding: &HoldingView, method: &Method) -> &'static str {
     }
 }
 
+/// Cash of a kind that earns interest: a money market fund or a savings
+/// account. A checking account often earns none, so it is not asked about.
+fn earns_interest(holding: &HoldingView) -> bool {
+    let subtype = holding.subtype.trim().to_ascii_lowercase();
+    holding.asset_type.trim().eq_ignore_ascii_case("cash")
+        && (subtype.contains("money market") || subtype.contains("saving"))
+}
+
 /// Whether income is paid in the calendar month of `month`.
 fn pays_in(holding: &HoldingView, month: i64) -> bool {
     holding.pay_months.is_empty()
@@ -263,11 +274,19 @@ pub fn income(view: &PortfolioView, query: &IncomeQuery, today: i64) -> Income {
     let mut missing = Vec::new();
     for (index, holding) in view.holdings.iter().enumerate().filter(|(_, h)| !h.debt) {
         let Some(method) = method(holding, today) else {
-            if performance::income_likely(holding) && holding.quantity != 0.0 {
+            let wanting = if earns_interest(holding) {
+                Some("rate")
+            } else if performance::income_likely(holding) {
+                Some("payout")
+            } else {
+                None
+            };
+            if let Some(wanting) = wanting.filter(|_| holding.quantity != 0.0) {
                 missing.push(IncomeMissing {
                     holding_id: holding.id.clone(),
                     name: performance::display_name(holding),
                     value: holding.value,
+                    wanting: wanting.to_string(),
                 });
             }
             continue;
@@ -575,7 +594,27 @@ mod tests {
         let mut loan = holding("Loan", "Debt", "manual", 100.0, vec![lot(1.0, None, "Ann")]);
         loan.debt = true;
         loan.yield_pct = Some(6.0);
-        let result = run(vec![house, stock, coin, loan], Cut::Owner, "2026-11-30");
+        // A money market fund with no yield entered, and a checking account.
+        let mut fund = holding(
+            "SNSXX",
+            "Cash",
+            "manual",
+            1.0,
+            vec![lot(500.0, None, "Ann")],
+        );
+        fund.subtype = "Money market".into();
+        let checking = holding(
+            "Checking",
+            "Cash",
+            "manual",
+            900.0,
+            vec![lot(1.0, None, "Ann")],
+        );
+        let result = run(
+            vec![house, stock, coin, loan, fund, checking],
+            Cut::Owner,
+            "2026-11-30",
+        );
         let groups: Vec<(&str, f64)> = result
             .groups
             .iter()
@@ -584,8 +623,12 @@ mod tests {
         assert_eq!(groups, vec![("Ann", 3000.0), ("Bo", 1000.0)]);
         assert_eq!(result.groups[0].holdings[0].source, "rent");
         assert!(close(result.total, 48_000.0));
-        let missing: Vec<&str> = result.missing.iter().map(|m| m.name.as_str()).collect();
-        assert_eq!(missing, vec!["AAA"]);
+        let missing: Vec<(&str, &str)> = result
+            .missing
+            .iter()
+            .map(|m| (m.name.as_str(), m.wanting.as_str()))
+            .collect();
+        assert_eq!(missing, vec![("AAA", "payout"), ("SNSXX", "rate")]);
     }
 
     #[test]
