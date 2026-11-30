@@ -534,7 +534,7 @@ struct HoldingEditor: View {
                         currencyField
                     }
                     currencyChoices
-                    hint("Every share is worth 1, so the number of shares is the balance. Enter the shares under Details below, one entry for each account that holds the fund. The yield is optional and is kept for the income figures later.")
+                    hint("Every share is worth 1, so the number of shares is the balance. Enter the shares under Details below, one entry for each account that holds the fund. The yield is optional and is used for the income figures. Add the date the money went in if you want the fund in Performance: without it there is nothing to measure its interest against.")
                 } else if preset == .deposit {
                     Field(label: "Name", text: $name, prompt: "Marcus 12-month CD, fixed deposit 2027")
                     alreadyHeld(matching: name)
@@ -1157,6 +1157,16 @@ struct HoldingEditor: View {
     /// property has one entry per owner: the quantity is that owner's share,
     /// and the purchase price is divided between the owners by share.
     private func savedLots() throws -> [LotDraft] {
+        if isFund {
+            // A share of a money market fund costs 1, so what was put in
+            // is the number of shares. With a date, that gives the fund a
+            // return to measure.
+            return lots.map { lot in
+                var entry = lot
+                entry.cost = parseNumber(lot.quantity).map(plain) ?? ""
+                return entry
+            }
+        }
         if simpleDeposit {
             let terms = try depositTerms()
             var entry = lots[0]
@@ -1876,6 +1886,7 @@ struct LotEditor: View {
                     }
                 } else if style == .fund {
                     Field(label: "Shares", text: $lot.quantity, kind: .number, prompt: "12,000")
+                    Field(label: "Held since", text: $lot.date, kind: .date, prompt: "Optional").frame(width: 130)
                     if removable {
                         Button(action: remove) {
                             Image(systemName: "minus").font(.system(size: 11, weight: .bold)).frame(width: 8, height: 14)

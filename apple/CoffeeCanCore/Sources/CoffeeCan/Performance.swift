@@ -545,7 +545,7 @@ private struct LeftOutLine: View {
 
     private var reason: String {
         switch row.reason {
-        case "cash": "A cash balance with no date and amount put in: nothing to measure its interest against"
+        case "cash": "A cash balance with no date for when the money went in: nothing to measure its interest against"
         case "no_date": "No purchase date on a lot"
         case "no_cost": "No cost on a lot"
         default: "No value today"
@@ -569,7 +569,7 @@ private struct LeftOutLine: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help(row.reason == "cash" ? "Open it to add when the money went in and how much" : "Open it to fill this in")
+        .help(row.reason == "cash" ? "A money market fund can be given a “Held since” date on its page. A bank balance cannot be measured." : "Open it to fill this in")
     }
 }
 
