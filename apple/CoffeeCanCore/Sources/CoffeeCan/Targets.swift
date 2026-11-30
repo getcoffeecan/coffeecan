@@ -35,6 +35,8 @@ struct TargetsView: View {
     @EnvironmentObject private var model: AppModel
     @AppStorage("targetPlan") private var chosen = ""
     @State private var expanded: Set<String> = []
+    /// Whether the holdings left out of target plans are listed.
+    @State private var showingLeftOut = false
     // The plan being edited: nil when none is.
     @State private var groups: [GroupDraft]?
     @State private var name = ""
@@ -55,6 +57,7 @@ struct TargetsView: View {
                 picker(plan)
                 let result = allocation(view: view, plan: plan)
                 table(result).padding(.top, 22).id(model.hideBalances)
+                reconciliation(result).padding(.top, 26).id(model.hideBalances)
                 notes(result).padding(.top, 18).id(model.hideBalances)
             } else {
                 VStack(alignment: .leading, spacing: 14) {
@@ -172,11 +175,8 @@ struct TargetsView: View {
         }
         lines.append("Drift is how far the actual share is from the target, as a percent of the target. Beyond the group's band it is coloured: green when over the target, red when under. To rebalance is what to buy (+) or sell (−) to be back on target.")
         lines.append("A property counts at what you own of it, its value less the mortgage on it.")
-        if result.leftOut > 0.5 {
-            lines.append("Left out of target plans: \(Format.money(result.leftOut)) \(view.viewCurrency).")
-        }
-        if result.debtsNotCounted > 0.5 {
-            lines.append("Debts not secured by anything, \(Format.money(result.debtsNotCounted)) \(view.viewCurrency), are not set against any group.")
+        if !result.unvalued.isEmpty {
+            lines.append("No value today, so counted nowhere: \(result.unvalued.joined(separator: ", ")).")
         }
         return VStack(alignment: .leading, spacing: 4) {
             ForEach(lines, id: \.self) { line in
@@ -184,6 +184,60 @@ struct TargetsView: View {
             }
         }
         .padding(.leading, 12)
+    }
+
+    // MARK: Against net worth
+
+    /// From the plan's total to net worth, naming everything in between, so
+    /// it is plain that nothing has gone missing.
+    private func reconciliation(_ result: Allocation) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Eyebrow("Against your net worth").padding(.horizontal, 12).padding(.bottom, 8)
+            Hairline()
+            sum("In this plan", result.total)
+            if result.leftOut > 0.5 {
+                Button { showingLeftOut.toggle() } label: {
+                    HStack(spacing: 0) {
+                        Text("Left out of target plans").font(.system(size: 14)).foregroundStyle(Ink.text)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .bold)).foregroundStyle(Ink.faint)
+                            .rotationEffect(.degrees(showingLeftOut ? 90 : 0))
+                            .padding(.leading, 8)
+                        Spacer(minLength: 12)
+                        Text(Format.signedMoney(result.leftOut)).font(.system(size: 14)).monospacedDigit().foregroundStyle(Ink.text)
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                if showingLeftOut {
+                    ForEach(result.leftOutHoldings, id: \.holdingId) { holding in
+                        HeldLine(holding: holding, share: nil) { edit(holding.holdingId) }
+                    }
+                }
+            }
+            if result.debtsNotCounted > 0.5 {
+                sum("Debts not secured by anything", -result.debtsNotCounted)
+            }
+            if result.owedBeyondValue > 0.5 {
+                sum("Owed on property beyond what it is worth", -result.owedBeyondValue)
+            }
+            Hairline()
+            sum("Net worth", result.netWorth, strong: true)
+        }
+        .animation(.snappy(duration: 0.18), value: showingLeftOut)
+    }
+
+    private func sum(_ label: String, _ amount: Double, strong: Bool = false) -> some View {
+        HStack(spacing: 0) {
+            Text(label).font(.system(size: 14, weight: strong ? .medium : .regular)).foregroundStyle(Ink.text)
+            Spacer(minLength: 12)
+            Text(strong || label == "In this plan" ? Format.money(amount) : Format.signedMoney(amount))
+                .font(.system(size: 14, weight: strong ? .medium : .regular)).monospacedDigit()
+                .foregroundStyle(amount < 0 ? Ink.muted : Ink.text)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, strong ? 11 : 8)
     }
 
     // MARK: Editing a plan
@@ -401,7 +455,8 @@ private struct TargetLine: View {
 /// A holding inside a group.
 private struct HeldLine: View {
     let holding: AllocationHolding
-    let share: Double
+    /// Its share of the plan; nil for a holding that is not in it.
+    let share: Double?
     let action: () -> Void
     @State private var hovering = false
 
@@ -422,11 +477,13 @@ private struct HeldLine: View {
                 Spacer(minLength: 12)
                 Text(Format.money(holding.value)).font(.system(size: 14)).monospacedDigit().foregroundStyle(Ink.text)
                     .frame(width: 110, alignment: .trailing)
-                Color.clear.frame(width: 70, height: 1)
-                Text("\(share.formatted(.number.precision(.fractionLength(0...1))))%")
-                    .font(.system(size: 14)).monospacedDigit().foregroundStyle(Ink.muted)
-                    .frame(width: 70, alignment: .trailing)
-                Color.clear.frame(width: 252, height: 1)
+                if share != nil { Color.clear.frame(width: 70, height: 1) }
+                if let share {
+                    Text("\(share.formatted(.number.precision(.fractionLength(0...1))))%")
+                        .font(.system(size: 14)).monospacedDigit().foregroundStyle(Ink.muted)
+                        .frame(width: 70, alignment: .trailing)
+                    Color.clear.frame(width: 252, height: 1)
+                }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)

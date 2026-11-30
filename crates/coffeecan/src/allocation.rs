@@ -182,13 +182,29 @@ pub struct Allocation {
     pub unassigned: AllocationRow,
     /// Holdings marked as not investable, at what is owned of them.
     pub left_out: f64,
+    /// Those holdings, largest first.
+    pub left_out_holdings: Vec<AllocationHolding>,
     /// Debts secured by nothing, which no group is reduced by.
     pub debts_not_counted: f64,
+    /// What is owed on properties beyond what they are worth. A property
+    /// counts as nothing at worst, so this much debt shows nowhere above.
+    pub owed_beyond_value: f64,
+    /// Assets with no value today, by name. They count nowhere.
+    pub unvalued: Vec<String>,
+    /// Assets less debts, as far as they have a value. It equals `total`
+    /// plus `left_out`, less `debts_not_counted` and `owed_beyond_value`.
+    pub net_worth: f64,
 }
 
 /// What is owned of an asset: its value less the debts secured by it, and
-/// the sum of those debts. Never below zero.
+/// the sum of those debts as far as the value covers them. Never below zero.
 fn owned(view: &PortfolioView, holding: &HoldingView) -> (f64, f64) {
+    let (equity, loan, _) = owned_and_short(view, holding);
+    (equity, loan)
+}
+
+/// [`owned`], with what is owed beyond the asset's value.
+fn owned_and_short(view: &PortfolioView, holding: &HoldingView) -> (f64, f64, f64) {
     let value = holding.value.unwrap_or(0.0).max(0.0);
     let loan: f64 = view
         .holdings
@@ -196,7 +212,11 @@ fn owned(view: &PortfolioView, holding: &HoldingView) -> (f64, f64) {
         .filter(|d| d.debt && d.secured_by.as_deref() == Some(holding.id.as_str()))
         .filter_map(|d| d.value)
         .sum();
-    ((value - loan).max(0.0), loan.min(value))
+    (
+        (value - loan).max(0.0),
+        loan.min(value),
+        (loan - value).max(0.0),
+    )
 }
 
 /// The view with every asset at what is owned of it, for showing the
@@ -297,13 +317,27 @@ pub fn allocation(view: &PortfolioView, plan: &TargetPlan) -> Allocation {
         .collect();
     let mut unassigned = AllocationRow::default();
     let mut left_out = 0.0;
+    let mut left_out_holdings = Vec::new();
+    let mut owed_beyond_value = 0.0;
+    let mut unvalued = Vec::new();
     for holding in view.holdings.iter().filter(|h| !h.debt) {
-        let (value, loan) = owned(view, holding);
+        if holding.value.is_none() {
+            unvalued.push(display_name(holding));
+        }
+        let (value, loan, short) = owned_and_short(view, holding);
+        owed_beyond_value += short;
         if value <= 0.0 {
             continue;
         }
         if holding.not_investable {
             left_out += value;
+            left_out_holdings.push(AllocationHolding {
+                holding_id: holding.id.clone(),
+                name: display_name(holding),
+                value,
+                loan,
+                part_pct: 100.0,
+            });
             continue;
         }
         for (counts_as, share) in pieces(holding) {
@@ -359,14 +393,24 @@ pub fn allocation(view: &PortfolioView, plan: &TargetPlan) -> Allocation {
     // Nothing should be unassigned: whatever is there is off target.
     unassigned.group = String::new();
     unassigned.outside = unassigned.value > 0.0;
+    left_out_holdings.sort_by(|a, b| {
+        b.value
+            .total_cmp(&a.value)
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    let debts_not_counted = unsecured_debts(view);
     Allocation {
+        net_worth: total + left_out - debts_not_counted - owed_beyond_value,
+        left_out_holdings,
+        owed_beyond_value,
+        unvalued,
         plan: plan.name.clone(),
         total,
         target_total_pct: plan.groups.iter().map(|g| g.target_pct).sum(),
         rows,
         unassigned,
         left_out,
-        debts_not_counted: unsecured_debts(view),
+        debts_not_counted,
     }
 }
 
@@ -518,7 +562,12 @@ mod tests {
         // left out and the card is set against nothing.
         assert!(close(result.total, 1_000_000.0));
         assert!(close(result.left_out, 900_000.0));
+        assert_eq!(result.left_out_holdings[0].name, "Home");
         assert!(close(result.debts_not_counted, 5_000.0));
+        // Everything is accounted for: assets of 2,200,000 less 305,000 owed.
+        assert!(close(result.net_worth, 1_895_000.0));
+        assert!(close(result.owed_beyond_value, 0.0));
+        assert!(result.unvalued.is_empty());
         assert!(close(result.target_total_pct, 100.0));
         let values: Vec<(&str, f64)> = result
             .rows
@@ -625,6 +674,25 @@ mod tests {
         let result = allocation(&view, &whole);
         assert!(close(result.rows[0].value, 100_000.0));
         assert!(close(result.rows[0].holdings[0].part_pct, 100.0));
+    }
+
+    #[test]
+    fn what_counts_nowhere_is_reported() {
+        let mut view = portfolio();
+        // The mortgage grows past what the house is worth, and the coin
+        // loses its price.
+        view.holdings[5].value = Some(560_000.0);
+        view.holdings[2].value = None;
+        let plan = starter_plan(&view, "x");
+        let result = allocation(&view, &plan);
+        assert!(close(result.owed_beyond_value, 60_000.0));
+        assert_eq!(result.unvalued, vec!["BTC"]);
+        // 600,000 of stocks and 100,000 of cash in the plan; the house
+        // counts as nothing.
+        assert!(close(result.total, 700_000.0));
+        // 700,000 + 900,000 left out - 5,000 - 60,000, which is assets of
+        // 2,100,000 less debts of 565,000.
+        assert!(close(result.net_worth, 1_535_000.0));
     }
 
     #[test]
