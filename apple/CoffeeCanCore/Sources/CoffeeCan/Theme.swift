@@ -509,6 +509,19 @@ enum Format {
         return value.formatted(.number.precision(.fractionLength(0...6)))
     }
 
+    /// An amount short enough for a chart's scale: 850, 1.2k, 45k, 1.3M.
+    /// Empty while balances are hidden.
+    static func scale(_ value: Double) -> String {
+        if hidden { return "" }
+        let size = abs(value)
+        let short: (Double, String) -> String = { divided, unit in
+            "\(divided.formatted(.number.precision(.fractionLength(abs(divided) < 10 ? 0...1 : 0...0))))\(unit)"
+        }
+        if size >= 1_000_000 { return short(value / 1_000_000, "M") }
+        if size >= 1_000 { return short(value / 1_000, "k") }
+        return value.formatted(.number.precision(.fractionLength(0)))
+    }
+
     static func price(_ value: Double?, _ currency: String) -> String {
         guard let value else { return "–" }
         return "\(value.formatted(.number.precision(.fractionLength(2)))) \(currency)"

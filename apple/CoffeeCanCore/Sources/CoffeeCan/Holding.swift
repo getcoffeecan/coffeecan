@@ -46,7 +46,8 @@ struct HoldingPage: View {
 
     @EnvironmentObject private var model: AppModel
     @AppStorage("incomeReinvest") private var reinvest = true
-    @State private var chart = HoldingChart.value
+    /// Development only: COFFEECAN_CHART=Income starts on another chart.
+    @State private var chart = HoldingChart(rawValue: ProcessInfo.processInfo.environment["COFFEECAN_CHART"] ?? "") ?? .value
     @State private var range = ChartRange.all
     @State private var showingAllPayments = false
 
@@ -757,6 +758,16 @@ private struct MonthBars: View {
         return long ? "\(Self.short[parts[1] - 1]) \(parts[0])" : Self.short[parts[1] - 1]
     }
 
+    /// Under the bars: the month, with its year where a year is first seen.
+    private func tick(_ index: Int) -> String {
+        let month = months[index]
+        let year = month.prefix(4)
+        let firstOfYear = index < 3 || months[index - 3].prefix(4) != year
+        let parts = month.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 2, (1...12).contains(parts[1]) else { return month }
+        return firstOfYear ? "\(Self.short[parts[1] - 1]) ’\(String(year.suffix(2)))" : Self.short[parts[1] - 1]
+    }
+
     var body: some View {
         let count = min(months.count, amounts.count)
         VStack(alignment: .leading, spacing: 8) {
@@ -783,12 +794,22 @@ private struct MonthBars: View {
                 AxisMarks(values: Array(months.prefix(count))) { value in
                     if let month = value.as(String.self), let index = months.firstIndex(of: month), index % 3 == 0 {
                         AxisValueLabel(centered: true) {
-                            Text(name(month, long: month.hasSuffix("-01") || index == 0)).font(.ui(size: 10)).foregroundStyle(Ink.faint)
+                            Text(tick(index)).font(.ui(size: 10)).foregroundStyle(Ink.faint)
                         }
                     }
                 }
             }
-            .chartYAxis(.hidden)
+            // A quiet scale: bars say little without one.
+            .chartYAxis {
+                AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { value in
+                    AxisGridLine(stroke: StrokeStyle(lineWidth: 1)).foregroundStyle(Ink.line)
+                    AxisValueLabel {
+                        if let amount = value.as(Double.self) {
+                            Text(Format.scale(amount)).font(.ui(size: 10)).monospacedDigit().foregroundStyle(Ink.faint)
+                        }
+                    }
+                }
+            }
             .chartLegend(.hidden)
             .chartOverlay { proxy in
                 GeometryReader { geometry in

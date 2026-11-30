@@ -536,7 +536,17 @@ private struct IncomeBars: View {
                     }
                 }
             }
-            .chartYAxis(.hidden)
+            // A quiet scale: bars say little without one.
+            .chartYAxis {
+                AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { value in
+                    AxisGridLine(stroke: StrokeStyle(lineWidth: 1)).foregroundStyle(Ink.line)
+                    AxisValueLabel {
+                        if let amount = value.as(Double.self) {
+                            Text(Format.scale(amount)).font(.ui(size: 10)).monospacedDigit().foregroundStyle(Ink.faint)
+                        }
+                    }
+                }
+            }
             .chartLegend(.hidden)
             .chartOverlay { proxy in
                 GeometryReader { geometry in
