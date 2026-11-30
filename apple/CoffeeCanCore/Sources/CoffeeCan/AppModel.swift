@@ -38,6 +38,53 @@ final class AppModel: ObservableObject {
             }
         }
     }
+    /// Whether the Review page asks for payments to be recorded as they
+    /// fall due. On unless the user turns it off. Remembered between launches.
+    @Published var paymentPrompts = (UserDefaults.standard.object(forKey: "paymentPrompts") as? Bool) ?? true {
+        didSet {
+            if ProcessInfo.processInfo.environment["COFFEECAN_DEV"] != "1" {
+                UserDefaults.standard.set(paymentPrompts, forKey: "paymentPrompts")
+            }
+        }
+    }
+    /// Payments the user said were not paid, as "holding id|YYYY-MM".
+    @Published private(set) var skippedPayments = Set(UserDefaults.standard.stringArray(forKey: "skippedPayments") ?? [])
+
+    /// The month the prompts start from, `YYYY-MM`: the month they were
+    /// first shown in, so that turning the feature on does not ask about
+    /// the past. A development run looks one month back and remembers nothing.
+    private var promptsSince: String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let month: (Date) -> String = { date in
+            let parts = calendar.dateComponents([.year, .month], from: date)
+            return String(format: "%04d-%02d", parts.year ?? 0, parts.month ?? 1)
+        }
+        if ProcessInfo.processInfo.environment["COFFEECAN_DEV"] == "1" {
+            return month(calendar.date(byAdding: .month, value: -1, to: Date()) ?? Date())
+        }
+        if let saved = UserDefaults.standard.string(forKey: "paymentPromptsSince") { return saved }
+        let now = month(Date())
+        UserDefaults.standard.set(now, forKey: "paymentPromptsSince")
+        return now
+    }
+
+    /// Payments due by now that are neither recorded nor skipped. Empty
+    /// while the prompts are off.
+    func duePayments(in view: PortfolioView) -> [ExpectedPayment] {
+        guard paymentPrompts else { return [] }
+        return expectedPayments(view: view, since: promptsSince)
+            .filter { !skippedPayments.contains("\($0.holdingId)|\($0.month)") }
+    }
+
+    /// The user says this one was not paid: it is not asked about again.
+    func skipPayment(_ payment: ExpectedPayment) {
+        skippedPayments.insert("\(payment.holdingId)|\(payment.month)")
+        if ProcessInfo.processInfo.environment["COFFEECAN_DEV"] != "1" {
+            UserDefaults.standard.set(Array(skippedPayments), forKey: "skippedPayments")
+        }
+    }
+
     /// Amounts are written as dots while this is on. Remembered between launches.
     @Published var hideBalances = UserDefaults.standard.bool(forKey: "hideBalances") {
         didSet {

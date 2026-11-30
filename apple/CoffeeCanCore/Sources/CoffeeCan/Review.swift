@@ -6,6 +6,11 @@
 import CoffeeCanCore
 import SwiftUI
 
+extension ExpectedPayment {
+    /// What tells one payment from another: the holding and the month.
+    var key: String { "\(holdingId)|\(month)" }
+}
+
 struct ReviewView: View {
     /// The whole portfolio: a review is not narrowed to an owner.
     let view: PortfolioView
@@ -16,6 +21,9 @@ struct ReviewView: View {
     @State private var done: [Finished] = []
     @State private var busy: Set<String> = []
     @State private var typed: [String: String] = [:]
+    /// What was typed for a payment due: the amount and the day, by row.
+    @State private var paidAmount: [String: String] = [:]
+    @State private var paidDate: [String: String] = [:]
     @State private var problem: String?
 
     struct Finished: Identifiable, Equatable {
@@ -26,7 +34,8 @@ struct ReviewView: View {
 
     var body: some View {
         let result = review(view: view)
-        let left = Int(result.due)
+        let payments = model.duePayments(in: view)
+        let left = Int(result.due) + payments.count
         VStack(alignment: .leading, spacing: 0) {
             Eyebrow("Review")
             headline(left: left).padding(.top, 18)
@@ -37,6 +46,14 @@ struct ReviewView: View {
                 section("Maturing") {
                     ForEach(result.maturing, id: \.holdingId) { item in
                         maturity(item)
+                        Hairline()
+                    }
+                }
+            }
+            if !payments.isEmpty {
+                section("Payments to record", trailing: ("Turn these off", { model.paymentPrompts = false })) {
+                    ForEach(payments, id: \.key) { payment in
+                        expected(payment)
                         Hairline()
                     }
                 }
@@ -78,6 +95,10 @@ struct ReviewView: View {
                         Hairline()
                     }
                 }
+            }
+            if !model.paymentPrompts {
+                Text("Payment prompts are off. You can turn them back on in Settings, under Review.")
+                    .font(.body13).foregroundStyle(Ink.muted).padding(.top, 26).padding(.leading, 12)
             }
         }
         .animation(.snappy(duration: 0.22), value: done)
@@ -171,6 +192,69 @@ struct ReviewView: View {
             Button("Open") { edit(item.holdingId) }.buttonStyle(QuietButtonStyle())
         }
         .padding(.horizontal, 12).padding(.vertical, 10)
+    }
+
+    private static let months = ["January", "February", "March", "April", "May", "June", "July", "August",
+                                 "September", "October", "November", "December"]
+
+    /// A payment that was due: what arrived, and when.
+    private func expected(_ payment: ExpectedPayment) -> some View {
+        let working = busy.contains(payment.key)
+        let number: Int = payment.month.split(separator: "-").last.flatMap { Int($0) } ?? 0
+        let month: String = (1...12).contains(number) ? Self.months[number - 1] : payment.month
+        let what = payment.kind == "rent" ? "Rent" : payment.kind == "interest" ? "Interest" : "Dividend"
+        return HStack(spacing: 10) {
+            Image(systemName: "arrow.down.circle").font(.system(size: 15)).foregroundStyle(Ink.muted).frame(width: 22)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(payment.name).font(.system(size: 14, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
+                Text("\(what) due in \(month). How much arrived?").font(.system(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
+            }
+            Spacer(minLength: 12)
+            if !model.hideBalances {
+                Field(label: "", text: Binding(get: { paidAmount[payment.key] ?? plain(payment.amount) }, set: { paidAmount[payment.key] = $0 }),
+                      kind: .number, prompt: plain(payment.amount))
+                    .frame(width: 104)
+                Text(payment.currency).font(.system(size: 12)).foregroundStyle(Ink.faint).frame(width: 30, alignment: .leading)
+            }
+            Field(label: "", text: Binding(get: { paidDate[payment.key] ?? Dates.show(payment.date) }, set: { paidDate[payment.key] = $0 }),
+                  kind: .date, prompt: Dates.show(payment.date))
+                .frame(width: 112)
+            Button(working ? "Saving" : "Record") { record(payment) }
+                .buttonStyle(QuietButtonStyle(tint: Ink.text)).disabled(working)
+            Button("Not paid") {
+                model.skipPayment(payment)
+                done.append(Finished(id: payment.key, name: payment.name, what: "not paid in \(month)"))
+            }
+            .buttonStyle(QuietButtonStyle()).disabled(working)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+    }
+
+    /// Adds the payment to what the holding is recorded as having paid.
+    private func record(_ payment: ExpectedPayment) {
+        guard let holding = view.holdings.first(where: { $0.id == payment.holdingId }) else { return }
+        guard let amount = parseNumber(paidAmount[payment.key] ?? plain(payment.amount)), amount > 0 else {
+            problem = "Enter what \(payment.name) paid as a number, or press Not paid."
+            return
+        }
+        guard let date = Dates.normal(paidDate[payment.key] ?? Dates.show(payment.date)) else {
+            problem = "Write the day \(payment.name) paid as \(Dates.hint(payment.date))."
+            return
+        }
+        busy.insert(payment.key)
+        problem = nil
+        Task {
+            do {
+                let all = holding.distributions + [Distribution(date: date, amount: amount, kind: payment.kind, note: "")]
+                try await model.saveDistributions(holdingId: holding.id, payments: all)
+                paidAmount[payment.key] = nil
+                paidDate[payment.key] = nil
+                done.append(Finished(id: payment.key, name: payment.name, what: "recorded \(Format.money(amount)) \(payment.currency)"))
+            } catch {
+                problem = "\(payment.name) was not changed: \(error.localizedDescription)"
+            }
+            busy.remove(payment.key)
+        }
     }
 
     private func stale(_ item: ReviewItem) -> some View {

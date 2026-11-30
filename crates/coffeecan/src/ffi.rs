@@ -387,6 +387,16 @@ pub fn income(view: PortfolioView, query: crate::income::IncomeQuery) -> crate::
     crate::income::income(&view, &query, crate::dates::today_utc())
 }
 
+/// Payments that holdings were due to make since `since` (a month,
+/// `YYYY-MM`) and that are not recorded as received. Pure.
+#[uniffi::export]
+pub fn expected_payments(
+    view: PortfolioView,
+    since: String,
+) -> Vec<crate::income::ExpectedPayment> {
+    crate::income::expected_payments(&view, &since, crate::dates::today_utc())
+}
+
 /// What is worth a look: maturities coming up, values typed by hand that
 /// have sat too long, and details that are missing. Pure.
 #[uniffi::export]

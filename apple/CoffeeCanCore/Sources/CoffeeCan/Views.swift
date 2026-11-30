@@ -571,7 +571,7 @@ struct Sidebar: View {
                 // Settings is reached by the cog below, not from this list.
                 ForEach(AppSection.allCases.filter { $0 != .settings }) { item in
                     // Review carries a quiet count of what is due.
-                    let due = item == .review ? model.view.map { Int(review(view: $0).due) } ?? 0 : 0
+                    let due = item == .review ? model.view.map { Int(review(view: $0).due) + model.duePayments(in: $0).count } ?? 0 : 0
                     SidebarItem(title: item.rawValue, selected: section == item, count: due) { section = item }
                 }
             }
@@ -788,6 +788,17 @@ struct SettingsView: View {
                     if let problem = lock.problem {
                         Text(problem).font(.system(size: 12)).foregroundStyle(Ink.alert).fixedSize(horizontal: false, vertical: true)
                     }
+                }
+            }
+            part("Review") {
+                VStack(alignment: .leading, spacing: 8) {
+                    label("Ask me to record payments as they fall due")
+                    HStack(spacing: 5) {
+                        Chip(title: "On", selected: model.paymentPrompts) { model.paymentPrompts = true }
+                        Chip(title: "Off", selected: !model.paymentPrompts) { model.paymentPrompts = false }
+                    }
+                    Text("When a dividend, interest or rent is due by how a holding pays, the Review page asks what actually arrived. The rest of the Review page is not affected.")
+                        .font(.system(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                 }
             }
             part("Profiles") {

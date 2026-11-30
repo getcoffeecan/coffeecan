@@ -316,6 +316,95 @@ fn pays(
     }
 }
 
+/// A payment a holding was due to make in a month, going by how it pays,
+/// that has not been recorded as received.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct ExpectedPayment {
+    pub holding_id: String,
+    pub name: String,
+    /// The month it falls in, `YYYY-MM`.
+    pub month: String,
+    /// What is expected, for the whole holding, in `currency`.
+    pub amount: f64,
+    pub currency: String,
+    /// What to call it when it is recorded: `dividend`, `interest` or `rent`.
+    pub kind: String,
+    /// A day to offer for it, `YYYY-MM-DD`: today for the month in progress,
+    /// the last day of the month for one that is over.
+    pub date: String,
+}
+
+/// The payments expected from `since` (a month, `YYYY-MM`) to the month
+/// `today` is in, for holdings that pay on a schedule, left out where a
+/// payment is already recorded in that month. A bill or a deposit, which
+/// pays only when it matures, is not asked about. At most three months
+/// back, oldest first.
+pub fn expected_payments(view: &PortfolioView, since: &str, today: i64) -> Vec<ExpectedPayment> {
+    let now = month_of(today);
+    let first = parse_month(since).unwrap_or(now).clamp(now - 3, now);
+    let mut expected = Vec::new();
+    for month in first..=now {
+        for holding in view.holdings.iter().filter(|h| !h.debt) {
+            let Some(method) = method(holding, today, false) else {
+                continue;
+            };
+            if matches!(method, Method::Bond { coupon: None, .. }) {
+                continue;
+            }
+            let Some(rate) = holding.currency_rate.filter(|r| *r > 0.0) else {
+                continue;
+            };
+            if received(holding, month) != 0.0 {
+                continue;
+            }
+            // In the view currency, lot by lot, then back into its own.
+            let amount: f64 = holding
+                .lots
+                .iter()
+                .filter(|lot| lot.quantity.unwrap_or(0.0) != 0.0)
+                .map(|lot| {
+                    let value = holding
+                        .value
+                        .filter(|_| holding.quantity != 0.0)
+                        .map(|v| v * lot.quantity.unwrap_or(0.0) / holding.quantity);
+                    pays(holding, lot, &method, month, value, rate).0
+                })
+                .sum::<f64>()
+                / rate;
+            if amount < 0.005 {
+                continue;
+            }
+            let (year, number) = (month.div_euclid(12), month.rem_euclid(12) + 1);
+            expected.push(ExpectedPayment {
+                holding_id: holding.id.clone(),
+                name: performance::display_name(holding),
+                month: month_name(month),
+                amount: (amount * 100.0).round() / 100.0,
+                currency: holding.currency.clone(),
+                kind: match source(holding, &method) {
+                    "rent" => "rent",
+                    "interest" | "coupon" => "interest",
+                    _ => "dividend",
+                }
+                .to_string(),
+                date: if month == now {
+                    dates::iso(today)
+                } else {
+                    // The day before the first of the next month.
+                    let next = if number == 12 {
+                        dates::serial_from_ymd(year + 1, 1, 1)
+                    } else {
+                        dates::serial_from_ymd(year, number + 1, 1)
+                    };
+                    dates::iso(next - 1)
+                },
+            });
+        }
+    }
+    expected
+}
+
 #[derive(Default)]
 struct Paid {
     amounts: Vec<f64>,
@@ -821,6 +910,76 @@ mod tests {
         assert_eq!(row.reinvested_from, None);
         assert!(close(row.amounts[6], 0.0));
         assert!(!result.estimated);
+    }
+
+    #[test]
+    fn payments_due_by_now_are_expected_until_one_is_recorded() {
+        // A quarterly dividend due in November, monthly rent, and a bill.
+        let mut stock = holding("AAA", "Stocks", "ticker", 100.0, vec![lot(100.0, None, "")]);
+        stock.dividend = Some(2.0);
+        stock.pay_months = vec![2, 5, 8, 11];
+        let mut house = holding(
+            "House",
+            "Real estate",
+            "manual",
+            500_000.0,
+            vec![lot(1.0, None, "")],
+        );
+        house.income_monthly = Some(2000.0);
+        house.distributions = vec![crate::valuation::Distribution {
+            date: "2026-10-03".into(),
+            amount: 2000.0,
+            kind: "rent".into(),
+            note: String::new(),
+        }];
+        let mut bill = holding(
+            "Bill",
+            "Bonds",
+            "estimated",
+            0.98,
+            vec![lot(1000.0, Some(970.0), "")],
+        );
+        bill.bond = Some(BondView {
+            maturity_date: Some("2026-11-20".into()),
+            coupon_pct: None,
+            coupon_frequency: None,
+            identifier: String::new(),
+        });
+        let view = PortfolioView {
+            view_currency: "USD".into(),
+            holdings: vec![stock, house, bill],
+            ..Default::default()
+        };
+        let found = expected_payments(&view, "2026-10", dates::parse_iso("2026-11-18").unwrap());
+        let list: Vec<(&str, &str, f64, &str, &str)> = found
+            .iter()
+            .map(|p| {
+                (
+                    p.name.as_str(),
+                    p.month.as_str(),
+                    p.amount,
+                    p.kind.as_str(),
+                    p.date.as_str(),
+                )
+            })
+            .collect();
+        // October's rent is recorded; the stock pays nothing in October.
+        assert_eq!(
+            list,
+            vec![
+                ("AAA", "2026-11", 50.0, "dividend", "2026-11-18"),
+                ("House", "2026-11", 2000.0, "rent", "2026-11-18"),
+            ]
+        );
+        // Looking further back offers the last day of a month that is over,
+        // and no further than three months.
+        let found = expected_payments(&view, "2020-01", dates::parse_iso("2026-11-18").unwrap());
+        assert_eq!(found[0].month, "2026-08");
+        assert_eq!(
+            (found[0].name.as_str(), found[0].date.as_str()),
+            ("AAA", "2026-08-31")
+        );
+        assert!(found.iter().all(|p| p.name != "Bill"));
     }
 
     #[test]
