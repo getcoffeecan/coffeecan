@@ -550,6 +550,7 @@ mod tests {
             tax_kind: Default::default(),
             not_investable: false,
             counts_as: Vec::new(),
+            reviewed: None,
             distributions: Vec::new(),
             sold: Vec::new(),
             currency_rate: Some(1.0),

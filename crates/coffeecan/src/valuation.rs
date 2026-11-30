@@ -172,6 +172,9 @@ pub struct HoldingView {
     /// is placed in target plans as if it were that subtype or type.
     #[serde(default)]
     pub counts_as: Vec<crate::allocation::CountsAs>,
+    /// The day its value was last typed or confirmed, `YYYY-MM-DD`.
+    #[serde(default)]
+    pub reviewed: Option<String>,
     /// Income actually received from it, oldest first.
     #[serde(default)]
     pub distributions: Vec<Distribution>,
@@ -446,6 +449,7 @@ fn value_holding(
         tax_kind: holding.tax_kind.clone(),
         not_investable: holding.not_investable,
         counts_as: holding.counts_as.clone(),
+        reviewed: holding.reviewed.clone(),
         distributions: {
             let key = crate::model::normalize_key(&holding.key);
             let mut paid: Vec<Distribution> = book
@@ -890,6 +894,7 @@ mod tests {
             tax_kind: Default::default(),
             not_investable: false,
             counts_as: Vec::new(),
+            reviewed: None,
             bond: None,
             lots,
         }

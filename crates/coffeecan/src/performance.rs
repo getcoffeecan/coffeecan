@@ -945,6 +945,7 @@ mod tests {
             tax_kind: String::new(),
             not_investable: false,
             counts_as: Vec::new(),
+            reviewed: None,
             distributions: Vec::new(),
             sold: Vec::new(),
             bond: None,

@@ -341,6 +341,11 @@ final class AppModel: ObservableObject {
         })
     }
 
+    /// Marks holdings as looked at today: their values stand as they are.
+    func markReviewed(_ holdingIds: [String]) async throws {
+        apply(try await call { core, sheet in try core.markReviewed(spreadsheetId: sheet, holdingIds: holdingIds) })
+    }
+
     /// Records a sale: the lots, or parts of them, move to the Closed tab.
     func closeLots(holdingId: String, date: String, sales: [Sale], note: String) async throws {
         apply(try await call { core, sheet in

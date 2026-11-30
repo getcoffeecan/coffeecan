@@ -13,7 +13,7 @@
     "index": 0,
     "gridProperties": {
      "rowCount": 10,
-     "columnCount": 25
+     "columnCount": 26
     }
    },
    "data": [
@@ -219,6 +219,14 @@
          },
          "effectiveValue": {
           "stringValue": "Counts as"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Last reviewed"
+         },
+         "effectiveValue": {
+          "stringValue": "Last reviewed"
          }
         }
        ]
@@ -816,6 +824,15 @@
          "metadataId": 990000330,
          "metadataKey": "cc.col",
          "metadataValue": "counts_as"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 990000340,
+         "metadataKey": "cc.col",
+         "metadataValue": "reviewed"
         }
        ]
       }

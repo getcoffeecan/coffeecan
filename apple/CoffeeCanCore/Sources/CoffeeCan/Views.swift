@@ -333,6 +333,7 @@ struct PortfolioScreen: View {
             case "income": section = .income
             case "taxes": section = .taxes
             case "closed": section = .closed
+            case "review": section = .review
             case "settings": section = .settings
             case "stock": editing = model.view?.holdings.first { $0.priceSource == "ticker" && $0.key != goldSymbol && $0.assetType == "Stocks" }.map(EditorTarget.existing)
             case "new": model.startNewSpreadsheet()
@@ -371,6 +372,7 @@ struct PortfolioScreen: View {
                     case .income: IncomeView(view: view) { edit($0) }.padding(.top, 34)
                     case .taxes: TaxesView(view: view, saved: whole.taxInputs) { edit($0) }.padding(.top, 34)
                     case .closed: ClosedView(view: whole, owner: owner).padding(.top, 34)
+                    case .review: ReviewView(view: whole) { edit($0) }.padding(.top, 34)
                     case .settings:
                         SettingsView {
                             showingAccount = false
@@ -541,6 +543,7 @@ struct TopBar: View {
 /// The views of the app, listed in the sidebar.
 enum AppSection: String, CaseIterable, Identifiable {
     case overview = "Overview"
+    case review = "Review"
     case composition = "Composition"
     case performance = "Performance"
     case income = "Income"
@@ -567,7 +570,9 @@ struct Sidebar: View {
             VStack(spacing: 2) {
                 // Settings is reached by the cog below, not from this list.
                 ForEach(AppSection.allCases.filter { $0 != .settings }) { item in
-                    SidebarItem(title: item.rawValue, selected: section == item) { section = item }
+                    // Review carries a quiet count of what is due.
+                    let due = item == .review ? model.view.map { Int(review(view: $0).due) } ?? 0 : 0
+                    SidebarItem(title: item.rawValue, selected: section == item, count: due) { section = item }
                 }
             }
             .padding(.top, 26)
@@ -631,15 +636,25 @@ struct Sidebar: View {
 struct SidebarItem: View {
     let title: String
     let selected: Bool
+    /// A small number after the title; nothing is shown for zero.
+    var count = 0
     let action: () -> Void
     @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
-            Text(title)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(selected || hovering ? Ink.text : Ink.muted)
-                .lineLimit(1)
+            HStack(spacing: 6) {
+                Text(title)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(selected || hovering ? Ink.text : Ink.muted)
+                    .lineLimit(1)
+                if count > 0 {
+                    Text("\(count)").font(.system(size: 11, weight: .medium)).monospacedDigit()
+                        .foregroundStyle(Ink.muted)
+                        .padding(.horizontal, 6).padding(.vertical, 1)
+                        .background(Capsule().fill(selected ? Ink.background : Ink.surface))
+                }
+            }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)

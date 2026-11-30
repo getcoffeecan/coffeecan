@@ -12,6 +12,7 @@
 //! row. The Sheets API has no typed, metadata-addressed cell write, and the
 //! window is small enough for a single-user sheet to accept.
 
+use crate::dates;
 use crate::error::{Error, Result};
 use crate::formulas;
 use crate::layout::{self, meta, setting, tab, Cell};
@@ -613,6 +614,10 @@ pub fn add_holding(
         return invalid("only a bond can have its value estimated");
     }
     writer.set_price(&new.price)?;
+    // A value typed by hand is as fresh as the day it is typed.
+    if matches!(new.price, PriceInput::Manual(_)) {
+        writer.set("reviewed", Cell::Text(&dates::iso(dates::today_utc())));
+    }
     if let Some(terms) = &new.bond {
         writer.set_bond(Some(terms))?;
     }
@@ -681,6 +686,7 @@ fn blank_holding() -> Holding {
         tax_kind: Default::default(),
         not_investable: false,
         counts_as: Vec::new(),
+        reviewed: None,
         bond: None,
         lots: Vec::new(),
     }
@@ -801,7 +807,12 @@ pub fn update_holding(
         Some(PriceInput::Estimated) if !will_be_bond => {
             return invalid("only a bond can have its value estimated");
         }
-        Some(price) => writer.set_price(price)?,
+        Some(price) => {
+            writer.set_price(price)?;
+            if matches!(price, PriceInput::Manual(_)) {
+                writer.set("reviewed", Cell::Text(&dates::iso(dates::today_utc())));
+            }
+        }
         // A bond turned back into a plain holding cannot stay estimated.
         None if !will_be_bond && holding.price_source == Some(model::PriceSource::Estimated) => {
             return invalid("enter a value for the holding");
@@ -1175,6 +1186,25 @@ pub fn save_holding(
         rows.into_iter()
             .map(|row| layout::delete_rows_request(lots_tab.sheet_id, row - 1, row)),
     );
+    Ok(requests)
+}
+
+/// Marks holdings as looked at on `date`: their values stand as they are.
+pub fn mark_reviewed(
+    sheet: &Spreadsheet,
+    book: &Book,
+    holding_ids: &[String],
+    date: &str,
+) -> Result<Vec<Value>> {
+    check_date(Some(date))?;
+    let holdings = the_tab(sheet, tab::HOLDINGS)?;
+    let mut requests = Vec::new();
+    for id in holding_ids {
+        let holding = find_holding(book, id)?;
+        let mut writer = RowWriter::new(holdings, holding.row - 1);
+        writer.set("reviewed", Cell::Text(date));
+        requests.extend(writer.requests);
+    }
     Ok(requests)
 }
 
@@ -2051,7 +2081,12 @@ mod tests {
         assert!(written.contains(&(1, row, 12, json!({"numberValue": 2500.0}))));
         assert!(written.contains(&(1, row, 13, json!({}))));
         assert!(written.contains(&(1, row, 6, json!({}))));
-        assert_eq!(written.len(), 4);
+        // A value typed by hand is stamped with the day it was typed.
+        let today = dates::iso(dates::today_utc());
+        assert!(written
+            .iter()
+            .any(|w| w.0 == 1 && w.1 == row && w.3 == json!({"stringValue": today})));
+        assert_eq!(written.len(), 5);
     }
 
     #[test]

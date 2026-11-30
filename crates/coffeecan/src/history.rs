@@ -1022,6 +1022,7 @@ mod tests {
                     tax_kind: Default::default(),
                     not_investable: false,
                     counts_as: Vec::new(),
+                    reviewed: None,
                     bond: None,
                     lots: vec![Lot {
                         pieces: None,

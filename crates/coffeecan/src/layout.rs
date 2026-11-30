@@ -133,6 +133,10 @@ pub const TABS: &[TabSpec] = &[
             // part is placed in target plans as if it were that subtype or
             // type; what is left over counts as the holding's own.
             col("counts_as", "Counts as"),
+            // The day a value typed by hand was last typed or confirmed as
+            // still right. The app writes it; it decides what the review
+            // list brings up.
+            col("reviewed", "Last reviewed"),
         ],
     },
     TabSpec {

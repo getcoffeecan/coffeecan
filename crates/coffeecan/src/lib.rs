@@ -23,6 +23,7 @@ pub mod model;
 pub mod performance;
 pub mod raw;
 pub mod repair;
+pub mod review;
 pub mod tax;
 pub mod transport;
 pub mod upkeep;
@@ -880,6 +881,14 @@ impl Engine {
     pub fn delete_account(&self, spreadsheet_id: &str, account_id: &str) -> Result<Synced> {
         self.edit(spreadsheet_id, |sheet, book| {
             edits::delete_account(sheet, book, account_id)
+        })
+    }
+
+    /// Marks holdings as looked at today: their values stand as they are.
+    pub fn mark_reviewed(&self, spreadsheet_id: &str, holding_ids: &[String]) -> Result<Synced> {
+        let today = dates::iso(dates::today_utc());
+        self.edit(spreadsheet_id, |sheet, book| {
+            edits::mark_reviewed(sheet, book, holding_ids, &today)
         })
     }
 

@@ -387,6 +387,13 @@ pub fn income(view: PortfolioView, query: crate::income::IncomeQuery) -> crate::
     crate::income::income(&view, &query, crate::dates::today_utc())
 }
 
+/// What is worth a look: maturities coming up, values typed by hand that
+/// have sat too long, and details that are missing. Pure.
+#[uniffi::export]
+pub fn review(view: PortfolioView) -> crate::review::Review {
+    crate::review::review(&view, crate::dates::today_utc())
+}
+
 /// What has been sold, grouped, with returns. `search` narrows it to the
 /// lots that contain every word; `owner` to one owner's. Pure.
 #[uniffi::export]
@@ -649,6 +656,18 @@ impl CoffeeCan {
         Ok(self
             .engine
             .delete_account(&spreadsheet_id, &account_id)?
+            .into())
+    }
+
+    /// Marks holdings as looked at today: their values stand as they are.
+    pub fn mark_reviewed(
+        &self,
+        spreadsheet_id: String,
+        holding_ids: Vec<String>,
+    ) -> Result<SyncResult> {
+        Ok(self
+            .engine
+            .mark_reviewed(&spreadsheet_id, &holding_ids)?
             .into())
     }
 
