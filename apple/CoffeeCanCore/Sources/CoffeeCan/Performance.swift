@@ -745,7 +745,7 @@ struct PerformanceChartView: View {
             .chartOverlay { proxy in
                 GeometryReader { geometry in
                     Scrub { x in
-                        let origin = geometry[proxy.plotAreaFrame].origin.x
+                        let origin = proxy.plotFrame.map { geometry[$0].origin.x } ?? 0
                         if let date: Date = proxy.value(atX: x - origin) {
                             hover = shown.min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }
                         }

@@ -541,7 +541,7 @@ private struct IncomeBars: View {
             .chartOverlay { proxy in
                 GeometryReader { geometry in
                     Scrub { x in
-                        let origin = geometry[proxy.plotAreaFrame].origin.x
+                        let origin = proxy.plotFrame.map { geometry[$0].origin.x } ?? 0
                         let name: String? = proxy.value(atX: x - origin)
                         hover = name.flatMap(Months.parse)
                     } end: { hover = nil }

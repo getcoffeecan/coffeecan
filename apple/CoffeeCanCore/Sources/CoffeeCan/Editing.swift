@@ -720,14 +720,14 @@ struct HoldingEditor: View {
     }
 
     private var currencyField: some View {
-        Field(label: "Currency", text: $currency, prompt: "USD", uppercase: true, limit: 3) { focused in
+        Field(label: "Currency", text: $currency, prompt: "USD", uppercase: true, limit: 3, onFocus: { focused in
             if focused {
                 choosingCurrency = true
             } else {
                 // Stay long enough for a click on a suggestion to land.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { choosingCurrency = false }
             }
-        }
+        })
         .frame(width: 96)
     }
 
