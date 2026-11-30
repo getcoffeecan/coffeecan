@@ -384,6 +384,8 @@ struct PortfolioScreen: View {
         }
         .onAppear {
             if Device.development { grouping = .type }
+            // Development only: COFFEECAN_OWNER=name narrows the app to one owner.
+            if let name = ProcessInfo.processInfo.environment["COFFEECAN_OWNER"] { owner = name }
             switch ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] {
             case "add", "bank", "deposit", "fund": editing = .new
             case "edit": editing = model.view?.holdings.first.map(EditorTarget.existing)
