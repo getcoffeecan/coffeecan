@@ -331,13 +331,17 @@ final class AppModel: ObservableObject {
 
     func refresh(force: Bool = false) {
         guard let core, let sheet = spreadsheet, !working else { return }
+        let started = viewNumber
         run("Updating") {
             try core.sync(spreadsheetId: sheet.id, forceRefresh: force)
         } then: { synced in
-            self.viewNumber += 1
-            self.view = synced.view
-            self.notices = synced.notices
-            self.repairs = synced.repairs
+            // An edit that landed while this was reading is newer than it.
+            if started == self.viewNumber {
+                self.viewNumber += 1
+                self.view = synced.view
+                self.notices = synced.notices
+                self.repairs = synced.repairs
+            }
             self.loadHistory()
         }
     }
