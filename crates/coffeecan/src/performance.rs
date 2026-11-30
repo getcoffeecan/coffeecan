@@ -5,7 +5,11 @@
 //! on the day it was bought and money back, at today's value, today. Income
 //! and sales, when they are recorded, are more dated amounts in the same sum.
 //!
-//! Price only for now: dividends, rent and interest are not counted.
+//! Income is counted as far as it is known. The daily log keeps each
+//! holding's income rate (from its yield, dividend, rent or coupon); between
+//! two logged dates a holding is taken to have earned at the earlier date's
+//! rate, and that money comes back on the later date. Before the first
+//! logged rate nothing is known and nothing is counted.
 //! Amounts are in the view currency at today's rates, so a return is the
 //! asset's own and leaves out what the currencies did in between.
 
@@ -54,6 +58,10 @@ pub struct Measure {
     /// began, plus what was bought since.
     pub money_in: f64,
     pub value: f64,
+    /// Income counted over the days measured: an estimate from the rates
+    /// logged day by day.
+    pub income: f64,
+    /// What it is worth now, plus the income, less the money put in.
     pub gain: f64,
     /// Gain over money in, as a percent.
     pub simple_pct: Option<f64>,
@@ -99,7 +107,7 @@ pub struct PerformanceRow {
     pub holding_id: String,
     pub name: String,
     pub measure: Measure,
-    /// The holding probably pays income that is not counted here.
+    /// The holding probably pays income, and none is counted here.
     pub income_likely: bool,
     /// The holding's lots in this group, oldest first, then those with no
     /// date. Those that cannot be measured are not in `measure`.
@@ -146,8 +154,11 @@ pub struct Performance {
     pub chart: PerformanceChart,
     /// How much of the assets on screen the figures cover, as a percent.
     pub covered_pct: Option<f64>,
-    /// Some holding measured probably pays income that is not counted.
+    /// Some holding measured probably pays income, and none is counted for it.
     pub income_likely: bool,
+    /// The first day income is counted from, `YYYY-MM-DD`: the first day a
+    /// rate was logged. `None` when no income is counted at all.
+    pub income_since: Option<String>,
 }
 
 /// A dated amount of money: negative going in, positive coming back.
@@ -410,6 +421,8 @@ fn stakes<'a>(
 struct Prices<'a> {
     days: Vec<i64>,
     series: HashMap<&'a str, &'a [Option<f64>]>,
+    /// Income per unit per year at the rate logged on each day.
+    income: HashMap<&'a str, &'a [Option<f64>]>,
 }
 
 impl<'a> Prices<'a> {
@@ -418,6 +431,7 @@ impl<'a> Prices<'a> {
             return Prices {
                 days: Vec::new(),
                 series: HashMap::new(),
+                income: HashMap::new(),
             };
         };
         Prices {
@@ -428,6 +442,12 @@ impl<'a> Prices<'a> {
                 .collect(),
             series: history
                 .unit_prices
+                .iter()
+                .filter(|s| s.values.len() == history.dates.len())
+                .map(|s| (s.holding_id.as_str(), s.values.as_slice()))
+                .collect(),
+            income: history
+                .unit_income
                 .iter()
                 .filter(|s| s.values.len() == history.dates.len())
                 .map(|s| (s.holding_id.as_str(), s.values.as_slice()))
@@ -453,10 +473,57 @@ impl<'a> Prices<'a> {
     }
 }
 
+impl Prices<'_> {
+    /// What a lot earned from `start` to `today`, as money coming back: over
+    /// each stretch between two logged days, a year's income at the first
+    /// day's rate for the part of a year the stretch is, paid at its end.
+    fn income_flows(&self, stake: &Stake, start: i64, today: i64) -> Vec<Flow> {
+        let Some(rates) = self.income.get(stake.holding.id.as_str()) else {
+            return Vec::new();
+        };
+        // A bill or a deposit earns through its price. Older log rows
+        // carry its yield as income; counting it would count it twice.
+        let no_coupon = |b: &crate::valuation::BondView| !b.coupon_pct.is_some_and(|c| c > 0.0);
+        if stake.holding.bond.as_ref().is_some_and(no_coupon) {
+            return Vec::new();
+        }
+        let Some(to_view) = today_rate(stake.holding) else {
+            return Vec::new();
+        };
+        let mut flows = Vec::new();
+        for (index, day) in self.days.iter().enumerate() {
+            let Some(rate) = rates.get(index).copied().flatten() else {
+                continue;
+            };
+            let next = self.days.get(index + 1).copied().unwrap_or(today);
+            let (from, to) = ((*day).max(start), next.min(today));
+            if to <= from {
+                continue;
+            }
+            flows.push(Flow {
+                day: to,
+                amount: rate * stake.quantity * to_view * (to - from) as f64 / 365.0,
+            });
+        }
+        flows
+    }
+
+    /// The first day a rate was logged for any of the holdings measured.
+    fn income_since(&self, stakes: &[Stake]) -> Option<i64> {
+        stakes
+            .iter()
+            .filter_map(|s| self.income.get(s.holding.id.as_str()))
+            .filter_map(|rates| rates.iter().position(|r| r.is_some()))
+            .filter_map(|index| self.days.get(index).copied())
+            .min()
+    }
+}
+
 fn measure(stakes: &[&Stake], prices: &Prices, from: Option<i64>, today: i64) -> Measure {
     let mut flows = Vec::with_capacity(stakes.len() * 2);
     let mut money_in = 0.0;
     let mut value = 0.0;
+    let mut income = 0.0;
     let mut since: Option<i64> = None;
     for stake in stakes {
         // Held when the period began: it starts at what it was worth then.
@@ -471,6 +538,10 @@ fn measure(stakes: &[&Stake], prices: &Prices, from: Option<i64>, today: i64) ->
         money_in += amount;
         value += stake.value;
         since = Some(since.map_or(day, |s| s.min(day)));
+        for paid in prices.income_flows(stake, day, today) {
+            income += paid.amount;
+            flows.push(paid);
+        }
     }
     flows.push(Flow {
         day: today,
@@ -482,10 +553,11 @@ fn measure(stakes: &[&Stake], prices: &Prices, from: Option<i64>, today: i64) ->
     } else {
         xirr(&flows)
     };
-    let gain = value - money_in;
+    let gain = value + income - money_in;
     Measure {
         money_in,
         value,
+        income,
         gain,
         simple_pct: (money_in > 0.0).then(|| gain / money_in * 100.0),
         annual_pct: rate.map(|r| r * 100.0),
@@ -597,11 +669,12 @@ pub fn performance(
                     rows.sort_by(|a, b| {
                         (a.bought.is_none(), &a.bought).cmp(&(b.bought.is_none(), &b.bought))
                     });
+                    let measured = measure(&lots, &prices, from, today);
                     PerformanceRow {
                         holding_id: holding.id.clone(),
                         name: lots[0].label(Cut::Holding).to_string(),
-                        measure: measure(&lots, &prices, from, today),
-                        income_likely: income_likely(holding),
+                        income_likely: income_likely(holding) && measured.income == 0.0,
+                        measure: measured,
                         lots: rows,
                     }
                 })
@@ -630,7 +703,13 @@ pub fn performance(
     let total = measure(&all, &prices, from, today);
     Performance {
         covered_pct: (assets > 0.0).then(|| total.value / assets * 100.0),
-        income_likely: stakes.iter().any(|s| income_likely(s.holding)),
+        income_likely: groups
+            .iter()
+            .any(|g| g.holdings.iter().any(|h| h.income_likely)),
+        income_since: prices
+            .income_since(&stakes)
+            .filter(|_| total.income != 0.0)
+            .map(dates::iso),
         chart: chart(&stakes, &prices, from, today),
         total,
         groups,
@@ -949,6 +1028,72 @@ mod tests {
         );
         let result = performance(&view(vec![bare]), None, &query(Some("2026-01-01")), today);
         assert!(close(result.total.money_in, 50.0));
+    }
+
+    #[test]
+    fn logged_income_comes_back_between_the_logged_days() {
+        let today = day("2027-01-01");
+        // 10 units bought for 1,000 two years ago, still worth 1,000.
+        let stock = holding(
+            "AAA",
+            "Stocks",
+            "ticker",
+            100.0,
+            vec![lot("l1", 10.0, Some("2025-01-01"), Some(1000.0))],
+        );
+        // Logged twice in the last year: 5 a unit a year, then 6.
+        let history = History {
+            dates: vec!["2026-01-01".into(), "2026-07-02".into()],
+            unit_prices: vec![PriceSeries {
+                holding_id: "AAA".into(),
+                values: vec![Some(100.0), Some(100.0)],
+            }],
+            unit_income: vec![PriceSeries {
+                holding_id: "AAA".into(),
+                values: vec![Some(5.0), Some(6.0)],
+            }],
+            ..Default::default()
+        };
+        let result = performance(
+            &view(vec![stock.clone()]),
+            Some(&history),
+            &query(None),
+            today,
+        );
+        // 182 days at 50 a year, then 183 days at 60 a year.
+        let expected = 50.0 * 182.0 / 365.0 + 60.0 * 183.0 / 365.0;
+        assert!(close(result.total.income, expected));
+        assert!(close(result.total.gain, expected));
+        assert!(close(result.total.simple_pct.unwrap(), expected / 10.0));
+        // About 5.5% in the second of two years: a little under 2.8% a year.
+        let yearly = result.total.annual_pct.unwrap();
+        assert!(yearly > 2.6 && yearly < 2.8, "{yearly}");
+        assert_eq!(result.income_since.as_deref(), Some("2026-01-01"));
+        // Income is counted, so the holding is no longer marked.
+        assert!(!result.groups[0].holdings[0].income_likely);
+        assert!(!result.income_likely);
+        // Each lot has its own.
+        let one = result.groups[0].holdings[0].lots[0]
+            .measure
+            .as_ref()
+            .unwrap();
+        assert!(close(one.income, expected));
+
+        // A period that starts between two logged days takes the part of
+        // the stretch that falls in it.
+        let result = performance(
+            &view(vec![stock.clone()]),
+            Some(&history),
+            &query(Some("2026-10-01")),
+            today,
+        );
+        assert!(close(result.total.income, 60.0 * 92.0 / 365.0));
+
+        // With no rate logged nothing is counted and the mark stays.
+        let result = performance(&view(vec![stock]), None, &query(None), today);
+        assert!(close(result.total.income, 0.0));
+        assert!(result.income_likely);
+        assert_eq!(result.income_since, None);
     }
 
     #[test]

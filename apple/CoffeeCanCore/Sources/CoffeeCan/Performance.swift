@@ -176,6 +176,9 @@ struct PerformanceView: View {
             }
             HStack(alignment: .top, spacing: 34) {
                 stat("Gain", Format.signedMoney(total.gain), Ink.change(total.gain))
+                if abs(total.income) >= 0.5 {
+                    stat("Of it, income", Format.money(total.income), Ink.text)
+                }
                 stat("Return in all", total.simplePct.map { Format.percent($0) } ?? "–", Ink.text)
                 stat(period == .all ? "Money in" : "Start value and added", Format.money(total.moneyIn), Ink.text)
                 stat("Value now", Format.money(total.value), Ink.text)
@@ -198,9 +201,16 @@ struct PerformanceView: View {
             let count = Set(result.leftOut.map(\.holdingId)).count
             lines.append("Covers \(covered.formatted(.number.precision(.fractionLength(0))))% of your assets. \(count) holding\(count == 1 ? " is" : "s are") left out, in whole or in part, and listed below.")
         }
-        lines.append(result.incomeLikely
-            ? "Price changes only. Dividends, rent and interest are not counted yet, so holdings that pay them did better than shown."
-            : "Price changes only.")
+        if let since = result.incomeSince.flatMap(Dates.parse) {
+            lines.append("Includes estimated income since \(since.formatted(.dateTime.day().month(.abbreviated).year())), the first day a rate was logged: the yield, dividend, rent or coupon entered on each holding, counted day by day. Before that, price changes only.")
+            if result.incomeLikely {
+                lines.append("Holdings marked “price only” have no income entered, so they did better than shown if they pay any.")
+            }
+        } else {
+            lines.append(result.incomeLikely
+                ? "Price changes only so far. Income is counted from the day a yield, dividend, rent or coupon is first logged for a holding."
+                : "Price changes only.")
+        }
         lines.append("Holdings you have sold are not included. Costs in other currencies are converted at today's rate.")
         return VStack(alignment: .leading, spacing: 4) {
             ForEach(lines, id: \.self) { line in
@@ -357,8 +367,10 @@ struct PerformanceView: View {
 
     private func sinceText(_ measure: Measure) -> String {
         guard let since = measure.since.flatMap(Dates.parse) else { return "" }
-        let text = "since \(since.formatted(.dateTime.month(.abbreviated).year()))"
-        return measure.lots > 1 ? "\(measure.lots) lots, \(text)" : text
+        var text = "since \(since.formatted(.dateTime.month(.abbreviated).year()))"
+        if measure.lots > 1 { text = "\(measure.lots) lots, \(text)" }
+        if abs(measure.income) >= 0.5 { text += ", income \(Format.money(measure.income))" }
+        return text
     }
 
     // MARK: Left out

@@ -286,24 +286,31 @@ fn snapshot_rows(book: &Book, holding: &Holding, date: i64) -> Vec<SnapshotRow> 
     parts
         .into_iter()
         .map(|part| {
-            // A holding's yield scales with what each part holds; its fixed
-            // monthly income is shared out by quantity.
+            // A fixed monthly income is shared out by quantity; the rest
+            // scales with what each part holds.
             let share = if total != 0.0 {
                 part.quantity / total
             } else {
                 1.0 / count
             };
-            let from_yield = holding
-                .yield_pct
-                .zip(quote.price)
-                .map(|(pct, price)| pct / 100.0 * part.quantity * price);
-            let from_amount = holding
-                .income_monthly
-                .zip(to_row)
-                .map(|(monthly, fx)| monthly * 12.0 * fx * share);
-            let income = match (from_yield, from_amount) {
-                (None, None) => None,
-                (a, b) => Some(a.unwrap_or(0.0) + b.unwrap_or(0.0)),
+            // The income of a year at today's rate, by the first that
+            // applies, as the income forecast reads it: a bond pays its
+            // coupon (the rest of what it earns is in its price), then a
+            // monthly income, a dividend per unit, a yield.
+            let income = if let Some(bond) = &holding.bond {
+                bond.coupon_pct
+                    .filter(|c| *c > 0.0)
+                    .zip(to_row)
+                    .map(|(coupon, fx)| coupon / 100.0 * part.quantity * fx)
+            } else if let Some(monthly) = holding.income_monthly.filter(|m| *m != 0.0) {
+                to_row.map(|fx| monthly * 12.0 * fx * share)
+            } else if let Some(each) = holding.dividend.filter(|d| *d > 0.0) {
+                to_row.map(|fx| each * part.quantity * fx)
+            } else {
+                holding
+                    .yield_pct
+                    .zip(quote.price)
+                    .map(|(pct, price)| pct / 100.0 * part.quantity * price)
             };
             SnapshotRow {
                 date,
@@ -544,6 +551,10 @@ pub struct History {
     /// Each holding's price over the logged dates, for working out returns.
     #[serde(default)]
     pub unit_prices: Vec<PriceSeries>,
+    /// Each holding's income per unit per year at the rate logged on each
+    /// date, in the currency of its price. `None` where none was logged.
+    #[serde(default)]
+    pub unit_income: Vec<PriceSeries>,
 }
 
 fn change(since: i64, now: f64, before: f64) -> Change {
@@ -655,6 +666,8 @@ pub fn build(log: &Log, view_currency: &str, view_to_usd_today: Option<f64>) -> 
     // The last price and rate seen for a holding, for days it was logged without one.
     let mut carried: HashMap<&str, (f64, f64)> = HashMap::new();
     let mut unit_prices: BTreeMap<&str, Vec<Option<f64>>> = BTreeMap::new();
+    // A holding's logged income and quantity on each date, over its rows.
+    let mut income_logged: BTreeMap<&str, Vec<Option<(f64, f64)>>> = BTreeMap::new();
 
     for (index, (day, rows)) in by_date.iter().enumerate() {
         let to_view = if is_usd {
@@ -665,6 +678,13 @@ pub fn build(log: &Log, view_currency: &str, view_to_usd_today: Option<f64>) -> 
         let mut values: HashMap<&str, f64> = HashMap::new();
         let mut total = 0.0;
         for row in rows {
+            if let Some(income) = row.income_rate.filter(|_| row.source == Source::App) {
+                let slot = &mut income_logged
+                    .entry(row.holding_id.as_str())
+                    .or_insert_with(|| vec![None; days.len()])[index];
+                let (sum, quantity) = slot.unwrap_or((0.0, 0.0));
+                *slot = Some((sum + income, quantity + row.quantity.abs()));
+            }
             let fx = row.fx_to_usd.or((row.currency == "USD").then_some(1.0));
             let priced = match (row.price, fx) {
                 (Some(price), Some(fx)) => {
@@ -756,6 +776,19 @@ pub fn build(log: &Log, view_currency: &str, view_to_usd_today: Option<f64>) -> 
             .map(|(id, values)| PriceSeries {
                 holding_id: id.to_string(),
                 values,
+            })
+            .collect(),
+        unit_income: income_logged
+            .into_iter()
+            .map(|(id, logged)| PriceSeries {
+                holding_id: id.to_string(),
+                values: logged
+                    .into_iter()
+                    .map(|slot| {
+                        slot.filter(|(_, quantity)| *quantity > 0.0)
+                            .map(|(income, quantity)| income / quantity)
+                    })
+                    .collect(),
             })
             .collect(),
     }
@@ -1065,6 +1098,34 @@ mod tests {
         assert_eq!(rows[1].income_rate, Some(24_000.0));
         assert_eq!((rows[2].quantity, rows[2].price), (-1.0, Some(300_000.0)));
         assert_eq!((rows[3].price, rows[3].cost_basis), (None, None));
+    }
+
+    #[test]
+    fn a_dividend_or_a_coupon_is_logged_as_the_years_income() {
+        // A written dividend is used before the yield: 0.09 on 300 shares.
+        let mut with_dividend = book();
+        with_dividend.holdings[0].dividend = Some(0.09);
+        let rows = today_rows(&with_dividend, 46355);
+        assert!((rows[0].income_rate.unwrap() - 27.0).abs() < 1e-9);
+
+        // A bond pays its coupon on its face; its yield is in its price
+        // and is not logged as income.
+        let mut with_bond = book();
+        let note = &mut with_bond.holdings[1];
+        note.income_monthly = None;
+        note.yield_pct = Some(5.0);
+        note.lots[0].quantity = Some(10_000.0);
+        note.bond = Some(crate::model::Bond {
+            maturity_date: Some("2030-01-01".into()),
+            coupon_pct: Some(4.0),
+            coupon_frequency: Some(2.0),
+            identifier: String::new(),
+        });
+        let rows = today_rows(&with_bond, 46355);
+        assert_eq!(rows[1].income_rate, Some(400.0));
+        // A bill has no coupon, so nothing is logged for it.
+        with_bond.holdings[1].bond.as_mut().unwrap().coupon_pct = None;
+        assert_eq!(today_rows(&with_bond, 46355)[1].income_rate, None);
     }
 
     #[test]
