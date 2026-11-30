@@ -1,0 +1,292 @@
+// An estimate of a year's US federal income tax: what the portfolio is
+// expected to pay, plus a few figures typed here and kept in the
+// spreadsheet's settings. The sums are done in the core.
+
+import CoffeeCanCore
+import SwiftUI
+
+struct TaxesView: View {
+    /// What is shown: one owner's part when one is picked.
+    let view: PortfolioView
+    /// The figures saved in the spreadsheet.
+    let saved: TaxInputs
+    let edit: (String) -> Void
+
+    @EnvironmentObject private var model: AppModel
+    @AppStorage("incomeReinvest") private var reinvest = true
+    @State private var status = "single"
+    @State private var earned = ""
+    @State private var spouseEarned = ""
+    @State private var earnedForeign = false
+    @State private var spouseForeign = false
+    @State private var shortGains = ""
+    @State private var longGains = ""
+    @State private var deduction = ""
+    @State private var saving = false
+    @State private var problem: String?
+
+    /// The figures as typed. A field that cannot be read counts as nothing;
+    /// the field itself is outlined in red.
+    private var draft: TaxInputs {
+        TaxInputs(filingStatus: status,
+                  earned: parseNumber(earned) ?? 0,
+                  spouseEarned: parseNumber(spouseEarned) ?? 0,
+                  earnedForeign: earnedForeign,
+                  spouseEarnedForeign: spouseForeign,
+                  shortTermGains: parseNumber(shortGains) ?? 0,
+                  longTermGains: parseNumber(longGains) ?? 0,
+                  deduction: parseNumber(deduction).flatMap { $0 > 0 ? $0 : nil })
+    }
+
+    private func load(_ inputs: TaxInputs) {
+        let text: (Double) -> String = { $0 == 0 ? "" : plain($0) }
+        status = inputs.filingStatus
+        earned = text(inputs.earned)
+        spouseEarned = text(inputs.spouseEarned)
+        earnedForeign = inputs.earnedForeign
+        spouseForeign = inputs.spouseEarnedForeign
+        shortGains = text(inputs.shortTermGains)
+        longGains = text(inputs.longTermGains)
+        deduction = inputs.deduction.map(plain) ?? ""
+    }
+
+    var body: some View {
+        let inputs = draft
+        let result = taxEstimate(view: view, inputs: inputs, reinvest: reinvest)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Eyebrow("Taxes")
+                Spacer()
+                Text("\(String(result.year)) · US federal · an estimate").font(.body13).foregroundStyle(Ink.muted)
+            }
+            headline(result).padding(.top, 18).id(model.hideBalances)
+            notes.padding(.top, 18)
+            figures(inputs).padding(.top, 34)
+            calculation(result).padding(.top, 34).id(model.hideBalances)
+            sources(result.income).padding(.top, 34).id(model.hideBalances)
+        }
+        .onAppear { load(saved) }
+        .onChange(of: saved) { load(saved) }
+    }
+
+    // MARK: Headline
+
+    private func headline(_ result: TaxEstimate) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text(Format.money(result.totalTax))
+                    .font(.system(size: 60, weight: .semibold))
+                    .tracking(-2)
+                    .monospacedDigit()
+                    .foregroundStyle(Ink.text)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("federal tax").font(.system(size: 16, weight: .medium)).foregroundStyle(Ink.muted)
+                    Text("on a year at today's income").font(.system(size: 13)).foregroundStyle(Ink.faint)
+                }
+            }
+            HStack(alignment: .top, spacing: 34) {
+                stat("Of all income", rate(result.effectivePct))
+                stat("On the next dollar", rate(result.marginalPct))
+                stat("Income after tax", Format.money(result.netIncome))
+            }
+            .padding(.top, 6)
+        }
+    }
+
+    private func rate(_ percent: Double?) -> String {
+        percent.map { "\($0.formatted(.number.precision(.fractionLength(0...1))))%" } ?? "–"
+    }
+
+    private func stat(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Eyebrow(label)
+            Text(value).font(.system(size: 16, weight: .medium)).monospacedDigit().foregroundStyle(Ink.text)
+        }
+    }
+
+    private var notes: some View {
+        var lines = [
+            "An estimate, not a tax return. It covers the income tax brackets, the lower rates on long-term gains and qualified dividends, the net investment income tax and the foreign earned income exclusion. State tax, payroll tax, the alternative minimum tax and credits are left out.",
+            "Portfolio income is the next 12 months from the Income view, for taxable accounts only. Earned income and realised gains are what you type below.",
+        ]
+        if view.viewCurrency != "USD" {
+            lines.append("Amounts are in \(view.viewCurrency) and are read as if they were dollars. Switch the view currency to USD for a figure that means something.")
+        }
+        return VStack(alignment: .leading, spacing: 4) {
+            ForEach(lines, id: \.self) { line in
+                Text(line).font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    // MARK: Your figures
+
+    private func figures(_ inputs: TaxInputs) -> some View {
+        let joint = status == "joint"
+        return VStack(alignment: .leading, spacing: 16) {
+            Eyebrow("Your figures")
+            if model.hideBalances {
+                Text("Hidden while balances are hidden.").font(.body13).foregroundStyle(Ink.muted)
+            } else {
+                Flow(spacing: 6) {
+                    Chip(title: "Single", selected: status == "single") { status = "single" }
+                    Chip(title: "Married filing jointly", selected: joint) { status = "joint" }
+                    Chip(title: "Head of household", selected: status == "head") { status = "head" }
+                }
+                HStack(alignment: .bottom, spacing: 10) {
+                    Field(label: joint ? "Your earned income" : "Earned income", text: $earned, kind: .number, prompt: "Wages for the year, before tax")
+                        .frame(maxWidth: 260)
+                    Chip(title: "Earned abroad", selected: earnedForeign) { earnedForeign.toggle() }
+                        .padding(.bottom, 4)
+                }
+                if joint {
+                    HStack(alignment: .bottom, spacing: 10) {
+                        Field(label: "Spouse's earned income", text: $spouseEarned, kind: .number, prompt: "Wages for the year, before tax")
+                            .frame(maxWidth: 260)
+                        Chip(title: "Earned abroad", selected: spouseForeign) { spouseForeign.toggle() }
+                            .padding(.bottom, 4)
+                    }
+                }
+                HStack(spacing: 10) {
+                    Field(label: "Short-term gains realised", text: $shortGains, kind: .number, prompt: "Held a year or less")
+                    Field(label: "Long-term gains realised", text: $longGains, kind: .number, prompt: "Held over a year")
+                    Field(label: "Itemised deductions", text: $deduction, kind: .number, prompt: "Empty for the standard one")
+                }
+                .frame(maxWidth: 640)
+                if inputs != saved {
+                    HStack(spacing: 6) {
+                        Button(saving ? "Saving" : "Save") { save(inputs) }
+                            .buttonStyle(PrimaryButtonStyle())
+                            .disabled(saving)
+                        Button("Revert") { load(saved); problem = nil }
+                            .buttonStyle(QuietButtonStyle())
+                            .disabled(saving)
+                        Text("The figures above already use what you typed. Saving keeps it in your spreadsheet's Settings tab.")
+                            .font(.system(size: 12)).foregroundStyle(Ink.muted)
+                    }
+                }
+                if let problem {
+                    Text(problem).font(.body13).foregroundStyle(Ink.alert).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    private func save(_ inputs: TaxInputs) {
+        saving = true
+        problem = nil
+        Task {
+            do {
+                try await model.setTaxInputs(inputs)
+            } catch {
+                problem = error.localizedDescription
+            }
+            saving = false
+        }
+    }
+
+    // MARK: Calculation
+
+    private func calculation(_ result: TaxEstimate) -> some View {
+        let income = result.income
+        return VStack(alignment: .leading, spacing: 0) {
+            Eyebrow("How it adds up").padding(.horizontal, 12).padding(.bottom, 8)
+            Hairline()
+            line("Interest", income.interest)
+            line("Rental income", income.rent)
+            line("Ordinary dividends", income.ordinaryDividends)
+            line("Qualified dividends", income.qualifiedDividends, note: "lower rates")
+            line("Earned income", result.earned)
+            line("Short-term gains", result.shortTermGains)
+            line("Long-term gains", result.longTermGains, note: "lower rates")
+            line("Gross income", result.grossIncome, strong: true, always: true)
+            Hairline()
+            line("Foreign earned income excluded", -result.excluded)
+            line(result.deductionIsStandard ? "Standard deduction" : "Itemised deductions", -result.deduction, always: true)
+            line("Taxable income", result.taxableIncome, strong: true, always: true)
+            Hairline()
+            line("Income tax at the ordinary rates", result.ordinaryTax, always: true)
+            line("Tax on long-term gains and qualified dividends", result.preferentialTax, always: true)
+            line("Net investment income tax", result.investmentTax, always: true)
+            line("Total federal tax", result.totalTax, strong: true, always: true)
+            Hairline()
+        }
+    }
+
+    /// One line of the sum. A line with nothing on it is left out unless it
+    /// is one of the fixed ones.
+    @ViewBuilder
+    private func line(_ label: String, _ amount: Double, note: String = "", strong: Bool = false, always: Bool = false) -> some View {
+        if always || abs(amount) >= 0.5 {
+            HStack(spacing: 8) {
+                Text(label).font(.system(size: 14, weight: strong ? .medium : .regular)).foregroundStyle(Ink.text)
+                if !note.isEmpty { Text(note).font(.system(size: 12)).foregroundStyle(Ink.muted) }
+                Spacer(minLength: 12)
+                Text(Format.money(amount)).font(.system(size: 14, weight: strong ? .medium : .regular)).monospacedDigit()
+                    .foregroundStyle(amount < 0 ? Ink.muted : Ink.text)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, strong ? 11 : 8)
+        }
+    }
+
+    // MARK: From the portfolio
+
+    private func sources(_ income: PortfolioIncome) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Eyebrow("From your portfolio").padding(.horizontal, 12).padding(.bottom, 8)
+            Hairline()
+            if income.rows.isEmpty {
+                Text("No taxable income from holdings yet. Enter yields, dividends and rent on the Income view.")
+                    .font(.body13).foregroundStyle(Ink.muted).padding(.horizontal, 12).padding(.vertical, 12)
+                Hairline()
+            }
+            ForEach(income.rows, id: \.holdingId) { row in
+                SourceLine(row: row) { edit(row.holdingId) }
+                Hairline()
+            }
+            if income.sheltered >= 0.5 {
+                Text("Left out: \(Format.money(income.sheltered)) paid inside tax-deferred and tax-free accounts.")
+                    .font(.body13).foregroundStyle(Ink.muted).padding(.horizontal, 12).padding(.top, 10)
+            }
+        }
+    }
+}
+
+/// One holding's taxable income, and the line it is counted on.
+private struct SourceLine: View {
+    let row: TaxedIncome
+    let action: () -> Void
+    @State private var hovering = false
+
+    private var kind: String {
+        switch row.line {
+        case "qualified_dividends": "Qualified dividends"
+        case "ordinary_dividends": "Ordinary dividends"
+        case "rent": "Rental income"
+        case "exempt": "Tax-exempt, left out"
+        default: "Interest"
+        }
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(row.name).font(.system(size: 14)).foregroundStyle(Ink.text).lineLimit(1)
+                    Text(kind).font(.system(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
+                }
+                Spacer(minLength: 12)
+                Text(Format.money(row.amount)).font(.figure)
+                    .foregroundStyle(row.line == "exempt" ? Ink.faint : Ink.text)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(RoundedRectangle(cornerRadius: 10).fill(hovering ? Ink.surface : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("Open it to change how its income is taxed")
+    }
+}

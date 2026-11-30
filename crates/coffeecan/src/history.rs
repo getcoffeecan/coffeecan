@@ -986,6 +986,7 @@ mod tests {
                     income_monthly: None,
                     dividend: None,
                     pay_months: Vec::new(),
+                    tax_kind: Default::default(),
                     bond: None,
                     lots: vec![Lot {
                         pieces: None,
@@ -1013,6 +1014,7 @@ mod tests {
             sheet_now: Some(46355.4),
             view_currency: "EUR".into(),
             history_estimated: false,
+            tax: Default::default(),
             holdings: vec![
                 vod,
                 house,

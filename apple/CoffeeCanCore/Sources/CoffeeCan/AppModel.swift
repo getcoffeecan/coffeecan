@@ -266,6 +266,11 @@ final class AppModel: ObservableObject {
         })
     }
 
+    /// Saves what was typed for the tax estimate to the spreadsheet's settings.
+    func setTaxInputs(_ inputs: TaxInputs) async throws {
+        apply(try await call { core, sheet in try core.setTaxInputs(spreadsheetId: sheet, inputs: inputs) })
+    }
+
     func deleteHolding(id: String) async throws {
         apply(try await call { core, sheet in try core.deleteHolding(spreadsheetId: sheet, holdingId: id) })
     }

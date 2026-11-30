@@ -119,6 +119,9 @@ pub const TABS: &[TabSpec] = &[
             // amount is split between them. No months means every month.
             col("dividend", "Dividend per share, yearly"),
             col("pay_months", "Paid in months"),
+            // How the income is taxed, when the user says so: `qualified`,
+            // `ordinary` or `exempt`. Empty lets the app decide.
+            col("tax_kind", "Taxed as"),
         ],
     },
     TabSpec {

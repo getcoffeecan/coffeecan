@@ -764,6 +764,7 @@ mod tests {
             dividend: None,
             pay_months: Vec::new(),
             currency_rate: Some(1.0),
+            tax_kind: String::new(),
             bond: None,
             secured_by: None,
             lots,

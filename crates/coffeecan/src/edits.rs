@@ -70,6 +70,9 @@ pub struct NewHolding {
     pub dividend: Option<f64>,
     /// The months income is paid in, 1 to 12. Empty means every month.
     pub pay_months: Vec<u32>,
+    /// How its income is taxed: `qualified`, `ordinary` or `exempt`. `None`
+    /// lets the app decide.
+    pub tax_kind: Option<String>,
     /// Set to make the holding a bond.
     pub bond: Option<BondTerms>,
     /// For a debt: the key of the holding it is secured by.
@@ -115,6 +118,8 @@ pub struct HoldingPatch {
     pub dividend: Option<Option<f64>>,
     /// The months income is paid in; an empty list clears them.
     pub pay_months: Option<Vec<u32>>,
+    /// How its income is taxed; an empty string lets the app decide again.
+    pub tax_kind: Option<String>,
     /// `Some(Some(terms))` makes the holding a bond or replaces its terms;
     /// `Some(None)` makes it a plain holding again.
     pub bond: Option<Option<BondTerms>>,
@@ -279,6 +284,16 @@ fn check_bond(terms: &BondTerms) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// How income is taxed, as the sheet holds it: one of the known kinds.
+fn clean_tax_kind(kind: &str) -> Result<String> {
+    let kind = kind.trim().to_ascii_lowercase();
+    if crate::tax::TAX_KINDS.contains(&kind.as_str()) {
+        Ok(kind)
+    } else {
+        invalid("income is taxed as qualified, ordinary or exempt")
+    }
 }
 
 /// The months as the sheet holds them: `3, 6, 9, 12`.
@@ -576,6 +591,12 @@ pub fn add_holding(
     if !new.pay_months.is_empty() {
         writer.set("pay_months", Cell::Text(&months_cell(&new.pay_months)?));
     }
+    if let Some(kind) = &new.tax_kind {
+        let kind = clean_tax_kind(kind)?;
+        if !kind.is_empty() {
+            writer.set("tax_kind", Cell::Text(&kind));
+        }
+    }
     requests.extend(writer.requests);
     requests.push(layout::row_metadata_request(
         holdings.sheet_id,
@@ -622,6 +643,7 @@ fn blank_holding() -> Holding {
         income_monthly: None,
         dividend: None,
         pay_months: Vec::new(),
+        tax_kind: Default::default(),
         bond: None,
         lots: Vec::new(),
     }
@@ -732,6 +754,14 @@ pub fn update_holding(
                 check_number(name, number)?;
             }
             writer.set(column, optional_number(value));
+        }
+    }
+    if let Some(kind) = &patch.tax_kind {
+        let kind = clean_tax_kind(kind)?;
+        if kind.is_empty() {
+            writer.set("tax_kind", Cell::Blank);
+        } else {
+            writer.set("tax_kind", Cell::Text(&kind));
         }
     }
     if let Some(months) = &patch.pay_months {
@@ -1081,6 +1111,90 @@ pub fn save_holding(
     Ok(requests)
 }
 
+/// Writes the tax inputs to their Settings rows, adding the rows that are
+/// not there yet under the last one.
+pub fn set_tax_inputs(sheet: &Spreadsheet, inputs: &crate::tax::TaxInputs) -> Result<Vec<Value>> {
+    use crate::tax::key;
+    let amounts = [
+        ("earned income", inputs.earned),
+        ("spouse's earned income", inputs.spouse_earned),
+        ("short-term gains", inputs.short_term_gains),
+        ("long-term gains", inputs.long_term_gains),
+        ("deduction", inputs.deduction.unwrap_or(0.0)),
+    ];
+    for (name, value) in amounts {
+        if !value.is_finite() || value < 0.0 {
+            return invalid(format!("{name} must be a number, zero or more"));
+        }
+    }
+    let status = crate::tax::clean_status(&inputs.filing_status);
+    let flag = |on: bool| if on { Cell::Bool(true) } else { Cell::Blank };
+    let rows: [(&str, Cell); 8] = [
+        (key::FILING_STATUS, Cell::Text(status)),
+        (key::EARNED, Cell::Number(inputs.earned)),
+        (key::SPOUSE_EARNED, Cell::Number(inputs.spouse_earned)),
+        (key::EARNED_FOREIGN, flag(inputs.earned_foreign)),
+        (
+            key::SPOUSE_EARNED_FOREIGN,
+            flag(inputs.spouse_earned_foreign),
+        ),
+        (key::SHORT_TERM_GAINS, Cell::Number(inputs.short_term_gains)),
+        (key::LONG_TERM_GAINS, Cell::Number(inputs.long_term_gains)),
+        (
+            key::DEDUCTION,
+            optional_number(inputs.deduction.filter(|d| *d > 0.0)),
+        ),
+    ];
+
+    let settings = the_tab(sheet, tab::SETTINGS)?;
+    let missing = || Error::Unexpected("the Settings tab has lost its columns".into());
+    let (key_column, value_column) = (
+        settings.column("key").ok_or_else(missing)?,
+        settings.column("value").ok_or_else(missing)?,
+    );
+    let mut requests = Vec::new();
+    let mut next = settings.rows.iter().map(|r| r.index + 1).max().unwrap_or(1);
+    let absent = rows
+        .iter()
+        .filter(|(name, _)| {
+            !settings
+                .data_rows()
+                .any(|r| r.cell(key_column).text().as_deref() == Some(*name))
+        })
+        .count();
+    if next + absent > settings.row_count {
+        requests.push(layout::append_rows_request(
+            settings.sheet_id,
+            next + absent - settings.row_count,
+        ));
+    }
+    for (name, value) in rows {
+        let found = settings
+            .data_rows()
+            .find(|r| r.cell(key_column).text().as_deref() == Some(name))
+            .map(|r| r.index);
+        let row = found.unwrap_or_else(|| {
+            next += 1;
+            next - 1
+        });
+        if found.is_none() {
+            requests.push(layout::set_cells_request(
+                settings.sheet_id,
+                row,
+                key_column,
+                &[Cell::Text(name)],
+            ));
+        }
+        requests.push(layout::set_cells_request(
+            settings.sheet_id,
+            row,
+            value_column,
+            &[value],
+        ));
+    }
+    Ok(requests)
+}
+
 /// Changes the currency everything is shown in. The exchange-rate row for a
 /// new currency is added by upkeep at the sync that follows.
 pub fn set_view_currency(sheet: &Spreadsheet, code: &str) -> Result<Vec<Value>> {
@@ -1160,6 +1274,7 @@ mod tests {
             income_monthly: None,
             dividend: None,
             pay_months: Vec::new(),
+            tax_kind: Default::default(),
             bond: None,
         }
     }
@@ -1797,6 +1912,46 @@ mod tests {
         assert_eq!(written, vec![(7, 2, 1, json!({"stringValue": "EUR"}))]);
         assert!(matches!(
             set_view_currency(&sheet, "euro"),
+            Err(Error::InvalidInput(_))
+        ));
+    }
+
+    #[test]
+    fn tax_inputs_get_their_own_settings_rows() {
+        let (sheet, _) = loaded();
+        let inputs = crate::tax::TaxInputs {
+            filing_status: "Married Filing Jointly".into(),
+            earned: 120_000.0,
+            spouse_earned_foreign: true,
+            deduction: Some(40_000.0),
+            ..Default::default()
+        };
+        let written = writes(&set_tax_inputs(&sheet, &inputs).unwrap());
+        // None of the eight rows exist yet: each is a key and a value.
+        assert_eq!(written.len(), 16);
+        let first = written[0].1;
+        assert_eq!(
+            written[0],
+            (7, first, 0, json!({"stringValue": "tax_filing_status"}))
+        );
+        assert_eq!(written[1], (7, first, 1, json!({"stringValue": "joint"})));
+        assert_eq!(
+            written[3],
+            (7, first + 1, 1, json!({"numberValue": 120_000.0}))
+        );
+        assert_eq!(written[9], (7, first + 4, 1, json!({"boolValue": true})));
+        assert_eq!(
+            written[15],
+            (7, first + 7, 1, json!({"numberValue": 40_000.0}))
+        );
+        assert!(matches!(
+            set_tax_inputs(
+                &sheet,
+                &crate::tax::TaxInputs {
+                    earned: -1.0,
+                    ..Default::default()
+                }
+            ),
             Err(Error::InvalidInput(_))
         ));
     }

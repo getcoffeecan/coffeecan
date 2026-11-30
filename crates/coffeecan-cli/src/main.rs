@@ -25,7 +25,7 @@ usage: coffeecan <command>
                                add a holding (a ticker unless manual= or formula= is given)
   set HOLDING-ID field=value...
                                change a holding: key, name, type, subtype, theme, currency,
-                               debt, manual, formula, ticker=true, yield, income, dividend, months,
+                               debt, manual, formula, ticker=true, yield, income, dividend, months, taxed,
                                secured (the key of what secures a debt; empty clears)
   rm HOLDING-ID                delete a holding and its lots
   add-lot HOLDING-ID QTY [YYYY-MM-DD] [COST] [ACCOUNT] [OWNER]
@@ -39,6 +39,9 @@ usage: coffeecan <command>
   set-account ACCOUNT-ID [name=N] [owner=O] [tax=T]
   rm-account ACCOUNT-ID        delete an account that holds nothing
   currency CCC                 change the view currency
+  tax [status=single|joint|head] [earned=N] [spouse=N] [foreign=true|false]
+      [spouse-foreign=true|false] [short=N] [long=N] [deduction=N]
+                               save the figures given, then print the tax estimate
   history                      log today's snapshot if needed and print the history
   show [spreadsheet-id] [--refresh]
                                sync and print the portfolio; --refresh forces fresh quotes
@@ -201,6 +204,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 pay_months: get("months")
                     .map(|v| coffeecan::model::parse_months(&v))
                     .unwrap_or_default(),
+                tax_kind: get("taxed"),
                 bond,
             };
             let lots = fields
@@ -278,6 +282,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 income_monthly: optional("income")?,
                 dividend: optional("dividend")?,
                 pay_months: get("months").map(|v| coffeecan::model::parse_months(&v)),
+                tax_kind: get("taxed"),
                 bond: bond_terms(&get)?.map(Some),
                 secured_by: get("secured"),
             };
@@ -446,6 +451,62 @@ fn run(args: &[String]) -> Result<(), String> {
                 &engine()
                     .set_view_currency(&current_or(None)?, code)
                     .map_err(fail)?,
+            );
+            Ok(())
+        }
+        Some("tax") => {
+            let fields = fields(&args[1..])?;
+            let sheet = current_or(None)?;
+            let mut synced = engine().sync(&sheet, false).map_err(fail)?;
+            if !fields.is_empty() {
+                let mut inputs = synced.view.tax_inputs.clone();
+                for (name, value) in &fields {
+                    match name.as_str() {
+                        "status" => inputs.filing_status = value.clone(),
+                        "earned" => inputs.earned = number(value)?,
+                        "spouse" => inputs.spouse_earned = number(value)?,
+                        "foreign" => inputs.earned_foreign = value == "true",
+                        "spouse-foreign" => inputs.spouse_earned_foreign = value == "true",
+                        "short" => inputs.short_term_gains = number(value)?,
+                        "long" => inputs.long_term_gains = number(value)?,
+                        "deduction" => inputs.deduction = Some(number(value)?).filter(|d| *d > 0.0),
+                        other => return Err(format!("unknown field {other}")),
+                    }
+                }
+                synced = engine().set_tax_inputs(&sheet, &inputs).map_err(fail)?;
+            }
+            let view = &synced.view;
+            let income =
+                coffeecan::tax::portfolio_income(view, true, coffeecan::dates::today_utc());
+            let t = coffeecan::tax::estimate(&view.tax_inputs, income);
+            println!("{} federal estimate, filing {}", t.year, t.filing_status);
+            for (label, value) in [
+                ("interest", t.income.interest),
+                ("rent", t.income.rent),
+                ("ordinary dividends", t.income.ordinary_dividends),
+                ("qualified dividends", t.income.qualified_dividends),
+                ("tax-exempt (left out)", t.income.exempt),
+                ("in sheltered accounts (left out)", t.income.sheltered),
+                ("earned", t.earned),
+                ("short-term gains", t.short_term_gains),
+                ("long-term gains", t.long_term_gains),
+                ("gross income", t.gross_income),
+                ("excluded foreign income", t.excluded),
+                ("adjusted gross income", t.adjusted_gross_income),
+                ("deduction", t.deduction),
+                ("taxable income", t.taxable_income),
+                ("ordinary income tax", t.ordinary_tax),
+                ("gains and qualified dividend tax", t.preferential_tax),
+                ("net investment income tax", t.investment_tax),
+                ("total tax", t.total_tax),
+                ("net income", t.net_income),
+            ] {
+                println!("  {label:<34}{:>14}", money(Some(value)));
+            }
+            println!(
+                "  effective {:.1}%   marginal {:.0}%",
+                t.effective_pct.unwrap_or(0.0),
+                t.marginal_pct
             );
             Ok(())
         }

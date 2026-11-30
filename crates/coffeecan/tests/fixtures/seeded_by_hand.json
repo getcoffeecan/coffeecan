@@ -13,7 +13,7 @@
     "index": 0,
     "gridProperties": {
      "rowCount": 10,
-     "columnCount": 22
+     "columnCount": 23
     }
    },
    "data": [
@@ -195,6 +195,14 @@
          },
          "effectiveValue": {
           "stringValue": "Paid in months"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Taxed as"
+         },
+         "effectiveValue": {
+          "stringValue": "Taxed as"
          }
         }
        ]
@@ -765,6 +773,15 @@
          "metadataId": 990000301,
          "metadataKey": "cc.col",
          "metadataValue": "pay_months"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 990000310,
+         "metadataKey": "cc.col",
+         "metadataValue": "tax_kind"
         }
        ]
       }

@@ -168,6 +168,10 @@ pub struct HoldingChanges {
     /// The months income is paid in, 1 to 12. An empty list clears them.
     #[uniffi(default = None)]
     pub pay_months: Option<Vec<u32>>,
+    /// How its income is taxed: `qualified`, `ordinary` or `exempt`. An
+    /// empty string lets the app decide again.
+    #[uniffi(default = None)]
+    pub tax_kind: Option<String>,
     /// Makes the holding a bond, or replaces its terms.
     #[uniffi(default = None)]
     pub bond: Option<BondTerms>,
@@ -250,6 +254,7 @@ impl From<HoldingChanges> for HoldingPatch {
             income_monthly: patch(changes.income_monthly, changes.clear_income),
             dividend: patch(changes.dividend, changes.clear_dividend),
             pay_months: changes.pay_months,
+            tax_kind: changes.tax_kind,
             bond: patch(changes.bond, changes.clear_bond),
             secured_by: changes.secured_by,
         }
@@ -371,6 +376,19 @@ pub fn performance(
 #[uniffi::export]
 pub fn income(view: PortfolioView, query: crate::income::IncomeQuery) -> crate::income::Income {
     crate::income::income(&view, &query, crate::dates::today_utc())
+}
+
+/// An estimate of a year's US federal income tax: what the holdings in
+/// `view` are expected to pay over the next twelve months, with `inputs`.
+/// Pure; does not touch the network.
+#[uniffi::export]
+pub fn tax_estimate(
+    view: PortfolioView,
+    inputs: crate::tax::TaxInputs,
+    reinvest: bool,
+) -> crate::tax::TaxEstimate {
+    let income = crate::tax::portfolio_income(&view, reinvest, crate::dates::today_utc());
+    crate::tax::estimate(&inputs, income)
 }
 
 /// The version of the core, for the About box and for `created_with`.
@@ -576,6 +594,15 @@ impl CoffeeCan {
             .engine
             .delete_account(&spreadsheet_id, &account_id)?
             .into())
+    }
+
+    /// Saves what the user typed for the tax estimate.
+    pub fn set_tax_inputs(
+        &self,
+        spreadsheet_id: String,
+        inputs: crate::tax::TaxInputs,
+    ) -> Result<SyncResult> {
+        Ok(self.engine.set_tax_inputs(&spreadsheet_id, &inputs)?.into())
     }
 
     /// Changes the currency every amount is shown in.

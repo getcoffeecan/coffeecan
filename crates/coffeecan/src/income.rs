@@ -515,6 +515,7 @@ mod tests {
             income_monthly: None,
             dividend: None,
             pay_months: Vec::new(),
+            tax_kind: Default::default(),
             currency_rate: Some(1.0),
             bond: None,
             secured_by: None,

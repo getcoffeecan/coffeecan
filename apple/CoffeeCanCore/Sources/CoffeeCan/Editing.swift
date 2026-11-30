@@ -335,6 +335,8 @@ struct HoldingEditor: View {
     /// The holding pays no income: kept as a yield of zero, which stops the
     /// Income view asking about it.
     @State private var paysNothing = false
+    /// How the income is taxed: empty leaves it to the app.
+    @State private var taxKind = ""
 
     @State private var check: SymbolCheck?
     @State private var checking = false
@@ -361,7 +363,7 @@ struct HoldingEditor: View {
         let fields = [kind.rawValue, "\(preset)", symbol, name, value, formula, currency, assetType, subtype, theme,
                       "\(debt)", principal, opened, maturity, coupon, frequency, identifier, rate, propertyDate,
                       propertyPaid, income, securedBy, payYield, payDividend,
-                      payMonths.sorted().map(String.init).joined(separator: ","), "\(paysNothing)"]
+                      payMonths.sorted().map(String.init).joined(separator: ","), "\(paysNothing)", taxKind]
         let entries = lots.map {
             [$0.quantity, $0.date, $0.cost, $0.account, $0.owner, $0.share, $0.note, $0.count, $0.weight, $0.unit, $0.karat]
                 .joined(separator: "\u{1F}")
@@ -741,6 +743,18 @@ struct HoldingEditor: View {
             // The debt preset says so already, and a property is never one.
             if !isDebt && !isProperty && !isBank && !isDeposit && !isFund {
                 Chip(title: debt ? "Counts as a debt" : "Count as a debt", selected: debt) { debt.toggle() }
+            }
+            // For the tax estimate. A debt and gold pay nothing to tax.
+            if !debt && !isDebt && !isGold {
+                VStack(alignment: .leading, spacing: 7) {
+                    Eyebrow("Income is taxed as")
+                    Flow(spacing: 5) {
+                        Chip(title: "Usual for its type", selected: taxKind.isEmpty) { taxKind = "" }
+                        Chip(title: "Qualified dividends", selected: taxKind == "qualified") { taxKind = "qualified" }
+                        Chip(title: "Ordinary income", selected: taxKind == "ordinary") { taxKind = "ordinary" }
+                        Chip(title: "Tax-exempt", selected: taxKind == "exempt") { taxKind = "exempt" }
+                    }
+                }
             }
         }
     }
@@ -1249,6 +1263,7 @@ struct HoldingEditor: View {
         subtype = holding.subtype
         theme = holding.theme
         debt = holding.debt
+        taxKind = holding.taxKind
         if preset == .plain {
             paysNothing = holding.yieldPct == 0 && holding.dividend == nil
             payYield = paysNothing ? "" : holding.yieldPct.map(plain) ?? ""
@@ -1400,6 +1415,7 @@ struct HoldingEditor: View {
             incomeMonthly: isProperty ? try monthlyIncome() : nil,
             dividend: paysIncome ? try paid().dividend : nil,
             payMonths: paysIncome ? try paid().months : [],
+            taxKind: taxKind.isEmpty ? nil : taxKind,
             bond: isBond || isDeposit ? try bondTerms() : nil,
             securedBy: isMortgage && !securedBy.isEmpty ? securedBy : nil
         )
@@ -1416,6 +1432,7 @@ struct HoldingEditor: View {
         if subtype != holding.subtype { changes.subtype = subtype }
         if theme != holding.theme { changes.theme = theme }
         if (debt || isDebt) != holding.debt { changes.debt = debt || isDebt }
+        if taxKind != holding.taxKind { changes.taxKind = taxKind }
         if kind != .market, currency.uppercased() != holding.currency { changes.currency = currency }
         changes.price = try priceInput()
         if isBond || isDeposit {

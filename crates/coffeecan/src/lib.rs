@@ -21,6 +21,7 @@ pub mod model;
 pub mod performance;
 pub mod raw;
 pub mod repair;
+pub mod tax;
 pub mod transport;
 pub mod upkeep;
 pub mod valuation;
@@ -880,6 +881,13 @@ impl Engine {
         })
     }
 
+    /// Saves what the user typed for the tax estimate.
+    pub fn set_tax_inputs(&self, spreadsheet_id: &str, inputs: &tax::TaxInputs) -> Result<Synced> {
+        self.edit(spreadsheet_id, |sheet, _| {
+            edits::set_tax_inputs(sheet, inputs)
+        })
+    }
+
     /// Changes the currency every amount is shown in.
     pub fn set_view_currency(&self, spreadsheet_id: &str, code: &str) -> Result<Synced> {
         self.edit(spreadsheet_id, |sheet, _| {
@@ -1462,6 +1470,7 @@ mod tests {
             income_monthly: None,
             dividend: None,
             pay_months: Vec::new(),
+            tax_kind: Default::default(),
             bond: None,
         };
         let lot = NewLot {

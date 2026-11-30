@@ -817,17 +817,13 @@ mod tests {
     fn deleted_columns_are_added_back_at_the_end() {
         let mut sheet = fixture();
         let holdings = &mut sheet.tabs[0];
-        // The user deleted the last three columns (secured by, dividend, months).
-        holdings.column_meta.truncate(19);
-        holdings.column_count = 19;
+        // The user deleted the last three columns (dividend, months, taxed as).
+        holdings.column_meta.truncate(20);
+        holdings.column_count = 20;
         let plan = plan_layout(&sheet, &Surroundings::default()).unwrap();
         assert_eq!(
             plan.repairs,
             vec![
-                Repair::ColumnAdded {
-                    tab: "holdings".into(),
-                    column: "secured_by".into()
-                },
                 Repair::ColumnAdded {
                     tab: "holdings".into(),
                     column: "dividend".into()
@@ -836,11 +832,15 @@ mod tests {
                     tab: "holdings".into(),
                     column: "pay_months".into()
                 },
+                Repair::ColumnAdded {
+                    tab: "holdings".into(),
+                    column: "tax_kind".into()
+                },
             ]
         );
         assert_eq!(plan.requests[0]["appendDimension"]["length"], 3);
-        assert_eq!(plan.requests[1]["updateCells"]["start"]["columnIndex"], 19);
-        assert_eq!(plan.requests[3]["updateCells"]["start"]["columnIndex"], 20);
+        assert_eq!(plan.requests[1]["updateCells"]["start"]["columnIndex"], 20);
+        assert_eq!(plan.requests[3]["updateCells"]["start"]["columnIndex"], 21);
     }
 
     #[test]

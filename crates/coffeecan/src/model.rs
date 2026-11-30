@@ -120,6 +120,9 @@ pub struct Holding {
     pub dividend: Option<f64>,
     /// The months income is paid in, 1 to 12. Empty means every month.
     pub pay_months: Vec<u32>,
+    /// How its income is taxed: `qualified`, `ordinary`, `exempt`, or empty
+    /// to let the app decide.
+    pub tax_kind: String,
     /// Set when the holding is a bond.
     pub bond: Option<Bond>,
     /// For a debt: the key of the holding it is secured by. Empty for none.
@@ -160,6 +163,8 @@ pub struct Book {
     /// True once history before first use has been reconstructed from
     /// purchase dates. That is done once.
     pub history_estimated: bool,
+    /// What the user typed for the tax estimate.
+    pub tax: crate::tax::TaxInputs,
     pub holdings: Vec<Holding>,
     pub accounts: Vec<Account>,
     pub orphan_lots: Vec<OrphanLot>,
@@ -491,6 +496,9 @@ fn build_holding(reader: &Reader, row: &Row, id: &str, notices: &mut Vec<Notice>
         income_monthly: reader.number(row, "income_monthly", notices),
         dividend: reader.number(row, "dividend", notices),
         pay_months: parse_months(&reader.text(row, "pay_months")),
+        tax_kind: Some(reader.text(row, "tax_kind").trim().to_ascii_lowercase())
+            .filter(|kind| crate::tax::TAX_KINDS.contains(&kind.as_str()))
+            .unwrap_or_default(),
         bond,
         lots: Vec::new(),
         key,
@@ -589,6 +597,34 @@ fn settle_bonds(holdings: &mut [Holding], today: i64, notices: &mut Vec<Notice>)
 
 /// The weight columns of a lot, when it has a weight and a purity. A missing
 /// count is one piece; a missing unit is grams.
+/// The tax inputs kept in the Settings tab. A row that is missing or
+/// unreadable leaves its default.
+fn tax_inputs(settings: &[(String, Cell)]) -> crate::tax::TaxInputs {
+    use crate::tax::key;
+    let cell = |name: &str| settings.iter().find(|(k, _)| k == name).map(|(_, v)| v);
+    let number = |name: &str| cell(name).and_then(Cell::number).filter(|n| n.is_finite());
+    let flag = |name: &str| {
+        cell(name)
+            .and_then(Cell::text)
+            .is_some_and(|text| text.eq_ignore_ascii_case("true") || text == "1")
+    };
+    crate::tax::TaxInputs {
+        filing_status: crate::tax::clean_status(
+            &cell(key::FILING_STATUS)
+                .and_then(Cell::text)
+                .unwrap_or_default(),
+        )
+        .to_string(),
+        earned: number(key::EARNED).unwrap_or(0.0),
+        spouse_earned: number(key::SPOUSE_EARNED).unwrap_or(0.0),
+        earned_foreign: flag(key::EARNED_FOREIGN),
+        spouse_earned_foreign: flag(key::SPOUSE_EARNED_FOREIGN),
+        short_term_gains: number(key::SHORT_TERM_GAINS).unwrap_or(0.0),
+        long_term_gains: number(key::LONG_TERM_GAINS).unwrap_or(0.0),
+        deduction: number(key::DEDUCTION).filter(|d| *d > 0.0),
+    }
+}
+
 /// The months in a cell such as `3, 6, 9, 12`, in order, each once.
 /// Anything that is not a month from 1 to 12 is passed over.
 pub fn parse_months(text: &str) -> Vec<u32> {
@@ -879,6 +915,7 @@ pub fn build(
             sheet_now,
             view_currency,
             history_estimated,
+            tax: tax_inputs(&settings),
             holdings,
             accounts,
             orphan_lots,

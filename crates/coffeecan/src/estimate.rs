@@ -445,6 +445,7 @@ mod tests {
             income_monthly: None,
             dividend: None,
             pay_months: Vec::new(),
+            tax_kind: Default::default(),
             bond: None,
             lots,
         }
@@ -521,6 +522,7 @@ mod tests {
             sheet_now: None,
             view_currency: "EUR".into(),
             history_estimated: false,
+            tax: Default::default(),
             holdings: vec![
                 holding(
                     "h_aapl",

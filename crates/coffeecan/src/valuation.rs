@@ -161,6 +161,10 @@ pub struct HoldingView {
     /// View currency per unit of the holding's currency, today.
     #[serde(default)]
     pub currency_rate: Option<f64>,
+    /// How its income is taxed: `qualified`, `ordinary`, `exempt`, or empty
+    /// to let the app decide.
+    #[serde(default)]
+    pub tax_kind: String,
     /// Set when the holding is a bond. Its quantity is then a face amount
     /// and `price` is per 1 of face.
     #[serde(default)]
@@ -229,6 +233,9 @@ pub struct PortfolioView {
     /// Every owner that owns something, for the owner filter.
     #[serde(default)]
     pub owners: Vec<String>,
+    /// What the user typed for the tax estimate, from the Settings tab.
+    #[serde(default)]
+    pub tax_inputs: crate::tax::TaxInputs,
     pub holdings: Vec<HoldingView>,
     /// Holdings left out of every total because they have no value.
     pub unvalued: u32,
@@ -392,6 +399,7 @@ fn value_holding(
         dividend: holding.dividend,
         pay_months: holding.pay_months.clone(),
         currency_rate: convert(&holding.currency),
+        tax_kind: holding.tax_kind.clone(),
         bond: holding.bond.as_ref().map(|b| BondView {
             maturity_date: b.maturity_date.clone(),
             coupon_pct: b.coupon_pct,
@@ -616,6 +624,7 @@ fn assemble(
         positions,
         accounts,
         owners,
+        tax_inputs: Default::default(),
         holdings,
     }
 }
@@ -657,7 +666,9 @@ pub fn value_with(book: &Book, last: &LastPrices) -> PortfolioView {
             tax_treatment: a.tax_treatment.clone(),
         })
         .collect();
-    assemble(&book.view_currency, holdings, positions, accounts)
+    let mut view = assemble(&book.view_currency, holdings, positions, accounts);
+    view.tax_inputs = book.tax.clone();
+    view
 }
 
 /// The same portfolio seen as one owner's: only what that owner holds, with
@@ -726,6 +737,7 @@ pub fn scope_to_owner(view: &PortfolioView, owner: &str) -> PortfolioView {
     );
     // The filter still offers every owner.
     scoped.owners = view.owners.clone();
+    scoped.tax_inputs = view.tax_inputs.clone();
     scoped
 }
 
@@ -771,6 +783,7 @@ mod tests {
             income_monthly: None,
             dividend: None,
             pay_months: Vec::new(),
+            tax_kind: Default::default(),
             bond: None,
             lots,
         }
@@ -781,6 +794,7 @@ mod tests {
             sheet_now: None,
             view_currency: view.into(),
             history_estimated: false,
+            tax: Default::default(),
             holdings,
             accounts: vec![],
             orphan_lots: vec![],
