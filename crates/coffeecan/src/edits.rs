@@ -1118,13 +1118,20 @@ pub fn set_tax_inputs(sheet: &Spreadsheet, inputs: &crate::tax::TaxInputs) -> Re
     let amounts = [
         ("earned income", inputs.earned),
         ("spouse's earned income", inputs.spouse_earned),
-        ("short-term gains", inputs.short_term_gains),
-        ("long-term gains", inputs.long_term_gains),
         ("deduction", inputs.deduction.unwrap_or(0.0)),
     ];
     for (name, value) in amounts {
         if !value.is_finite() || value < 0.0 {
             return invalid(format!("{name} must be a number, zero or more"));
+        }
+    }
+    // A loss is a negative gain.
+    for (name, value) in [
+        ("short-term gains", inputs.short_term_gains),
+        ("long-term gains", inputs.long_term_gains),
+    ] {
+        if !value.is_finite() {
+            return invalid(format!("{name} must be a number"));
         }
     }
     let status = crate::tax::clean_status(&inputs.filing_status);

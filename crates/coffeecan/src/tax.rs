@@ -35,7 +35,8 @@ pub struct TaxInputs {
     /// The earned income is earned abroad and qualifies for the exclusion.
     pub earned_foreign: bool,
     pub spouse_earned_foreign: bool,
-    /// Gains realised in the year. The app does not record sales yet.
+    /// Gains realised in the year, or losses as negative amounts. The app
+    /// does not record sales yet.
     pub short_term_gains: f64,
     pub long_term_gains: f64,
     /// Itemised deductions. `None` takes the standard deduction.
@@ -87,6 +88,9 @@ pub const YEAR: u32 = 2026;
 /// The most earned income abroad one person can exclude.
 const FOREIGN_EXCLUSION: f64 = 132_900.0;
 const INVESTMENT_RATE: f64 = 0.038;
+/// The most net capital loss a year's other income can be reduced by. The
+/// rest is carried to later years.
+const LOSS_LIMIT: f64 = 3_000.0;
 
 const fn rates(starts: [f64; 6]) -> [(f64, f64); 7] {
     [
@@ -278,8 +282,17 @@ pub struct TaxEstimate {
     pub filing_status: String,
     pub income: PortfolioIncome,
     pub earned: f64,
+    /// As typed: a loss is negative.
     pub short_term_gains: f64,
     pub long_term_gains: f64,
+    /// What is taxed once losses of one kind are set against gains of the
+    /// other: never negative.
+    pub net_short_term: f64,
+    pub net_long_term: f64,
+    /// A net loss taken off other income this year, up to the yearly limit.
+    pub loss_deducted: f64,
+    /// The rest of a net loss, carried to later years.
+    pub loss_carried: f64,
     /// Taxed at the ordinary rates, before any exclusion or deduction.
     pub ordinary_income: f64,
     /// Long-term gains and qualified dividends.
@@ -303,8 +316,8 @@ pub struct TaxEstimate {
     pub marginal_pct: f64,
 }
 
-/// The estimate for `inputs` and what the portfolio pays. Amounts below
-/// zero are read as zero: losses are not carried.
+/// The estimate for `inputs` and what the portfolio pays. Earned income and
+/// deductions below zero are read as zero; gains below zero are losses.
 pub fn estimate(inputs: &TaxInputs, income: PortfolioIncome) -> TaxEstimate {
     let status = clean_status(&inputs.filing_status);
     let table = table(status);
@@ -336,11 +349,29 @@ pub fn estimate(inputs: &TaxInputs, income: PortfolioIncome) -> TaxEstimate {
         .filter(|(_, foreign)| *foreign)
         .map(|(sum, _)| sum.min(FOREIGN_EXCLUSION))
         .sum();
-    let short = amount(inputs.short_term_gains);
-    let long = amount(inputs.long_term_gains);
+    // Losses of one kind come off gains of the other. A net loss comes off
+    // other income up to the limit, and the rest waits for later years.
+    let finite = |value: f64| if value.is_finite() { value } else { 0.0 };
+    let (typed_short, typed_long) = (
+        finite(inputs.short_term_gains),
+        finite(inputs.long_term_gains),
+    );
+    let net = typed_short + typed_long;
+    let (short, long) = if typed_short >= 0.0 && typed_long >= 0.0 {
+        (typed_short, typed_long)
+    } else if net <= 0.0 {
+        (0.0, 0.0)
+    } else if typed_short < 0.0 {
+        (0.0, net)
+    } else {
+        (net, 0.0)
+    };
+    let loss = (-net).max(0.0);
+    let loss_deducted = loss.min(LOSS_LIMIT);
 
     let ordinary_income =
-        income.interest + income.rent + income.ordinary_dividends + earned_total + short;
+        income.interest + income.rent + income.ordinary_dividends + earned_total + short
+            - loss_deducted;
     let preferential_income = income.qualified_dividends + long;
     let gross_income = ordinary_income + preferential_income;
     let adjusted_gross_income = gross_income - excluded;
@@ -365,7 +396,8 @@ pub fn estimate(inputs: &TaxInputs, income: PortfolioIncome) -> TaxEstimate {
         + income.ordinary_dividends
         + income.qualified_dividends
         + short
-        + long;
+        + long
+        - loss_deducted;
     let investment_tax = INVESTMENT_RATE
         * (gross_income - table.investment_threshold)
             .min(investment)
@@ -376,8 +408,12 @@ pub fn estimate(inputs: &TaxInputs, income: PortfolioIncome) -> TaxEstimate {
         year: YEAR,
         filing_status: status.to_string(),
         earned: earned_total,
-        short_term_gains: short,
-        long_term_gains: long,
+        short_term_gains: typed_short,
+        long_term_gains: typed_long,
+        net_short_term: short,
+        net_long_term: long,
+        loss_deducted,
+        loss_carried: loss - loss_deducted,
         ordinary_income,
         preferential_income,
         gross_income,
@@ -476,6 +512,44 @@ mod tests {
             estimate(&more, PortfolioIncome::default()).excluded,
             132_900.0
         ));
+    }
+
+    #[test]
+    fn losses_come_off_gains_and_then_off_other_income_up_to_the_limit() {
+        let with = |short: f64, long: f64| {
+            estimate(
+                &TaxInputs {
+                    earned: 116_100.0,
+                    short_term_gains: short,
+                    long_term_gains: long,
+                    ..Default::default()
+                },
+                PortfolioIncome::default(),
+            )
+        };
+        // A short-term loss eats part of a long-term gain.
+        let partly = with(-4_000.0, 10_000.0);
+        assert!(close(partly.net_short_term, 0.0));
+        assert!(close(partly.net_long_term, 6_000.0));
+        assert!(close(partly.loss_deducted, 0.0));
+        assert!(close(partly.preferential_income, 6_000.0));
+        assert!(close(partly.short_term_gains, -4_000.0));
+        // A long-term loss eats part of a short-term gain, taxed as ordinary.
+        let other = with(10_000.0, -4_000.0);
+        assert!(close(other.net_short_term, 6_000.0));
+        assert!(close(other.ordinary_income, 122_100.0));
+        // A net loss of 10,000: 3,000 comes off this year, 7,000 is carried.
+        let lost = with(-12_000.0, 2_000.0);
+        assert!(close(lost.net_short_term, 0.0) && close(lost.net_long_term, 0.0));
+        assert!(close(lost.loss_deducted, 3_000.0));
+        assert!(close(lost.loss_carried, 7_000.0));
+        assert!(close(lost.taxable_income, 97_000.0));
+        // 16,712 on 100,000, less 3,000 at 22%.
+        assert!(close(lost.ordinary_tax, 16_712.0 - 660.0));
+        // Both lost.
+        let both = with(-1_000.0, -500.0);
+        assert!(close(both.loss_deducted, 1_500.0));
+        assert!(close(both.loss_carried, 0.0));
     }
 
     #[test]

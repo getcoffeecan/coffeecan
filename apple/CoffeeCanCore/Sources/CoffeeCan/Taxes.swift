@@ -148,11 +148,13 @@ struct TaxesView: View {
                     }
                 }
                 HStack(spacing: 10) {
-                    Field(label: "Short-term gains realised", text: $shortGains, kind: .number, prompt: "Held a year or less")
-                    Field(label: "Long-term gains realised", text: $longGains, kind: .number, prompt: "Held over a year")
+                    Field(label: "Short-term gain or loss", text: $shortGains, kind: .number, prompt: "A loss as -5,000")
+                    Field(label: "Long-term gain or loss", text: $longGains, kind: .number, prompt: "A loss as -5,000")
                     Field(label: "Itemised deductions", text: $deduction, kind: .number, prompt: "Empty for the standard one")
                 }
                 .frame(maxWidth: 640)
+                Text("Realised in the year: short-term is what you held a year or less, long-term over a year. Type a loss as a negative number.")
+                    .font(.system(size: 12)).foregroundStyle(Ink.muted)
                 if inputs != saved {
                     HStack(spacing: 6) {
                         Button(saving ? "Saving" : "Save") { save(inputs) }
@@ -197,8 +199,14 @@ struct TaxesView: View {
             line("Ordinary dividends", income.ordinaryDividends)
             line("Qualified dividends", income.qualifiedDividends, note: "lower rates")
             line("Earned income", result.earned)
-            line("Short-term gains", result.shortTermGains)
-            line("Long-term gains", result.longTermGains, note: "lower rates")
+            line(result.shortTermGains < 0 ? "Short-term loss" : "Short-term gain", result.shortTermGains)
+            line(result.longTermGains < 0 ? "Long-term loss" : "Long-term gain", result.longTermGains,
+                 note: result.netLongTerm > 0 ? "lower rates" : "")
+            if netted(result) {
+                Text(netting(result)).font(.system(size: 12)).foregroundStyle(Ink.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+            }
             line("Gross income", result.grossIncome, strong: true, always: true)
             Hairline()
             line("Foreign earned income excluded", -result.excluded)
@@ -211,6 +219,29 @@ struct TaxesView: View {
             line("Total federal tax", result.totalTax, strong: true, always: true)
             Hairline()
         }
+    }
+
+    /// Whether a loss changed what is taxed.
+    private func netted(_ result: TaxEstimate) -> Bool {
+        result.shortTermGains < 0 || result.longTermGains < 0
+    }
+
+    /// What became of a loss, in a sentence.
+    private func netting(_ result: TaxEstimate) -> String {
+        if result.lossDeducted > 0 {
+            var text = "The losses are more than the gains. \(Format.money(result.lossDeducted)) comes off other income this year, the most allowed"
+            text += result.lossCarried >= 0.5
+                ? ", and \(Format.money(result.lossCarried)) is carried to later years."
+                : "."
+            return text
+        }
+        if result.netShortTerm > 0 {
+            return "The loss comes off the gain: \(Format.money(result.netShortTerm)) is taxed as a short-term gain."
+        }
+        if result.netLongTerm > 0 {
+            return "The loss comes off the gain: \(Format.money(result.netLongTerm)) is taxed as a long-term gain."
+        }
+        return "The loss and the gain cancel out."
     }
 
     /// One line of the sum. A line with nothing on it is left out unless it
