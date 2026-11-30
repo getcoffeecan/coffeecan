@@ -160,7 +160,7 @@ pub struct HoldingChanges {
     pub income_monthly: Option<f64>,
     #[uniffi(default = false)]
     pub clear_income: bool,
-    /// What one unit pays each time it pays, in the holding's currency.
+    /// What one unit pays over a year, in the holding's currency.
     #[uniffi(default = None)]
     pub dividend: Option<f64>,
     #[uniffi(default = false)]

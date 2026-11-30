@@ -114,10 +114,10 @@ pub const TABS: &[TabSpec] = &[
             // For a debt: the holding it is secured by, by its key. A mortgage
             // names the property.
             col("secured_by", "Secured by"),
-            // What one share pays each time it pays, in the holding's
-            // currency, and the months it pays in, such as `3, 6, 9, 12`.
-            // No months means every month.
-            col("dividend", "Dividend per share"),
+            // What one share pays over a year, in the holding's currency,
+            // and the months it pays in, such as `3, 6, 9, 12`: the year's
+            // amount is split between them. No months means every month.
+            col("dividend", "Dividend per share, yearly"),
             col("pay_months", "Paid in months"),
         ],
     },

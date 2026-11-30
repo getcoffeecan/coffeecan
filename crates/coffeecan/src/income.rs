@@ -7,9 +7,10 @@
 //! 1. A bond: its coupons, in the months counted back from the day it
 //!    matures, and in that month what it pays over its cost.
 //! 2. A monthly income, such as rent: that amount every month.
-//! 3. A dividend per share: that amount on every share, in the months paid.
-//! 4. A yield: that percent of today's value over a year, split between the
-//!    months paid.
+//! 3. A dividend per share: the year's amount on every share, split
+//!    between the months paid.
+//! 4. A yield: that percent of today's value over a year, split the same
+//!    way.
 //!
 //! Debts are left out: interest paid is a cost, not income turned negative.
 
@@ -181,6 +182,15 @@ fn pays_in(holding: &HoldingView, month: i64) -> bool {
             .contains(&(month.rem_euclid(12) as u32 + 1))
 }
 
+/// How many times a year the holding pays.
+fn times(holding: &HoldingView) -> f64 {
+    if holding.pay_months.is_empty() {
+        12.0
+    } else {
+        holding.pay_months.len() as f64
+    }
+}
+
 /// What one lot pays in `month`, in the holding's currency, and what comes
 /// back besides. `value` is the lot's value today in the view currency and
 /// `rate` turns the holding's currency into it.
@@ -224,14 +234,11 @@ fn pays(
             };
             (amount * share * rate, 0.0)
         }
-        Method::Dividend(each) if pays_in(holding, month) => (quantity * each * rate, 0.0),
+        Method::Dividend(yearly) if pays_in(holding, month) => {
+            (quantity * yearly * rate / times(holding), 0.0)
+        }
         Method::Yield(pct) if pays_in(holding, month) => {
-            let times = if holding.pay_months.is_empty() {
-                12
-            } else {
-                holding.pay_months.len()
-            };
-            (value.unwrap_or(0.0) * pct / 100.0 / times as f64, 0.0)
+            (value.unwrap_or(0.0) * pct / 100.0 / times(holding), 0.0)
         }
         _ => (0.0, 0.0),
     }
@@ -446,7 +453,8 @@ mod tests {
     #[test]
     fn a_dividend_is_paid_on_every_share_in_its_months() {
         let mut stock = holding("AAA", "Stocks", "ticker", 100.0, vec![lot(10.0, None, "")]);
-        stock.dividend = Some(0.5);
+        // 2 a share over the year, in four payments.
+        stock.dividend = Some(2.0);
         stock.pay_months = vec![3, 6, 9, 12];
         // A yield is set as well: the written dividend wins.
         stock.yield_pct = Some(9.0);

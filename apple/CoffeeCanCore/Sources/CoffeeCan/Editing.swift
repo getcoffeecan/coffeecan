@@ -327,7 +327,7 @@ struct HoldingEditor: View {
     @State private var propertyDate = ""
     @State private var propertyPaid = ""
     @State private var income = ""
-    /// What the holding pays: a yearly yield, or a dividend per share, and
+    /// What the holding pays: a yearly yield, or a yearly dividend per share, and
     /// the months it pays in (none means every month).
     @State private var payYield = ""
     @State private var payDividend = ""
@@ -757,8 +757,8 @@ struct HoldingEditor: View {
             Eyebrow("Income")
             HStack(spacing: 10) {
                 Field(label: "Yield %", text: $payYield, kind: .number, prompt: "Optional, a year").frame(width: 150)
-                Field(label: costCurrency.isEmpty ? "Or dividend per share" : "Or dividend per share, \(costCurrency)",
-                      text: $payDividend, kind: .number, prompt: "Optional, each payment")
+                Field(label: costCurrency.isEmpty ? "Or yearly dividend per share" : "Or yearly dividend per share, \(costCurrency)",
+                      text: $payDividend, kind: .number, prompt: "Optional, a year")
             }
             VStack(alignment: .leading, spacing: 7) {
                 Eyebrow("Paid in")
@@ -776,7 +776,7 @@ struct HoldingEditor: View {
                     }
                 }
             }
-            hint("For the Income view. The simple way is the yield: look it up now and then, and the year's income is spread over the months paid. A dividend per share is more exact and is used instead when both are filled in.")
+            hint("For the Income view. The simple way is the yield: look it up now and then, and the year's income is spread over the months paid. A dividend per share, also for the whole year, is more exact and is used instead when both are filled in.")
         }
     }
 

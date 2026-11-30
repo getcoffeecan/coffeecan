@@ -66,7 +66,7 @@ pub struct NewHolding {
     pub price: PriceInput,
     pub yield_pct: Option<f64>,
     pub income_monthly: Option<f64>,
-    /// What one unit pays each time it pays, in the holding's currency.
+    /// What one unit pays over a year, in the holding's currency.
     pub dividend: Option<f64>,
     /// The months income is paid in, 1 to 12. Empty means every month.
     pub pay_months: Vec<u32>,

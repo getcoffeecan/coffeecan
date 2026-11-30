@@ -183,10 +183,10 @@
         },
         {
          "userEnteredValue": {
-          "stringValue": "Dividend per share"
+          "stringValue": "Dividend per share, yearly"
          },
          "effectiveValue": {
-          "stringValue": "Dividend per share"
+          "stringValue": "Dividend per share, yearly"
          }
         },
         {

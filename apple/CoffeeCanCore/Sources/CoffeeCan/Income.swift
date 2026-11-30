@@ -235,7 +235,7 @@ struct IncomeView: View {
         switch row.source {
         case "dividend":
             let each = holding?.dividend.map { $0.formatted(.number.precision(.fractionLength(0...4))) } ?? ""
-            return "\(each) a share\(when)"
+            return "\(each) a share a year\(when)"
         case "yield": return "\(rate ?? "") yield\(when)"
         case "interest": return "\(rate ?? "") interest\(when)"
         case "rent": return "rent"

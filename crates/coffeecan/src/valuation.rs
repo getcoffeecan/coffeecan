@@ -152,7 +152,7 @@ pub struct HoldingView {
     /// Net income per month, in the holding's currency.
     #[serde(default)]
     pub income_monthly: Option<f64>,
-    /// What one unit pays each time it pays, in the holding's currency.
+    /// What one unit pays over a year, in the holding's currency.
     #[serde(default)]
     pub dividend: Option<f64>,
     /// The months income is paid in, 1 to 12. Empty means every month.
