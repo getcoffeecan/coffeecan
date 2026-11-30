@@ -97,6 +97,8 @@ struct PerformanceView: View {
     @State private var expanded: Set<String> = []
     /// Holdings whose lots are shown, by group and holding.
     @State private var openLots: Set<String> = []
+    /// On a phone: whether the columns to sort by are offered.
+    @State private var choosingSort = false
 
     var body: some View {
         let everything = Atom.assets(in: view)
@@ -112,10 +114,16 @@ struct PerformanceView: View {
         let result = performance(view: view, history: model.history, query: query)
 
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Eyebrow("Performance")
-                Spacer()
+            if Device.phone {
+                // The bar above already names the page.
                 Tabs(options: PerformancePeriod.allCases.map { ($0, $0.rawValue) }, selection: $period)
+                    .padding(.leading, -11)
+            } else {
+                HStack {
+                    Eyebrow("Performance")
+                    Spacer()
+                    Tabs(options: PerformancePeriod.allCases.map { ($0, $0.rawValue) }, selection: $period)
+                }
             }
             let tableOnly = ProcessInfo.processInfo.environment["COFFEECAN_TABLE_ONLY"] != nil
             if result.total.lots == 0 {
@@ -162,19 +170,19 @@ struct PerformanceView: View {
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Text(rate.map { Format.percent($0) } ?? "–")
-                    .font(.system(size: 60, weight: .semibold))
+                    .font(.ui(size: Device.phone ? 48 : 60, weight: .semibold))
                     .tracking(-2)
                     .monospacedDigit()
                     .foregroundStyle(Ink.text)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(yearly != nil ? "a year" : "so far").font(.system(size: 16, weight: .medium)).foregroundStyle(Ink.muted)
+                    Text(yearly != nil ? "a year" : "so far").font(.ui(size: 16, weight: .medium)).foregroundStyle(Ink.muted)
                     if let since = total.since.flatMap(Dates.parse) {
                         Text("since \(since.formatted(.dateTime.day().month(.abbreviated).year()))")
-                            .font(.system(size: 13)).foregroundStyle(Ink.faint)
+                            .font(.ui(size: 13)).foregroundStyle(Ink.faint)
                     }
                 }
             }
-            HStack(alignment: .top, spacing: 34) {
+            let stats = Group {
                 stat("Gain", Format.signedMoney(total.gain), Ink.change(total.gain))
                 if abs(total.income) >= 0.5 {
                     stat("Of it, income", Format.money(total.income), Ink.text)
@@ -183,14 +191,21 @@ struct PerformanceView: View {
                 stat(period == .all ? "Money in" : "Start value and added", Format.money(total.moneyIn), Ink.text)
                 stat("Value now", Format.money(total.value), Ink.text)
             }
-            .padding(.top, 6)
+            if Device.phone {
+                LazyVGrid(columns: [GridItem(.flexible(), alignment: .topLeading), GridItem(.flexible(), alignment: .topLeading)],
+                          alignment: .leading, spacing: 16) { stats }
+                    .padding(.top, 6)
+            } else {
+                HStack(alignment: .top, spacing: 34) { stats }
+                    .padding(.top, 6)
+            }
         }
     }
 
     private func stat(_ label: String, _ value: String, _ color: Color) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Eyebrow(label)
-            Text(value).font(.system(size: 16, weight: .medium)).monospacedDigit().foregroundStyle(color)
+            Text(value).font(.ui(size: 16, weight: .medium)).monospacedDigit().foregroundStyle(color)
         }
     }
 
@@ -302,14 +317,27 @@ struct PerformanceView: View {
             HStack(spacing: 0) {
                 Eyebrow(by.title)
                 Spacer()
-                ForEach(PerformanceColumn.all, id: \.self) { column in
+                if Device.phone {
+                    // One button in place of five headings: it opens the choices.
+                    Button { choosingSort.toggle() } label: {
+                        HStack(spacing: 4) {
+                            Eyebrow("Sorted by \(sort.rawValue)")
+                            Image(systemName: ascending ? "arrow.up" : "arrow.down")
+                                .font(.ui(size: 8, weight: .bold)).foregroundStyle(Ink.muted)
+                        }
+                        .padding(.vertical, 8).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.vertical, -8)
+                }
+                ForEach(Device.phone ? [] : PerformanceColumn.all, id: \.self) { column in
                     Button {
                         if sort == column { ascending.toggle() } else { sort = column; ascending = false }
                     } label: {
                         HStack(spacing: 3) {
                             if sort == column {
                                 Image(systemName: ascending ? "arrow.up" : "arrow.down")
-                                    .font(.system(size: 8, weight: .bold)).foregroundStyle(Ink.muted)
+                                    .font(.ui(size: 8, weight: .bold)).foregroundStyle(Ink.muted)
                             }
                             Eyebrow(column.rawValue)
                         }
@@ -320,8 +348,18 @@ struct PerformanceView: View {
                     .help("Sort by \(column.rawValue.lowercased())")
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, Device.rowEdge)
             .padding(.bottom, 8)
+            if Device.phone, choosingSort {
+                Flow(spacing: 5) {
+                    ForEach(PerformanceColumn.all, id: \.self) { column in
+                        Chip(title: column.rawValue + (sort == column ? (ascending ? " ↑" : " ↓") : ""), selected: sort == column) {
+                            if sort == column { ascending.toggle() } else { sort = column; ascending = false }
+                        }
+                    }
+                }
+                .padding(.bottom, 10)
+            }
             Hairline()
             ForEach(groups, id: \.label) { group in
                 // Grouped by holding, a group is one holding: nothing to open.
@@ -384,7 +422,7 @@ struct PerformanceView: View {
 
     private func leftOut(_ rows: [LeftOut]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Eyebrow("Not in these figures").padding(.horizontal, 12).padding(.bottom, 8)
+            Eyebrow("Not in these figures").padding(.horizontal, Device.rowEdge).padding(.bottom, 8)
             Hairline()
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                 LeftOutLine(row: row) { edit(row.holdingId) }
@@ -392,6 +430,17 @@ struct PerformanceView: View {
             }
         }
     }
+}
+
+/// On a phone, the figures that do not fit as columns, on one line under a row.
+private func figuresLine(moneyIn: Double, gain: Double, simple: Double?, annual: Double?) -> some View {
+    HStack(spacing: 10) {
+        Text("in \(Format.money(moneyIn))").foregroundStyle(Ink.muted)
+        Text(Format.signedMoney(gain)).foregroundStyle(Ink.change(gain))
+        if let simple { Text(Format.percent(simple)).foregroundStyle(Ink.text) }
+        if let annual { Text("\(Format.percent(annual)) a year").foregroundStyle(Ink.muted) }
+    }
+    .font(.ui(size: 12)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
 }
 
 /// One row of the table: a group or a holding.
@@ -417,7 +466,7 @@ private struct PerformanceLine: View {
             if let chevron {
                 Button(action: toggle ?? action) {
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 9, weight: .bold))
+                        .font(.ui(size: 9, weight: .bold))
                         .foregroundStyle(toggle == nil ? Ink.faint : Ink.muted)
                         .rotationEffect(.degrees(chevron ? 90 : 0))
                         .frame(width: slot, alignment: .leading)
@@ -432,22 +481,45 @@ private struct PerformanceLine: View {
             Button(action: action) { content }.buttonStyle(.plain)
         }
         .padding(.leading, indent)
-        .padding(.horizontal, 12)
+        .padding(.horizontal, Device.rowEdge)
         .background(RoundedRectangle(cornerRadius: 10).fill(hovering ? Ink.surface : .clear))
         .onHover { hovering = $0 }
     }
 
     private var content: some View {
-            HStack(spacing: 0) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(name)
-                        .font(.system(size: strong ? 15 : 14, weight: strong ? .medium : .regular))
-                        .foregroundStyle(Ink.text).lineLimit(1)
-                    let line = [detail, mark ? "price only" : ""].filter { !$0.isEmpty }.joined(separator: "  ·  ")
-                    if !line.isEmpty {
-                        Text(line).font(.system(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
+        let line = [detail, mark ? "price only" : ""].filter { !$0.isEmpty }.joined(separator: "  ·  ")
+        let named = VStack(alignment: .leading, spacing: 3) {
+            Text(name)
+                .font(.ui(size: strong ? 15 : 14, weight: strong ? .medium : .regular))
+                .foregroundStyle(Ink.text).lineLimit(1)
+            if !line.isEmpty {
+                Text(line).font(.ui(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
+            }
+        }
+        return Group {
+            if Device.phone {
+                // The value beside the name, the other four figures on a line beneath.
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 0) {
+                        named
+                        Spacer(minLength: 12)
+                        Text(Format.money(measure.value))
+                            .font(.ui(size: 14, weight: strong ? .medium : .regular)).monospacedDigit()
+                            .foregroundStyle(Ink.text).lineLimit(1).fixedSize()
                     }
+                    figuresLine(moneyIn: measure.moneyIn, gain: measure.gain, simple: measure.simplePct, annual: measure.shownAnnual)
                 }
+                .padding(.vertical, strong ? 13 : 9)
+                .contentShape(Rectangle())
+            } else {
+                wide(named)
+            }
+        }
+    }
+
+    private func wide(_ named: some View) -> some View {
+            HStack(spacing: 0) {
+                named
                 Spacer(minLength: 12)
                 figure(Format.money(measure.moneyIn), Ink.muted, .moneyIn)
                 figure(Format.money(measure.value), Ink.text, .value)
@@ -461,7 +533,7 @@ private struct PerformanceLine: View {
 
     private func figure(_ text: String, _ color: Color, _ column: PerformanceColumn) -> some View {
         Text(text)
-            .font(.system(size: 14, weight: strong && column == .value ? .medium : .regular)).monospacedDigit()
+            .font(.ui(size: 14, weight: strong && column == .value ? .medium : .regular)).monospacedDigit()
             .foregroundStyle(color)
             .lineLimit(1)
             .fixedSize()
@@ -500,25 +572,41 @@ private struct LotLine: View {
 
     var body: some View {
         let measure = lot.measure
+        let named = VStack(alignment: .leading, spacing: 2) {
+            Text(lot.bought.map(Dates.show) ?? "No date")
+                .font(.ui(size: 13)).monospacedDigit()
+                .foregroundStyle(measure == nil ? Ink.faint : Ink.text).lineLimit(1)
+            if !detail.isEmpty {
+                Text(detail).font(.ui(size: 12)).foregroundStyle(measure == nil ? Ink.faint : Ink.muted)
+                    .lineLimit(Device.phone ? 3 : 1).multilineTextAlignment(.leading)
+            }
+        }
         Button(action: action) {
             HStack(spacing: 0) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(lot.bought.map(Dates.show) ?? "No date")
-                        .font(.system(size: 13)).monospacedDigit()
-                        .foregroundStyle(measure == nil ? Ink.faint : Ink.text).lineLimit(1)
-                    if !detail.isEmpty {
-                        Text(detail).font(.system(size: 12)).foregroundStyle(measure == nil ? Ink.faint : Ink.muted).lineLimit(1)
+                if Device.phone {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(alignment: .top, spacing: 0) {
+                            named
+                            Spacer(minLength: 12)
+                            Text(Format.money(lot.value)).font(.ui(size: 13)).monospacedDigit()
+                                .foregroundStyle(measure == nil ? Ink.faint : Ink.text).lineLimit(1).fixedSize()
+                        }
+                        if let measure {
+                            figuresLine(moneyIn: measure.moneyIn, gain: measure.gain, simple: measure.simplePct, annual: measure.shownAnnual)
+                        }
                     }
-                }
+                } else {
+                named
                 Spacer(minLength: 12)
                 figure(measure.map { Format.money($0.moneyIn) } ?? "–", measure == nil ? Ink.faint : Ink.muted, .moneyIn)
                 figure(Format.money(lot.value), measure == nil ? Ink.faint : Ink.text, .value)
                 figure(measure.map { Format.signedMoney($0.gain) } ?? "–", measure.map { Ink.change($0.gain) } ?? Ink.faint, .gain)
                 figure(measure?.simplePct.map { Format.percent($0) } ?? "–", measure?.simplePct == nil ? Ink.faint : Ink.text, .simple)
                 figure(measure?.shownAnnual.map { Format.percent($0) } ?? "–", measure?.shownAnnual == nil ? Ink.faint : Ink.text, .annual)
+                }
             }
             .padding(.leading, indent)
-            .padding(.horizontal, 12)
+            .padding(.horizontal, Device.rowEdge)
             .padding(.vertical, 7)
             .background(RoundedRectangle(cornerRadius: 10).fill(hovering ? Ink.surface : .clear))
             .contentShape(Rectangle())
@@ -530,7 +618,7 @@ private struct LotLine: View {
 
     private func figure(_ text: String, _ color: Color, _ column: PerformanceColumn) -> some View {
         Text(text)
-            .font(.system(size: 13)).monospacedDigit()
+            .font(.ui(size: 13)).monospacedDigit()
             .foregroundStyle(color)
             .lineLimit(1)
             .fixedSize()
@@ -556,13 +644,14 @@ private struct LeftOutLine: View {
         Button(action: action) {
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(row.name).font(.system(size: 14)).foregroundStyle(Ink.text).lineLimit(1)
-                    Text(reason).font(.system(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
+                    Text(row.name).font(.ui(size: 14)).foregroundStyle(Ink.text).lineLimit(1)
+                    Text(reason).font(.ui(size: 12)).foregroundStyle(Ink.muted).lineLimit(Device.phone ? 3 : 1)
+                        .multilineTextAlignment(.leading)
                 }
                 Spacer(minLength: 12)
                 Text(Format.money(row.value)).font(.figure).foregroundStyle(row.value == nil ? Ink.faint : Ink.muted)
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, Device.rowEdge)
             .padding(.vertical, 9)
             .background(RoundedRectangle(cornerRadius: 10).fill(hovering ? Ink.surface : .clear))
             .contentShape(Rectangle())
@@ -600,16 +689,27 @@ struct PerformanceChartView: View {
         let high = all.max() ?? 1
         let pad = max((high - low) * 0.12, 1)
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 14) {
-                if let point = hover ?? shown.last {
+            if let point = hover ?? shown.last {
+                let lines = Group {
                     key(Ink.text, "Value", Format.money(point.value), dashed: false)
                     key(Ink.muted, "Money in", Format.money(point.moneyIn), dashed: true)
-                    Text(Format.signedMoney(point.value - point.moneyIn))
-                        .font(.system(size: 13)).monospacedDigit().foregroundStyle(Ink.change(point.value - point.moneyIn))
-                    Text(point.date.formatted(.dateTime.day().month(.abbreviated).year()))
-                        .font(.system(size: 12)).foregroundStyle(Ink.muted)
                 }
-                Spacer()
+                let rest = Group {
+                    Text(Format.signedMoney(point.value - point.moneyIn))
+                        .font(.ui(size: 13)).monospacedDigit().foregroundStyle(Ink.change(point.value - point.moneyIn))
+                    Text(point.date.formatted(.dateTime.day().month(.abbreviated).year()))
+                        .font(.ui(size: 12)).foregroundStyle(Ink.muted)
+                }
+                if Device.phone {
+                    // Two lines: all four do not fit across.
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(alignment: .firstTextBaseline, spacing: 14) { lines }
+                        HStack(alignment: .firstTextBaseline, spacing: 14) { rest }
+                    }
+                    .lineLimit(1)
+                } else {
+                    HStack(alignment: .firstTextBaseline, spacing: 14) { lines; rest; Spacer() }
+                }
             }
             Chart {
                 ForEach(shown) { point in
@@ -637,18 +737,12 @@ struct PerformanceChartView: View {
             .chartYScale(domain: (low - pad)...(high + pad))
             .chartOverlay { proxy in
                 GeometryReader { geometry in
-                    Rectangle().fill(.clear).contentShape(Rectangle())
-                        .onContinuousHover { phase in
-                            switch phase {
-                            case .active(let location):
-                                let origin = geometry[proxy.plotAreaFrame].origin.x
-                                if let date: Date = proxy.value(atX: location.x - origin) {
-                                    hover = shown.min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }
-                                }
-                            case .ended:
-                                hover = nil
-                            }
+                    Scrub { x in
+                        let origin = geometry[proxy.plotAreaFrame].origin.x
+                        if let date: Date = proxy.value(atX: x - origin) {
+                            hover = shown.min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }
                         }
+                    } end: { hover = nil }
                 }
             }
             .frame(height: 190)
@@ -664,8 +758,8 @@ struct PerformanceChartView: View {
             }
             .stroke(color, style: StrokeStyle(lineWidth: 2, dash: dashed ? [4, 3] : []))
             .frame(width: 16, height: 2)
-            Text(name).font(.system(size: 12)).foregroundStyle(Ink.muted)
-            Text(figure).font(.system(size: 13, weight: .medium)).monospacedDigit().foregroundStyle(Ink.text)
+            Text(name).font(.ui(size: 12)).foregroundStyle(Ink.muted)
+            Text(figure).font(.ui(size: 13, weight: .medium)).monospacedDigit().foregroundStyle(Ink.text)
         }
     }
 }

@@ -438,18 +438,18 @@ struct HoldingEditor: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text(existing?.name ?? "Add a holding")
-                    .font(.system(size: 20, weight: .semibold)).tracking(-0.3)
+                    .font(.ui(size: 20, weight: .semibold)).tracking(-0.3)
                     .foregroundStyle(Ink.text).lineLimit(1)
                 Spacer()
                 Button(action: attemptClose) {
-                    Image(systemName: "xmark").font(.system(size: 11, weight: .bold))
+                    Image(systemName: "xmark").font(.ui(size: 11, weight: .bold))
                 }
                 .buttonStyle(QuietButtonStyle())
                 .keyboardShortcut(.cancelAction)
                 .disabled(saving)
             }
-            .padding(.horizontal, 28)
-            .padding(.top, 40)
+            .padding(.horizontal, Device.gutter)
+            .padding(.top, Device.panelTop)
             .padding(.bottom, 18)
 
             ScrollView {
@@ -464,16 +464,18 @@ struct HoldingEditor: View {
                     if existing != nil, !debt, !isDebt { paymentsSection }
                     if let holding = existing, !holding.debt, !holding.lots.isEmpty { saleSection(holding) }
                 }
-                .padding(.horizontal, 28)
+                .padding(.horizontal, Device.gutter)
                 .padding(.bottom, 28)
             }
             .scrollIndicators(.never)
+            .scrollDismissesKeyboard(.interactively)
+            .defaultScrollAnchor(Device.scrollStart)
 
             Hairline()
             bottomBar
         }
-        .frame(width: 460)
-        .frame(maxHeight: .infinity)
+        .frame(width: Device.panelWidth)
+        .frame(maxWidth: Device.phone ? .infinity : nil, maxHeight: .infinity)
         .background(Ink.background)
         .overlay(alignment: .leading) { Rectangle().fill(Ink.line).frame(width: 1) }
         .onAppear {
@@ -765,7 +767,7 @@ struct HoldingEditor: View {
     }
 
     private func hint(_ text: String) -> some View {
-        Text(text).font(.system(size: 12)).lineSpacing(2).foregroundStyle(Ink.muted)
+        Text(text).font(.ui(size: 12)).lineSpacing(2).foregroundStyle(Ink.muted)
             .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -995,7 +997,7 @@ struct HoldingEditor: View {
                 }
                 Spacer()
                 if saving {
-                    Text("Saving to your spreadsheet").font(.system(size: 12)).foregroundStyle(Ink.muted).padding(.trailing, 6)
+                    Text("Saving to your spreadsheet").font(.ui(size: 12)).foregroundStyle(Ink.muted).padding(.trailing, 6)
                 }
                 Button(existing == nil ? "Add" : "Save", action: save)
                     .buttonStyle(PrimaryButtonStyle())
@@ -1005,7 +1007,7 @@ struct HoldingEditor: View {
             .padding(.leading, existing == nil ? 0 : -10)
             }
         }
-        .padding(.horizontal, 28)
+        .padding(.horizontal, Device.gutter)
         .padding(.vertical, 16)
     }
 
@@ -1772,7 +1774,7 @@ struct HoldingEditor: View {
                     Button {
                         payments.removeAll { $0.id == payment.id }
                     } label: {
-                        Image(systemName: "minus").font(.system(size: 11, weight: .semibold)).foregroundStyle(Ink.muted)
+                        Image(systemName: "minus").font(.ui(size: 11, weight: .semibold)).foregroundStyle(Ink.muted)
                             .frame(width: 26, height: 30).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -1855,7 +1857,7 @@ struct LotEditor: View {
         HStack(alignment: .bottom, spacing: 8) {
             Field(label: "Description", text: $lot.note, prompt: "Wedding bangles, Krugerrands, 100 g bar")
             Button(action: remove) {
-                Image(systemName: "minus").font(.system(size: 11, weight: .bold)).frame(width: 8, height: 14)
+                Image(systemName: "minus").font(.ui(size: 11, weight: .bold)).frame(width: 8, height: 14)
             }
             .buttonStyle(QuietButtonStyle())
             .padding(.bottom, 3)
@@ -1906,14 +1908,14 @@ struct LotEditor: View {
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 9, weight: .bold))
+                            .font(.ui(size: 9, weight: .bold))
                             .foregroundStyle(Ink.faint)
                             .rotationEffect(.degrees(isFolded ? 0 : 90))
-                        Text(goldDraft.goldSummary).font(.system(size: 13, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
+                        Text(goldDraft.goldSummary).font(.ui(size: 13, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
                         Spacer(minLength: 0)
                         if isFolded, let ounces = goldDraft.fineOunces {
                             Text("\((ounces * 31.1034768).formatted(.number.precision(.fractionLength(0...1)))) g pure")
-                                .font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.muted)
+                                .font(.ui(size: 12)).monospacedDigit().foregroundStyle(Ink.muted)
                         }
                     }
                     .contentShape(Rectangle())
@@ -1933,7 +1935,7 @@ struct LotEditor: View {
                     Spacer()
                     if removable {
                         Button(action: remove) {
-                            Image(systemName: "minus").font(.system(size: 11, weight: .bold)).frame(width: 8, height: 14)
+                            Image(systemName: "minus").font(.ui(size: 11, weight: .bold)).frame(width: 8, height: 14)
                         }
                         .buttonStyle(QuietButtonStyle())
                         .padding(.bottom, 3)
@@ -1944,7 +1946,7 @@ struct LotEditor: View {
                     Field(label: currency.isEmpty ? "Amount paid" : "Amount paid, \(currency)", text: $lot.cost, kind: .number, prompt: "100,000")
                     if removable {
                         Button(action: remove) {
-                            Image(systemName: "minus").font(.system(size: 11, weight: .bold)).frame(width: 8, height: 14)
+                            Image(systemName: "minus").font(.ui(size: 11, weight: .bold)).frame(width: 8, height: 14)
                         }
                         .buttonStyle(QuietButtonStyle())
                         .padding(.bottom, 3)
@@ -1955,7 +1957,7 @@ struct LotEditor: View {
                     Field(label: "Held since", text: $lot.date, kind: .date, prompt: "Optional").frame(width: 130)
                     if removable {
                         Button(action: remove) {
-                            Image(systemName: "minus").font(.system(size: 11, weight: .bold)).frame(width: 8, height: 14)
+                            Image(systemName: "minus").font(.ui(size: 11, weight: .bold)).frame(width: 8, height: 14)
                         }
                         .buttonStyle(QuietButtonStyle())
                         .padding(.bottom, 3)
@@ -1967,7 +1969,7 @@ struct LotEditor: View {
                     Field(label: "Bought", text: $lot.date, kind: .date, prompt: Dates.show("2024-03-15")).frame(width: 120)
                     Field(label: currency.isEmpty ? "Total cost" : "Total cost, \(currency)", text: $lot.cost, kind: .number, prompt: "Optional")
                     Button(action: remove) {
-                        Image(systemName: "minus").font(.system(size: 11, weight: .bold)).frame(width: 8, height: 14)
+                        Image(systemName: "minus").font(.ui(size: 11, weight: .bold)).frame(width: 8, height: 14)
                     }
                     .buttonStyle(QuietButtonStyle())
                     .padding(.bottom, 3)
@@ -1980,7 +1982,7 @@ struct LotEditor: View {
             } label: {
                 HStack(spacing: 6) {
                     Text(held)
-                    Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
+                    Image(systemName: "chevron.down").font(.ui(size: 8, weight: .bold))
                         .rotationEffect(.degrees(choosing ? 180 : 0))
                 }
             }
@@ -2041,7 +2043,7 @@ struct TaxTreatmentPicker: View {
                 }
             }
             if let known = suggestions.first(where: { $0.name.caseInsensitiveCompare(treatment) == .orderedSame }) {
-                Text(known.examples).font(.system(size: 12)).foregroundStyle(Ink.muted)
+                Text(known.examples).font(.ui(size: 12)).foregroundStyle(Ink.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Field(label: "", text: $treatment, prompt: "Or type your own, for example the name your country uses")
@@ -2105,20 +2107,20 @@ struct AccountsEditor: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text("Accounts and owners")
-                    .font(.system(size: 20, weight: .semibold)).tracking(-0.3).foregroundStyle(Ink.text)
+                    .font(.ui(size: 20, weight: .semibold)).tracking(-0.3).foregroundStyle(Ink.text)
                 Spacer()
-                Button(action: close) { Image(systemName: "xmark").font(.system(size: 11, weight: .bold)) }
+                Button(action: close) { Image(systemName: "xmark").font(.ui(size: 11, weight: .bold)) }
                     .buttonStyle(QuietButtonStyle())
                     .keyboardShortcut(.cancelAction)
             }
-            .padding(.horizontal, 28)
-            .padding(.top, 40)
+            .padding(.horizontal, Device.gutter)
+            .padding(.top, Device.panelTop)
             .padding(.bottom, 10)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     Text("An account is where things are held, such as a brokerage or a pension. Everything in it belongs to its owner and is taxed the same way. Put a lot in an account from the holding it belongs to.")
-                        .font(.system(size: 12)).lineSpacing(2).foregroundStyle(Ink.muted)
+                        .font(.ui(size: 12)).lineSpacing(2).foregroundStyle(Ink.muted)
                         .fixedSize(horizontal: false, vertical: true)
                     let accounts = model.view?.accounts ?? []
                     if accounts.isEmpty, !adding {
@@ -2136,13 +2138,14 @@ struct AccountsEditor: View {
                             .padding(.leading, -10)
                     }
                 }
-                .padding(.horizontal, 28)
+                .padding(.horizontal, Device.gutter)
                 .padding(.bottom, 28)
             }
             .scrollIndicators(.never)
+            .scrollDismissesKeyboard(.interactively)
         }
-        .frame(width: 460)
-        .frame(maxHeight: .infinity)
+        .frame(width: Device.panelWidth)
+        .frame(maxWidth: Device.phone ? .infinity : nil, maxHeight: .infinity)
         .background(Ink.background)
         .overlay(alignment: .leading) { Rectangle().fill(Ink.line).frame(width: 1) }
     }
@@ -2172,9 +2175,9 @@ struct AccountRow: View {
             } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(account.name).font(.system(size: 15, weight: .medium)).foregroundStyle(Ink.text)
+                        Text(account.name).font(.ui(size: 15, weight: .medium)).foregroundStyle(Ink.text)
                         Text([account.owner.isEmpty ? "No owner set" : account.owner, account.taxTreatment].joined(separator: "  ·  "))
-                            .font(.system(size: 12)).foregroundStyle(Ink.muted)
+                            .font(.ui(size: 12)).foregroundStyle(Ink.muted)
                     }
                     Spacer()
                     Text(Format.money(value)).font(.figure).foregroundStyle(value == nil ? Ink.faint : Ink.text)

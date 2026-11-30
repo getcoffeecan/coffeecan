@@ -80,15 +80,24 @@ struct TargetsView: View {
     // MARK: Choosing
 
     private func picker(_ plan: TargetPlan) -> some View {
-        HStack(spacing: 6) {
-            Flow(spacing: 6) {
-                ForEach(view.plans, id: \.name) { other in
-                    Chip(title: other.name, selected: other.name == plan.name) { chosen = other.name }
-                }
+        let plans = Flow(spacing: 6) {
+            ForEach(view.plans, id: \.name) { other in
+                Chip(title: other.name, selected: other.name == plan.name) { chosen = other.name }
             }
-            Spacer(minLength: 12)
+        }
+        let buttons = Group {
             Button("Edit") { begin(plan, new: false) }.buttonStyle(QuietButtonStyle())
             Button("New plan") { begin(starterPlan(view: view, name: ""), new: true) }.buttonStyle(QuietButtonStyle())
+        }
+        return Group {
+            if Device.phone {
+                VStack(alignment: .leading, spacing: 8) {
+                    plans
+                    HStack(spacing: 6) { buttons }.padding(.leading, -10)
+                }
+            } else {
+                HStack(spacing: 6) { plans; Spacer(minLength: 12); buttons }
+            }
         }
     }
 
@@ -114,13 +123,17 @@ struct TargetsView: View {
             HStack(spacing: 0) {
                 Eyebrow("Group")
                 Spacer()
-                Eyebrow("Value").frame(width: Column.value, alignment: .trailing)
-                Eyebrow("Target").frame(width: Column.target, alignment: .trailing)
-                Eyebrow("Actual").frame(width: Column.actual, alignment: .trailing)
-                Eyebrow("Drift").frame(width: Column.drift, alignment: .trailing)
-                Eyebrow("To rebalance").frame(width: Column.rebalance, alignment: .trailing)
+                if Device.phone {
+                    Eyebrow("Value · Drift")
+                } else {
+                    Eyebrow("Value").frame(width: Column.value, alignment: .trailing)
+                    Eyebrow("Target").frame(width: Column.target, alignment: .trailing)
+                    Eyebrow("Actual").frame(width: Column.actual, alignment: .trailing)
+                    Eyebrow("Drift").frame(width: Column.drift, alignment: .trailing)
+                    Eyebrow("To rebalance").frame(width: Column.rebalance, alignment: .trailing)
+                }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, Device.rowEdge)
             .padding(.bottom, 8)
             Hairline()
             ForEach(result.rows, id: \.group) { row in
@@ -132,17 +145,28 @@ struct TargetsView: View {
                 Hairline()
             }
             HStack(spacing: 0) {
-                Text("Total").font(.system(size: 15, weight: .medium)).foregroundStyle(Ink.text)
-                Spacer()
-                Text(Format.money(result.total)).font(.system(size: 14, weight: .medium)).monospacedDigit()
-                    .frame(width: Column.value, alignment: .trailing)
                 let whole = abs(result.targetTotalPct - 100) < 0.05
-                Text(share(result.targetTotalPct)).font(.system(size: 14, weight: .medium)).monospacedDigit()
+                if Device.phone {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Total").font(.ui(size: 15, weight: .medium)).foregroundStyle(Ink.text)
+                        Text("Targets add up to \(share(result.targetTotalPct))").font(.ui(size: 12)).monospacedDigit()
+                            .foregroundStyle(whole ? Ink.muted : Ink.alert)
+                    }
+                    .padding(.leading, 26)
+                    Spacer()
+                    Text(Format.money(result.total)).font(.ui(size: 14, weight: .medium)).monospacedDigit()
+                } else {
+                Text("Total").font(.ui(size: 15, weight: .medium)).foregroundStyle(Ink.text)
+                Spacer()
+                Text(Format.money(result.total)).font(.ui(size: 14, weight: .medium)).monospacedDigit()
+                    .frame(width: Column.value, alignment: .trailing)
+                Text(share(result.targetTotalPct)).font(.ui(size: 14, weight: .medium)).monospacedDigit()
                     .foregroundStyle(whole ? Ink.text : Ink.alert)
                     .frame(width: Column.target, alignment: .trailing)
                 Color.clear.frame(width: Column.actual + Column.drift + Column.rebalance, height: 1)
+                }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, Device.rowEdge)
             .padding(.vertical, 13)
         }
         .animation(.snappy(duration: 0.18), value: expanded)
@@ -183,7 +207,7 @@ struct TargetsView: View {
                 Text(line).font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.leading, 12)
+        .padding(.leading, Device.rowEdge)
     }
 
     // MARK: Against net worth
@@ -192,21 +216,21 @@ struct TargetsView: View {
     /// it is plain that nothing has gone missing.
     private func reconciliation(_ result: Allocation) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Eyebrow("Against your net worth").padding(.horizontal, 12).padding(.bottom, 8)
+            Eyebrow("Against your net worth").padding(.horizontal, Device.rowEdge).padding(.bottom, 8)
             Hairline()
             sum("In this plan", result.total)
             if result.leftOut > 0.5 {
                 Button { showingLeftOut.toggle() } label: {
                     HStack(spacing: 0) {
-                        Text("Left out of target plans").font(.system(size: 14)).foregroundStyle(Ink.text)
+                        Text("Left out of target plans").font(.ui(size: 14)).foregroundStyle(Ink.text).lineLimit(1)
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 9, weight: .bold)).foregroundStyle(Ink.faint)
+                            .font(.ui(size: 9, weight: .bold)).foregroundStyle(Ink.faint)
                             .rotationEffect(.degrees(showingLeftOut ? 90 : 0))
                             .padding(.leading, 8)
                         Spacer(minLength: 12)
-                        Text(Format.signedMoney(result.leftOut)).font(.system(size: 14)).monospacedDigit().foregroundStyle(Ink.text)
+                        Text(Format.signedMoney(result.leftOut)).font(.ui(size: 14)).monospacedDigit().foregroundStyle(Ink.text)
                     }
-                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .padding(.horizontal, Device.rowEdge).padding(.vertical, 8)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -230,13 +254,14 @@ struct TargetsView: View {
 
     private func sum(_ label: String, _ amount: Double, strong: Bool = false) -> some View {
         HStack(spacing: 0) {
-            Text(label).font(.system(size: 14, weight: strong ? .medium : .regular)).foregroundStyle(Ink.text)
+            Text(label).font(.ui(size: 14, weight: strong ? .medium : .regular)).foregroundStyle(Ink.text)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 12)
             Text(strong || label == "In this plan" ? Format.money(amount) : Format.signedMoney(amount))
-                .font(.system(size: 14, weight: strong ? .medium : .regular)).monospacedDigit()
+                .font(.ui(size: 14, weight: strong ? .medium : .regular)).monospacedDigit()
                 .foregroundStyle(amount < 0 ? Ink.muted : Ink.text)
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, Device.rowEdge)
         .padding(.vertical, strong ? 11 : 8)
     }
 
@@ -291,13 +316,22 @@ struct TargetsView: View {
                         if let index = groups?.firstIndex(where: { $0.id == group.id }) { groups?[index] = value }
                     })
                 VStack(alignment: .leading, spacing: 10) {
-                    HStack(alignment: .bottom, spacing: 10) {
-                        Field(label: "Group", text: binding.name, prompt: "US stocks, Defensive").frame(maxWidth: 260)
+                    let named = Field(label: "Group", text: binding.name, prompt: "US stocks, Defensive")
+                    let figures = Group {
                         Field(label: "Target %", text: binding.target, kind: .percent, prompt: "25").frame(width: 100)
                         Field(label: "Band %", text: binding.band, kind: .percent, prompt: "20").frame(width: 100)
                         Button("Remove") { groups?.removeAll { $0.id == group.id } }
                             .buttonStyle(QuietButtonStyle())
                             .padding(.bottom, 3)
+                    }
+                    if Device.phone {
+                        named
+                        HStack(alignment: .bottom, spacing: 10) { figures }
+                    } else {
+                        HStack(alignment: .bottom, spacing: 10) {
+                            named.frame(maxWidth: 260)
+                            figures
+                        }
                     }
                     Flow(spacing: 5) {
                         ForEach(types, id: \.self) { label in
@@ -314,7 +348,7 @@ struct TargetsView: View {
                     let single = group.includes.filter { $0.hasPrefix("holding:") }.map { String($0.dropFirst(8)) }
                     if !single.isEmpty {
                         Text("Also these holdings, set in the spreadsheet: \(single.joined(separator: ", ")).")
-                            .font(.system(size: 12)).foregroundStyle(Ink.muted)
+                            .font(.ui(size: 12)).foregroundStyle(Ink.muted)
                     }
                 }
                 Hairline()
@@ -325,7 +359,7 @@ struct TargetsView: View {
                     .font(.body13).monospacedDigit().foregroundStyle(abs(sum - 100) < 0.05 ? Ink.muted : Ink.alert)
             }
             Text("Pick what each group is made of: asset types on the first line, subtypes on the second. A holding goes to the group that names its subtype before one that names its type, so “US stocks” can sit beside a general “Stocks”. The band is how far a group may drift, as a percent of its target: 20 on a target of 10 means 8 to 12.")
-                .font(.system(size: 12)).lineSpacing(2).foregroundStyle(Ink.muted)
+                .font(.ui(size: 12)).lineSpacing(2).foregroundStyle(Ink.muted)
                 .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 640, alignment: .leading)
             if let problem {
                 Text(problem).font(.body13).foregroundStyle(Ink.alert).fixedSize(horizontal: false, vertical: true)
@@ -392,14 +426,32 @@ private struct TargetLine: View {
         Button(action: action) {
             HStack(spacing: 0) {
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 9, weight: .bold))
+                    .font(.ui(size: 9, weight: .bold))
                     .foregroundStyle(Ink.faint)
                     .rotationEffect(.degrees(isOpen ? 90 : 0))
                     .frame(width: 26, alignment: .leading)
+                if Device.phone {
+                    // No room for five columns: the shares and what to do go under the name.
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(label).font(.ui(size: 15, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
+                        Text("\(share(row.actualPct))\(row.targetPct > 0 ? " of a target \(share(row.targetPct))" : ", no target")")
+                            .font(.ui(size: 12)).monospacedDigit().foregroundStyle(Ink.muted).lineLimit(1)
+                        if abs(row.rebalance) >= 0.5 {
+                            Text("\(row.rebalance > 0 ? "Buy" : "Sell") \(Format.money(abs(row.rebalance))) to rebalance")
+                                .font(.ui(size: 12)).monospacedDigit().foregroundStyle(row.outside ? Ink.text : Ink.muted).lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 12)
+                    VStack(alignment: .trailing, spacing: 3) {
+                        Text(Format.money(row.value)).font(.ui(size: 14, weight: .medium)).monospacedDigit()
+                            .foregroundStyle(Ink.text).lineLimit(1)
+                        drift.font(.ui(size: 12))
+                    }
+                } else {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(label).font(.system(size: 15, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
+                    Text(label).font(.ui(size: 15, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
                     Text("\(row.holdings.count) holding\(row.holdings.count == 1 ? "" : "s")")
-                        .font(.system(size: 12)).foregroundStyle(Ink.muted)
+                        .font(.ui(size: 12)).foregroundStyle(Ink.muted)
                 }
                 Spacer(minLength: 12)
                 figure(Format.money(row.value), Ink.text, 110)
@@ -407,8 +459,9 @@ private struct TargetLine: View {
                 figure(share(row.actualPct), Ink.text, 70)
                 drift.frame(width: 132, alignment: .trailing)
                 figure(abs(row.rebalance) < 0.5 ? "–" : Format.signedMoney(row.rebalance), row.outside ? Ink.text : Ink.muted, 120)
+                }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, Device.rowEdge)
             .padding(.vertical, 13)
             .background(RoundedRectangle(cornerRadius: 10).fill(hovering ? Ink.surface : .clear))
             .contentShape(Rectangle())
@@ -425,20 +478,20 @@ private struct TargetLine: View {
             let text = "\(value >= 0 ? "+" : "−")\(abs(value).formatted(.number.precision(.fractionLength(0...1))))%"
             if row.outside {
                 Text(text)
-                    .font(.system(size: 14, weight: .semibold)).monospacedDigit()
+                    .font(.ui(size: 14, weight: .semibold)).monospacedDigit()
                     .foregroundStyle(value >= 0 ? Ink.up : Ink.down)
                     .lineLimit(1).fixedSize()
                     .help("Beyond its band of \(share(row.bandPct))")
             } else {
-                Text(text).font(.system(size: 14)).monospacedDigit().foregroundStyle(Ink.muted)
+                Text(text).font(.ui(size: 14)).monospacedDigit().foregroundStyle(Ink.muted)
                     .help("Inside its band of \(share(row.bandPct))")
             }
         } else if row.outside {
-            Text("no target").font(.system(size: 14, weight: .semibold))
+            Text("no target").font(.ui(size: 14, weight: .semibold))
                 .foregroundStyle(Ink.down)
                 .lineLimit(1).fixedSize()
         } else {
-            Text("–").font(.system(size: 14)).foregroundStyle(Ink.faint)
+            Text("–").font(.ui(size: 14)).foregroundStyle(Ink.faint)
         }
     }
 
@@ -447,7 +500,7 @@ private struct TargetLine: View {
     }
 
     private func figure(_ text: String, _ color: Color, _ width: CGFloat) -> some View {
-        Text(text).font(.system(size: 14)).monospacedDigit().foregroundStyle(color)
+        Text(text).font(.ui(size: 14)).monospacedDigit().foregroundStyle(color)
             .lineLimit(1).fixedSize().frame(width: width, alignment: .trailing)
     }
 }
@@ -464,28 +517,39 @@ private struct HeldLine: View {
         Button(action: action) {
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(holding.name).font(.system(size: 14)).foregroundStyle(Ink.text).lineLimit(1)
+                    Text(holding.name).font(.ui(size: 14)).foregroundStyle(Ink.text).lineLimit(1)
                     if holding.partPct < 99.95 {
                         Text("\(holding.partPct.formatted(.number.precision(.fractionLength(0...1))))% of it counts here")
-                            .font(.system(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
+                            .font(.ui(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
                     } else if holding.loan > 0.5 {
                         Text("worth \(Format.money(holding.value + holding.loan)), with \(Format.money(holding.loan)) owed on it")
-                            .font(.system(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
+                            .font(.ui(size: 12)).foregroundStyle(Ink.muted).lineLimit(Device.phone ? 2 : 1)
+                            .multilineTextAlignment(.leading)
                     }
                 }
                 .padding(.leading, 26)
                 Spacer(minLength: 12)
-                Text(Format.money(holding.value)).font(.system(size: 14)).monospacedDigit().foregroundStyle(Ink.text)
+                if Device.phone {
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text(Format.money(holding.value)).font(.ui(size: 14)).monospacedDigit().foregroundStyle(Ink.text)
+                        if let share {
+                            Text("\(share.formatted(.number.precision(.fractionLength(0...1))))%")
+                                .font(.ui(size: 12)).monospacedDigit().foregroundStyle(Ink.muted)
+                        }
+                    }
+                } else {
+                Text(Format.money(holding.value)).font(.ui(size: 14)).monospacedDigit().foregroundStyle(Ink.text)
                     .frame(width: 110, alignment: .trailing)
                 if share != nil { Color.clear.frame(width: 70, height: 1) }
                 if let share {
                     Text("\(share.formatted(.number.precision(.fractionLength(0...1))))%")
-                        .font(.system(size: 14)).monospacedDigit().foregroundStyle(Ink.muted)
+                        .font(.ui(size: 14)).monospacedDigit().foregroundStyle(Ink.muted)
                         .frame(width: 70, alignment: .trailing)
                     Color.clear.frame(width: 252, height: 1)
                 }
+                }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, Device.rowEdge)
             .padding(.vertical, 8)
             .background(RoundedRectangle(cornerRadius: 10).fill(hovering ? Ink.surface : .clear))
             .contentShape(Rectangle())

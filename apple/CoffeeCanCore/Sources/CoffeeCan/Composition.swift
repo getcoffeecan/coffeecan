@@ -289,7 +289,7 @@ struct CompositionView: View {
                     }
                     .font(.body13).foregroundStyle(Ink.muted)
                     .padding(.top, 18)
-                    .padding(.leading, 12)
+                    .padding(.leading, Device.rowEdge)
                 }
             }
             }
@@ -365,11 +365,12 @@ struct CompositionView: View {
         return HStack(alignment: .firstTextBaseline, spacing: 10) {
             if let found {
                 Text(found.id.replacingOccurrences(of: "/", with: "  ›  "))
-                    .font(.system(size: 14, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
+                    .font(.ui(size: 14, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
                 Text("\(Format.money(found.value)) \(view.viewCurrency)").font(.figure).foregroundStyle(Ink.text)
-                Text(Format.share(found.share)).font(.figure).foregroundStyle(Ink.muted)
+                    .lineLimit(1).fixedSize()
+                Text(Format.share(found.share)).font(.figure).foregroundStyle(Ink.muted).lineLimit(1).fixedSize()
             } else {
-                Text("Assets").font(.system(size: 14, weight: .medium)).foregroundStyle(Ink.text)
+                Text("Assets").font(.ui(size: 14, weight: .medium)).foregroundStyle(Ink.text)
                 Text("\(Format.money(total)) \(view.viewCurrency)").font(.figure).foregroundStyle(Ink.text)
             }
             Spacer()
@@ -385,11 +386,11 @@ struct CompositionView: View {
             HStack(spacing: 0) {
                 Eyebrow(second.map { "\(first.title), then \($0.title.lowercased())" } ?? first.title)
                 Spacer()
-                Eyebrow("Value").frame(width: 130, alignment: .trailing)
-                Eyebrow("Share").frame(width: 80, alignment: .trailing)
-                Color.clear.frame(width: 150, height: 1)
+                Eyebrow("Value").frame(width: SliceRow.valueWidth, alignment: .trailing)
+                Eyebrow("Share").frame(width: SliceRow.shareWidth, alignment: .trailing)
+                if !Device.phone { Color.clear.frame(width: 150, height: 1) }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, Device.rowEdge)
             .padding(.bottom, 8)
             Hairline()
             ForEach(slices) { slice in
@@ -409,6 +410,10 @@ struct SliceRow: View {
     let child: Bool
     @Binding var hover: String?
 
+    /// A phone has no room for the bar, and less for the figures.
+    static let valueWidth: CGFloat = Device.phone ? 96 : 130
+    static let shareWidth: CGFloat = Device.phone ? 64 : 80
+
     var body: some View {
         HStack(spacing: 0) {
             RoundedRectangle(cornerRadius: 2)
@@ -417,18 +422,20 @@ struct SliceRow: View {
                 .padding(.leading, child ? 21 : 0)
                 .padding(.trailing, 10)
             Text(slice.name)
-                .font(.system(size: child ? 13 : 15, weight: child ? .regular : .medium))
+                .font(.ui(size: child ? 13 : 15, weight: child ? .regular : .medium))
                 .foregroundStyle(Ink.text)
                 .lineLimit(1)
             Spacer(minLength: 12)
             Text(Format.money(slice.value))
-                .font(child ? .system(size: 13).monospacedDigit() : .figure)
+                .font(child ? .ui(size: 13).monospacedDigit() : .figure)
                 .foregroundStyle(child ? Ink.muted : Ink.text)
-                .frame(width: 130, alignment: .trailing)
+                .lineLimit(1)
+                .frame(width: Self.valueWidth, alignment: .trailing)
             Text(Format.share(slice.share))
-                .font(child ? .system(size: 13).monospacedDigit() : .figure)
+                .font(child ? .ui(size: 13).monospacedDigit() : .figure)
                 .foregroundStyle(child ? Ink.muted : Ink.text)
-                .frame(width: 80, alignment: .trailing)
+                .frame(width: Self.shareWidth, alignment: .trailing)
+            if !Device.phone {
             HStack(spacing: 0) {
                 Capsule()
                     .fill(slice.hue.opacity(child ? slice.strength + 0.2 : 1))
@@ -437,8 +444,9 @@ struct SliceRow: View {
             }
             .frame(width: 126)
             .padding(.leading, 24)
+            }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, Device.rowEdge)
         .padding(.vertical, child ? 7 : 13)
         .background(RoundedRectangle(cornerRadius: 10).fill(hover == slice.id ? Ink.surface : .clear))
         .contentShape(Rectangle())
@@ -482,8 +490,8 @@ struct TreemapView: View {
             : rect
         if titled {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(slice.name).font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.text).lineLimit(1)
-                Text(Format.share(slice.share)).font(.system(size: 11)).monospacedDigit().foregroundStyle(Ink.muted)
+                Text(slice.name).font(.ui(size: 12, weight: .semibold)).foregroundStyle(Ink.text).lineLimit(1)
+                Text(Format.share(slice.share)).font(.ui(size: 11)).monospacedDigit().foregroundStyle(Ink.muted)
                     .lineLimit(1).fixedSize()
                 Spacer(minLength: 0)
             }
@@ -511,12 +519,12 @@ struct Tile: View {
                 if size.width >= 58, size.height >= 26 {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(slice.name)
-                            .font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
+                            .font(.ui(size: 12, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
                         if size.height >= 46 {
                             Text(size.width >= 132
                                  ? "\(Format.money(slice.value))  ·  \(Format.share(slice.share))"
                                  : Format.share(slice.share))
-                                .font(.system(size: 11)).monospacedDigit().foregroundStyle(Ink.text.opacity(0.7))
+                                .font(.ui(size: 11)).monospacedDigit().foregroundStyle(Ink.text.opacity(0.7))
                                 .lineLimit(1)
                         }
                     }
@@ -528,6 +536,10 @@ struct Tile: View {
             .contentShape(Rectangle())
             .onHover { inside in
                 if inside { hover = slice.id } else if hover == slice.id { hover = nil }
+            }
+            // A finger has no hover: a tap names the tile above, a second lets go.
+            .onTapGesture {
+                if Device.phone { hover = hover == slice.id ? nil : slice.id }
             }
         }
     }

@@ -98,16 +98,16 @@ struct IncomeView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Text(Format.money(year))
-                    .font(.system(size: 60, weight: .semibold))
+                    .font(.ui(size: Device.phone ? 48 : 60, weight: .semibold))
                     .tracking(-2)
                     .monospacedDigit()
                     .foregroundStyle(Ink.text)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("expected").font(.system(size: 16, weight: .medium)).foregroundStyle(Ink.muted)
-                    Text("in the next 12 months").font(.system(size: 13)).foregroundStyle(Ink.faint)
+                    Text("expected").font(.ui(size: 16, weight: .medium)).foregroundStyle(Ink.muted)
+                    Text("in the next 12 months").font(.ui(size: 13)).foregroundStyle(Ink.faint)
                 }
             }
-            HStack(alignment: .top, spacing: 34) {
+            Stats {
                 stat("A month, on average", Format.money(year / 12))
                 if let assets = assetsValue, assets > 0 {
                     stat("Of your assets", Format.percent(year / assets * 100).replacingOccurrences(of: "+", with: ""))
@@ -125,7 +125,7 @@ struct IncomeView: View {
     private func stat(_ label: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Eyebrow(label)
-            Text(value).font(.system(size: 16, weight: .medium)).monospacedDigit().foregroundStyle(Ink.text)
+            Text(value).font(.ui(size: 16, weight: .medium)).monospacedDigit().foregroundStyle(Ink.text)
         }
     }
 
@@ -157,18 +157,23 @@ struct IncomeView: View {
                 Text("\(Months.long(first)) to \(Months.long(first + shown - 1))")
                     .font(.body13).monospacedDigit().foregroundStyle(Ink.muted)
                 step("chevron.right", "Six months later", enabled: offset < 108) { offset += 6 }
-                Chip(title: "Assume principal is reinvested at maturity", selected: reinvest) { reinvest.toggle() }
-                    .padding(.leading, 12)
+                if !Device.phone {
+                    Chip(title: "Assume principal is reinvested at maturity", selected: reinvest) { reinvest.toggle() }
+                        .padding(.leading, 12)
+                }
             }
             .padding(.leading, -8)
+            if Device.phone {
+                Chip(title: "Assume principal is reinvested at maturity", selected: reinvest) { reinvest.toggle() }
+            }
         }
     }
 
     private func step(_ icon: String, _ help: String, enabled: Bool, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: icon).font(.system(size: 11, weight: .semibold))
+            Image(systemName: icon).font(.ui(size: 11, weight: .semibold))
                 .foregroundStyle(enabled ? Ink.text : Ink.faint)
-                .frame(width: 26, height: 26)
+                .frame(width: Device.phone ? 36 : 26, height: Device.phone ? 36 : 26)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -180,54 +185,23 @@ struct IncomeView: View {
 
     private func table(_ result: Income, real: UInt32) -> some View {
         GeometryReader { geometry in
-            // The name takes about a quarter of the width, within limits.
-            let nameWidth = min(240, max(150, geometry.size.width * 0.23))
-            let cell = max(34, (geometry.size.width - nameWidth - totalWidth - 24) / CGFloat(shown))
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 0) {
-                    Eyebrow(by.title).frame(width: nameWidth, alignment: .leading)
-                    ForEach(Array(result.months.enumerated()), id: \.offset) { index, name in
-                        let month = Months.parse(name) ?? 0
-                        VStack(alignment: .trailing, spacing: 1) {
-                            Text(Months.short(month).uppercased())
-                                .font(.system(size: 10, weight: .semibold)).tracking(0.6)
-                                .foregroundStyle(UInt32(index) == result.thisMonth ? Ink.text : Ink.muted)
-                            // The year, where it starts.
-                            Text(index == 0 || month % 12 == 0 ? String(month / 12) : " ")
-                                .font(.system(size: 9)).foregroundStyle(Ink.faint)
-                        }
-                        .frame(width: cell, alignment: .trailing)
+            if Device.phone {
+                // Twelve months are wider than a phone: the names stay put and
+                // the months slide beside them.
+                let nameWidth = min(150, geometry.size.width * 0.4)
+                HStack(alignment: .top, spacing: 0) {
+                    rows(result, real: real, nameWidth: nameWidth, cell: 50, part: .name)
+                        .frame(width: nameWidth + Device.rowEdge)
+                    ScrollView(.horizontal) {
+                        rows(result, real: real, nameWidth: nameWidth, cell: 50, part: .months)
                     }
-                    Eyebrow("Total").frame(width: totalWidth, alignment: .trailing)
+                    .scrollIndicators(.never)
                 }
-                .padding(.horizontal, 12)
-                .padding(.bottom, 8)
-                Hairline()
-                ForEach(result.groups, id: \.label) { group in
-                    if by == .holding, let row = group.holdings.first {
-                        IncomeLine(name: row.name, detail: detail(row), amounts: row.amounts, total: row.total,
-                                   grey: row.estimated, greyFrom: row.reinvestedFrom, realUntil: real, matures: row.matures, principal: row.principal, strong: false,
-                                   chevron: nil, nameWidth: nameWidth, cell: cell, totalWidth: totalWidth) { edit(row.holdingId) }
-                    } else {
-                        let isOpen = expanded.contains(group.label)
-                        IncomeLine(name: group.label.isEmpty ? by.unlabelled : group.label,
-                                   detail: "\(group.holdings.count) holding\(group.holdings.count == 1 ? "" : "s")",
-                                   amounts: group.amounts, total: group.total, grey: false, matures: nil, principal: 0, strong: true,
-                                   chevron: isOpen, nameWidth: nameWidth, cell: cell, totalWidth: totalWidth) {
-                            expanded.formSymmetricDifference([group.label])
-                        }
-                        if isOpen {
-                            ForEach(group.holdings, id: \.holdingId) { row in
-                                IncomeLine(name: row.name, detail: detail(row), amounts: row.amounts, total: row.total,
-                                           grey: row.estimated, greyFrom: row.reinvestedFrom, realUntil: real, matures: row.matures, principal: row.principal, strong: false,
-                                           chevron: nil, indent: 20, nameWidth: nameWidth, cell: cell, totalWidth: totalWidth) { edit(row.holdingId) }
-                            }
-                        }
-                    }
-                    Hairline()
-                }
-                IncomeLine(name: "Total", detail: "", amounts: result.amounts, total: result.total, grey: false, matures: nil,
-                           principal: 0, strong: true, chevron: nil, nameWidth: nameWidth, cell: cell, totalWidth: totalWidth, action: nil)
+            } else {
+                // The name takes about a quarter of the width, within limits.
+                let nameWidth = min(240, max(150, geometry.size.width * 0.23))
+                let cell = max(34, (geometry.size.width - nameWidth - totalWidth - 24) / CGFloat(shown))
+                rows(result, real: real, nameWidth: nameWidth, cell: cell, part: .all)
             }
         }
         // A GeometryReader takes what it is given, so the height is spelled out.
@@ -235,8 +209,65 @@ struct IncomeView: View {
         .animation(.snappy(duration: 0.18), value: expanded)
     }
 
+    /// The table, or on a phone one side of it: the names or the months.
+    private func rows(_ result: Income, real: UInt32, nameWidth: CGFloat, cell: CGFloat, part: IncomeLine.Part) -> some View {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 0) {
+                    if part != .months {
+                        Eyebrow(by.title).frame(width: nameWidth, alignment: .leading)
+                    }
+                    if part != .name {
+                    ForEach(Array(result.months.enumerated()), id: \.offset) { index, name in
+                        let month = Months.parse(name) ?? 0
+                        VStack(alignment: .trailing, spacing: 1) {
+                            Text(Months.short(month).uppercased())
+                                .font(.ui(size: 10, weight: .semibold)).tracking(0.6)
+                                .foregroundStyle(UInt32(index) == result.thisMonth ? Ink.text : Ink.muted)
+                            // The year, where it starts.
+                            Text(index == 0 || month % 12 == 0 ? String(month / 12) : " ")
+                                .font(.ui(size: 9)).foregroundStyle(Ink.faint)
+                        }
+                        .frame(width: cell, alignment: .trailing)
+                    }
+                    Eyebrow("Total").frame(width: totalWidth, alignment: .trailing)
+                    }
+                }
+                .frame(height: 28, alignment: .bottom)
+                .padding(.leading, part == .months ? 0 : Device.rowEdge)
+                .padding(.trailing, part == .name ? 0 : Device.rowEdge)
+                .padding(.bottom, 8)
+                Hairline()
+                ForEach(result.groups, id: \.label) { group in
+                    if by == .holding, let row = group.holdings.first {
+                        IncomeLine(name: row.name, detail: detail(row), amounts: row.amounts, total: row.total,
+                                   grey: row.estimated, greyFrom: row.reinvestedFrom, realUntil: real, matures: row.matures, principal: row.principal, strong: false,
+                                   chevron: nil, nameWidth: nameWidth, cell: cell, totalWidth: totalWidth, part: part) { edit(row.holdingId) }
+                    } else {
+                        let isOpen = expanded.contains(group.label)
+                        IncomeLine(name: group.label.isEmpty ? by.unlabelled : group.label,
+                                   detail: "\(group.holdings.count) holding\(group.holdings.count == 1 ? "" : "s")",
+                                   amounts: group.amounts, total: group.total, grey: false, matures: nil, principal: 0, strong: true,
+                                   chevron: isOpen, nameWidth: nameWidth, cell: cell, totalWidth: totalWidth, part: part) {
+                            expanded.formSymmetricDifference([group.label])
+                        }
+                        if isOpen {
+                            ForEach(group.holdings, id: \.holdingId) { row in
+                                IncomeLine(name: row.name, detail: detail(row), amounts: row.amounts, total: row.total,
+                                           grey: row.estimated, greyFrom: row.reinvestedFrom, realUntil: real, matures: row.matures, principal: row.principal, strong: false,
+                                           chevron: nil, indent: Device.phone ? 12 : 20, nameWidth: nameWidth, cell: cell, totalWidth: totalWidth, part: part) { edit(row.holdingId) }
+                            }
+                        }
+                    }
+                    Hairline()
+                }
+                IncomeLine(name: "Total", detail: "", amounts: result.amounts, total: result.total, grey: false, matures: nil,
+                           principal: 0, strong: true, chevron: nil, nameWidth: nameWidth, cell: cell, totalWidth: totalWidth, part: part, action: nil)
+            }
+    }
+
     private func tableHeight(_ result: Income) -> CGFloat {
-        var height: CGFloat = 36 + 54
+        // The heading, with its rule, and the total.
+        var height: CGFloat = 38 + 54
         for group in result.groups {
             if by == .holding {
                 height += 49
@@ -282,10 +313,10 @@ struct IncomeView: View {
 
     private func missing(_ rows: [IncomeMissing]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Eyebrow("Nothing entered for").padding(.horizontal, 12).padding(.bottom, 8)
+            Eyebrow("Nothing entered for").padding(.horizontal, Device.rowEdge).padding(.bottom, 8)
             if let markProblem {
                 Text(markProblem).font(.body13).foregroundStyle(Ink.alert)
-                    .padding(.horizontal, 12).padding(.bottom, 8)
+                    .padding(.horizontal, Device.rowEdge).padding(.bottom, 8)
             }
             Hairline()
             ForEach(rows, id: \.holdingId) { row in
@@ -350,37 +381,44 @@ private struct IncomeLine: View {
     let nameWidth: CGFloat
     let cell: CGFloat
     let totalWidth: CGFloat
+    /// The whole row, or on a phone one side of it.
+    var part = Part.all
     let action: (() -> Void)?
     @State private var hovering = false
+
+    enum Part { case all, name, months }
 
     var body: some View {
         Button(action: action ?? {}) {
             HStack(spacing: 0) {
+                if part != .months {
                 HStack(spacing: 0) {
                     if let chevron {
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 9, weight: .bold))
+                            .font(.ui(size: 9, weight: .bold))
                             .foregroundStyle(Ink.faint)
                             .rotationEffect(.degrees(chevron ? 90 : 0))
                             .frame(width: 20, alignment: .leading)
                     }
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(name).font(.system(size: strong ? 14 : 13, weight: strong ? .medium : .regular))
+                        Text(name).font(.ui(size: strong ? 14 : 13, weight: strong ? .medium : .regular))
                             .foregroundStyle(Ink.text).lineLimit(1)
                         if !detail.isEmpty {
-                            Text(detail).font(.system(size: 11)).foregroundStyle(Ink.muted).lineLimit(1)
+                            Text(detail).font(.ui(size: 11)).foregroundStyle(Ink.muted).lineLimit(1)
                         }
                     }
                     .padding(.leading, indent)
                     Spacer(minLength: 6)
                 }
                 .frame(width: nameWidth, alignment: .leading)
+                }
+                if part != .name {
                 ForEach(Array(amounts.enumerated()), id: \.offset) { index, amount in
                     let ends = matures == UInt32(index)
                     let ahead = UInt32(index) >= realUntil
                     let guessed = ahead && (grey || greyFrom.map { UInt32(index) >= $0 } ?? false)
                     Text(compact(amount, tight: cell < 44))
-                        .font(.system(size: 12, weight: strong ? .medium : .regular)).monospacedDigit()
+                        .font(.ui(size: 12, weight: strong ? .medium : .regular)).monospacedDigit()
                         .foregroundStyle(guessed ? Ink.muted : Ink.text)
                         .lineLimit(1).minimumScaleFactor(0.75)
                         .padding(.bottom, 2)
@@ -392,12 +430,14 @@ private struct IncomeLine: View {
                         .help(ends ? "Matures this month: \(Format.money(principal)) comes back as well" : "")
                 }
                 Text(Format.hidden ? "•••" : total.formatted(.number.precision(.fractionLength(0))))
-                    .font(.system(size: 12, weight: .medium)).monospacedDigit()
+                    .font(.ui(size: 12, weight: .medium)).monospacedDigit()
                     .foregroundStyle(grey ? Ink.muted : Ink.text)
                     .lineLimit(1).minimumScaleFactor(0.75)
                     .frame(width: totalWidth, alignment: .trailing)
+                }
             }
-            .padding(.horizontal, 12)
+            .padding(.leading, part == .months ? 0 : Device.rowEdge)
+            .padding(.trailing, part == .name ? 0 : Device.rowEdge)
             .frame(height: strong ? 52 : 47)
             .background(RoundedRectangle(cornerRadius: 10).fill(hovering && action != nil ? Ink.surface : .clear))
             .contentShape(Rectangle())
@@ -422,14 +462,17 @@ private struct MissingLine: View {
             Button(action: open) {
                 HStack(spacing: 0) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(row.name).font(.system(size: 14)).foregroundStyle(Ink.text).lineLimit(1)
+                        Text(row.name).font(.ui(size: 14)).foregroundStyle(Ink.text).lineLimit(1)
                         Text(row.wanting == "rate"
                              ? "No interest rate entered. Open it to add one."
                              : "No income entered. Open it to add a yield or a yearly amount.")
-                            .font(.system(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
+                            .font(.ui(size: 12)).foregroundStyle(Ink.muted).lineLimit(Device.phone ? 3 : 1)
+                            .multilineTextAlignment(.leading)
                     }
                     Spacer(minLength: 12)
-                    Text(Format.money(row.value)).font(.figure).foregroundStyle(Ink.muted)
+                    if !Device.phone {
+                        Text(Format.money(row.value)).font(.figure).foregroundStyle(Ink.muted)
+                    }
                 }
                 .padding(.vertical, 9)
                 .contentShape(Rectangle())
@@ -438,12 +481,13 @@ private struct MissingLine: View {
             Button(busy ? "Saving" : row.wanting == "rate" ? "Pays no interest" : "Pays no income", action: payNothing)
                 .buttonStyle(QuietButtonStyle())
                 .disabled(busy)
-                .frame(width: 128, alignment: .trailing)
+                .lineLimit(1).fixedSize()
+                .frame(width: Device.phone ? nil : 128, alignment: .trailing)
                 .help(row.wanting == "rate"
                       ? "Sets its interest rate to 0 and takes it off this list"
                       : "Marks it as paying no income and takes it off this list")
         }
-        .padding(.leading, 12)
+        .padding(.leading, Device.rowEdge)
         .background(RoundedRectangle(cornerRadius: 10).fill(hovering ? Ink.surface : .clear))
         .onHover { hovering = $0 }
     }
@@ -465,8 +509,8 @@ private struct IncomeBars: View {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 let at = hover ?? numbers.first
                 if let at, let index = numbers.firstIndex(of: at), index < amounts.count {
-                    Text(Months.long(at)).font(.system(size: 12)).foregroundStyle(Ink.muted)
-                    Text(Format.money(amounts[index])).font(.system(size: 13, weight: .medium)).monospacedDigit().foregroundStyle(Ink.text)
+                    Text(Months.long(at)).font(.ui(size: 12)).foregroundStyle(Ink.muted)
+                    Text(Format.money(amounts[index])).font(.ui(size: 13, weight: .medium)).monospacedDigit().foregroundStyle(Ink.text)
                 }
                 Spacer()
             }
@@ -482,10 +526,10 @@ private struct IncomeBars: View {
             .chartXAxis {
                 AxisMarks(values: months) { value in
                     if let name = value.as(String.self), let index = months.firstIndex(of: name), index < numbers.count,
-                       index == 0 || numbers[index] % 3 == 0 {
+                       (index == 0 && !Device.phone) || numbers[index] % (Device.phone ? 6 : 3) == 0 {
                         AxisValueLabel(centered: true) {
                             Text(numbers[index] % 12 == 0 ? Months.long(numbers[index]) : Months.short(numbers[index]))
-                                .font(.system(size: 10)).foregroundStyle(Ink.faint)
+                                .font(.ui(size: 10)).foregroundStyle(Ink.faint)
                         }
                     }
                 }
@@ -494,17 +538,11 @@ private struct IncomeBars: View {
             .chartLegend(.hidden)
             .chartOverlay { proxy in
                 GeometryReader { geometry in
-                    Rectangle().fill(.clear).contentShape(Rectangle())
-                        .onContinuousHover { phase in
-                            switch phase {
-                            case .active(let location):
-                                let origin = geometry[proxy.plotAreaFrame].origin.x
-                                let name: String? = proxy.value(atX: location.x - origin)
-                                hover = name.flatMap(Months.parse)
-                            case .ended:
-                                hover = nil
-                            }
-                        }
+                    Scrub { x in
+                        let origin = geometry[proxy.plotAreaFrame].origin.x
+                        let name: String? = proxy.value(atX: x - origin)
+                        hover = name.flatMap(Months.parse)
+                    } end: { hover = nil }
                 }
             }
             .frame(height: 150)

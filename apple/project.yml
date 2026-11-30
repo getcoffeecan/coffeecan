@@ -1,0 +1,51 @@
+# The iPhone app. The Mac app still runs from the Swift package (swift run CoffeeCan).
+# Generate with: xcodegen generate --spec apple/project.yml (scripts/build-ios.sh does it).
+name: CoffeeCan
+
+options:
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+
+packages:
+  CoffeeCanCore:
+    path: CoffeeCanCore
+
+targets:
+  # Not "CoffeeCan": the package has a product of that name, and its scheme would win.
+  CoffeeCanPhone:
+    type: application
+    platform: iOS
+    sources:
+      # The same sources as the Mac app; what differs is behind Device.phone or #if os.
+      - path: CoffeeCanCore/Sources/CoffeeCan
+    postCompileScripts:
+      # The builder's own iOS OAuth client, when there is one. Never committed.
+      - name: Bundle the OAuth client
+        basedOnDependencyAnalysis: false
+        script: |
+          if [ -f "$SRCROOT/iOS/credentials.json" ]; then
+            cp "$SRCROOT/iOS/credentials.json" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/credentials.json"
+          fi
+    dependencies:
+      - package: CoffeeCanCore
+        product: CoffeeCanCore
+      - package: CoffeeCanCore
+        product: CoffeeCanDev
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.coffeecan
+        PRODUCT_NAME: Coffee Can
+        DEVELOPMENT_TEAM: NJSQ533MG8
+        CODE_SIGN_STYLE: Automatic
+        SWIFT_VERSION: "5.9"
+        TARGETED_DEVICE_FAMILY: "1"
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Coffee Can
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
+        INFOPLIST_KEY_NSFaceIDUsageDescription: Coffee Can can ask for Face ID before showing your balances.
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.finance
+        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO

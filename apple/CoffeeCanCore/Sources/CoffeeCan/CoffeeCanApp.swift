@@ -1,5 +1,25 @@
-import AppKit
 import SwiftUI
+
+#if os(iOS)
+@main
+struct CoffeeCanApp: App {
+    /// Development only: force an appearance to check both themes.
+    private var forced: ColorScheme? {
+        switch ProcessInfo.processInfo.environment["COFFEECAN_APPEARANCE"] {
+        case "dark": .dark
+        case "light": .light
+        default: nil
+        }
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            RootView().preferredColorScheme(forced)
+        }
+    }
+}
+#else
+import AppKit
 
 @main
 struct CoffeeCanApp: App {
@@ -30,3 +50,4 @@ struct CoffeeCanApp: App {
         }
     }
 }
+#endif

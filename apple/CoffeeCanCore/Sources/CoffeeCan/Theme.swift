@@ -1,12 +1,48 @@
 // The app's look: flat colour, hairlines, type and space. No shadows, no
 // gradients, no materials, and none of the stock macOS controls.
 
-import AppKit
 import SwiftUI
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
+
+/// Which kind of screen the interface is laid out for.
+enum Device {
+    #if os(iOS)
+    static let phone = true
+    #else
+    static let phone = false
+    #endif
+
+    /// Space between the content and the edge of a page or panel.
+    static let gutter: CGFloat = phone ? 20 : 28
+    /// The editor panels: a column on the right on the Mac, the whole screen on a phone.
+    static let panelWidth: CGFloat? = phone ? nil : 460
+    /// Space between a table row's content and its edge.
+    static let rowEdge: CGFloat = phone ? 2 : 12
+    /// Development only: COFFEECAN_BOTTOM=1 opens pages scrolled to their end,
+    /// to check in a screenshot what a phone's screen does not reach.
+    static let scrollStart: UnitPoint? = ProcessInfo.processInfo.environment["COFFEECAN_BOTTOM"] == nil ? nil : .bottom
+    /// Space above a panel's title: the Mac's has no title bar over it.
+    static let panelTop: CGFloat = phone ? 14 : 40
+}
+
+/// Opens a web address in the browser.
+@MainActor
+func openInBrowser(_ url: URL) {
+    #if os(macOS)
+    NSWorkspace.shared.open(url)
+    #else
+    UIApplication.shared.open(url)
+    #endif
+}
 
 extension Color {
     /// A colour that follows the system appearance.
     init(light: UInt32, dark: UInt32) {
+        #if os(macOS)
         func make(_ hex: UInt32) -> NSColor {
             NSColor(
                 srgbRed: CGFloat((hex >> 16) & 0xFF) / 255,
@@ -18,6 +54,19 @@ extension Color {
         self.init(nsColor: NSColor(name: nil) { appearance in
             appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? make(dark) : make(light)
         })
+        #else
+        func make(_ hex: UInt32) -> UIColor {
+            UIColor(
+                red: CGFloat((hex >> 16) & 0xFF) / 255,
+                green: CGFloat((hex >> 8) & 0xFF) / 255,
+                blue: CGFloat(hex & 0xFF) / 255,
+                alpha: 1
+            )
+        }
+        self.init(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark ? make(dark) : make(light)
+        })
+        #endif
     }
 }
 
@@ -40,11 +89,17 @@ enum Ink {
 }
 
 extension Font {
+    /// The system font at a size chosen for the Mac. Text is a little larger
+    /// on a phone, which is held further from a finger than a pointer is.
+    static func ui(size: CGFloat, weight: Font.Weight = .regular, design: Font.Design = .default) -> Font {
+        .system(size: Device.phone && size < 20 ? size * 1.1 : size, weight: weight, design: design)
+    }
+
     /// Small uppercase labels above figures and sections.
-    static let label = Font.system(size: 11, weight: .medium)
-    static let body13 = Font.system(size: 13)
-    static let body14 = Font.system(size: 14)
-    static let figure = Font.system(size: 14).monospacedDigit()
+    static let label = Font.ui(size: 11, weight: .medium)
+    static let body13 = Font.ui(size: 13)
+    static let body14 = Font.ui(size: 14)
+    static let figure = Font.ui(size: 14).monospacedDigit()
 }
 
 struct Eyebrow: View {
@@ -68,7 +123,9 @@ struct PrimaryButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 13, weight: .medium))
+            .font(.ui(size: 13, weight: .medium))
+            .lineLimit(1)
+            .fixedSize(horizontal: Device.phone, vertical: false)
             .foregroundStyle(Ink.background)
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
@@ -86,7 +143,10 @@ struct QuietButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 13, weight: .medium))
+            .font(.ui(size: 13, weight: .medium))
+            // On a phone a button's name is never broken or cut short.
+            .lineLimit(Device.phone ? 1 : nil)
+            .fixedSize(horizontal: Device.phone, vertical: false)
             .foregroundStyle(hovering ? Ink.text : tint)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
@@ -107,7 +167,7 @@ struct Chip: View {
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 12, weight: .medium))
+                .font(.ui(size: 12, weight: .medium))
                 .foregroundStyle(selected ? Ink.background : (hovering ? Ink.text : Ink.muted))
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
@@ -126,14 +186,28 @@ struct Tabs<Value: Hashable>: View {
     @Binding var selection: Value
 
     var body: some View {
+        if Device.phone {
+            // When the row is wider than the phone, it slides.
+            ViewThatFits(in: .horizontal) {
+                row
+                ScrollView(.horizontal) { row }.scrollIndicators(.never)
+            }
+        } else {
+            row
+        }
+    }
+
+    private var row: some View {
         HStack(spacing: 2) {
             ForEach(options, id: \.0) { value, title in
                 Button {
                     selection = value
                 } label: {
                     Text(title)
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.ui(size: 13, weight: .medium))
                         .foregroundStyle(selection == value ? Ink.text : Ink.muted)
+                        .lineLimit(1)
+                        .fixedSize()
                         .padding(.horizontal, 11)
                         .padding(.vertical, 6)
                         .background(Capsule().fill(selection == value ? Ink.surface : .clear))
@@ -171,6 +245,24 @@ enum FieldKind {
     }
 }
 
+/// On a phone: the keyboard that suits the field, and no corrections.
+private struct PhoneKeyboard: ViewModifier {
+    let kind: FieldKind
+    let uppercase: Bool
+
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content
+            .keyboardType(kind == .text ? .default : .numbersAndPunctuation)
+            .textInputAutocapitalization(uppercase ? .characters : (kind == .text ? .sentences : .never))
+            .autocorrectionDisabled()
+            .submitLabel(.done)
+        #else
+        content
+        #endif
+    }
+}
+
 struct Field: View {
     let label: String
     @Binding var text: String
@@ -191,7 +283,8 @@ struct Field: View {
             if !label.isEmpty { Eyebrow(label) }
             TextField("", text: $text, prompt: Text(prompt).foregroundStyle(Ink.faint))
                 .textFieldStyle(.plain)
-                .font(monospaced ? .system(size: 13, design: .monospaced) : .system(size: 14))
+                .modifier(PhoneKeyboard(kind: kind, uppercase: uppercase))
+                .font(monospaced ? .ui(size: 13, design: .monospaced) : .ui(size: 14))
                 .foregroundStyle(Ink.text)
                 .focused($focused)
                 .onSubmit(onSubmit)
@@ -210,6 +303,83 @@ struct Field: View {
                 // What cannot be read is outlined in red, focused or not.
                 .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(
                     kind.refuses(text) ? Ink.alert : (focused ? Ink.text : .clear), lineWidth: kind.refuses(text) ? 1.5 : 1))
+        }
+    }
+}
+
+/// The figures under a page's headline: in a row on the Mac, two by two on
+/// a phone.
+struct Stats<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        if Device.phone {
+            LazyVGrid(columns: [GridItem(.flexible(), alignment: .topLeading), GridItem(.flexible(), alignment: .topLeading)],
+                      alignment: .leading, spacing: 16) { content }
+        } else {
+            HStack(alignment: .top, spacing: 34) { content }
+        }
+    }
+}
+
+/// A small figure with its name over it, for a phone's rows, where a table's
+/// columns do not fit and the figures go under the name instead.
+struct Mini: View {
+    let label: String
+    let value: String
+    var color = Ink.text
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label).font(.ui(size: 10)).foregroundStyle(Ink.faint)
+            Text(value).font(.ui(size: 12)).monospacedDigit().foregroundStyle(color)
+        }
+        .lineLimit(1).minimumScaleFactor(0.8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// The clear layer over a chart that says where along it the pointer is, or
+/// a finger that was held and then slid: a plain drag scrolls the page.
+struct Scrub: View {
+    /// Told the x position, in the layer's own space.
+    let pick: (CGFloat) -> Void
+    let end: () -> Void
+
+    var body: some View {
+        Rectangle().fill(.clear).contentShape(Rectangle())
+            .onContinuousHover { phase in
+                switch phase {
+                case .active(let location): pick(location.x)
+                case .ended: end()
+                }
+            }
+            .gesture(LongPressGesture(minimumDuration: 0.2)
+                .sequenced(before: DragGesture(minimumDistance: 0))
+                .onChanged { value in
+                    if case .second(true, let drag?) = value { pick(drag.location.x) }
+                }
+                .onEnded { _ in end() }, including: Device.phone ? .all : .subviews)
+    }
+}
+
+/// A row of a list: its controls sit beside its text on the Mac, and on a
+/// line of their own underneath on a phone, where both do not fit across.
+struct Row<Lead: View, Controls: View>: View {
+    var spacing: CGFloat = 12
+    /// How far the phone's second line is set in, to sit under the text.
+    var inset: CGFloat = 0
+    @ViewBuilder let lead: Lead
+    @ViewBuilder let controls: Controls
+
+    var body: some View {
+        if Device.phone {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: spacing) { lead; Spacer(minLength: 0) }
+                HStack(spacing: spacing) { controls; Spacer(minLength: 0) }.padding(.leading, inset)
+            }
+        } else {
+            HStack(spacing: spacing) { lead; Spacer(minLength: 12); controls }
         }
     }
 }

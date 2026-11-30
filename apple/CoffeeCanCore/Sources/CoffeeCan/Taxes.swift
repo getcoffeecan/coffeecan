@@ -57,7 +57,7 @@ struct TaxesView: View {
             HStack {
                 Eyebrow("Taxes")
                 Spacer()
-                Text("\(String(result.year)) · US federal · an estimate").font(.body13).foregroundStyle(Ink.muted)
+                Text("\(String(result.year)) · US federal · an estimate").font(.body13).foregroundStyle(Ink.muted).lineLimit(1)
             }
             headline(result).padding(.top, 18).id(model.hideBalances)
             notes.padding(.top, 18)
@@ -75,16 +75,16 @@ struct TaxesView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Text(Format.money(result.totalTax))
-                    .font(.system(size: 60, weight: .semibold))
+                    .font(.ui(size: Device.phone ? 48 : 60, weight: .semibold))
                     .tracking(-2)
                     .monospacedDigit()
                     .foregroundStyle(Ink.text)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("federal tax").font(.system(size: 16, weight: .medium)).foregroundStyle(Ink.muted)
-                    Text("on a year at today's income").font(.system(size: 13)).foregroundStyle(Ink.faint)
+                    Text("federal tax").font(.ui(size: 16, weight: .medium)).foregroundStyle(Ink.muted)
+                    Text("on a year at today's income").font(.ui(size: 13)).foregroundStyle(Ink.faint)
                 }
             }
-            HStack(alignment: .top, spacing: 34) {
+            Stats {
                 stat("Of all income", rate(result.effectivePct))
                 stat("On the next dollar", rate(result.marginalPct))
                 stat("Income after tax", Format.money(result.netIncome))
@@ -100,7 +100,7 @@ struct TaxesView: View {
     private func stat(_ label: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Eyebrow(label)
-            Text(value).font(.system(size: 16, weight: .medium)).monospacedDigit().foregroundStyle(Ink.text)
+            Text(value).font(.ui(size: 16, weight: .medium)).monospacedDigit().foregroundStyle(Ink.text)
         }
     }
 
@@ -147,15 +147,21 @@ struct TaxesView: View {
                             .padding(.bottom, 4)
                     }
                 }
-                HStack(spacing: 10) {
+                let amounts = Group {
                     Field(label: "Short-term gain or loss", text: $shortGains, kind: .number, prompt: "A loss as -5,000")
                     Field(label: "Long-term gain or loss", text: $longGains, kind: .number, prompt: "A loss as -5,000")
                     Field(label: "Itemised deductions", text: $deduction, kind: .number, prompt: "Empty for the standard one")
                 }
-                .frame(maxWidth: 640)
+                if Device.phone {
+                    VStack(spacing: 16) { amounts }
+                } else {
+                    HStack(spacing: 10) { amounts }.frame(maxWidth: 640)
+                }
                 Text("Realised in the year: short-term is what you held a year or less, long-term over a year. Type a loss as a negative number.")
-                    .font(.system(size: 12)).foregroundStyle(Ink.muted)
+                    .font(.ui(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                 if inputs != saved {
+                    let explained = Text("The figures above already use what you typed. Saving keeps it in your spreadsheet's Settings tab.")
+                        .font(.ui(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 6) {
                         Button(saving ? "Saving" : "Save") { save(inputs) }
                             .buttonStyle(PrimaryButtonStyle())
@@ -163,9 +169,9 @@ struct TaxesView: View {
                         Button("Revert") { load(saved); problem = nil }
                             .buttonStyle(QuietButtonStyle())
                             .disabled(saving)
-                        Text("The figures above already use what you typed. Saving keeps it in your spreadsheet's Settings tab.")
-                            .font(.system(size: 12)).foregroundStyle(Ink.muted)
+                        if !Device.phone { explained }
                     }
+                    if Device.phone { explained }
                 }
                 if let problem {
                     Text(problem).font(.body13).foregroundStyle(Ink.alert).fixedSize(horizontal: false, vertical: true)
@@ -192,7 +198,7 @@ struct TaxesView: View {
     private func calculation(_ result: TaxEstimate) -> some View {
         let income = result.income
         return VStack(alignment: .leading, spacing: 0) {
-            Eyebrow("How it adds up").padding(.horizontal, 12).padding(.bottom, 8)
+            Eyebrow("How it adds up").padding(.horizontal, Device.rowEdge).padding(.bottom, 8)
             Hairline()
             line("Interest", income.interest)
             line("Rental income", income.rent)
@@ -203,9 +209,9 @@ struct TaxesView: View {
             line(result.longTermGains < 0 ? "Long-term loss" : "Long-term gain", result.longTermGains,
                  note: result.netLongTerm > 0 ? "lower rates" : "")
             if netted(result) {
-                Text(netting(result)).font(.system(size: 12)).foregroundStyle(Ink.muted)
+                Text(netting(result)).font(.ui(size: 12)).foregroundStyle(Ink.muted)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .padding(.horizontal, Device.rowEdge).padding(.vertical, 6)
             }
             line("Gross income", result.grossIncome, strong: true, always: true)
             Hairline()
@@ -250,13 +256,14 @@ struct TaxesView: View {
     private func line(_ label: String, _ amount: Double, note: String = "", strong: Bool = false, always: Bool = false) -> some View {
         if always || abs(amount) >= 0.5 {
             HStack(spacing: 8) {
-                Text(label).font(.system(size: 14, weight: strong ? .medium : .regular)).foregroundStyle(Ink.text)
-                if !note.isEmpty { Text(note).font(.system(size: 12)).foregroundStyle(Ink.muted) }
+                Text(label).font(.ui(size: 14, weight: strong ? .medium : .regular)).foregroundStyle(Ink.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !note.isEmpty { Text(note).font(.ui(size: 12)).foregroundStyle(Ink.muted) }
                 Spacer(minLength: 12)
-                Text(Format.money(amount)).font(.system(size: 14, weight: strong ? .medium : .regular)).monospacedDigit()
+                Text(Format.money(amount)).font(.ui(size: 14, weight: strong ? .medium : .regular)).monospacedDigit()
                     .foregroundStyle(amount < 0 ? Ink.muted : Ink.text)
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, Device.rowEdge)
             .padding(.vertical, strong ? 11 : 8)
         }
     }
@@ -265,11 +272,11 @@ struct TaxesView: View {
 
     private func sources(_ income: PortfolioIncome) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Eyebrow("From your portfolio").padding(.horizontal, 12).padding(.bottom, 8)
+            Eyebrow("From your portfolio").padding(.horizontal, Device.rowEdge).padding(.bottom, 8)
             Hairline()
             if income.rows.isEmpty {
                 Text("No taxable income from holdings yet. Enter yields, dividends and rent on the Income view.")
-                    .font(.body13).foregroundStyle(Ink.muted).padding(.horizontal, 12).padding(.vertical, 12)
+                    .font(.body13).foregroundStyle(Ink.muted).padding(.horizontal, Device.rowEdge).padding(.vertical, 12)
                 Hairline()
             }
             ForEach(income.rows, id: \.holdingId) { row in
@@ -278,7 +285,7 @@ struct TaxesView: View {
             }
             if income.sheltered >= 0.5 {
                 Text("Left out: \(Format.money(income.sheltered)) paid inside tax-deferred and tax-free accounts.")
-                    .font(.body13).foregroundStyle(Ink.muted).padding(.horizontal, 12).padding(.top, 10)
+                    .font(.body13).foregroundStyle(Ink.muted).padding(.horizontal, Device.rowEdge).padding(.top, 10)
             }
         }
     }
@@ -304,14 +311,14 @@ private struct SourceLine: View {
         Button(action: action) {
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(row.name).font(.system(size: 14)).foregroundStyle(Ink.text).lineLimit(1)
-                    Text(kind).font(.system(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
+                    Text(row.name).font(.ui(size: 14)).foregroundStyle(Ink.text).lineLimit(1)
+                    Text(kind).font(.ui(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
                 }
                 Spacer(minLength: 12)
                 Text(Format.money(row.amount)).font(.figure)
                     .foregroundStyle(row.line == "exempt" ? Ink.faint : Ink.text)
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, Device.rowEdge)
             .padding(.vertical, 9)
             .background(RoundedRectangle(cornerRadius: 10).fill(hovering ? Ink.surface : .clear))
             .contentShape(Rectangle())

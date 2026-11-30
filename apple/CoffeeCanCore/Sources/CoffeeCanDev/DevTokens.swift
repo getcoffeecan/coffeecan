@@ -12,7 +12,17 @@ public final class DevTokens: AccessTokens, @unchecked Sendable {
     private let lock = NSLock()
 
     public init() {
-        directory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/coffee-can")
+        // The iPhone simulator can read the Mac's files, given the path:
+        // launch with SIMCTL_CHILD_COFFEECAN_DEV_DIR=$HOME/.config/coffee-can.
+        if let given = ProcessInfo.processInfo.environment["COFFEECAN_DEV_DIR"] {
+            directory = URL(fileURLWithPath: given)
+        } else {
+            #if os(macOS)
+            directory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/coffee-can")
+            #else
+            directory = FileManager.default.temporaryDirectory.appendingPathComponent("coffee-can-dev")
+            #endif
+        }
     }
 
     /// The spreadsheet the CLI last created or selected.

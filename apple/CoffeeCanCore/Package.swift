@@ -5,9 +5,11 @@ import PackageDescription
 // the generated bindings this package compiles.
 let package = Package(
     name: "CoffeeCanCore",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS(.v14), .iOS(.v17)],
     products: [
         .library(name: "CoffeeCanCore", targets: ["CoffeeCanCore"]),
+        // Linked by the iPhone app's Xcode project (apple/project.yml).
+        .library(name: "CoffeeCanDev", targets: ["CoffeeCanDev"]),
         .executable(name: "coffeecan-probe", targets: ["CoffeeCanProbe"]),
         .executable(name: "CoffeeCanApp", targets: ["CoffeeCanApp"]),
         .executable(name: "CoffeeCan", targets: ["CoffeeCan"]),

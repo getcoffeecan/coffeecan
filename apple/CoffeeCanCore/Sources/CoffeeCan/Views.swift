@@ -1,4 +1,3 @@
-import AppKit
 import Charts
 import CoffeeCanCore
 import SwiftUI
@@ -34,7 +33,7 @@ struct RootView: View {
         }
         .environmentObject(model)
         .environmentObject(lock)
-        .frame(minWidth: 1000, minHeight: 620)
+        .frame(minWidth: Device.phone ? nil : 1000, minHeight: Device.phone ? nil : 620)
         .preferredColorScheme(nil)
         .onAppear { model.start() }
     }
@@ -60,11 +59,11 @@ struct SignInView: View {
     var body: some View {
         Centered {
             Text("Coffee Can")
-                .font(.system(size: 40, weight: .semibold))
+                .font(.ui(size: 40, weight: .semibold))
                 .tracking(-1)
                 .foregroundStyle(Ink.text)
             Text("A private net worth tracker. Everything you enter lives in a spreadsheet in your own Google Drive. There is no Coffee Can server, and nobody but you can see what you own.")
-                .font(.system(size: 15))
+                .font(.ui(size: 15))
                 .lineSpacing(3)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(Ink.muted)
@@ -73,7 +72,7 @@ struct SignInView: View {
                 .disabled(model.stage == .signingIn)
                 .padding(.top, 4)
             Text("One permission is requested: to use the spreadsheet Coffee Can creates. It cannot see anything else in your Drive.")
-                .font(.system(size: 12))
+                .font(.ui(size: 12))
                 .lineSpacing(2)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(Ink.faint)
@@ -112,13 +111,13 @@ struct CreateSpreadsheetView: View {
     var body: some View {
         Centered {
             Text(model.canGoBack ? "New spreadsheet" : "Create your spreadsheet")
-                .font(.system(size: 30, weight: .semibold))
+                .font(.ui(size: 30, weight: .semibold))
                 .tracking(-0.6)
                 .foregroundStyle(Ink.text)
             Text(model.canGoBack
                 ? "Coffee Can will add another spreadsheet to your Google Drive and open it. The one you have now stays as it is, and you can switch back to it at any time."
                 : "Coffee Can will add a spreadsheet to your Google Drive and keep everything there. You can open and edit it in Google Sheets whenever you like.")
-                .font(.system(size: 15))
+                .font(.ui(size: 15))
                 .lineSpacing(3)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(Ink.muted)
@@ -159,13 +158,13 @@ struct ChooseSpreadsheetView: View {
     var body: some View {
         Centered {
             Text("Which spreadsheet?")
-                .font(.system(size: 30, weight: .semibold))
+                .font(.ui(size: 30, weight: .semibold))
                 .tracking(-0.6)
                 .foregroundStyle(Ink.text)
             Text(sheets.count == 1
                 ? "This is the only Coffee Can spreadsheet in your Drive."
                 : "These are the Coffee Can spreadsheets in your Drive. The most recently changed is first.")
-                .font(.system(size: 15))
+                .font(.ui(size: 15))
                 .multilineTextAlignment(.center)
                 .foregroundStyle(Ink.muted)
             VStack(spacing: 4) {
@@ -193,7 +192,7 @@ struct AccountLine: View {
 
     var body: some View {
         HStack(spacing: 2) {
-            Text(model.account ?? "Signed in").font(.system(size: 12)).foregroundStyle(Ink.faint)
+            Text(model.account ?? "Signed in").font(.ui(size: 12)).foregroundStyle(Ink.faint)
             Button("Sign out") { model.signOut() }.buttonStyle(QuietButtonStyle())
         }
     }
@@ -262,6 +261,8 @@ private enum Column {
     static let value: CGFloat = 120
     static let gain: CGFloat = 160
     static let today: CGFloat = 180
+    /// Space between a row's content and its edge.
+    static let edge: CGFloat = Device.phone ? 2 : 12
 }
 
 struct PortfolioScreen: View {
@@ -279,7 +280,58 @@ struct PortfolioScreen: View {
     /// Counts clicks beside the holding editor, which asks before it closes.
     @State private var closeRequests = 0
 
+    /// The phone's menu: the sidebar, slid in from the left.
+    @State private var showingMenu = false
+    /// On a phone one figure sits under each value: the gain, or today's change.
+    @AppStorage("showToday") private var showToday = false
+
     var body: some View {
+        Group {
+            if Device.phone { phone } else { desk }
+        }
+        .modifier(Shared(screen: self))
+    }
+
+    /// A phone: the page under a fixed bar, the sidebar as a menu, and the
+    /// editors over the whole screen.
+    private var phone: some View {
+        ZStack(alignment: .leading) {
+            VStack(spacing: 0) {
+                TopBar(title: section.rawValue, menu: { showingMenu = true }, add: { editing = .new })
+                page
+            }
+            if showingMenu {
+                Ink.text.opacity(0.18)
+                    .ignoresSafeArea()
+                    .onTapGesture { showingMenu = false }
+                    .transition(.opacity)
+                Sidebar(section: $section, owner: $owner, showingAccount: $showingAccount) {
+                    showingAccount = false
+                    showingMenu = false
+                    showingAccounts = true
+                }
+                .transition(.move(edge: .leading))
+                .zIndex(2)
+            }
+            if let target = editing {
+                HoldingEditor(target: target, closeRequests: closeRequests) { editing = nil }
+                    .id(target.id)
+                    .transition(.move(edge: .bottom))
+                    .zIndex(3)
+            }
+            if showingAccounts {
+                AccountsEditor { showingAccounts = false }
+                    .transition(.move(edge: .bottom))
+                    .zIndex(3)
+            }
+        }
+        .animation(.snappy(duration: 0.22), value: showingMenu)
+        .onChange(of: section) { showingMenu = false }
+        .onChange(of: owner) { showingMenu = false }
+        .onChange(of: model.spreadsheet?.id) { showingMenu = false }
+    }
+
+    private var desk: some View {
         ZStack(alignment: .trailing) {
             HStack(spacing: 0) {
                 Sidebar(section: $section, owner: $owner, showingAccount: $showingAccount) {
@@ -309,6 +361,16 @@ struct PortfolioScreen: View {
                     .transition(.move(edge: .trailing))
             }
         }
+    }
+
+    /// What both layouts do when the portfolio changes or the app opens.
+    private struct Shared: ViewModifier {
+        let screen: PortfolioScreen
+        func body(content: Content) -> some View { screen.shared(content) }
+    }
+
+    private func shared(_ content: some View) -> some View {
+        content
         .animation(.snappy(duration: 0.22), value: editing?.id)
         .animation(.snappy(duration: 0.22), value: showingAccounts)
         .onChange(of: model.view?.owners ?? []) { _, owners in
@@ -324,7 +386,8 @@ struct PortfolioScreen: View {
             case "plaindebt": editing = model.view?.holdings.first { $0.debt && $0.securedBy == nil && $0.subtype != "Mortgage" }.map(EditorTarget.existing)
             case "bond": editing = model.view?.holdings.first { $0.bond != nil }.map(EditorTarget.existing)
             case "gold": editing = model.view?.holdings.first { $0.key == goldSymbol }.map(EditorTarget.existing)
-            case "account": showingAccount = true
+            case "account": showingAccount = true; showingMenu = true
+            case "menu": showingMenu = true
             case "accounts": showingAccounts = true
             case "owner": owner = model.view?.owners.first
             case "byaccount": grouping = .account
@@ -358,30 +421,33 @@ struct PortfolioScreen: View {
         }
     }
 
+    /// Space above a page's first line.
+    private var pageTop: CGFloat { Device.phone ? 14 : 34 }
+
     /// The part of the window to the right of the sidebar.
     private var page: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                TopBar(add: { editing = .new })
+                if !Device.phone { TopBar(add: { editing = .new }) }
                 if let whole = model.view {
                     // Everything below shows one owner's part when one is picked.
                     let view = owner.map { scopeToOwner(view: whole, owner: $0) } ?? whole
                     switch section {
                     // Redrawn when balances are hidden or shown.
                     case .overview: Group { content(view) }.id("\(model.hideBalances) \(model.usDates)")
-                    case .composition: CompositionView(view: view, whole: whole) { edit($0) }.padding(.top, 34)
-                    case .performance: PerformanceView(view: view) { edit($0) }.padding(.top, 34)
-                    case .income: IncomeView(view: view) { edit($0) }.padding(.top, 34)
-                    case .taxes: TaxesView(view: view, saved: whole.taxInputs) { edit($0) }.padding(.top, 34)
-                    case .closed: ClosedView(view: whole, owner: owner).padding(.top, 34)
-                    case .privateFunds: PrivateFundsView(view: view) { edit($0) }.padding(.top, 34)
-                    case .review: ReviewView(view: whole) { edit($0) }.padding(.top, 34)
+                    case .composition: CompositionView(view: view, whole: whole) { edit($0) }.padding(.top, pageTop)
+                    case .performance: PerformanceView(view: view) { edit($0) }.padding(.top, pageTop)
+                    case .income: IncomeView(view: view) { edit($0) }.padding(.top, pageTop)
+                    case .taxes: TaxesView(view: view, saved: whole.taxInputs) { edit($0) }.padding(.top, pageTop)
+                    case .closed: ClosedView(view: whole, owner: owner).padding(.top, pageTop)
+                    case .privateFunds: PrivateFundsView(view: view) { edit($0) }.padding(.top, pageTop)
+                    case .review: ReviewView(view: whole) { edit($0) }.padding(.top, pageTop)
                     case .settings:
                         SettingsView {
                             showingAccount = false
                             showingAccounts = true
                         }
-                        .padding(.top, 34)
+                        .padding(.top, pageTop)
                     }
                 } else {
                     Text(model.problem ?? "Reading your spreadsheet")
@@ -391,11 +457,13 @@ struct PortfolioScreen: View {
                 }
             }
             .frame(maxWidth: 900)
-            .padding(.horizontal, 48)
+            .padding(.horizontal, Device.phone ? Device.gutter : 48)
             .padding(.bottom, 48)
             .frame(maxWidth: .infinity)
         }
         .scrollIndicators(.never)
+        .scrollDismissesKeyboard(.interactively)
+        .defaultScrollAnchor(Device.scrollStart)
         // A click anywhere else closes the account panel.
         .simultaneousGesture(TapGesture().onEnded { if showingAccount { showingAccount = false } }, including: showingAccount ? .all : .subviews)
     }
@@ -409,7 +477,7 @@ struct PortfolioScreen: View {
 
     @ViewBuilder
     private func content(_ view: PortfolioView) -> some View {
-        Hero(view: view).padding(.top, 34)
+        Hero(view: view).padding(.top, pageTop)
 
         let compact = ["open", "byaccount"].contains(ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] ?? "")
         if let whole = model.history, whole.dates.count > 1, !compact {
@@ -425,16 +493,27 @@ struct PortfolioScreen: View {
             }
         }
 
-        HStack {
-            Tabs(options: Grouping.allCases.map { ($0, $0.rawValue) }, selection: $grouping)
-            Spacer()
+        if Device.phone {
+            // Six groupings are wider than a phone: the row slides.
+            ScrollView(.horizontal) {
+                Tabs(options: Grouping.allCases.map { ($0, $0.rawValue) }, selection: $grouping)
+                    .padding(.horizontal, Device.gutter - 11)
+            }
+            .scrollIndicators(.never)
+            .padding(.horizontal, -Device.gutter)
+            .padding(.top, 30)
+        } else {
+            HStack {
+                Tabs(options: Grouping.allCases.map { ($0, $0.rawValue) }, selection: $grouping)
+                Spacer()
+            }
+            .padding(.top, 40)
+            .padding(.leading, -11)
         }
-        .padding(.top, 40)
-        .padding(.leading, -11)
 
         if view.holdings.isEmpty {
             VStack(spacing: 14) {
-                Text("Nothing here yet").font(.system(size: 17, weight: .medium)).foregroundStyle(Ink.text)
+                Text("Nothing here yet").font(.ui(size: 17, weight: .medium)).foregroundStyle(Ink.text)
                 Text("Add what you own and what you owe: stocks, funds, crypto, property, cash, loans.")
                     .font(.body14).foregroundStyle(Ink.muted)
                 Button("Add your first holding") { editing = .new }.buttonStyle(PrimaryButtonStyle())
@@ -449,7 +528,7 @@ struct PortfolioScreen: View {
             VStack(alignment: .leading, spacing: 0) {
                 Eyebrow("Not in the totals").padding(.bottom, 8)
                 ForEach(unvalued, id: \.id) { holding in
-                    HoldingRow(holding: holding, among: view, indent: 0) { edit(holding.id) }
+                    HoldingRow(holding: holding, among: view, indent: 0, today: showToday) { edit(holding.id) }
                 }
             }
             .padding(.top, 34)
@@ -465,18 +544,31 @@ struct PortfolioScreen: View {
             HStack(spacing: 0) {
                 Eyebrow(grouping == .tax ? "Tax treatment" : grouping.rawValue)
                 Spacer()
-                Eyebrow("Value").frame(width: Column.value, alignment: .trailing)
-                Eyebrow("Gain").frame(width: Column.gain, alignment: .trailing)
-                Eyebrow("Today").frame(width: Column.today, alignment: .trailing)
+                if Device.phone {
+                    // One figure fits under the value: a tap changes which.
+                    Button { showToday.toggle() } label: {
+                        HStack(spacing: 5) {
+                            Eyebrow(showToday ? "Value · Today" : "Value · Gain")
+                            Image(systemName: "arrow.left.arrow.right").font(.ui(size: 8, weight: .bold)).foregroundStyle(Ink.faint)
+                        }
+                        .padding(.vertical, 8).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.vertical, -8)
+                } else {
+                    Eyebrow("Value").frame(width: Column.value, alignment: .trailing)
+                    Eyebrow("Gain").frame(width: Column.gain, alignment: .trailing)
+                    Eyebrow("Today").frame(width: Column.today, alignment: .trailing)
+                }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, Column.edge)
             .padding(.bottom, 8)
             Hairline()
             ForEach(lines, id: \.label) { line in
                 let key = "\(grouping.rawValue)/\(line.label)"
                 let isOpen = expanded.contains(key)
                 GroupRow(line: line, name: line.label.isEmpty ? grouping.unlabelled : line.label,
-                         share: abs(line.value) / max(largest, 1), isOpen: isOpen) {
+                         share: abs(line.value) / max(largest, 1), isOpen: isOpen, today: showToday) {
                     if isOpen { expanded.remove(key) } else { expanded.insert(key) }
                 }
                 if isOpen, grouping.splitsHoldings {
@@ -486,7 +578,7 @@ struct PortfolioScreen: View {
                     }
                     ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
                         if let holding = view.holdings.first(where: { $0.id == part.holdingId }) {
-                            HoldingRow(holding: holding, part: part, indent: 26) { edit(holding.id) }
+                            HoldingRow(holding: holding, part: part, indent: 26, today: showToday) { edit(holding.id) }
                         }
                     }
                 } else if isOpen {
@@ -494,7 +586,7 @@ struct PortfolioScreen: View {
                         $0.value != nil && grouping.label(of: $0).trimmingCharacters(in: .whitespaces) == line.label
                     }
                     ForEach(members, id: \.id) { holding in
-                        HoldingRow(holding: holding, among: view, indent: 26) { edit(holding.id) }
+                        HoldingRow(holding: holding, among: view, indent: 26, today: showToday) { edit(holding.id) }
                     }
                 }
                 Hairline()
@@ -506,40 +598,78 @@ struct PortfolioScreen: View {
 
 struct TopBar: View {
     @EnvironmentObject private var model: AppModel
+    /// The page's name, on a phone, where the bar stays put above it.
+    var title = ""
+    /// Opens the menu, on a phone.
+    var menu: (() -> Void)?
     let add: () -> Void
 
-    var body: some View {
-        HStack(spacing: 6) {
+    private var statusLine: some View {
+        Group {
             if model.working {
-                Text(model.status).font(.system(size: 12)).foregroundStyle(Ink.faint)
+                Text(model.status).font(.ui(size: 12)).foregroundStyle(Ink.faint)
             } else if let problem = model.problem {
-                Text(problem).font(.system(size: 12)).foregroundStyle(Ink.alert).lineLimit(1)
+                Text(problem).font(.ui(size: 12)).foregroundStyle(Ink.alert).lineLimit(Device.phone ? 3 : 1)
             }
-            Spacer()
-            Button {
-                model.refresh(force: true)
-            } label: {
-                Image(systemName: "arrow.clockwise").font(.system(size: 12, weight: .semibold))
-            }
-            .buttonStyle(QuietButtonStyle())
-            .disabled(model.working)
-            .help("Get fresh prices")
-
-            Button {
-                model.hideBalances.toggle()
-            } label: {
-                Image(systemName: model.hideBalances ? "eye.slash" : "eye").font(.system(size: 12, weight: .semibold))
-                    .frame(width: 18)
-            }
-            .buttonStyle(QuietButtonStyle(tint: model.hideBalances ? Ink.text : Ink.muted))
-            .help(model.hideBalances ? "Show balances" : "Hide balances")
-
-            Button("Add", action: add)
-                .buttonStyle(PrimaryButtonStyle())
-                .disabled(model.view == nil)
         }
-        .frame(height: 32)
-        .padding(.top, 34)
+    }
+
+    var body: some View {
+        if let menu {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 2) {
+                    Button(action: menu) {
+                        HStack(spacing: 10) {
+                            Image(systemName: "line.3.horizontal").font(.ui(size: 15, weight: .medium)).foregroundStyle(Ink.muted)
+                            Text(title).font(.ui(size: 16, weight: .semibold)).foregroundStyle(Ink.text).lineLimit(1)
+                        }
+                        .frame(height: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    Spacer(minLength: 8)
+                    buttons
+                }
+                .padding(.horizontal, Device.gutter)
+                if model.working || model.problem != nil {
+                    statusLine.padding(.horizontal, Device.gutter).padding(.bottom, 8)
+                }
+                Hairline()
+            }
+        } else {
+            HStack(spacing: 6) {
+                statusLine
+                Spacer()
+                buttons
+            }
+            .frame(height: 32)
+            .padding(.top, 34)
+        }
+    }
+
+    @ViewBuilder
+    private var buttons: some View {
+        Button {
+            model.refresh(force: true)
+        } label: {
+            Image(systemName: "arrow.clockwise").font(.ui(size: 12, weight: .semibold))
+        }
+        .buttonStyle(QuietButtonStyle())
+        .disabled(model.working)
+        .help("Get fresh prices")
+
+        Button {
+            model.hideBalances.toggle()
+        } label: {
+            Image(systemName: model.hideBalances ? "eye.slash" : "eye").font(.ui(size: 12, weight: .semibold))
+                .frame(width: 18)
+        }
+        .buttonStyle(QuietButtonStyle(tint: model.hideBalances ? Ink.text : Ink.muted))
+        .help(model.hideBalances ? "Show balances" : "Hide balances")
+
+        Button("Add", action: add)
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(model.view == nil)
     }
 }
 
@@ -569,7 +699,7 @@ struct Sidebar: View {
     var body: some View {
         let owners = model.view?.owners ?? []
         VStack(alignment: .leading, spacing: 0) {
-            Text("Coffee Can").font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.text)
+            Text("Coffee Can").font(.ui(size: 13, weight: .semibold)).foregroundStyle(Ink.text)
                 .padding(.leading, 10)
             VStack(spacing: 2) {
                 // Settings is reached by the cog below, not from this list.
@@ -599,7 +729,7 @@ struct Sidebar: View {
                     HStack(spacing: 8) {
                         ProfileTile(sheet: model.spreadsheet, size: 28)
                         Text(model.spreadsheet?.name ?? "Profile")
-                            .font(.system(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
+                            .font(.ui(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
                         Spacer(minLength: 0)
                     }
                     .padding(.leading, 6)
@@ -611,7 +741,7 @@ struct Sidebar: View {
                     showingAccount = false
                     section = .settings
                 } label: {
-                    Image(systemName: "gearshape").font(.system(size: 13, weight: .medium))
+                    Image(systemName: "gearshape").font(.ui(size: 13, weight: .medium))
                         .foregroundStyle(section == .settings ? Ink.text : Ink.muted)
                         .frame(width: 28, height: 28)
                         .background(Circle().fill(section == .settings ? Ink.surface : .clear))
@@ -632,9 +762,14 @@ struct Sidebar: View {
             }
         }
         .padding(.horizontal, 12)
-        .padding(.top, 40)
+        .padding(.top, Device.phone ? 18 : 40)
         .padding(.bottom, 16)
-        .frame(width: 190, alignment: .leading)
+        .frame(width: Device.phone ? 280 : 190, alignment: .leading)
+        // On a phone it lies over the page, so it needs its own ground and edge.
+        .background(Device.phone ? Ink.background.ignoresSafeArea() : nil)
+        .overlay(alignment: .trailing) {
+            if Device.phone { Rectangle().fill(Ink.line).frame(width: 1).ignoresSafeArea() }
+        }
         .animation(.snappy(duration: 0.15), value: showingAccount)
     }
 }
@@ -651,11 +786,11 @@ struct SidebarItem: View {
         Button(action: action) {
             HStack(spacing: 6) {
                 Text(title)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.ui(size: 13, weight: .medium))
                     .foregroundStyle(selected || hovering ? Ink.text : Ink.muted)
                     .lineLimit(1)
                 if count > 0 {
-                    Text("\(count)").font(.system(size: 11, weight: .medium)).monospacedDigit()
+                    Text("\(count)").font(.ui(size: 11, weight: .medium)).monospacedDigit()
                         .foregroundStyle(Ink.muted)
                         .padding(.horizontal, 6).padding(.vertical, 1)
                         .background(Capsule().fill(selected ? Ink.background : Ink.surface))
@@ -663,7 +798,7 @@ struct SidebarItem: View {
             }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 10)
-                .padding(.vertical, 7)
+                .padding(.vertical, Device.phone ? 11 : 7)
                 .background(RoundedRectangle(cornerRadius: 8).fill(selected ? Ink.surface : .clear))
                 .contentShape(Rectangle())
         }
@@ -688,7 +823,7 @@ struct ProfileTile: View {
     var body: some View {
         let name = sheet?.name.trimmingCharacters(in: .whitespaces) ?? ""
         Text(String(name.isEmpty ? "?" : name.prefix(1)).uppercased())
-            .font(.system(size: size * 0.42, weight: .semibold))
+            .font(.ui(size: size * 0.42, weight: .semibold))
             .foregroundStyle(.white)
             .frame(width: size, height: size)
             .background(RoundedRectangle(cornerRadius: size * 0.24).fill(hue))
@@ -738,7 +873,7 @@ private struct ProfileChoice: View {
                     .padding(3)
                     .overlay(RoundedRectangle(cornerRadius: 17).strokeBorder(current ? Ink.text : (hovering ? Ink.line : .clear), lineWidth: 1.5))
                 Text(sheet.name.isEmpty ? "Untitled" : sheet.name)
-                    .font(.system(size: 11, weight: current ? .semibold : .regular))
+                    .font(.ui(size: 11, weight: current ? .semibold : .regular))
                     .foregroundStyle(current || hovering ? Ink.text : Ink.muted)
                     .lineLimit(2).multilineTextAlignment(.center)
                     .frame(width: 74)
@@ -784,15 +919,17 @@ struct SettingsView: View {
                     label("Lock the app")
                     HStack(spacing: 5) {
                         Chip(title: "Off", selected: !lock.enabled) { lock.setEnabled(false) }
-                        Chip(title: "Touch ID or password", selected: lock.enabled) { lock.setEnabled(true) }
+                        Chip(title: Device.phone ? "Face ID or passcode" : "Touch ID or password", selected: lock.enabled) { lock.setEnabled(true) }
                         if lock.enabled {
                             Button("Lock now") { lock.lock() }.buttonStyle(QuietButtonStyle())
                         }
                     }
-                    Text("Asked for when the app opens, after five minutes in the background, and when the Mac sleeps.")
-                        .font(.system(size: 12)).foregroundStyle(Ink.muted)
+                    Text(Device.phone
+                         ? "Asked for when the app opens and after five minutes in the background."
+                         : "Asked for when the app opens, after five minutes in the background, and when the Mac sleeps.")
+                        .font(.ui(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                     if let problem = lock.problem {
-                        Text(problem).font(.system(size: 12)).foregroundStyle(Ink.alert).fixedSize(horizontal: false, vertical: true)
+                        Text(problem).font(.ui(size: 12)).foregroundStyle(Ink.alert).fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
@@ -804,7 +941,7 @@ struct SettingsView: View {
                         Chip(title: "Off", selected: !model.paymentPrompts) { model.paymentPrompts = false }
                     }
                     Text("When a dividend, interest or rent is due by how a holding pays, the Review page asks what actually arrived. The rest of the Review page is not affected.")
-                        .font(.system(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                        .font(.ui(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                 }
             }
             part("Profiles") {
@@ -814,15 +951,15 @@ struct SettingsView: View {
                     Hairline()
                     ForEach(model.profiles, id: \.id) { sheet in
                         let current = sheet.id == model.spreadsheet?.id
-                        HStack(spacing: 12) {
+                        Row(inset: 34) {
                             ProfileTile(sheet: sheet, size: 32)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(sheet.name.isEmpty ? "Untitled" : sheet.name).font(.system(size: 14, weight: .medium)).foregroundStyle(Ink.text)
-                                if current { Text("Open now").font(.system(size: 12)).foregroundStyle(Ink.muted) }
+                                Text(sheet.name.isEmpty ? "Untitled" : sheet.name).font(.ui(size: 14, weight: .medium)).foregroundStyle(Ink.text)
+                                if current { Text("Open now").font(.ui(size: 12)).foregroundStyle(Ink.muted) }
                             }
-                            Spacer(minLength: 12)
+                        } controls: {
                             if let url = URL(string: sheet.url), !sheet.url.isEmpty {
-                                Button("Open in Google Sheets") { NSWorkspace.shared.open(url) }.buttonStyle(QuietButtonStyle())
+                                Button("Open in Google Sheets") { openInBrowser(url) }.buttonStyle(QuietButtonStyle())
                             }
                             if !current {
                                 Button("Remove") { model.removeProfile(sheet) }.buttonStyle(QuietButtonStyle())
@@ -834,16 +971,17 @@ struct SettingsView: View {
                         Hairline()
                     }
                 }
-                HStack(spacing: 4) {
+                Flow(spacing: 4) {
                     Button("New profile") { model.startNewSpreadsheet() }.buttonStyle(QuietButtonStyle(tint: Ink.text))
                     Button("Look in your Drive for others") { model.refreshProfiles() }.buttonStyle(QuietButtonStyle())
                 }
                 .padding(.leading, -10)
                 if !model.removedProfiles.isEmpty {
                     let count = model.removedProfiles.count
-                    HStack(spacing: 2) {
+                    Row(spacing: 2) {
                         Text("\(count) profile\(count == 1 ? "" : "s") removed from this app. The spreadsheet\(count == 1 ? " is" : "s are") still in your Drive.")
-                            .font(.system(size: 12)).foregroundStyle(Ink.muted)
+                            .font(.ui(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                    } controls: {
                         Button("Show again") { model.restoreRemovedProfiles() }.buttonStyle(QuietButtonStyle())
                     }
                 }
@@ -857,8 +995,10 @@ struct SettingsView: View {
             part("Google account") {
                 Text("Signed in as \(model.account ?? "your Google account").").font(.body13).foregroundStyle(Ink.muted)
                 if confirmingSignOut {
-                    HStack(spacing: 6) {
-                        Text("Sign out on this Mac? Your spreadsheets stay as they are.").font(.body13).foregroundStyle(Ink.text)
+                    Row(spacing: 6) {
+                        Text("Sign out on this \(Device.phone ? "iPhone" : "Mac")? Your spreadsheets stay as they are.")
+                            .font(.body13).foregroundStyle(Ink.text).fixedSize(horizontal: false, vertical: true)
+                    } controls: {
                         Button("Sign out") { model.signOut() }.buttonStyle(QuietButtonStyle(tint: Ink.alert))
                         Button("Stay signed in") { confirmingSignOut = false }.buttonStyle(QuietButtonStyle())
                     }
@@ -878,7 +1018,7 @@ struct SettingsView: View {
     /// One part of the page: its name, a rule, and what is in it.
     private func part<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(title).font(.system(size: 20, weight: .semibold)).tracking(-0.3).foregroundStyle(Ink.text)
+            Text(title).font(.ui(size: 20, weight: .semibold)).tracking(-0.3).foregroundStyle(Ink.text)
             content()
         }
     }
@@ -892,24 +1032,34 @@ struct Hero: View {
             Eyebrow("Net worth")
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(Format.money(view.total.value))
-                    .font(.system(size: 68, weight: .semibold))
-                    .tracking(-2.2)
+                    .font(.ui(size: Device.phone ? 48 : 68, weight: .semibold))
+                    .tracking(Device.phone ? -1.6 : -2.2)
                     .monospacedDigit()
                     .foregroundStyle(Ink.text)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
                 Text(view.viewCurrency)
-                    .font(.system(size: 18, weight: .medium))
+                    .font(.ui(size: 18, weight: .medium))
                     .foregroundStyle(Ink.faint)
             }
-            HStack(alignment: .top, spacing: 34) {
-                stat(view.total.dayChangePartial ? "Today, in part" : "Today",
-                     Format.signedMoney(view.total.dayChange), Format.percent(view.total.dayChangePct),
-                     Ink.change(view.total.dayChange))
-                stat("Total gain", Format.signedMoney(view.total.gain), Format.percent(view.total.gainPct),
-                     Ink.change(view.total.gain))
-                stat("Assets", Format.money(view.assets), "", Ink.text)
-                stat("Debts", Format.money(view.debts), "", Ink.text)
+            let today = stat(view.total.dayChangePartial ? "Today, in part" : "Today",
+                             Format.signedMoney(view.total.dayChange), Format.percent(view.total.dayChangePct),
+                             Ink.change(view.total.dayChange))
+            let gain = stat("Total gain", Format.signedMoney(view.total.gain), Format.percent(view.total.gainPct),
+                            Ink.change(view.total.gain))
+            let assets = stat("Assets", Format.money(view.assets), "", Ink.text)
+            let debts = stat("Debts", Format.money(view.debts), "", Ink.text)
+            if Device.phone {
+                // Two by two: four across is wider than a phone.
+                Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 16) {
+                    GridRow { today; gain }
+                    GridRow { assets; debts }
+                }
+                .padding(.top, 8)
+            } else {
+                HStack(alignment: .top, spacing: 34) { today; gain; assets; debts }
+                    .padding(.top, 8)
             }
-            .padding(.top, 8)
         }
     }
 
@@ -917,12 +1067,14 @@ struct Hero: View {
         VStack(alignment: .leading, spacing: 4) {
             Eyebrow(label)
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(value).font(.system(size: 16, weight: .medium)).monospacedDigit().foregroundStyle(color)
+                Text(value).font(.ui(size: 16, weight: .medium)).monospacedDigit().foregroundStyle(color)
                 if !detail.isEmpty {
-                    Text(detail).font(.system(size: 13)).monospacedDigit().foregroundStyle(Ink.muted)
+                    Text(detail).font(.ui(size: 13)).monospacedDigit().foregroundStyle(Ink.muted)
                 }
             }
+            .lineLimit(1)
         }
+        .frame(maxWidth: Device.phone ? .infinity : nil, alignment: .leading)
     }
 }
 
@@ -975,13 +1127,16 @@ struct HistoryChart: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
                 if let point = hover ?? shown.last {
-                    Text(Format.money(point.value)).font(.system(size: 13, weight: .medium)).monospacedDigit().foregroundStyle(Ink.text)
+                    Text(Format.money(point.value)).font(.ui(size: 13, weight: .medium)).monospacedDigit().foregroundStyle(Ink.text)
                     Text(point.date.formatted(.dateTime.day().month(.abbreviated).year()) + (point.estimated ? " · estimated" : ""))
-                        .font(.system(size: 12)).foregroundStyle(Ink.muted)
+                        .font(.ui(size: 12)).foregroundStyle(Ink.muted)
                 }
                 Spacer()
-                Tabs(options: ChartRange.allCases.map { ($0, $0.rawValue) }, selection: $range)
+                if !Device.phone {
+                    Tabs(options: ChartRange.allCases.map { ($0, $0.rawValue) }, selection: $range)
+                }
             }
+            .lineLimit(1)
             Chart {
                 ForEach(shown) { point in
                     LineMark(x: .value("Date", point.date), y: .value("Net worth", point.value))
@@ -1002,21 +1157,20 @@ struct HistoryChart: View {
             .chartYScale(domain: (low - pad)...(high + pad))
             .chartOverlay { proxy in
                 GeometryReader { geometry in
-                    Rectangle().fill(.clear).contentShape(Rectangle())
-                        .onContinuousHover { phase in
-                            switch phase {
-                            case .active(let location):
-                                let origin = geometry[proxy.plotAreaFrame].origin.x
-                                if let date: Date = proxy.value(atX: location.x - origin) {
-                                    hover = shown.min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }
-                                }
-                            case .ended:
-                                hover = nil
-                            }
+                    let pick: (CGFloat) -> Void = { x in
+                        let origin = geometry[proxy.plotAreaFrame].origin.x
+                        if let date: Date = proxy.value(atX: x - origin) {
+                            hover = shown.min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }
                         }
+                    }
+                    Scrub(pick: pick) { hover = nil }
                 }
             }
             .frame(height: 170)
+            if Device.phone {
+                Tabs(options: ChartRange.allCases.map { ($0, $0.rawValue) }, selection: $range)
+                    .frame(maxWidth: .infinity)
+            }
         }
     }
 }
@@ -1027,13 +1181,21 @@ struct RecapStrip: View {
     var body: some View {
         VStack(spacing: 0) {
             Hairline()
-            HStack(spacing: 0) {
-                cell("1 week", recap.week)
-                cell("1 month", recap.month)
-                cell("This year", recap.yearToDate)
-                cell("1 year", recap.year)
+            if Device.phone {
+                Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 16) {
+                    GridRow { cell("1 week", recap.week); cell("1 month", recap.month) }
+                    GridRow { cell("This year", recap.yearToDate); cell("1 year", recap.year) }
+                }
+                .padding(.vertical, 16)
+            } else {
+                HStack(spacing: 0) {
+                    cell("1 week", recap.week)
+                    cell("1 month", recap.month)
+                    cell("This year", recap.yearToDate)
+                    cell("1 year", recap.year)
+                }
+                .padding(.vertical, 16)
             }
-            .padding(.vertical, 16)
             Hairline()
         }
     }
@@ -1043,9 +1205,9 @@ struct RecapStrip: View {
             Eyebrow(label)
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(Format.signedMoney(change?.amount))
-                    .font(.system(size: 15, weight: .medium)).monospacedDigit()
+                    .font(.ui(size: 15, weight: .medium)).monospacedDigit()
                     .foregroundStyle(change == nil ? Ink.faint : Ink.change(change?.amount))
-                Text(Format.percent(change?.pct)).font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.muted)
+                Text(Format.percent(change?.pct)).font(.ui(size: 12)).monospacedDigit().foregroundStyle(Ink.muted)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1061,11 +1223,30 @@ private struct Figures: View {
     let dayPct: Double?
     var partial = false
     var strong = false
+    /// On a phone: whether today's change, not the gain, sits under the value.
+    var today = false
 
     var body: some View {
+        if Device.phone {
+            VStack(alignment: .trailing, spacing: 3) {
+                Text(Format.money(value))
+                    .font(.ui(size: 14, weight: strong ? .medium : .regular)).monospacedDigit()
+                    .foregroundStyle(Ink.text).lineLimit(1)
+                if today {
+                    pair(day, dayPct, note: partial ? "in part" : nil, small: true)
+                } else {
+                    pair(gain, gainPct, small: true)
+                }
+            }
+        } else {
+            wide
+        }
+    }
+
+    private var wide: some View {
         HStack(spacing: 0) {
             Text(Format.money(value))
-                .font(.system(size: 14, weight: strong ? .medium : .regular)).monospacedDigit()
+                .font(.ui(size: 14, weight: strong ? .medium : .regular)).monospacedDigit()
                 .foregroundStyle(Ink.text)
                 .frame(width: Column.value, alignment: .trailing)
             pair(gain, gainPct).frame(width: Column.gain, alignment: .trailing)
@@ -1074,19 +1255,19 @@ private struct Figures: View {
     }
 
     @ViewBuilder
-    private func pair(_ amount: Double?, _ pct: Double?, note: String? = nil) -> some View {
+    private func pair(_ amount: Double?, _ pct: Double?, note: String? = nil, small: Bool = false) -> some View {
         if let amount {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                if let note { Text(note).font(.system(size: 11)).foregroundStyle(Ink.faint) }
-                Text(Format.signedMoney(amount)).font(.figure).foregroundStyle(Ink.change(amount))
-                Text(Format.percent(pct)).font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.muted)
-                    .frame(minWidth: 46, alignment: .trailing)
+                if let note { Text(note).font(.ui(size: 11)).foregroundStyle(Ink.faint) }
+                Text(Format.signedMoney(amount)).font(small ? .ui(size: 12).monospacedDigit() : .figure).foregroundStyle(Ink.change(amount))
+                Text(Format.percent(pct)).font(.ui(size: 12)).monospacedDigit().foregroundStyle(Ink.muted)
+                    .frame(minWidth: small ? nil : 46, alignment: .trailing)
             }
             // Figures are never broken over two lines.
             .lineLimit(1)
             .fixedSize()
         } else {
-            Text("–").font(.figure).foregroundStyle(Ink.faint)
+            Text("–").font(small ? .ui(size: 12) : .figure).foregroundStyle(Ink.faint)
         }
     }
 }
@@ -1097,6 +1278,7 @@ struct GroupRow: View {
     /// This group's size against the largest, 0 to 1.
     let share: Double
     let isOpen: Bool
+    var today = false
     let toggle: () -> Void
     @State private var hovering = false
 
@@ -1104,26 +1286,26 @@ struct GroupRow: View {
         Button(action: toggle) {
             HStack(spacing: 0) {
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 9, weight: .bold))
+                    .font(.ui(size: 9, weight: .bold))
                     .foregroundStyle(Ink.faint)
                     .rotationEffect(.degrees(isOpen ? 90 : 0))
                     .frame(width: 26, alignment: .leading)
                 VStack(alignment: .leading, spacing: 7) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(name)
-                            .font(.system(size: 15, weight: .medium)).foregroundStyle(Ink.text)
-                        Text("\(line.holdings)").font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.faint)
+                            .font(.ui(size: 15, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
+                        Text("\(line.holdings)").font(.ui(size: 12)).monospacedDigit().foregroundStyle(Ink.faint)
                     }
                     // A flat bar: how big this group is next to the largest.
                     Capsule()
                         .fill(line.value < 0 ? Ink.down : Ink.text)
-                        .frame(width: max(3, 180 * share), height: 3)
+                        .frame(width: max(3, (Device.phone ? 120 : 180) * share), height: 3)
                 }
                 Spacer(minLength: 12)
                 Figures(value: line.value, gain: line.gain, gainPct: line.gainPct, day: line.dayChange,
-                        dayPct: line.dayChangePct, partial: line.dayChangePartial, strong: true)
+                        dayPct: line.dayChangePct, partial: line.dayChangePartial, strong: true, today: today)
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, Column.edge)
             .padding(.vertical, 15)
             .background(RoundedRectangle(cornerRadius: 10).fill(hovering ? Ink.surface : .clear))
             .contentShape(Rectangle())
@@ -1140,6 +1322,7 @@ struct HoldingRow: View {
     /// The portfolio on screen, to find a property's loans and a debt's property.
     var among: PortfolioView?
     let indent: CGFloat
+    var today = false
     let edit: () -> Void
     @State private var hovering = false
     @EnvironmentObject private var model: AppModel
@@ -1264,10 +1447,12 @@ struct HoldingRow: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(holding.name).font(.body14).foregroundStyle(Ink.text).lineLimit(1)
                     if !detail.isEmpty {
-                        Text(detail).font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.muted).lineLimit(1)
+                        Text(detail).font(.ui(size: 12)).monospacedDigit().foregroundStyle(Ink.muted)
+                            .lineLimit(Device.phone ? 3 : 1).multilineTextAlignment(.leading)
                     }
                     if let warning {
-                        Text(warning).font(.system(size: 12)).foregroundStyle(Ink.down).lineLimit(1)
+                        Text(warning).font(.ui(size: 12)).foregroundStyle(Ink.down).lineLimit(Device.phone ? 2 : 1)
+                            .multilineTextAlignment(.leading)
                     }
                 }
                 .padding(.leading, indent)
@@ -1275,13 +1460,13 @@ struct HoldingRow: View {
                 let sign: Double = holding.debt ? -1 : 1
                 if let part {
                     Figures(value: part.value.map { $0 * sign }, gain: part.gain, gainPct: part.gainPct,
-                            day: part.dayChange.map { $0 * sign }, dayPct: part.dayChangePct)
+                            day: part.dayChange.map { $0 * sign }, dayPct: part.dayChangePct, today: today)
                 } else {
                     Figures(value: holding.value.map { $0 * sign }, gain: holding.gain, gainPct: holding.gainPct,
-                            day: holding.dayChange.map { $0 * sign }, dayPct: holding.dayChangePct)
+                            day: holding.dayChange.map { $0 * sign }, dayPct: holding.dayChangePct, today: today)
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, Column.edge)
             .padding(.vertical, 10)
             .background(RoundedRectangle(cornerRadius: 10).fill(hovering ? Ink.surface : .clear))
             .contentShape(Rectangle())

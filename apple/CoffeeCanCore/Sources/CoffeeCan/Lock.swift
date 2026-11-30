@@ -5,7 +5,11 @@
 // spreadsheet is still in the user's Google account, and the app's cache is
 // still a file on the Mac.
 
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
 import LocalAuthentication
 import SwiftUI
 
@@ -30,6 +34,16 @@ final class AppLock: ObservableObject {
         enabled = on
         locked = on
         let app = NotificationCenter.default
+        #if os(iOS)
+        observers = [
+            app.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.leftAt = Date() }
+            },
+            app.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.returned() }
+            },
+        ]
+        #else
         let workspace = NSWorkspace.shared.notificationCenter
         observers = [
             app.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -46,6 +60,7 @@ final class AppLock: ObservableObject {
                 Task { @MainActor in self?.lock() }
             },
         ]
+        #endif
     }
 
     private func returned() {
@@ -80,7 +95,7 @@ final class AppLock: ObservableObject {
         var failure: NSError?
         // Touch ID or a watch when there is one, the Mac's password otherwise.
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &failure) else {
-            problem = "This Mac cannot ask for Touch ID or a password: \(failure?.localizedDescription ?? "no reason given")."
+            problem = "This \(Device.phone ? "iPhone cannot ask for Face ID or a passcode" : "Mac cannot ask for Touch ID or a password"): \(failure?.localizedDescription ?? "no reason given")."
             return
         }
         asking = true
@@ -105,8 +120,8 @@ struct LockView: View {
 
     var body: some View {
         VStack(spacing: 18) {
-            Image(systemName: "lock.fill").font(.system(size: 22, weight: .medium)).foregroundStyle(Ink.muted)
-            Text("Coffee Can is locked").font(.system(size: 20, weight: .semibold)).foregroundStyle(Ink.text)
+            Image(systemName: "lock.fill").font(.ui(size: 22, weight: .medium)).foregroundStyle(Ink.muted)
+            Text("Coffee Can is locked").font(.ui(size: 20, weight: .semibold)).foregroundStyle(Ink.text)
             Button(lock.asking ? "Waiting" : "Unlock") { lock.unlock() }
                 .buttonStyle(PrimaryButtonStyle())
                 .disabled(lock.asking)

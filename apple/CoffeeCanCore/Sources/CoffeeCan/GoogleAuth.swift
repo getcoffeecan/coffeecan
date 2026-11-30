@@ -1,19 +1,27 @@
-// Google sign-in for the Mac app.
+// Google sign-in for the Mac and iPhone apps.
 //
-// OAuth for installed apps with PKCE (RFC 8252). The only scope asked for is
+// OAuth for installed apps with PKCE (RFC 8252). The Mac waits for Google's
+// redirect on a loopback port; the iPhone, where that is not allowed, uses the
+// system sign-in sheet and the client's own URL scheme. The only scope asked for is
 // `drive.file`: files this app created, nothing else in the user's Drive.
 // The refresh token is kept in the keychain and nowhere else.
 
-import AppKit
 import CoffeeCanCore
 import CryptoKit
 import Foundation
-import Network
 import Security
+#if os(macOS)
+import AppKit
+import Network
+#else
+import AuthenticationServices
+import UIKit
+#endif
 
 /// The OAuth client this build signs in with. The repository contains none:
-/// a release build bundles `credentials.json`; a build from source reads the
-/// developer's own from `~/.config/coffee-can/credentials.json`.
+/// a release build bundles `credentials.json`; a Mac build from source reads the
+/// developer's own from `~/.config/coffee-can/credentials.json`. The iPhone
+/// app needs an iOS-type client (no secret) in the same Google Cloud project.
 struct GoogleClient {
     let id: String
     /// Desktop-type clients have one. Google does not treat it as a secret.
@@ -23,11 +31,10 @@ struct GoogleClient {
     static let scope = "https://www.googleapis.com/auth/drive.file"
 
     static func load() -> GoogleClient? {
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        let candidates = [
-            Bundle.main.url(forResource: "credentials", withExtension: "json"),
-            home.appendingPathComponent(".config/coffee-can/credentials.json"),
-        ]
+        var candidates = [Bundle.main.url(forResource: "credentials", withExtension: "json")]
+        #if os(macOS)
+        candidates.append(FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/coffee-can/credentials.json"))
+        #endif
         for url in candidates.compactMap({ $0 }) {
             guard let data = try? Data(contentsOf: url),
                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
@@ -50,7 +57,9 @@ enum SignInError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .noClient:
-            "This build has no Google client ID. Save a Desktop app OAuth client as ~/.config/coffee-can/credentials.json."
+            Device.phone
+                ? "This build has no Google client ID. Save an iOS OAuth client as apple/iOS/credentials.json and build again."
+                : "This build has no Google client ID. Save a Desktop app OAuth client as ~/.config/coffee-can/credentials.json."
         case .cancelled:
             "Sign-in was not completed."
         case .refused(let reason):
@@ -94,6 +103,7 @@ enum Keychain {
     }
 }
 
+#if os(macOS)
 /// Waits on 127.0.0.1 for Google's redirect after the user signs in.
 private final class LoopbackReceiver: @unchecked Sendable {
     private let listener: NWListener
@@ -173,6 +183,43 @@ private final class LoopbackReceiver: @unchecked Sendable {
     }
 }
 
+#else
+/// Shows the system sign-in sheet and waits for Google's redirect to the
+/// client's own URL scheme.
+@MainActor
+private final class SignInSheet: NSObject, ASWebAuthenticationPresentationContextProviding {
+    private var session: ASWebAuthenticationSession?
+
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        return scenes.flatMap(\.windows).first { $0.isKeyWindow } ?? ASPresentationAnchor()
+    }
+
+    /// The query parameters of the redirect, once it arrives.
+    func redirect(from page: URL, scheme: String) async throws -> [String: String] {
+        try await withCheckedThrowingContinuation { continuation in
+            let session = ASWebAuthenticationSession(url: page, callbackURLScheme: scheme) { url, error in
+                if let url {
+                    let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+                    continuation.resume(returning: Dictionary(items.compactMap { item in item.value.map { (item.name, $0) } }) { first, _ in first })
+                } else if let error = error as? ASWebAuthenticationSessionError, error.code == .canceledLogin {
+                    continuation.resume(throwing: SignInError.cancelled)
+                } else {
+                    continuation.resume(throwing: SignInError.refused(error?.localizedDescription ?? "no reply"))
+                }
+            }
+            session.presentationContextProvider = self
+            // The browser's own Google sign-in is reused when there is one.
+            session.prefersEphemeralWebBrowserSession = false
+            self.session = session
+            if !session.start() {
+                continuation.resume(throwing: SignInError.refused("the sign-in page could not be opened"))
+            }
+        }
+    }
+}
+#endif
+
 /// One signed-in Google account. Hands the core access tokens, refreshing
 /// them from the keychain's refresh token when they expire.
 final class GoogleSession: AccessTokens, @unchecked Sendable {
@@ -196,9 +243,15 @@ final class GoogleSession: AccessTokens, @unchecked Sendable {
     /// Opens the browser for the user to sign in and waits for the answer.
     static func signIn() async throws -> GoogleSession {
         guard let client = GoogleClient.load() else { throw SignInError.noClient }
+        #if os(macOS)
         let receiver = try LoopbackReceiver()
         defer { receiver.stop() }
         let redirectURI = "http://127.0.0.1:\(try await receiver.start())"
+        #else
+        // An iOS client's redirect is its id turned round, as a URL scheme.
+        let scheme = client.id.split(separator: ".").reversed().joined(separator: ".")
+        let redirectURI = "\(scheme):/oauth2redirect"
+        #endif
 
         let verifier = random()
         let challenge = base64URL(Data(SHA256.hash(data: Data(verifier.utf8))))
@@ -216,9 +269,13 @@ final class GoogleSession: AccessTokens, @unchecked Sendable {
             URLQueryItem(name: "prompt", value: "consent"),
         ]
         let signInPage = url.url!
+        #if os(macOS)
         await MainActor.run { _ = NSWorkspace.shared.open(signInPage) }
-
         let answer = try await receiver.redirect()
+        #else
+        let sheet = await SignInSheet()
+        let answer = try await sheet.redirect(from: signInPage, scheme: scheme)
+        #endif
         if let error = answer["error"] {
             throw error == "access_denied" ? SignInError.cancelled : SignInError.refused(error)
         }
@@ -245,7 +302,7 @@ final class GoogleSession: AccessTokens, @unchecked Sendable {
         return session
     }
 
-    /// Forgets the account on this Mac and asks Google to revoke the grant.
+    /// Forgets the account on this device and asks Google to revoke the grant.
     func signOut() {
         Keychain.delete()
         var request = URLRequest(url: URL(string: "https://oauth2.googleapis.com/revoke")!)

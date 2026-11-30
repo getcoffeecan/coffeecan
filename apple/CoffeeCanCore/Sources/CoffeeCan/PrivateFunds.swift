@@ -37,16 +37,16 @@ struct PrivateFundsView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Text(Format.money(total.unfunded))
-                    .font(.system(size: 60, weight: .semibold))
+                    .font(.ui(size: Device.phone ? 48 : 60, weight: .semibold))
                     .tracking(-2)
                     .monospacedDigit()
                     .foregroundStyle(Ink.text)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("still to be called").font(.system(size: 16, weight: .medium)).foregroundStyle(Ink.muted)
-                    Text("of \(Format.money(total.commitment)) committed").font(.system(size: 13)).foregroundStyle(Ink.faint)
+                    Text("still to be called").font(.ui(size: 16, weight: .medium)).foregroundStyle(Ink.muted)
+                    Text("of \(Format.money(total.commitment)) committed").font(.ui(size: 13)).foregroundStyle(Ink.faint)
                 }
             }
-            HStack(alignment: .top, spacing: 34) {
+            Stats {
                 stat("Paid in", Format.money(total.called))
                 stat("Paid back", Format.money(total.distributed))
                 stat("Value now", Format.money(total.value))
@@ -60,7 +60,7 @@ struct PrivateFundsView: View {
     private func stat(_ label: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Eyebrow(label)
-            Text(value).font(.system(size: 16, weight: .medium)).monospacedDigit().foregroundStyle(Ink.text)
+            Text(value).font(.ui(size: 16, weight: .medium)).monospacedDigit().foregroundStyle(Ink.text)
         }
     }
 
@@ -79,6 +79,8 @@ struct PrivateFundsView: View {
             HStack(spacing: 0) {
                 Eyebrow("Fund")
                 Spacer()
+                if Device.phone { Eyebrow("Value · Multiple") }
+                if !Device.phone {
                 Eyebrow("Committed").frame(width: FundColumn.money, alignment: .trailing)
                 Eyebrow("Paid in").frame(width: FundColumn.money, alignment: .trailing)
                 Eyebrow("To call").frame(width: FundColumn.money, alignment: .trailing)
@@ -87,8 +89,9 @@ struct PrivateFundsView: View {
                 Eyebrow("Back").frame(width: FundColumn.small, alignment: .trailing)
                 Eyebrow("Multiple").frame(width: FundColumn.small + 10, alignment: .trailing)
                 Eyebrow("A year").frame(width: FundColumn.small + 6, alignment: .trailing)
+                }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, Device.rowEdge)
             .padding(.bottom, 8)
             Hairline()
             ForEach(result.funds, id: \.holdingId) { fund in
@@ -121,14 +124,41 @@ private struct FundLine: View {
     @State private var hovering = false
 
     var body: some View {
+        let named = VStack(alignment: .leading, spacing: 3) {
+            Text(name).font(.ui(size: strong ? 15 : 14, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
+            if !detail.isEmpty {
+                Text(detail).font(.ui(size: 12)).foregroundStyle(Ink.muted).lineLimit(Device.phone ? 2 : 1)
+                    .multilineTextAlignment(.leading)
+            }
+        }
         Button(action: action ?? {}) {
             HStack(spacing: 0) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(name).font(.system(size: strong ? 15 : 14, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
-                    if !detail.isEmpty {
-                        Text(detail).font(.system(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
+                if Device.phone {
+                    // Eight columns do not fit: the value and multiple beside the
+                    // name, the rest as small figures underneath.
+                    VStack(alignment: .leading, spacing: 9) {
+                        HStack(alignment: .top, spacing: 0) {
+                            named
+                            Spacer(minLength: 12)
+                            VStack(alignment: .trailing, spacing: 3) {
+                                Text(Format.money(measure.value)).font(.ui(size: 14, weight: .medium)).monospacedDigit().foregroundStyle(Ink.text)
+                                Text(times(measure.tvpi)).font(.ui(size: 12)).monospacedDigit().foregroundStyle(Ink.muted)
+                            }
+                            .lineLimit(1).fixedSize()
+                        }
+                        HStack(spacing: 8) {
+                            Mini(label: "Committed", value: Format.money(measure.commitment), color: Ink.muted)
+                            Mini(label: "Paid in", value: Format.money(measure.called))
+                            Mini(label: "To call", value: measure.unfunded >= 0.5 ? Format.money(measure.unfunded) : "–")
+                        }
+                        HStack(spacing: 8) {
+                            Mini(label: "Paid back", value: measure.distributed >= 0.5 ? Format.money(measure.distributed) : "–", color: Ink.muted)
+                            Mini(label: "Back", value: times(measure.dpi), color: Ink.muted)
+                            Mini(label: "A year", value: measure.irrPct.map { Format.percent($0) } ?? "–")
+                        }
                     }
-                }
+                } else {
+                named
                 Spacer(minLength: 12)
                 figure(Format.money(measure.commitment), Ink.muted, FundColumn.money)
                 figure(Format.money(measure.called), Ink.text, FundColumn.money)
@@ -138,8 +168,9 @@ private struct FundLine: View {
                 figure(times(measure.dpi), Ink.muted, FundColumn.small)
                 figure(times(measure.tvpi), Ink.text, FundColumn.small + 10)
                 figure(measure.irrPct.map { Format.percent($0) } ?? "–", measure.irrPct == nil ? Ink.faint : Ink.text, FundColumn.small + 6)
+                }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, Device.rowEdge)
             .padding(.vertical, strong ? 13 : 10)
             .background(RoundedRectangle(cornerRadius: 10).fill(hovering && action != nil ? Ink.surface : .clear))
             .contentShape(Rectangle())
@@ -154,7 +185,7 @@ private struct FundLine: View {
     }
 
     private func figure(_ text: String, _ color: Color, _ width: CGFloat) -> some View {
-        Text(text).font(.system(size: 14, weight: strong ? .medium : .regular)).monospacedDigit().foregroundStyle(color)
+        Text(text).font(.ui(size: 14, weight: strong ? .medium : .regular)).monospacedDigit().foregroundStyle(color)
             .lineLimit(1).fixedSize().frame(width: width, alignment: .trailing)
     }
 }

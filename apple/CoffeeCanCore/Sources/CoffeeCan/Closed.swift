@@ -53,16 +53,16 @@ struct ClosedView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Text(Format.signedMoney(total.gain))
-                    .font(.system(size: 60, weight: .semibold))
+                    .font(.ui(size: Device.phone ? 48 : 60, weight: .semibold))
                     .tracking(-2)
                     .monospacedDigit()
                     .foregroundStyle(Ink.text)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("realised").font(.system(size: 16, weight: .medium)).foregroundStyle(Ink.muted)
-                    Text("on \(total.measured) sold lot\(total.measured == 1 ? "" : "s")").font(.system(size: 13)).foregroundStyle(Ink.faint)
+                    Text("realised").font(.ui(size: 16, weight: .medium)).foregroundStyle(Ink.muted)
+                    Text("on \(total.measured) sold lot\(total.measured == 1 ? "" : "s")").font(.ui(size: 13)).foregroundStyle(Ink.faint)
                 }
             }
-            HStack(alignment: .top, spacing: 34) {
+            Stats {
                 stat("Return in all", total.simplePct.map { Format.percent($0) } ?? "–")
                 stat("A year", total.annualPct.map { Format.percent($0) } ?? "–")
                 stat("Cost", Format.money(total.cost))
@@ -76,7 +76,7 @@ struct ClosedView: View {
     private func stat(_ label: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Eyebrow(label)
-            Text(value).font(.system(size: 16, weight: .medium)).monospacedDigit().foregroundStyle(Ink.text)
+            Text(value).font(.ui(size: 16, weight: .medium)).monospacedDigit().foregroundStyle(Ink.text)
         }
     }
 
@@ -97,7 +97,7 @@ struct ClosedView: View {
 
     private var controls: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Field(label: "", text: $search, prompt: "Search: a name, an account, an owner, a year, a word from a note")
+            Field(label: "", text: $search, prompt: Device.phone ? "Search: a name, an account, a year" : "Search: a name, an account, an owner, a year, a word from a note")
                 .frame(maxWidth: 460)
             HStack(spacing: 10) {
                 Text("By").font(.body13).foregroundStyle(Ink.faint)
@@ -113,14 +113,17 @@ struct ClosedView: View {
             HStack(spacing: 0) {
                 Eyebrow(Self.cuts.first { $0.0 == by }?.1 ?? "")
                 Spacer()
+                if Device.phone { Eyebrow("Gain · Return") }
+                if !Device.phone {
                 Eyebrow("Cost").frame(width: ClosedColumn.money, alignment: .trailing)
                 Eyebrow("Proceeds").frame(width: ClosedColumn.money, alignment: .trailing)
                 Eyebrow("Income").frame(width: ClosedColumn.money, alignment: .trailing)
                 Eyebrow("Gain").frame(width: ClosedColumn.money, alignment: .trailing)
                 Eyebrow("Return").frame(width: ClosedColumn.rate, alignment: .trailing)
                 Eyebrow("A year").frame(width: ClosedColumn.rate, alignment: .trailing)
+                }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, Device.rowEdge)
             .padding(.bottom, 8)
             Hairline()
             ForEach(result.groups, id: \.label) { group in
@@ -186,18 +189,44 @@ private struct ClosedLine: View {
             HStack(spacing: 0) {
                 if let chevron {
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 9, weight: .bold))
+                        .font(.ui(size: 9, weight: .bold))
                         .foregroundStyle(Ink.faint)
                         .rotationEffect(.degrees(chevron ? 90 : 0))
                         .frame(width: 26, alignment: .leading)
                 }
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(name).font(.system(size: strong ? 15 : 14, weight: strong ? .medium : .regular))
+                let named = VStack(alignment: .leading, spacing: 3) {
+                    Text(name).font(.ui(size: strong ? 15 : 14, weight: strong ? .medium : .regular))
                         .foregroundStyle(Ink.text).lineLimit(1)
                     if !detail.isEmpty {
-                        Text(detail).font(.system(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
+                        Text(detail).font(.ui(size: 12)).foregroundStyle(Ink.muted).lineLimit(Device.phone ? 3 : 1)
+                            .multilineTextAlignment(.leading)
                     }
                 }
+                if Device.phone {
+                    // The gain and return beside the name, the rest underneath.
+                    VStack(alignment: .leading, spacing: 9) {
+                        HStack(alignment: .top, spacing: 0) {
+                            named
+                            Spacer(minLength: 12)
+                            VStack(alignment: .trailing, spacing: 3) {
+                                Text(known ? Format.signedMoney(measure.gain) : "–")
+                                    .font(.ui(size: 14, weight: strong ? .medium : .regular)).monospacedDigit()
+                                    .foregroundStyle(known ? Ink.change(measure.gain) : Ink.faint)
+                                Text(measure.simplePct.map { Format.percent($0) } ?? "–")
+                                    .font(.ui(size: 12)).monospacedDigit().foregroundStyle(Ink.muted)
+                            }
+                            .lineLimit(1).fixedSize()
+                        }
+                        HStack(spacing: 8) {
+                            Mini(label: "Cost", value: cost > 0 ? Format.money(cost) : "–", color: Ink.muted)
+                            Mini(label: "Proceeds", value: Format.money(measure.proceeds))
+                            Mini(label: "Income", value: abs(measure.income) >= 0.5 ? Format.money(measure.income) : "–", color: Ink.muted)
+                            Mini(label: "A year", value: measure.annualPct.map { Format.percent($0) } ?? "–")
+                        }
+                    }
+                    .padding(.leading, chevron == nil ? 26 : 0)
+                } else {
+                named
                 .padding(.leading, chevron == nil ? 26 : 0)
                 Spacer(minLength: 12)
                 figure(cost > 0 ? Format.money(cost) : "–", Ink.muted, ClosedColumn.money)
@@ -206,8 +235,9 @@ private struct ClosedLine: View {
                 figure(known ? Format.signedMoney(measure.gain) : "–", known ? Ink.change(measure.gain) : Ink.faint, ClosedColumn.money)
                 figure(measure.simplePct.map { Format.percent($0) } ?? "–", measure.simplePct == nil ? Ink.faint : Ink.text, ClosedColumn.rate)
                 figure(measure.annualPct.map { Format.percent($0) } ?? "–", measure.annualPct == nil ? Ink.faint : Ink.text, ClosedColumn.rate)
+                }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, Device.rowEdge)
             .padding(.vertical, strong ? 13 : 9)
             .background(RoundedRectangle(cornerRadius: 10).fill(hovering && action != nil ? Ink.surface : .clear))
             .contentShape(Rectangle())
@@ -218,7 +248,7 @@ private struct ClosedLine: View {
     }
 
     private func figure(_ text: String, _ color: Color, _ width: CGFloat) -> some View {
-        Text(text).font(.system(size: 14)).monospacedDigit().foregroundStyle(color)
+        Text(text).font(.ui(size: 14)).monospacedDigit().foregroundStyle(color)
             .lineLimit(1).fixedSize().frame(width: width, alignment: .trailing)
     }
 }

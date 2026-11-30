@@ -76,11 +76,11 @@ struct ReviewView: View {
                     ForEach(done) { entry in
                         HStack(spacing: 12) {
                             tick(on: true)
-                            Text(entry.name).font(.system(size: 14)).foregroundStyle(Ink.muted).strikethrough(color: Ink.faint)
-                            Text(entry.what).font(.system(size: 12)).foregroundStyle(Ink.faint)
-                            Spacer()
+                            Text(entry.name).font(.ui(size: 14)).foregroundStyle(Ink.muted).strikethrough(color: Ink.faint)
+                            Text(entry.what).font(.ui(size: 12)).foregroundStyle(Ink.faint).lineLimit(1)
+                            Spacer(minLength: 0)
                         }
-                        .padding(.horizontal, 12).padding(.vertical, 9)
+                        .padding(.horizontal, Device.rowEdge).padding(.vertical, 9)
                         Hairline()
                     }
                 }
@@ -89,14 +89,14 @@ struct ReviewView: View {
                 section("Worth completing") {
                     ForEach(result.gaps, id: \.kind) { gap in
                         VStack(alignment: .leading, spacing: 8) {
-                            Text(title(gap.kind)).font(.system(size: 14)).foregroundStyle(Ink.text)
+                            Text(title(gap.kind)).font(.ui(size: 14)).foregroundStyle(Ink.text)
                             Flow(spacing: 5) {
                                 ForEach(gap.holdings, id: \.holdingId) { holding in
                                     Chip(title: holding.name) { edit(holding.holdingId) }
                                 }
                             }
                         }
-                        .padding(.horizontal, 12).padding(.vertical, 12)
+                        .padding(.horizontal, Device.rowEdge).padding(.vertical, 12)
                         Hairline()
                     }
                 }
@@ -117,18 +117,18 @@ struct ReviewView: View {
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 if left == 0 {
-                    Image(systemName: "checkmark.circle.fill").font(.system(size: 44, weight: .medium)).foregroundStyle(Ink.up)
+                    Image(systemName: "checkmark.circle.fill").font(.ui(size: 44, weight: .medium)).foregroundStyle(Ink.up)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("All up to date").font(.system(size: 28, weight: .semibold)).tracking(-0.5).foregroundStyle(Ink.text)
-                        Text("Nothing needs a look.").font(.system(size: 13)).foregroundStyle(Ink.faint)
+                        Text("All up to date").font(.ui(size: 28, weight: .semibold)).tracking(-0.5).foregroundStyle(Ink.text)
+                        Text("Nothing needs a look.").font(.ui(size: 13)).foregroundStyle(Ink.faint)
                     }
                 } else {
                     Text("\(left)")
-                        .font(.system(size: 60, weight: .semibold)).tracking(-2).monospacedDigit().foregroundStyle(Ink.text)
+                        .font(.ui(size: Device.phone ? 48 : 60, weight: .semibold)).tracking(-2).monospacedDigit().foregroundStyle(Ink.text)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(left == 1 ? "thing to look at" : "things to look at").font(.system(size: 16, weight: .medium)).foregroundStyle(Ink.muted)
+                        Text(left == 1 ? "thing to look at" : "things to look at").font(.ui(size: 16, weight: .medium)).foregroundStyle(Ink.muted)
                         if !done.isEmpty {
-                            Text("\(done.count) done just now").font(.system(size: 13)).foregroundStyle(Ink.faint)
+                            Text("\(done.count) done just now").font(.ui(size: 13)).foregroundStyle(Ink.faint)
                         }
                     }
                 }
@@ -141,7 +141,7 @@ struct ReviewView: View {
                         Capsule().fill(Ink.up).frame(width: geometry.size.width * CGFloat(done.count) / CGFloat(total))
                     }
                 }
-                .frame(width: 260, height: 4)
+                .frame(width: Device.phone ? nil : 260, height: 4)
             }
             Text("Prices from the market look after themselves. What you type by hand, a balance, a property's value, a private fund, comes back here when it has sat a while: balances after about a month, other values after about three. Tick it if it is still right, or type the new figure.")
                 .font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
@@ -159,7 +159,7 @@ struct ReviewView: View {
                     Button(trailing.0, action: trailing.1).buttonStyle(QuietButtonStyle())
                 }
             }
-            .padding(.horizontal, 12).padding(.bottom, 8)
+            .padding(.horizontal, Device.rowEdge).padding(.bottom, 8)
             Hairline()
             content()
         }
@@ -173,7 +173,7 @@ struct ReviewView: View {
             Circle().strokeBorder(on ? Ink.up : Ink.line, lineWidth: 1.5)
             if on {
                 Circle().fill(Ink.up)
-                Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(Ink.background)
+                Image(systemName: "checkmark").font(.ui(size: 10, weight: .bold)).foregroundStyle(Ink.background)
             }
         }
         .frame(width: 22, height: 22)
@@ -187,16 +187,16 @@ struct ReviewView: View {
             : days == 0 ? "Matures today." : "Matures in \(days) day\(days == 1 ? "" : "s"), on \(when)."
         return HStack(spacing: 12) {
             Image(systemName: days < 0 ? "clock.badge.exclamationmark" : "clock")
-                .font(.system(size: 14)).foregroundStyle(days < 0 ? Ink.down : Ink.muted).frame(width: 22)
+                .font(.ui(size: 14)).foregroundStyle(days < 0 ? Ink.down : Ink.muted).frame(width: 22)
             VStack(alignment: .leading, spacing: 3) {
-                Text(item.name).font(.system(size: 14, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
-                Text(detail).font(.system(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
+                Text(item.name).font(.ui(size: 14, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
+                Text(detail).font(.ui(size: 12)).foregroundStyle(Ink.muted).lineLimit(Device.phone ? 4 : 1)
             }
             Spacer(minLength: 12)
             Text(Format.money(item.value)).font(.figure).foregroundStyle(Ink.text)
             Button("Open") { edit(item.holdingId) }.buttonStyle(QuietButtonStyle())
         }
-        .padding(.horizontal, 12).padding(.vertical, 10)
+        .padding(.horizontal, Device.rowEdge).padding(.vertical, 10)
     }
 
     private static let months = ["January", "February", "March", "April", "May", "June", "July", "August",
@@ -208,32 +208,44 @@ struct ReviewView: View {
         let number: Int = payment.month.split(separator: "-").last.flatMap { Int($0) } ?? 0
         let month: String = (1...12).contains(number) ? Self.months[number - 1] : payment.month
         let what = payment.kind == "rent" ? "Rent" : payment.kind == "interest" ? "Interest" : "Dividend"
-        return HStack(spacing: 10) {
-            Image(systemName: "arrow.down.circle").font(.system(size: 15)).foregroundStyle(Ink.muted).frame(width: 22)
+        return Row(spacing: 10, inset: 32) {
+            Image(systemName: "arrow.down.circle").font(.ui(size: 15)).foregroundStyle(Ink.muted).frame(width: 22)
             VStack(alignment: .leading, spacing: 3) {
-                Text(payment.name).font(.system(size: 14, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
-                Text("\(what) due in \(month). How much arrived?").font(.system(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
+                Text(payment.name).font(.ui(size: 14, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
+                Text("\(what) due in \(month). How much arrived?").font(.ui(size: 12)).foregroundStyle(Ink.muted).lineLimit(Device.phone ? 2 : 1)
             }
-            Spacer(minLength: 12)
+            if Device.phone {
+                // Beside the name: the line of fields below has no room for it.
+                Spacer(minLength: 4)
+                dismiss(payment, month: month, working: working)
+            }
+        } controls: {
             if !model.hideBalances {
                 Field(label: "", text: Binding(get: { paidAmount[payment.key] ?? plain(payment.amount) }, set: { paidAmount[payment.key] = $0 }),
                       kind: .number, prompt: plain(payment.amount))
-                    .frame(width: 104)
-                Text(payment.currency).font(.system(size: 12)).foregroundStyle(Ink.faint).frame(width: 30, alignment: .leading)
+                    .frame(width: Device.phone ? 96 : 104)
+                if !Device.phone {
+                    Text(payment.currency).font(.ui(size: 12)).foregroundStyle(Ink.faint).frame(width: 30, alignment: .leading)
+                }
             }
             Field(label: "", text: Binding(get: { paidDate[payment.key] ?? Dates.show(payment.date) }, set: { paidDate[payment.key] = $0 }),
                   kind: .date, prompt: Dates.show(payment.date))
-                .frame(width: 112)
+                .frame(width: Device.phone ? 124 : 112)
+            if Device.phone { Spacer(minLength: 0) }
             Button(working ? "Saving" : "Record") { record(payment) }
                 .buttonStyle(QuietButtonStyle(tint: Ink.text)).disabled(working)
-            Button("Dismiss") {
-                model.skipPayment(payment)
-                done.append(Finished(id: payment.key, name: payment.name, what: "dismissed for \(month)"))
-            }
-            .buttonStyle(QuietButtonStyle()).disabled(working)
-            .help("Not paid, or already recorded: stop asking about \(month)")
+            if !Device.phone { dismiss(payment, month: month, working: working) }
         }
-        .padding(.horizontal, 12).padding(.vertical, 8)
+        .padding(.horizontal, Device.rowEdge).padding(.vertical, Device.phone ? 12 : 8)
+    }
+
+    private func dismiss(_ payment: ExpectedPayment, month: String, working: Bool) -> some View {
+        Button("Dismiss") {
+            model.skipPayment(payment)
+            done.append(Finished(id: payment.key, name: payment.name, what: "dismissed for \(month)"))
+        }
+        .buttonStyle(QuietButtonStyle()).disabled(working)
+        .help("Not paid, or already recorded: stop asking about \(month)")
     }
 
     /// Adds the payment to what the holding is recorded as having paid.
@@ -273,37 +285,45 @@ struct ReviewView: View {
         let working = busy.contains(item.holdingId)
         let entered = typed[item.holdingId] ?? ""
         let changed = parseNumber(entered).map { $0 != item.typed } ?? false
-        return HStack(spacing: 12) {
+        return Row(spacing: Device.phone ? 8 : 12, inset: 30) {
             Button { confirm([item]) } label: { tick(on: working) }
                 .buttonStyle(.plain)
                 .disabled(working)
                 .help("Still right")
             VStack(alignment: .leading, spacing: 3) {
-                Text(item.name).font(.system(size: 14, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
-                Text("\(what) \(age)").font(.system(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
+                Text(item.name).font(.ui(size: 14, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
+                Text("\(what) \(age)").font(.ui(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
             }
-            Spacer(minLength: 12)
+        } controls: {
             if let current = item.typed, !model.hideBalances {
                 // One figure stands for the whole holding: retype it here.
                 Field(label: "", text: Binding(get: { typed[item.holdingId] ?? plain(current) }, set: { typed[item.holdingId] = $0 }),
                       kind: .number, prompt: plain(current)) {
                     if changed { update(item) }
                 }
-                .frame(width: 130)
-                Text(item.currency).font(.system(size: 12)).foregroundStyle(Ink.faint).frame(width: 34, alignment: .leading)
-                Button("Update") { update(item) }
-                    .buttonStyle(QuietButtonStyle(tint: Ink.text))
-                    .disabled(!changed || working)
-                    .opacity(changed ? 1 : 0)
+                .frame(width: Device.phone ? 100 : 130)
+                Text(item.currency).font(.ui(size: 12)).foregroundStyle(Ink.faint)
+                    .frame(width: Device.phone ? nil : 34, alignment: .leading)
+                if Device.phone { Spacer(minLength: 0) }
+                if changed || !Device.phone {
+                    Button("Update") { update(item) }
+                        .buttonStyle(QuietButtonStyle(tint: Ink.text))
+                        .disabled(!changed || working)
+                        .opacity(changed ? 1 : 0)
+                }
             } else {
                 Text(Format.money(item.value)).font(.figure).foregroundStyle(Ink.text)
+                if Device.phone { Spacer(minLength: 0) }
             }
-            // The same as the circle, spelled out.
-            Button("Still right") { confirm([item]) }
-                .buttonStyle(QuietButtonStyle(tint: Ink.text)).disabled(working)
+            // The same as the circle, spelled out. On a phone the circle is enough
+            // once a new figure is being typed.
+            if !(Device.phone && changed) {
+                Button("Still right") { confirm([item]) }
+                    .buttonStyle(QuietButtonStyle(tint: Ink.text)).disabled(working)
+            }
             Button("Open") { edit(item.holdingId) }.buttonStyle(QuietButtonStyle())
         }
-        .padding(.horizontal, 12).padding(.vertical, 8)
+        .padding(.horizontal, Device.rowEdge).padding(.vertical, Device.phone ? 12 : 8)
     }
 
     private func title(_ kind: String) -> String {
