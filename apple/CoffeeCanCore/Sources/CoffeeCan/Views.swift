@@ -7,10 +7,14 @@ import SwiftUI
 
 struct RootView: View {
     @StateObject private var model = AppModel()
+    @StateObject private var lock = AppLock()
 
     var body: some View {
         ZStack {
             Ink.background.ignoresSafeArea()
+            // Kept in place while locked, so nothing typed is lost; only
+            // hidden and out of reach.
+            Group {
             switch model.stage {
             case .signedOut, .signingIn:
                 SignInView()
@@ -23,8 +27,13 @@ struct RootView: View {
             case .ready:
                 PortfolioScreen()
             }
+            }
+            .opacity(lock.locked ? 0 : 1)
+            .disabled(lock.locked)
+            if lock.locked { LockView() }
         }
         .environmentObject(model)
+        .environmentObject(lock)
         .frame(minWidth: 1000, minHeight: 620)
         .preferredColorScheme(nil)
         .onAppear { model.start() }
@@ -624,6 +633,7 @@ struct SidebarItem: View {
 /// spreadsheet, the view currency, and sign-out.
 struct AccountPanel: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var lock: AppLock
     let manageAccounts: () -> Void
     let close: () -> Void
 
@@ -649,6 +659,23 @@ struct AccountPanel: View {
                             close()
                         }
                     }
+                }
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Eyebrow("Lock the app")
+                HStack(spacing: 5) {
+                    Chip(title: "Off", selected: !lock.enabled) { lock.setEnabled(false) }
+                    Chip(title: "Touch ID or password", selected: lock.enabled) { lock.setEnabled(true) }
+                    if lock.enabled {
+                        Button("Lock now") {
+                            close()
+                            lock.lock()
+                        }
+                        .buttonStyle(QuietButtonStyle())
+                    }
+                }
+                if let problem = lock.problem {
+                    Text(problem).font(.system(size: 12)).foregroundStyle(Ink.alert).fixedSize(horizontal: false, vertical: true)
                 }
             }
             VStack(alignment: .leading, spacing: 8) {
