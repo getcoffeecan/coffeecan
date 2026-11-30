@@ -288,6 +288,9 @@ struct ReviewView: View {
             } else {
                 Text(Format.money(item.value)).font(.figure).foregroundStyle(Ink.text)
             }
+            // The same as the circle, spelled out.
+            Button("Still right") { confirm([item]) }
+                .buttonStyle(QuietButtonStyle(tint: Ink.text)).disabled(working)
             Button("Open") { edit(item.holdingId) }.buttonStyle(QuietButtonStyle())
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
