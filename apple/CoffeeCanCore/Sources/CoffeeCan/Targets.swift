@@ -170,7 +170,7 @@ struct TargetsView: View {
         if result.unassigned.value > 0 {
             lines.append("Some holdings are in no group. Edit the plan to give them one, or leave them out of target plans from their own page.")
         }
-        lines.append("Drift is how far the actual share is from the target, as a percent of the target. It is marked when it is beyond the group's band. To rebalance is what to buy (+) or sell (−) to be back on target.")
+        lines.append("Drift is how far the actual share is from the target, as a percent of the target. Beyond the group's band it is coloured: green when over the target, red when under. To rebalance is what to buy (+) or sell (−) to be back on target.")
         lines.append("A property counts at what you own of it, its value less the mortgage on it.")
         if result.leftOut > 0.5 {
             lines.append("Left out of target plans: \(Format.money(result.leftOut)) \(view.viewCurrency).")
@@ -363,30 +363,26 @@ private struct TargetLine: View {
         .onHover { hovering = $0 }
     }
 
-    /// The drift, with a mark when it is beyond the band. Over and under
-    /// are marked alike: neither is good or bad in itself.
+    /// The drift: grey inside the band; beyond it, green when over the
+    /// target and red when under.
     @ViewBuilder
     private var drift: some View {
         if let value = row.driftPct {
             let text = "\(value >= 0 ? "+" : "−")\(abs(value).formatted(.number.precision(.fractionLength(0...1))))%"
             if row.outside {
-                Text("\(value >= 0 ? "over" : "under")  \(text)")
-                    .font(.system(size: 13, weight: .semibold)).monospacedDigit()
-                    .foregroundStyle(Ink.background)
+                Text(text)
+                    .font(.system(size: 14, weight: .semibold)).monospacedDigit()
+                    .foregroundStyle(value >= 0 ? Ink.up : Ink.down)
                     .lineLimit(1).fixedSize()
-                    .padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(Capsule().fill(Ink.text))
                     .help("Beyond its band of \(share(row.bandPct))")
             } else {
                 Text(text).font(.system(size: 14)).monospacedDigit().foregroundStyle(Ink.muted)
                     .help("Inside its band of \(share(row.bandPct))")
             }
         } else if row.outside {
-            Text("no target").font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Ink.background)
+            Text("no target").font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(Ink.down)
                 .lineLimit(1).fixedSize()
-                .padding(.horizontal, 8).padding(.vertical, 3)
-                .background(Capsule().fill(Ink.text))
         } else {
             Text("–").font(.system(size: 14)).foregroundStyle(Ink.faint)
         }
