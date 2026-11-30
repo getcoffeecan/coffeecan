@@ -12,8 +12,9 @@
 //! 4. A yield: that percent of today's value over a year, split the same
 //!    way.
 //!
-//! A holding with none of these that probably pays something is listed as
-//! missing, unless its yield is set to zero: that says it pays nothing.
+//! Any other holding is listed as missing, since anything owned may pay
+//! something, unless its yield is set to zero: that says it pays nothing.
+//! Gold is the one exception and is never asked about.
 //!
 //! Debts are left out: interest paid is a cost, not income turned negative.
 
@@ -65,15 +66,15 @@ pub struct IncomeGroup {
     pub holdings: Vec<IncomeRow>,
 }
 
-/// A holding that probably pays something, with nothing entered to say what.
+/// A holding with nothing entered to say what it pays, or that it pays nothing.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct IncomeMissing {
     pub holding_id: String,
     pub name: String,
     pub value: Option<f64>,
-    /// What is wanting: `rate` for cash that earns interest, such as a money
-    /// market fund or a savings account, or `payout` for a yield or dividend.
+    /// What is wanting: `rate` for cash, such as a bank account or a money
+    /// market fund, or `payout` for a yield or dividend on anything else.
     pub wanting: String,
 }
 
@@ -180,26 +181,6 @@ fn source(holding: &HoldingView, method: &Method) -> &'static str {
     }
 }
 
-/// Cash of a kind that earns interest: a money market fund or a savings
-/// account. A checking account often earns none, so it is not asked about.
-fn earns_interest(holding: &HoldingView) -> bool {
-    let subtype = holding.subtype.trim().to_ascii_lowercase();
-    holding.asset_type.trim().eq_ignore_ascii_case("cash")
-        && (subtype.contains("money market") || subtype.contains("saving"))
-}
-
-/// A business that is owned, or money lent privately: both usually pay
-/// their owner something, whatever they are valued at. Private credit is
-/// known by its type or subtype, as the user wrote it.
-fn pays_owners(holding: &HoldingView) -> bool {
-    let kind = holding.asset_type.trim().to_ascii_lowercase();
-    let subtype = holding.subtype.trim().to_ascii_lowercase();
-    kind == "business ownership"
-        || [kind.as_str(), subtype.as_str()]
-            .iter()
-            .any(|label| label.contains("credit") || label.contains("lending"))
-}
-
 /// Whether income is paid in the calendar month of `month`.
 fn pays_in(holding: &HoldingView, month: i64) -> bool {
     holding.pay_months.is_empty()
@@ -289,15 +270,20 @@ pub fn income(view: &PortfolioView, query: &IncomeQuery, today: i64) -> Income {
     let mut missing = Vec::new();
     for (index, holding) in view.holdings.iter().enumerate().filter(|(_, h)| !h.debt) {
         let Some(method) = method(holding, today) else {
-            let wanting = if earns_interest(holding) {
-                Some("rate")
-            } else if performance::income_likely(holding) || pays_owners(holding) {
-                Some("payout")
-            } else {
+            // Anything owned may pay something: a fund, a partnership, a
+            // business. Only gold is not asked about.
+            let kind = holding.asset_type.trim();
+            let wanting = if kind.eq_ignore_ascii_case("gold") {
                 None
+            } else if kind.eq_ignore_ascii_case("cash") {
+                Some("rate")
+            } else {
+                Some("payout")
             };
-            // A yield of zero is the user saying it pays nothing.
-            let pays_nothing = holding.yield_pct == Some(0.0);
+            // A yield or a monthly income of zero is the user saying it
+            // pays nothing.
+            let pays_nothing =
+                holding.yield_pct == Some(0.0) || holding.income_monthly == Some(0.0);
             if let Some(wanting) = wanting.filter(|_| holding.quantity != 0.0 && !pays_nothing) {
                 missing.push(IncomeMissing {
                     holding_id: holding.id.clone(),
@@ -646,9 +632,10 @@ mod tests {
             vec![lot(1.0, None, "Ann")],
         );
         credit.subtype = "Private credit".into();
+        let bar = holding("Bar", "Gold", "ticker", 10.0, vec![lot(1.0, None, "Ann")]);
         let result = run(
             vec![
-                house, stock, coin, growth, loan, fund, checking, shop, credit,
+                bar, house, stock, coin, growth, loan, fund, checking, shop, credit,
             ],
             Cut::Owner,
             "2026-11-30",
@@ -670,9 +657,11 @@ mod tests {
             missing,
             vec![
                 ("AAA", "payout"),
+                ("BTC", "payout"),
                 ("SNSXX", "rate"),
+                ("Checking", "rate"),
                 ("Shop", "payout"),
-                ("Loan fund", "payout")
+                ("Loan fund", "payout"),
             ]
         );
     }

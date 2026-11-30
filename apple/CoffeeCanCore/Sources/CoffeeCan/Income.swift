@@ -359,8 +359,8 @@ private struct MissingLine: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(row.name).font(.system(size: 14)).foregroundStyle(Ink.text).lineLimit(1)
                     Text(row.wanting == "rate"
-                         ? "No yield entered. Open it to add the rate it pays."
-                         : "No income entered. If it pays any, open it to add a yield or a yearly amount.")
+                         ? "No rate entered. Open it to add the rate it pays, or 0 if it pays none."
+                         : "No income entered. Open it to add a yield or a yearly amount, or mark it as paying none.")
                         .font(.system(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
                 }
                 Spacer(minLength: 12)
