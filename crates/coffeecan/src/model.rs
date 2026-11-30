@@ -171,6 +171,9 @@ pub struct Book {
     pub tax: crate::tax::TaxInputs,
     /// Target allocations, from the Targets tab.
     pub plans: Vec<crate::allocation::TargetPlan>,
+    /// Income received, from the Distributions tab, in the order of its
+    /// rows. Includes payments by holdings that are gone.
+    pub distributions: Vec<DistributionRow>,
     pub holdings: Vec<Holding>,
     pub accounts: Vec<Account>,
     pub orphan_lots: Vec<OrphanLot>,
@@ -601,6 +604,45 @@ fn settle_bonds(holdings: &mut [Holding], today: i64, notices: &mut Vec<Notice>)
 
 /// The weight columns of a lot, when it has a weight and a purity. A missing
 /// count is one piece; a missing unit is grams.
+/// One payment received, as the Distributions tab holds it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DistributionRow {
+    /// The holding that paid, by its symbol or name as written.
+    pub holding: String,
+    /// `YYYY-MM-DD`.
+    pub date: String,
+    /// The whole payment, in the holding's currency.
+    pub amount: f64,
+    pub kind: String,
+    pub note: String,
+}
+
+/// The payments in the Distributions tab. A row with no holding, no
+/// readable date or no amount is passed over.
+fn build_distributions(sheet: &Spreadsheet) -> Vec<DistributionRow> {
+    let Some(tab) = sheet.tab(tab::DISTRIBUTIONS) else {
+        return Vec::new();
+    };
+    let reader = Reader::new(tab, tab::DISTRIBUTIONS);
+    tab.data_rows()
+        .filter_map(|row| {
+            let holding = reader.text(row, "holding");
+            let date = date_of(reader.cell(row, "date")).ok().flatten()?;
+            let amount = reader
+                .cell(row, "amount")
+                .number()
+                .filter(|a| a.is_finite())?;
+            (!holding.is_empty()).then(|| DistributionRow {
+                holding,
+                date,
+                amount,
+                kind: reader.text(row, "kind"),
+                note: reader.text(row, "note"),
+            })
+        })
+        .collect()
+}
+
 /// A cell that says yes: TRUE, a number other than zero, or a word for it.
 fn truthy(value: &Computed) -> bool {
     match value {
@@ -971,6 +1013,7 @@ pub fn build(
             history_estimated,
             tax: tax_inputs(&settings),
             plans: build_plans(sheet),
+            distributions: build_distributions(sheet),
             holdings,
             accounts,
             orphan_lots,

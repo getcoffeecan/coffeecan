@@ -40,6 +40,8 @@ usage: coffeecan <command>
   set-account ACCOUNT-ID [name=N] [owner=O] [tax=T]
   rm-account ACCOUNT-ID        delete an account that holds nothing
   currency CCC                 change the view currency
+  pay HOLDING-ID YYYY-MM-DD AMOUNT [KIND]
+                               record a payment received from a holding
   plans [starter NAME]         print the target allocations; starter adds one from asset types
   tax [status=single|joint|head] [earned=N] [spouse=N] [foreign=true|false]
       [spouse-foreign=true|false] [short=N] [long=N] [deduction=N]
@@ -460,6 +462,41 @@ fn run(args: &[String]) -> Result<(), String> {
                     .set_view_currency(&current_or(None)?, code)
                     .map_err(fail)?,
             );
+            Ok(())
+        }
+        Some("pay") => {
+            let usage = "usage: coffeecan pay HOLDING-ID YYYY-MM-DD AMOUNT [KIND]";
+            let id = args.get(1).ok_or(usage)?;
+            let date = args.get(2).ok_or(usage)?;
+            let amount = number(args.get(3).ok_or(usage)?)?;
+            let sheet = current_or(None)?;
+            let synced = engine().sync(&sheet, false).map_err(fail)?;
+            let holding = synced
+                .view
+                .holdings
+                .iter()
+                .find(|h| &h.id == id)
+                .ok_or("no such holding")?;
+            let mut payments = holding.distributions.clone();
+            payments.push(coffeecan::valuation::Distribution {
+                date: date.clone(),
+                amount,
+                kind: args.get(4).cloned().unwrap_or_default(),
+                note: String::new(),
+            });
+            let synced = engine()
+                .save_distributions(&sheet, id, &payments)
+                .map_err(fail)?;
+            for holding in synced.view.holdings.iter().filter(|h| &h.id == id) {
+                for paid in &holding.distributions {
+                    println!(
+                        "  {}  {:>12}  {}",
+                        paid.date,
+                        money(Some(paid.amount)),
+                        paid.kind
+                    );
+                }
+            }
             Ok(())
         }
         Some("plans") => {

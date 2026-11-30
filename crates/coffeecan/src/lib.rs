@@ -882,6 +882,18 @@ impl Engine {
         })
     }
 
+    /// Replaces the payments recorded for one holding with `payments`.
+    pub fn save_distributions(
+        &self,
+        spreadsheet_id: &str,
+        holding_id: &str,
+        payments: &[valuation::Distribution],
+    ) -> Result<Synced> {
+        self.edit(spreadsheet_id, |sheet, book| {
+            edits::save_distributions(sheet, book, holding_id, payments)
+        })
+    }
+
     /// Replaces the target allocations with `plans`.
     pub fn save_plans(
         &self,

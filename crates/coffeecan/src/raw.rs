@@ -23,6 +23,7 @@ pub const DATA_TABS: &[&str] = &[
     tab::SETTINGS,
     tab::ACCOUNTS,
     tab::TARGETS,
+    tab::DISTRIBUTIONS,
 ];
 
 /// Body for `spreadsheets.getByDataFilter` selecting the data tabs by their

@@ -726,6 +726,23 @@ pub fn update_holding(
                 }
             }
         }
+        // What it has paid follows its new name too.
+        if let Some(paid) = sheet.tab(tab::DISTRIBUTIONS) {
+            if let Some(column) = paid.column("holding") {
+                let old = model::normalize_key(&holding.key);
+                for row in paid.data_rows() {
+                    let named = row.cell(column).text().unwrap_or_default();
+                    if !named.is_empty() && model::normalize_key(&named) == old {
+                        requests.push(layout::set_cells_request(
+                            paid.sheet_id,
+                            row.index,
+                            column,
+                            &[Cell::Text(&key)],
+                        ));
+                    }
+                }
+            }
+        }
         let lots_tab = the_tab(sheet, tab::LOTS)?;
         if let Some(column) = lots_tab.column("holding") {
             for lot in &holding.lots {
@@ -1158,6 +1175,104 @@ pub fn save_holding(
         rows.into_iter()
             .map(|row| layout::delete_rows_request(lots_tab.sheet_id, row - 1, row)),
     );
+    Ok(requests)
+}
+
+/// Replaces the payments recorded for one holding with `payments`. The tab
+/// is written over from the top: everyone else's rows as they were, then
+/// this holding's by date, with any rows left over emptied.
+pub fn save_distributions(
+    sheet: &Spreadsheet,
+    book: &Book,
+    holding_id: &str,
+    payments: &[crate::valuation::Distribution],
+) -> Result<Vec<Value>> {
+    let holding = find_holding(book, holding_id)?;
+    let paid = the_tab(sheet, tab::DISTRIBUTIONS)?;
+    let keys = ["holding", "date", "amount", "kind", "note"];
+    let mut columns = Vec::with_capacity(keys.len());
+    for key in keys {
+        columns.push(paid.column(key).ok_or_else(|| {
+            Error::Unexpected(format!("the Distributions tab has lost its {key} column"))
+        })?);
+    }
+    for payment in payments {
+        check_date(Some(payment.date.as_str()))?;
+        if !payment.amount.is_finite() || payment.amount == 0.0 {
+            return invalid("a payment needs an amount");
+        }
+    }
+
+    let own = model::normalize_key(&holding.key);
+    let mut rows: Vec<(String, String, f64, String, String)> = book
+        .distributions
+        .iter()
+        .filter(|d| model::normalize_key(&d.holding) != own)
+        .map(|d| {
+            (
+                d.holding.clone(),
+                d.date.clone(),
+                d.amount,
+                d.kind.clone(),
+                d.note.clone(),
+            )
+        })
+        .collect();
+    let mut mine: Vec<&crate::valuation::Distribution> = payments.iter().collect();
+    mine.sort_by(|a, b| a.date.cmp(&b.date));
+    rows.extend(mine.into_iter().map(|p| {
+        (
+            holding.key.clone(),
+            p.date.trim().to_string(),
+            p.amount,
+            p.kind.trim().to_string(),
+            p.note.trim().to_string(),
+        )
+    }));
+
+    let mut requests = Vec::new();
+    if rows.len() + 1 > paid.row_count {
+        requests.push(layout::append_rows_request(
+            paid.sheet_id,
+            rows.len() + 1 - paid.row_count,
+        ));
+    }
+    fn text(value: &str) -> Cell<'_> {
+        if value.is_empty() {
+            Cell::Blank
+        } else {
+            Cell::Text(value)
+        }
+    }
+    for (index, (name, date, amount, kind, note)) in rows.iter().enumerate() {
+        let cells = [
+            Cell::Text(name),
+            Cell::Text(date),
+            Cell::Number(*amount),
+            text(kind),
+            text(note),
+        ];
+        for (column, cell) in columns.iter().zip(cells) {
+            requests.push(layout::set_cells_request(
+                paid.sheet_id,
+                index + 1,
+                *column,
+                &[cell],
+            ));
+        }
+    }
+    for row in paid.data_rows().filter(|r| r.index > rows.len()) {
+        for column in &columns {
+            if !row.cell(*column).is_empty() {
+                requests.push(layout::set_cells_request(
+                    paid.sheet_id,
+                    row.index,
+                    *column,
+                    &[Cell::Blank],
+                ));
+            }
+        }
+    }
     Ok(requests)
 }
 

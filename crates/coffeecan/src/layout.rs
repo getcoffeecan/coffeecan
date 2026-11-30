@@ -38,6 +38,7 @@ pub mod tab {
     pub const LOTS: &str = "lots";
     pub const ACCOUNTS: &str = "accounts";
     pub const TARGETS: &str = "targets";
+    pub const DISTRIBUTIONS: &str = "distributions";
     pub const RATES: &str = "rates";
     pub const SETTINGS: &str = "settings";
     pub const SNAPSHOTS: &str = "snapshots";
@@ -235,6 +236,23 @@ pub const TABS: &[TabSpec] = &[
             // What belongs in the group, such as
             // `type: Stocks; subtype: US stocks; holding: AAPL`.
             col("includes", "Includes"),
+        ],
+    },
+    // Income actually received: a row per payment. Rows stay when the
+    // holding they name is gone, for the record of what it paid.
+    TabSpec {
+        key: tab::DISTRIBUTIONS,
+        title: "Distributions",
+        initial_rows: 200,
+        columns: &[
+            // The holding that paid, by its symbol or name.
+            col("holding", "Holding"),
+            col("date", "Date"),
+            // The whole payment, in the holding's currency.
+            col("amount", "Amount"),
+            // Free text: dividend, interest, rent, distribution and so on.
+            col("kind", "Kind"),
+            col("note", "Note"),
         ],
     },
 ];

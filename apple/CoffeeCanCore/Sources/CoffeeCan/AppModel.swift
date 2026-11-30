@@ -266,6 +266,13 @@ final class AppModel: ObservableObject {
         })
     }
 
+    /// Replaces the payments recorded as received from one holding.
+    func saveDistributions(holdingId: String, payments: [Distribution]) async throws {
+        apply(try await call { core, sheet in
+            try core.saveDistributions(spreadsheetId: sheet, holdingId: holdingId, payments: payments)
+        })
+    }
+
     /// Replaces the target plans in the spreadsheet's Targets tab.
     func savePlans(_ plans: [TargetPlan]) async throws {
         apply(try await call { core, sheet in try core.savePlans(spreadsheetId: sheet, plans: plans) })

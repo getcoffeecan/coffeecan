@@ -55,10 +55,15 @@ struct IncomeView: View {
     var body: some View {
         let first = Months.now + offset
         let result = income(view: view, query: IncomeQuery(start: Months.name(first), months: UInt32(shown), by: by.cut, hidden: [], reinvest: reinvest))
-        // The bars cover two years from now, or as far as the table has gone.
-        let span = max(24, offset + shown)
-        let long = income(view: view, query: IncomeQuery(start: nil, months: UInt32(span), by: .assetType, hidden: [], reinvest: reinvest))
-        let year = long.amounts.prefix(12).reduce(0, +)
+        // The bars cover two years from now, or as far as the table has
+        // gone, and a year back when payments have been recorded.
+        let recorded = view.holdings.contains { !$0.distributions.isEmpty }
+        let back = max(recorded ? 12 : 0, -offset)
+        let span = max(24, offset + shown) + back
+        let long = income(view: view, query: IncomeQuery(start: Months.name(Months.now - back), months: UInt32(span), by: .assetType, hidden: [], reinvest: reinvest))
+        let year = long.amounts.dropFirst(back).prefix(12).reduce(0, +)
+        // Months before this one hold what was received, not a forecast.
+        let real = result.thisMonth ?? (first < Months.now ? UInt32(shown) : 0)
 
         VStack(alignment: .leading, spacing: 0) {
             Eyebrow("Income")
@@ -75,11 +80,15 @@ struct IncomeView: View {
                         .padding(.top, 28).id(model.hideBalances)
                 }
                 controls(first).padding(.top, 34)
-                table(result).padding(.top, 14).id(model.hideBalances)
+                table(result, real: real).padding(.top, 14).id(model.hideBalances)
             }
             if !result.missing.isEmpty {
                 missing(result.missing).padding(.top, 34).id(model.hideBalances)
             }
+        }
+        .onAppear {
+            // Development only: COFFEECAN_OFFSET=-6 starts the table six months back.
+            if let months = ProcessInfo.processInfo.environment["COFFEECAN_OFFSET"].flatMap({ Int($0) }) { offset = months }
         }
     }
 
@@ -121,7 +130,7 @@ struct IncomeView: View {
     }
 
     private func notes(_ result: Income) -> some View {
-        var lines = ["A forecast from today's balances, rates, dividends and exchange rates, before tax."]
+        var lines = ["A forecast from today's balances, rates, dividends and exchange rates, before tax. Months behind us show the payments you recorded on each holding's page."]
         lines.append(reinvest
             ? "When something matures, what you paid for it is assumed to be put to work again at the rate it had. The gain, and all other income, is not assumed reinvested."
             : "Nothing is assumed reinvested: what has matured stops paying.")
@@ -144,7 +153,7 @@ struct IncomeView: View {
                 Tabs(options: ([.holding] + Dimension.primary).map { ($0, $0.rawValue) }, selection: $by)
             }
             HStack(spacing: 4) {
-                step("chevron.left", "Six months earlier", enabled: offset > 0) { offset = max(0, offset - 6) }
+                step("chevron.left", "Six months earlier: what you recorded as received", enabled: offset > -120) { offset -= 6 }
                 Text("\(Months.long(first)) to \(Months.long(first + shown - 1))")
                     .font(.body13).monospacedDigit().foregroundStyle(Ink.muted)
                 step("chevron.right", "Six months later", enabled: offset < 108) { offset += 6 }
@@ -164,12 +173,12 @@ struct IncomeView: View {
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
-        .help(enabled ? help : "Income already paid is not recorded yet")
+        .help(help)
     }
 
     // MARK: Table
 
-    private func table(_ result: Income) -> some View {
+    private func table(_ result: Income, real: UInt32) -> some View {
         GeometryReader { geometry in
             // The name takes about a quarter of the width, within limits.
             let nameWidth = min(240, max(150, geometry.size.width * 0.23))
@@ -197,7 +206,7 @@ struct IncomeView: View {
                 ForEach(result.groups, id: \.label) { group in
                     if by == .holding, let row = group.holdings.first {
                         IncomeLine(name: row.name, detail: detail(row), amounts: row.amounts, total: row.total,
-                                   grey: row.estimated, greyFrom: row.reinvestedFrom, matures: row.matures, principal: row.principal, strong: false,
+                                   grey: row.estimated, greyFrom: row.reinvestedFrom, realUntil: real, matures: row.matures, principal: row.principal, strong: false,
                                    chevron: nil, nameWidth: nameWidth, cell: cell, totalWidth: totalWidth) { edit(row.holdingId) }
                     } else {
                         let isOpen = expanded.contains(group.label)
@@ -210,7 +219,7 @@ struct IncomeView: View {
                         if isOpen {
                             ForEach(group.holdings, id: \.holdingId) { row in
                                 IncomeLine(name: row.name, detail: detail(row), amounts: row.amounts, total: row.total,
-                                           grey: row.estimated, greyFrom: row.reinvestedFrom, matures: row.matures, principal: row.principal, strong: false,
+                                           grey: row.estimated, greyFrom: row.reinvestedFrom, realUntil: real, matures: row.matures, principal: row.principal, strong: false,
                                            chevron: nil, indent: 20, nameWidth: nameWidth, cell: cell, totalWidth: totalWidth) { edit(row.holdingId) }
                             }
                         }
@@ -264,6 +273,7 @@ struct IncomeView: View {
         case "maturity":
             guard let date = holding?.bond?.maturityDate else { return "paid when it matures" }
             return "matures \(Dates.show(date))"
+        case "recorded": return "payments received"
         default: return "monthly income"
         }
     }
@@ -330,6 +340,8 @@ private struct IncomeLine: View {
     let grey: Bool
     /// The first month that is a guess at what a maturity earns reinvested.
     var greyFrom: UInt32?
+    /// The place of this month: before it the amounts are what was received.
+    var realUntil: UInt32 = 0
     let matures: UInt32?
     let principal: Double
     let strong: Bool
@@ -365,7 +377,8 @@ private struct IncomeLine: View {
                 .frame(width: nameWidth, alignment: .leading)
                 ForEach(Array(amounts.enumerated()), id: \.offset) { index, amount in
                     let ends = matures == UInt32(index)
-                    let guessed = grey || greyFrom.map { UInt32(index) >= $0 } ?? false
+                    let ahead = UInt32(index) >= realUntil
+                    let guessed = ahead && (grey || greyFrom.map { UInt32(index) >= $0 } ?? false)
                     Text(compact(amount, tight: cell < 44))
                         .font(.system(size: 12, weight: strong ? .medium : .regular)).monospacedDigit()
                         .foregroundStyle(guessed ? Ink.muted : Ink.text)

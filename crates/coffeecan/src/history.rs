@@ -1051,6 +1051,7 @@ mod tests {
             history_estimated: false,
             tax: Default::default(),
             plans: Vec::new(),
+            distributions: Vec::new(),
             holdings: vec![
                 vod,
                 house,

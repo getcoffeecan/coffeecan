@@ -45,7 +45,8 @@ pub struct IncomeRow {
     pub holding_id: String,
     pub name: String,
     /// `coupon`, `maturity`, `rent`, `income`, `dividend`, `interest` or
-    /// `yield`.
+    /// `yield`; `recorded` for a holding with payments received and nothing
+    /// to forecast from.
     pub source: String,
     /// Worked out from a yield on a quoted holding, so the amounts and the
     /// months are a guess.
@@ -226,6 +227,17 @@ fn source(holding: &HoldingView, method: &Method) -> &'static str {
     }
 }
 
+/// What the holding is recorded as having paid in `month`, in its own
+/// currency.
+fn received(holding: &HoldingView, month: i64) -> f64 {
+    holding
+        .distributions
+        .iter()
+        .filter(|paid| dates::parse_iso(&paid.date).is_some_and(|day| month_of(day) == month))
+        .map(|paid| paid.amount)
+        .sum()
+}
+
 /// Whether income is paid in the calendar month of `month`.
 fn pays_in(holding: &HoldingView, month: i64) -> bool {
     holding.pay_months.is_empty()
@@ -310,8 +322,9 @@ struct Paid {
     principal: f64,
 }
 
-/// The income expected from the assets in `view`, month by month. Months
-/// before the one `today` is in are empty: what was paid is not recorded.
+/// The income of the assets in `view`, month by month: what is expected
+/// from the month `today` is in onwards, and before it what was recorded as
+/// received.
 pub fn income(view: &PortfolioView, query: &IncomeQuery, today: i64) -> Income {
     let now = month_of(today);
     let first = query.start.as_deref().and_then(parse_month).unwrap_or(now);
@@ -322,7 +335,8 @@ pub fn income(view: &PortfolioView, query: &IncomeQuery, today: i64) -> Income {
     let mut by_label: BTreeMap<String, BTreeMap<usize, Paid>> = BTreeMap::new();
     let mut missing = Vec::new();
     for (index, holding) in view.holdings.iter().enumerate().filter(|(_, h)| !h.debt) {
-        let Some(method) = method(holding, today, query.reinvest) else {
+        let method = method(holding, today, query.reinvest);
+        if method.is_none() {
             // Anything owned may pay something: a fund, a partnership, a
             // business. Only gold is not asked about.
             let kind = holding.asset_type.trim();
@@ -345,8 +359,11 @@ pub fn income(view: &PortfolioView, query: &IncomeQuery, today: i64) -> Income {
                     wanting: wanting.to_string(),
                 });
             }
-            continue;
-        };
+            // With nothing recorded either, there is nothing to show.
+            if holding.distributions.is_empty() {
+                continue;
+            }
+        }
         let Some(rate) = holding.currency_rate else {
             continue;
         };
@@ -371,10 +388,20 @@ pub fn income(view: &PortfolioView, query: &IncomeQuery, today: i64) -> Income {
                     amounts: vec![0.0; count],
                     principal: 0.0,
                 });
-            for (place, month) in months.iter().enumerate().filter(|(_, m)| **m >= now) {
-                let (amount, back) = pays(holding, lot, &method, *month, value, rate);
-                paid.amounts[place] += amount;
-                paid.principal += back;
+            let share = if holding.quantity != 0.0 {
+                quantity / holding.quantity
+            } else {
+                0.0
+            };
+            for (place, month) in months.iter().enumerate() {
+                if *month < now {
+                    // Behind us: what was recorded as received that month.
+                    paid.amounts[place] += received(holding, *month) * share * rate;
+                } else if let Some(method) = &method {
+                    let (amount, back) = pays(holding, lot, method, *month, value, rate);
+                    paid.amounts[place] += amount;
+                    paid.principal += back;
+                }
             }
         }
     }
@@ -395,25 +422,24 @@ pub fn income(view: &PortfolioView, query: &IncomeQuery, today: i64) -> Income {
         };
         for (index, paid) in holdings {
             let holding = &view.holdings[index];
-            let Some(method) = method(holding, today, query.reinvest) else {
-                continue;
-            };
-            let source = source(holding, &method);
+            let method = method(holding, today, query.reinvest);
+            // Nothing to forecast from: the row shows what was received.
+            let source = method.as_ref().map_or("recorded", |m| source(holding, m));
             let matures = match method {
-                Method::Bond {
+                Some(Method::Bond {
                     maturity: Some(m),
                     over: false,
                     ..
-                } => months.iter().position(|month| *month == m && m >= now),
+                }) => months.iter().position(|month| *month == m && m >= now),
                 _ => None,
             };
             let (reinvested_from, reinvest_pct) = match method {
-                Method::Bond {
+                Some(Method::Bond {
                     maturity: Some(m),
                     over: false,
                     reinvest: Some(rate),
                     ..
-                } => (
+                }) => (
                     months
                         .iter()
                         .position(|month| *month > m && *month >= now)
@@ -426,7 +452,13 @@ pub fn income(view: &PortfolioView, query: &IncomeQuery, today: i64) -> Income {
             for (sum, amount) in group.amounts.iter_mut().zip(&paid.amounts) {
                 *sum += amount;
             }
-            result.estimated |= (source == "yield" && total != 0.0) || reinvested_from.is_some();
+            let ahead: f64 = months
+                .iter()
+                .zip(&paid.amounts)
+                .filter(|(month, _)| **month >= now)
+                .map(|(_, amount)| amount)
+                .sum();
+            result.estimated |= (source == "yield" && ahead != 0.0) || reinvested_from.is_some();
             group.holdings.push(IncomeRow {
                 holding_id: holding.id.clone(),
                 name: performance::display_name(holding),
@@ -518,6 +550,7 @@ mod tests {
             tax_kind: Default::default(),
             not_investable: false,
             counts_as: Vec::new(),
+            distributions: Vec::new(),
             currency_rate: Some(1.0),
             bond: None,
             secured_by: None,
@@ -817,5 +850,68 @@ mod tests {
         );
         assert_eq!(result.this_month, Some(2));
         assert_eq!(result.amounts, vec![0.0, 0.0, 4.0, 4.0]);
+    }
+
+    #[test]
+    fn months_behind_show_what_was_received() {
+        let paid = |date: &str, amount: f64| crate::valuation::Distribution {
+            date: date.into(),
+            amount,
+            kind: "dividend".into(),
+            note: String::new(),
+        };
+        // A stock with a yield and two payments recorded, held by two owners.
+        let mut stock = holding(
+            "AAA",
+            "Stocks",
+            "ticker",
+            100.0,
+            vec![lot(30.0, None, "Ann"), lot(10.0, None, "Bo")],
+        );
+        stock.yield_pct = Some(3.0);
+        stock.currency_rate = Some(2.0);
+        stock.distributions = vec![
+            paid("2026-09-15", 40.0),
+            paid("2026-09-30", 8.0),
+            paid("2026-11-05", 99.0),
+        ];
+        // A fund with payments recorded and nothing entered to forecast from.
+        let mut fund = holding(
+            "Fund",
+            "Other",
+            "manual",
+            500.0,
+            vec![lot(1.0, None, "Ann")],
+        );
+        fund.distributions = vec![paid("2026-10-10", 70.0)];
+        let view = PortfolioView {
+            view_currency: "USD".into(),
+            holdings: vec![stock, fund],
+            ..Default::default()
+        };
+        let query = IncomeQuery {
+            start: Some("2026-09".into()),
+            months: 4,
+            by: Cut::Owner,
+            hidden: Vec::new(),
+            reinvest: false,
+        };
+        let result = income(&view, &query, dates::parse_iso("2026-11-30").unwrap());
+        let ann = result.groups.iter().find(|g| g.label == "Ann").unwrap();
+        // September: three quarters of 48, at 2 to 1. October: the fund.
+        // November on is the forecast: 3% of 3,000 a year, a month.
+        assert!(close(ann.amounts[0], 72.0));
+        assert!(close(ann.amounts[1], 70.0));
+        assert!(close(ann.amounts[2], 7.5));
+        let bo = result.groups.iter().find(|g| g.label == "Bo").unwrap();
+        assert!(close(bo.amounts[0], 24.0));
+        let rows: Vec<(&str, &str)> = ann
+            .holdings
+            .iter()
+            .map(|h| (h.name.as_str(), h.source.as_str()))
+            .collect();
+        assert!(rows.contains(&("Fund", "recorded")) && rows.contains(&("AAA", "yield")));
+        // The fund still has nothing to forecast from, so it is still asked about.
+        assert_eq!(result.missing.len(), 1);
     }
 }

@@ -640,6 +640,19 @@ impl CoffeeCan {
             .into())
     }
 
+    /// Replaces the payments recorded for one holding with `payments`.
+    pub fn save_distributions(
+        &self,
+        spreadsheet_id: String,
+        holding_id: String,
+        payments: Vec<crate::valuation::Distribution>,
+    ) -> Result<SyncResult> {
+        Ok(self
+            .engine
+            .save_distributions(&spreadsheet_id, &holding_id, &payments)?
+            .into())
+    }
+
     /// Replaces the target allocations with `plans`.
     pub fn save_plans(
         &self,

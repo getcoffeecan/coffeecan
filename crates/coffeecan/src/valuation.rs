@@ -172,6 +172,9 @@ pub struct HoldingView {
     /// is placed in target plans as if it were that subtype or type.
     #[serde(default)]
     pub counts_as: Vec<crate::allocation::CountsAs>,
+    /// Income actually received from it, oldest first.
+    #[serde(default)]
+    pub distributions: Vec<Distribution>,
     /// Set when the holding is a bond. Its quantity is then a face amount
     /// and `price` is per 1 of face.
     #[serde(default)]
@@ -181,6 +184,19 @@ pub struct HoldingView {
     #[serde(default)]
     pub secured_by: Option<String>,
     pub lots: Vec<LotView>,
+}
+
+/// One payment of income received from a holding.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct Distribution {
+    /// `YYYY-MM-DD`.
+    pub date: String,
+    /// The whole payment, in the holding's currency.
+    pub amount: f64,
+    /// Free text: dividend, interest, rent and so on. May be empty.
+    pub kind: String,
+    pub note: String,
 }
 
 /// A bond's terms, for the editor and the holding row.
@@ -412,6 +428,22 @@ fn value_holding(
         tax_kind: holding.tax_kind.clone(),
         not_investable: holding.not_investable,
         counts_as: holding.counts_as.clone(),
+        distributions: {
+            let key = crate::model::normalize_key(&holding.key);
+            let mut paid: Vec<Distribution> = book
+                .distributions
+                .iter()
+                .filter(|d| crate::model::normalize_key(&d.holding) == key)
+                .map(|d| Distribution {
+                    date: d.date.clone(),
+                    amount: d.amount,
+                    kind: d.kind.clone(),
+                    note: d.note.clone(),
+                })
+                .collect();
+            paid.sort_by(|a, b| a.date.cmp(&b.date));
+            paid
+        },
         bond: holding.bond.as_ref().map(|b| BondView {
             maturity_date: b.maturity_date.clone(),
             coupon_pct: b.coupon_pct,
@@ -739,6 +771,23 @@ pub fn scope_to_owner(view: &PortfolioView, owner: &str) -> PortfolioView {
                     .filter(|l| l.owner.trim() == owner.trim())
                     .cloned()
                     .collect(),
+                // The owner's part of what was paid, by what they hold now.
+                distributions: {
+                    let part: f64 = parts.iter().map(|p| p.quantity).sum();
+                    let share = if holding.quantity != 0.0 {
+                        part / holding.quantity
+                    } else {
+                        0.0
+                    };
+                    holding
+                        .distributions
+                        .iter()
+                        .map(|d| Distribution {
+                            amount: d.amount * share,
+                            ..d.clone()
+                        })
+                        .collect()
+                },
                 ..holding.clone()
             })
         })
@@ -813,6 +862,7 @@ mod tests {
             history_estimated: false,
             tax: Default::default(),
             plans: Vec::new(),
+            distributions: Vec::new(),
             holdings,
             accounts: vec![],
             orphan_lots: vec![],

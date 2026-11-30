@@ -58,7 +58,8 @@ pub struct Measure {
     /// began, plus what was bought since.
     pub money_in: f64,
     pub value: f64,
-    /// Income counted over the days measured: an estimate from the rates
+    /// Income counted over the days measured: the payments recorded for a
+    /// holding when there are any, otherwise an estimate from the rates
     /// logged day by day.
     pub income: f64,
     /// What it is worth now, plus the income, less the money put in.
@@ -157,8 +158,13 @@ pub struct Performance {
     /// Some holding measured probably pays income, and none is counted for it.
     pub income_likely: bool,
     /// The first day income is counted from, `YYYY-MM-DD`: the first day a
-    /// rate was logged. `None` when no income is counted at all.
+    /// rate was logged or a payment recorded. `None` when no income is
+    /// counted at all.
     pub income_since: Option<String>,
+    /// Some of the income counted is recorded payments.
+    pub income_recorded: bool,
+    /// Some of the income counted is an estimate from logged rates.
+    pub income_estimated: bool,
 }
 
 /// A dated amount of money: negative going in, positive coming back.
@@ -478,6 +484,10 @@ impl Prices<'_> {
     /// each stretch between two logged days, a year's income at the first
     /// day's rate for the part of a year the stretch is, paid at its end.
     fn income_flows(&self, stake: &Stake, start: i64, today: i64) -> Vec<Flow> {
+        // What was recorded as received replaces the estimate altogether.
+        if !stake.holding.distributions.is_empty() {
+            return recorded_flows(stake, start, today);
+        }
         let Some(rates) = self.income.get(stake.holding.id.as_str()) else {
             return Vec::new();
         };
@@ -508,15 +518,64 @@ impl Prices<'_> {
         flows
     }
 
-    /// The first day a rate was logged for any of the holdings measured.
+    /// The first day a rate was logged or a payment recorded for any of the
+    /// holdings measured.
     fn income_since(&self, stakes: &[Stake]) -> Option<i64> {
         stakes
             .iter()
-            .filter_map(|s| self.income.get(s.holding.id.as_str()))
-            .filter_map(|rates| rates.iter().position(|r| r.is_some()))
-            .filter_map(|index| self.days.get(index).copied())
+            .filter_map(|s| {
+                if s.holding.distributions.is_empty() {
+                    let rates = self.income.get(s.holding.id.as_str())?;
+                    let index = rates.iter().position(|r| r.is_some())?;
+                    self.days.get(index).copied()
+                } else {
+                    s.holding
+                        .distributions
+                        .iter()
+                        .filter_map(|paid| dates::parse_iso(&paid.date))
+                        .min()
+                }
+            })
             .min()
     }
+}
+
+/// A lot's part of the payments recorded for its holding after `start`, up
+/// to `today`: each payment is shared between the lots held on its day, by
+/// quantity. A lot with no purchase date counts as held all along.
+fn recorded_flows(stake: &Stake, start: i64, today: i64) -> Vec<Flow> {
+    let Some(rate) = stake.holding.currency_rate else {
+        return Vec::new();
+    };
+    let mut flows = Vec::new();
+    for paid in &stake.holding.distributions {
+        let Some(day) = dates::parse_iso(&paid.date) else {
+            continue;
+        };
+        if day <= start || day > today || day < stake.bought {
+            continue;
+        }
+        let held: f64 = stake
+            .holding
+            .lots
+            .iter()
+            .filter(|lot| {
+                lot.purchase_date
+                    .as_deref()
+                    .and_then(dates::parse_iso)
+                    .is_none_or(|bought| bought <= day)
+            })
+            .filter_map(|lot| lot.quantity)
+            .sum();
+        if held <= 0.0 {
+            continue;
+        }
+        flows.push(Flow {
+            day,
+            amount: paid.amount * rate * stake.quantity / held,
+        });
+    }
+    flows
 }
 
 fn measure(stakes: &[&Stake], prices: &Prices, from: Option<i64>, today: i64) -> Measure {
@@ -710,6 +769,22 @@ pub fn performance(
             .income_since(&stakes)
             .filter(|_| total.income != 0.0)
             .map(dates::iso),
+        income_recorded: groups.iter().any(|g| {
+            g.holdings.iter().any(|h| {
+                h.measure.income != 0.0
+                    && stakes.iter().any(|s| {
+                        s.holding.id == h.holding_id && !s.holding.distributions.is_empty()
+                    })
+            })
+        }),
+        income_estimated: groups.iter().any(|g| {
+            g.holdings.iter().any(|h| {
+                h.measure.income != 0.0
+                    && stakes
+                        .iter()
+                        .any(|s| s.holding.id == h.holding_id && s.holding.distributions.is_empty())
+            })
+        }),
         chart: chart(&stakes, &prices, from, today),
         total,
         groups,
@@ -846,6 +921,7 @@ mod tests {
             tax_kind: String::new(),
             not_investable: false,
             counts_as: Vec::new(),
+            distributions: Vec::new(),
             bond: None,
             secured_by: None,
             lots,
@@ -1094,6 +1170,60 @@ mod tests {
         assert!(close(result.total.income, 0.0));
         assert!(result.income_likely);
         assert_eq!(result.income_since, None);
+    }
+
+    #[test]
+    fn recorded_payments_replace_the_estimate_and_are_shared_between_lots() {
+        let today = day("2027-01-01");
+        let mut stock = holding(
+            "AAA",
+            "Stocks",
+            "ticker",
+            100.0,
+            vec![
+                lot("l1", 30.0, Some("2025-01-01"), Some(3000.0)),
+                // Bought after the first payment, so it gets none of it.
+                lot("l2", 10.0, Some("2026-06-01"), Some(1000.0)),
+            ],
+        );
+        stock.distributions = vec![
+            crate::valuation::Distribution {
+                date: "2026-03-01".into(),
+                amount: 60.0,
+                kind: String::new(),
+                note: String::new(),
+            },
+            crate::valuation::Distribution {
+                date: "2026-09-01".into(),
+                amount: 80.0,
+                kind: String::new(),
+                note: String::new(),
+            },
+        ];
+        // A rate is logged too, and is ignored for this holding.
+        let history = History {
+            dates: vec!["2026-01-01".into()],
+            unit_prices: vec![PriceSeries {
+                holding_id: "AAA".into(),
+                values: vec![Some(100.0)],
+            }],
+            unit_income: vec![PriceSeries {
+                holding_id: "AAA".into(),
+                values: vec![Some(50.0)],
+            }],
+            ..Default::default()
+        };
+        let result = performance(&view(vec![stock]), Some(&history), &query(None), today);
+        assert!(close(result.total.income, 140.0));
+        assert!(result.income_recorded && !result.income_estimated);
+        assert_eq!(result.income_since.as_deref(), Some("2026-03-01"));
+        let lots = &result.groups[0].holdings[0].lots;
+        // The first lot: all of 60, then three quarters of 80.
+        assert!(close(lots[0].measure.as_ref().unwrap().income, 120.0));
+        assert!(close(lots[1].measure.as_ref().unwrap().income, 20.0));
+        // No price change, so the gain is the income.
+        assert!(close(result.total.gain, 140.0));
+        assert!(result.total.annual_pct.unwrap() > 0.0);
     }
 
     #[test]

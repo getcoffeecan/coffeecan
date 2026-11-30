@@ -202,13 +202,20 @@ struct PerformanceView: View {
             lines.append("Covers \(covered.formatted(.number.precision(.fractionLength(0))))% of your assets. \(count) holding\(count == 1 ? " is" : "s are") left out, in whole or in part, and listed below.")
         }
         if let since = result.incomeSince.flatMap(Dates.parse) {
-            lines.append("Includes estimated income since \(since.formatted(.dateTime.day().month(.abbreviated).year())), the first day a rate was logged: the yield, dividend, rent or coupon entered on each holding, counted day by day. Before that, price changes only.")
+            let day = since.formatted(.dateTime.day().month(.abbreviated).year())
+            if result.incomeRecorded && result.incomeEstimated {
+                lines.append("Includes income since \(day): the payments you recorded where a holding has any, and for the rest an estimate from the yield, dividend, rent or coupon entered on it, counted day by day from the first day it was logged.")
+            } else if result.incomeRecorded {
+                lines.append("Includes the payments you recorded as received, from \(day).")
+            } else {
+                lines.append("Includes estimated income since \(day), the first day a rate was logged: the yield, dividend, rent or coupon entered on each holding, counted day by day. Before that, price changes only. Record what a holding actually paid, on its own page, to use that instead.")
+            }
             if result.incomeLikely {
                 lines.append("Holdings marked “price only” have no income entered, so they did better than shown if they pay any.")
             }
         } else {
             lines.append(result.incomeLikely
-                ? "Price changes only so far. Income is counted from the day a yield, dividend, rent or coupon is first logged for a holding."
+                ? "Price changes only so far. Income is counted from the day a yield, dividend, rent or coupon is first logged for a holding, or from the payments you record on its page."
                 : "Price changes only.")
         }
         lines.append("Holdings you have sold are not included. Costs in other currencies are converted at today's rate.")

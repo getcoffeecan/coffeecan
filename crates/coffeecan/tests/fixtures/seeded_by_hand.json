@@ -1924,6 +1924,323 @@
      ]
     }
    ]
+  },
+  {
+   "properties": {
+    "sheetId": 61,
+    "title": "Distributions",
+    "index": 101,
+    "gridProperties": {
+     "rowCount": 200,
+     "columnCount": 5
+    }
+   },
+   "developerMetadata": [
+    {
+     "metadataId": 930000,
+     "metadataKey": "cc.tab",
+     "metadataValue": "distributions"
+    }
+   ],
+   "data": [
+    {
+     "rowData": [
+      {
+       "values": [
+        {
+         "userEnteredValue": {
+          "stringValue": "Holding"
+         },
+         "effectiveValue": {
+          "stringValue": "Holding"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Date"
+         },
+         "effectiveValue": {
+          "stringValue": "Date"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Amount"
+         },
+         "effectiveValue": {
+          "stringValue": "Amount"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Kind"
+         },
+         "effectiveValue": {
+          "stringValue": "Kind"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Note"
+         },
+         "effectiveValue": {
+          "stringValue": "Note"
+         }
+        }
+       ]
+      }
+     ],
+     "rowMetadata": [
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {}
+     ],
+     "columnMetadata": [
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 930010,
+         "metadataKey": "cc.col",
+         "metadataValue": "holding"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 930011,
+         "metadataKey": "cc.col",
+         "metadataValue": "date"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 930012,
+         "metadataKey": "cc.col",
+         "metadataValue": "amount"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 930013,
+         "metadataKey": "cc.col",
+         "metadataValue": "kind"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 930014,
+         "metadataKey": "cc.col",
+         "metadataValue": "note"
+        }
+       ]
+      }
+     ]
+    }
+   ]
   }
  ],
  "developerMetadata": [

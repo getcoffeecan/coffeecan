@@ -80,6 +80,25 @@ enum Dates {
     }
 }
 
+/// A payment received, while it is being typed.
+struct PaymentDraft: Identifiable, Equatable {
+    let id = UUID()
+    var date = ""
+    var amount = ""
+    var note = ""
+    /// Kept from the spreadsheet; a new payment gets the holding's usual kind.
+    var kind = ""
+
+    init() {}
+
+    init(_ paid: Distribution) {
+        date = Dates.show(paid.date)
+        amount = plain(paid.amount)
+        note = paid.note
+        kind = paid.kind
+    }
+}
+
 /// A number typed by the user. Accepts thousands separators.
 func parseNumber(_ text: String) -> Double? {
     let cleaned = text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: "")
@@ -342,6 +361,8 @@ struct HoldingEditor: View {
     /// What a fund that spans several kinds of asset is made of, as typed:
     /// "US stocks 55%; Developed markets stocks 30%".
     @State private var countsAs = ""
+    /// Income received from the holding, as typed.
+    @State private var payments: [PaymentDraft] = []
 
     @State private var check: SymbolCheck?
     @State private var checking = false
@@ -373,7 +394,8 @@ struct HoldingEditor: View {
             [$0.quantity, $0.date, $0.cost, $0.account, $0.owner, $0.share, $0.note, $0.count, $0.weight, $0.unit, $0.karat]
                 .joined(separator: "\u{1F}")
         }
-        return (fields + entries).joined(separator: "\u{1E}")
+        let paid = payments.map { [$0.date, $0.amount, $0.note].joined(separator: "\u{1F}") }
+        return (fields + entries + paid).joined(separator: "\u{1E}")
     }
 
     /// Whether anything was written into a new holding's form. Picking a
@@ -425,6 +447,7 @@ struct HoldingEditor: View {
                         if paysIncome { incomeSection }
                     }
                     lotsSection
+                    if existing != nil, !debt, !isDebt { paymentsSection }
                 }
                 .padding(.horizontal, 28)
                 .padding(.bottom, 28)
@@ -1303,6 +1326,7 @@ struct HoldingEditor: View {
         taxKind = holding.taxKind
         notInvestable = holding.notInvestable
         countsAs = Self.countsText(holding.countsAs)
+        payments = holding.distributions.map(PaymentDraft.init)
         if preset == .plain {
             paysNothing = holding.yieldPct == 0 && holding.dividend == nil
             payYield = paysNothing ? "" : holding.yieldPct.map(plain) ?? ""
@@ -1537,7 +1561,67 @@ struct HoldingEditor: View {
         }
         let kept = Set(lots.compactMap { $0.original?.id })
         let deleted = holding.lots.map(\.id).filter { !kept.contains($0) }
+        // Read before anything is saved, so a slip here stops the whole save.
+        let received = try recordedPayments()
         try await model.saveHolding(id: holding.id, changes: changes, lotEdits: edits, newLots: added, deleted: deleted)
+        if received != holding.distributions {
+            try await model.saveDistributions(holdingId: holding.id, payments: received)
+        }
+    }
+
+    // MARK: Payments received
+
+    /// What a payment from this holding is called when the user has not said.
+    private var paymentKind: String {
+        if isBond || isDeposit || isBank || isFund { return "interest" }
+        if isProperty { return "rent" }
+        return "dividend"
+    }
+
+    private var paymentsSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Eyebrow("Payments received")
+            ForEach($payments) { $payment in
+                HStack(alignment: .bottom, spacing: 8) {
+                    Field(label: payment.id == payments.first?.id ? "Date" : "", text: $payment.date, kind: .date, prompt: Dates.show("2026-09-15"))
+                        .frame(width: 120)
+                    Field(label: payment.id == payments.first?.id ? (costCurrency.isEmpty ? "Amount" : "Amount, \(costCurrency)") : "",
+                          text: $payment.amount, kind: .number, prompt: "In total")
+                        .frame(width: 110)
+                    Field(label: payment.id == payments.first?.id ? "Note" : "", text: $payment.note, prompt: "Optional")
+                    Button {
+                        payments.removeAll { $0.id == payment.id }
+                    } label: {
+                        Image(systemName: "minus").font(.system(size: 11, weight: .semibold)).foregroundStyle(Ink.muted)
+                            .frame(width: 26, height: 30).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Remove this payment")
+                }
+            }
+            Button("Add a payment") { payments.append(PaymentDraft()) }
+                .buttonStyle(QuietButtonStyle()).padding(.leading, -10)
+            hint("What it actually paid you: dividends, interest, rent, distributions. Enter the whole amount received on each date. Once a holding has payments here, its return uses them and no longer estimates its income from the yield.")
+        }
+    }
+
+    /// The payments as typed, oldest first. A row left wholly empty is dropped.
+    private func recordedPayments() throws -> [Distribution] {
+        var result: [Distribution] = []
+        let filled = payments.filter { !($0.date + $0.amount + $0.note).trimmingCharacters(in: .whitespaces).isEmpty }
+        for (index, payment) in filled.enumerated() {
+            let label = filled.count > 1 ? "Payment \(index + 1): " : ""
+            guard let date = Dates.normal(payment.date) else {
+                throw FormError("\(label)write the date it was paid as \(Dates.hint("2026-09-15")).")
+            }
+            guard let amount = parseNumber(payment.amount), amount != 0 else {
+                throw FormError("\(label)enter the amount received as a number.")
+            }
+            result.append(Distribution(date: date, amount: amount,
+                                       kind: payment.kind.isEmpty ? paymentKind : payment.kind,
+                                       note: payment.note.trimmingCharacters(in: .whitespaces)))
+        }
+        return result.sorted { $0.date < $1.date }
     }
 
     private func delete() {
