@@ -417,7 +417,6 @@ struct PortfolioScreen: View {
             if history.dates.count > 1 {
                 HistoryChart(history: history, range: $range).padding(.top, 30)
                 RecapStrip(recap: history.recap).padding(.top, 22)
-                ChangeSourcesStrip(view: view, history: history, range: range).padding(.top, 22)
             } else if let owner {
                 Text("History for \(owner) starts today. It builds from the day an owner is first recorded.")
                     .font(.body13)
@@ -1048,75 +1047,6 @@ struct RecapStrip: View {
                     .foregroundStyle(change == nil ? Ink.faint : Ink.change(change?.amount))
                 Text(Format.percent(change?.pct)).font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.muted)
             }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-/// Where the change in net worth over the chart's period came from: what
-/// was saved, what prices did, and what was paid out as income.
-struct ChangeSourcesStrip: View {
-    let view: PortfolioView
-    let history: History
-    let range: ChartRange
-
-    var body: some View {
-        let last = history.dates.last.flatMap(Dates.parse) ?? Date()
-        let from = range.start(from: last).map(Dates.iso)
-        let found = changeSources(view: view, history: history, from: from)
-        let parts: [(String, Double, Color)] = [
-            ("Saved", found.saved, Hues.blue), ("Growth", found.growth, Hues.green), ("Income", found.income, Hues.aqua),
-        ]
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Eyebrow("Where the change came from")
-                Text(since(found)).font(.system(size: 12)).foregroundStyle(Ink.faint)
-            }
-            HStack(spacing: 0) {
-                cell("Change", found.change, nil)
-                ForEach(parts, id: \.0) { label, amount, hue in
-                    cell(label, amount, hue)
-                }
-            }
-            // A bar only says something when every part pulls the same way.
-            if parts.allSatisfy({ $0.1 >= 0 }), found.change > 0 {
-                GeometryReader { geometry in
-                    HStack(spacing: 2) {
-                        ForEach(parts.filter { $0.1 > 0 }, id: \.0) { _, amount, hue in
-                            RoundedRectangle(cornerRadius: 2).fill(hue)
-                                .frame(width: max(2, (geometry.size.width - 4) * amount / found.change))
-                        }
-                    }
-                }
-                .frame(height: 6)
-            }
-            Text(note(found)).font(.system(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
-            Hairline()
-        }
-    }
-
-    private func since(_ found: ChangeSources) -> String {
-        guard let day = found.since.flatMap(Dates.parse) else { return "since the start" }
-        return "since \(day.formatted(.dateTime.day().month(.abbreviated).year()))"
-    }
-
-    private func note(_ found: ChangeSources) -> String {
-        var text = "Saved is money you added, less money you took out: purchases with new money, balances that grew, debts paid down. Growth is what prices did. Income is what you recorded as received."
-        if found.unknownCost > 0 {
-            text += " \(found.unknownCost) purchase\(found.unknownCost == 1 ? "" : "s") in this period \(found.unknownCost == 1 ? "has" : "have") no cost, so \(found.unknownCost == 1 ? "its" : "their") value counts as saved."
-        }
-        return text
-    }
-
-    private func cell(_ label: String, _ amount: Double, _ hue: Color?) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
-                if let hue { RoundedRectangle(cornerRadius: 2).fill(hue).frame(width: 8, height: 8) }
-                Eyebrow(label)
-            }
-            Text(Format.signedMoney(amount))
-                .font(.system(size: 15, weight: .medium)).monospacedDigit()
-                .foregroundStyle(hue == nil ? Ink.change(amount) : Ink.text)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

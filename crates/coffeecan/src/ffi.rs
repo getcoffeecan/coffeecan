@@ -477,22 +477,6 @@ pub fn tax_estimate(
     crate::tax::estimate(&inputs, income)
 }
 
-/// Where the change in net worth since `from` (`YYYY-MM-DD`, or `nil` for
-/// all of it) came from: growth, income, and what was saved. Pure.
-#[uniffi::export]
-pub fn change_sources(
-    view: PortfolioView,
-    history: Option<History>,
-    from: Option<String>,
-) -> crate::performance::ChangeSources {
-    crate::performance::change_sources(
-        &view,
-        history.as_ref(),
-        from.as_deref(),
-        crate::dates::today_utc(),
-    )
-}
-
 /// The version of the core, for the About box and for `created_with`.
 #[uniffi::export]
 pub fn core_version() -> String {
