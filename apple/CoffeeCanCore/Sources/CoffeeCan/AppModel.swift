@@ -334,6 +334,7 @@ final class AppModel: ObservableObject {
         run("Updating") {
             try core.sync(spreadsheetId: sheet.id, forceRefresh: force)
         } then: { synced in
+            self.viewNumber += 1
             self.view = synced.view
             self.notices = synced.notices
             self.repairs = synced.repairs
@@ -341,12 +342,20 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Counts the views put on screen. A history update takes a while, and
+    /// the view it brings back was read when it started: if an edit has
+    /// landed since, that view is out of date and must not replace it.
+    private var viewNumber = 0
+    /// The last edit sent, so that the next one waits for it.
+    private var lastEdit: Task<Void, Never>?
+
     private func loadHistory() {
         guard let core, let sheet = spreadsheet else { return }
+        let started = viewNumber
         run("Updating history") {
             try core.updateHistory(spreadsheetId: sheet.id)
         } then: { update in
-            self.view = update.view
+            if started == self.viewNumber { self.view = update.view }
             self.history = update.history
             if let problem = update.problem {
                 self.status = "History is incomplete: \(problem)"
@@ -360,11 +369,20 @@ final class AppModel: ObservableObject {
     /// Errors are thrown to the caller, which shows them beside the form.
     private func call<T: Sendable>(_ work: @escaping @Sendable (CoffeeCan, String) throws -> T) async throws -> T {
         guard let core, let sheet = spreadsheet else { throw CoffeeCanError.Other(message: "No spreadsheet is open.") }
-        return try await Task.detached { try work(core, sheet.id) }.value
+        // One edit at a time, in the order they were asked for: each reads
+        // the sheet after writing, so its result holds every edit before it.
+        let previous = lastEdit
+        let task = Task.detached { () throws -> T in
+            await previous?.value
+            return try work(core, sheet.id)
+        }
+        lastEdit = Task { _ = try? await task.value }
+        return try await task.value
     }
 
     /// Takes the portfolio an edit returned and brings the history up to date.
     private func apply(_ result: SyncResult) {
+        viewNumber += 1
         view = result.view
         notices = result.notices
         repairs = result.repairs

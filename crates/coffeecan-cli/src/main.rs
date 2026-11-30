@@ -40,6 +40,7 @@ usage: coffeecan <command>
   set-account ACCOUNT-ID [name=N] [owner=O] [tax=T]
   rm-account ACCOUNT-ID        delete an account that holds nothing
   currency CCC                 change the view currency
+  review [tick HOLDING-ID...]  print what is due for review; tick marks holdings as still right
   sell HOLDING-ID YYYY-MM-DD LOT-ID QUANTITY PROCEEDS
                                record the sale of a lot, or part of one
   closed [SEARCH]              print what has been sold, with returns
@@ -467,6 +468,34 @@ fn run(args: &[String]) -> Result<(), String> {
                     .set_view_currency(&current_or(None)?, code)
                     .map_err(fail)?,
             );
+            Ok(())
+        }
+        Some("review") => {
+            // `review tick HOLDING-ID...` marks holdings as still right first.
+            let sheet = current_or(None)?;
+            let mut synced = engine().sync(&sheet, false).map_err(fail)?;
+            if args.get(1).map(String::as_str) == Some("tick") {
+                synced = engine().mark_reviewed(&sheet, &args[2..]).map_err(fail)?;
+            }
+            let found = coffeecan::review::review(&synced.view, coffeecan::dates::today_utc());
+            for item in found.maturing.iter().chain(&found.stale) {
+                println!(
+                    "  {:<10} {:<8} {:<28} {}",
+                    item.holding_id,
+                    item.kind,
+                    item.name,
+                    item.days
+                        .map_or("never".to_string(), |d| format!("{d} days"))
+                );
+            }
+            println!("{} due", found.due);
+            for holding in synced.view.holdings.iter().filter(|h| h.reviewed.is_some()) {
+                println!(
+                    "  reviewed {} {}",
+                    holding.reviewed.as_deref().unwrap_or(""),
+                    holding.key
+                );
+            }
             Ok(())
         }
         Some("sell") => {
