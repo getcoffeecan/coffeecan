@@ -128,18 +128,40 @@ fn dates_for(log: &Log, calendar: &Calendar, holding: &Holding, lots: &[Dated]) 
         .collect()
 }
 
-/// The quantity each place should show, signed, and whether its cost is known.
-fn expected(holding: &Holding, lots: &[Dated], days: &[i64]) -> BTreeMap<Place, (f64, bool)> {
+/// The quantity each place should show, signed, and what it cost in the
+/// holding's own currency: `None` when a lot there has no cost.
+fn expected(
+    holding: &Holding,
+    lots: &[Dated],
+    days: &[i64],
+) -> BTreeMap<Place, (f64, Option<f64>)> {
     let sign = if holding.debt { -1.0 } else { 1.0 };
-    let mut out: BTreeMap<Place, (f64, bool)> = BTreeMap::new();
+    let mut out: BTreeMap<Place, (f64, Option<f64>)> = BTreeMap::new();
     for day in days {
         for lot in lots.iter().filter(|d| d.bought <= *day) {
-            let entry = out.entry(place(*day, lot.lot)).or_insert((0.0, true));
+            let entry = out.entry(place(*day, lot.lot)).or_insert((0.0, Some(0.0)));
             entry.0 += sign * lot.quantity;
-            entry.1 &= lot.lot.cost_basis.is_some();
+            entry.1 = entry
+                .1
+                .zip(lot.lot.cost_basis)
+                .map(|(sum, cost)| sum + cost);
         }
     }
     out
+}
+
+/// Whether an estimated row still says what its lots cost. The cost is where
+/// a holding without market prices has its line start, so a cost corrected
+/// later must draw the line again. Compared only when the row is in the
+/// holding's own currency: converted, it would differ with every day's rate.
+fn cost_stands(row: &SnapshotRow, cost: Option<f64>, same_currency: bool) -> bool {
+    match (row.cost_basis, cost) {
+        (Some(logged), Some(now)) => {
+            !same_currency || (logged - now).abs() <= 1e-6 * logged.abs().max(now.abs()).max(1.0)
+        }
+        (None, None) => true,
+        _ => false,
+    }
 }
 
 fn differs(a: f64, b: f64) -> bool {
@@ -173,9 +195,10 @@ pub fn plan(log: &Log, book: &Book, today: i64) -> Option<Plan> {
         let want = expected(holding, &lots, &days);
         let none = BTreeMap::new();
         let have = estimated.get(holding.id.as_str()).unwrap_or(&none);
-        let current = want.iter().all(|(place, (quantity, cost_known))| {
+        let same_currency = holding.currency == quote.currency;
+        let current = want.iter().all(|(place, (quantity, cost))| {
             have.get(place).is_some_and(|row| {
-                !differs(row.quantity, *quantity) && row.cost_basis.is_some() == *cost_known
+                !differs(row.quantity, *quantity) && cost_stands(row, *cost, same_currency)
             })
         }) && have
             .iter()
@@ -817,6 +840,34 @@ mod tests {
         assert_eq!(on("2026-10-16").quantity, 0.0);
         assert_eq!(on("2026-10-23").quantity, 12.0);
         assert_eq!(on("2026-10-28").quantity, 17.0);
+
+        let mut after = log.clone();
+        after.merge(rows, Vec::new());
+        assert_eq!(super::plan(&after, &book, today), None);
+    }
+
+    #[test]
+    fn a_corrected_cost_draws_the_line_again() {
+        let (log, mut book) = estimated();
+        let today = day(TODAY);
+        // The house cost 400,000, not 500,000: its line started too high.
+        let house = book
+            .holdings
+            .iter()
+            .position(|h| h.id == "h_house")
+            .unwrap();
+        book.holdings[house].lots[0].cost_basis = Some(400_000.0);
+        let plan = plan(&log, &book, today).unwrap();
+        assert_eq!(plan.holdings.len(), 1);
+        assert_eq!(plan.holdings[0].0, "h_house");
+
+        let (rows, _) = rows(&log, &book, &plan, &HashMap::new(), today);
+        let first = rows.iter().min_by_key(|r| r.date).unwrap();
+        assert_eq!(first.cost_basis, Some(400_000.0));
+        assert!(
+            first.price.unwrap() < 410_000.0,
+            "the line starts at the new cost"
+        );
 
         let mut after = log.clone();
         after.merge(rows, Vec::new());
