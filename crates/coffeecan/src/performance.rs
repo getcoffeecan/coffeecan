@@ -262,7 +262,7 @@ fn is_cash(holding: &HoldingView) -> bool {
 }
 
 /// Whether the holding probably pays income that the price does not show.
-fn income_likely(holding: &HoldingView) -> bool {
+pub(crate) fn income_likely(holding: &HoldingView) -> bool {
     let kind = holding.asset_type.trim().to_ascii_lowercase();
     match holding.price_source.as_deref() {
         // A bill or a deposit earns through its price; a coupon is paid out.
@@ -274,6 +274,34 @@ fn income_likely(holding: &HoldingView) -> bool {
         Some("ticker") => !matches!(kind.as_str(), "crypto" | "gold"),
         _ => kind == "real estate" || holding.income_monthly.is_some(),
     }
+}
+
+/// The holding's name, or its key when it has none.
+pub(crate) fn display_name(holding: &HoldingView) -> String {
+    if holding.name.trim().is_empty() {
+        holding.key.clone()
+    } else {
+        holding.name.clone()
+    }
+}
+
+/// A lot's label under each cut, indexed by the cut.
+pub(crate) fn lot_labels(holding: &HoldingView, lot: &LotView) -> [String; 7] {
+    [
+        holding.asset_type.trim().to_string(),
+        holding.subtype.trim().to_string(),
+        holding.theme.trim().to_string(),
+        lot.account.trim().to_string(),
+        lot.owner.trim().to_string(),
+        lot.tax_treatment.trim().to_string(),
+        display_name(holding),
+    ]
+}
+
+pub(crate) fn is_hidden(labels: &[String; 7], hidden: &[HiddenLabel]) -> bool {
+    hidden
+        .iter()
+        .any(|h| labels[h.cut as usize].eq_ignore_ascii_case(h.label.trim()))
 }
 
 /// View currency per unit of the holding's price currency, at today's rate.
@@ -294,11 +322,7 @@ fn stakes<'a>(
     let mut left: Vec<LeftOut> = Vec::new();
     let mut assets = 0.0;
     for holding in view.holdings.iter().filter(|h| !h.debt) {
-        let name = if holding.name.trim().is_empty() {
-            holding.key.clone()
-        } else {
-            holding.name.clone()
-        };
+        let name = display_name(holding);
         let leave = |reason: &str, value: Option<f64>, left: &mut Vec<LeftOut>| match left
             .iter_mut()
             .find(|l| l.holding_id == holding.id && l.reason == reason)
@@ -324,19 +348,8 @@ fn stakes<'a>(
             if quantity == 0.0 {
                 continue;
             }
-            let labels = [
-                holding.asset_type.trim().to_string(),
-                holding.subtype.trim().to_string(),
-                holding.theme.trim().to_string(),
-                lot.account.trim().to_string(),
-                lot.owner.trim().to_string(),
-                lot.tax_treatment.trim().to_string(),
-                name.clone(),
-            ];
-            if hidden
-                .iter()
-                .any(|h| labels[h.cut as usize].eq_ignore_ascii_case(h.label.trim()))
-            {
+            let labels = lot_labels(holding, lot);
+            if is_hidden(&labels, hidden) {
                 continue;
             }
             let value = holding
@@ -748,6 +761,9 @@ mod tests {
             problem: None,
             yield_pct: None,
             income_monthly: None,
+            dividend: None,
+            pay_months: Vec::new(),
+            currency_rate: Some(1.0),
             bond: None,
             secured_by: None,
             lots,

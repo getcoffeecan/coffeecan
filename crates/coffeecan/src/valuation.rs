@@ -152,6 +152,15 @@ pub struct HoldingView {
     /// Net income per month, in the holding's currency.
     #[serde(default)]
     pub income_monthly: Option<f64>,
+    /// What one unit pays each time it pays, in the holding's currency.
+    #[serde(default)]
+    pub dividend: Option<f64>,
+    /// The months income is paid in, 1 to 12. Empty means every month.
+    #[serde(default)]
+    pub pay_months: Vec<u32>,
+    /// View currency per unit of the holding's currency, today.
+    #[serde(default)]
+    pub currency_rate: Option<f64>,
     /// Set when the holding is a bond. Its quantity is then a face amount
     /// and `price` is per 1 of face.
     #[serde(default)]
@@ -380,6 +389,9 @@ fn value_holding(
         // Resolved to an id once every holding is known.
         secured_by: Some(holding.secured_by.clone()).filter(|key| !key.is_empty()),
         income_monthly: holding.income_monthly,
+        dividend: holding.dividend,
+        pay_months: holding.pay_months.clone(),
+        currency_rate: convert(&holding.currency),
         bond: holding.bond.as_ref().map(|b| BondView {
             maturity_date: b.maturity_date.clone(),
             coupon_pct: b.coupon_pct,
@@ -757,6 +769,8 @@ mod tests {
             as_of: None,
             yield_pct: None,
             income_monthly: None,
+            dividend: None,
+            pay_months: Vec::new(),
             bond: None,
             lots,
         }

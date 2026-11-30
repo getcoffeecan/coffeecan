@@ -13,7 +13,7 @@
     "index": 0,
     "gridProperties": {
      "rowCount": 10,
-     "columnCount": 20
+     "columnCount": 22
     }
    },
    "data": [
@@ -179,6 +179,22 @@
          },
          "effectiveValue": {
           "stringValue": "Secured by"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Dividend per share"
+         },
+         "effectiveValue": {
+          "stringValue": "Dividend per share"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Paid in months"
+         },
+         "effectiveValue": {
+          "stringValue": "Paid in months"
          }
         }
        ]
@@ -731,6 +747,24 @@
          "metadataId": 990000200,
          "metadataKey": "cc.col",
          "metadataValue": "secured_by"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 990000300,
+         "metadataKey": "cc.col",
+         "metadataValue": "dividend"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 990000301,
+         "metadataKey": "cc.col",
+         "metadataValue": "pay_months"
         }
        ]
       }

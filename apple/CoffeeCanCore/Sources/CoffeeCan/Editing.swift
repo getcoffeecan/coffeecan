@@ -327,6 +327,11 @@ struct HoldingEditor: View {
     @State private var propertyDate = ""
     @State private var propertyPaid = ""
     @State private var income = ""
+    /// What the holding pays: a yearly yield, or a dividend per share, and
+    /// the months it pays in (none means every month).
+    @State private var payYield = ""
+    @State private var payDividend = ""
+    @State private var payMonths: Set<UInt32> = []
 
     @State private var check: SymbolCheck?
     @State private var checking = false
@@ -352,7 +357,8 @@ struct HoldingEditor: View {
     private var typed: String {
         let fields = [kind.rawValue, "\(preset)", symbol, name, value, formula, currency, assetType, subtype, theme,
                       "\(debt)", principal, opened, maturity, coupon, frequency, identifier, rate, propertyDate,
-                      propertyPaid, income, securedBy]
+                      propertyPaid, income, securedBy, payYield, payDividend,
+                      payMonths.sorted().map(String.init).joined(separator: ",")]
         let entries = lots.map {
             [$0.quantity, $0.date, $0.cost, $0.account, $0.owner, $0.share, $0.note, $0.count, $0.weight, $0.unit, $0.karat]
                 .joined(separator: "\u{1F}")
@@ -364,7 +370,7 @@ struct HoldingEditor: View {
     /// preset, a type or a currency is not writing: those are a click to redo.
     private var hasText: Bool {
         let fields = [symbol, name, value, formula, theme, principal, opened, maturity, coupon, frequency, identifier,
-                      rate, propertyDate, propertyPaid, income]
+                      rate, propertyDate, propertyPaid, income, payYield, payDividend]
         let entries = lots.flatMap { [$0.quantity, $0.date, $0.cost, $0.share, $0.note, $0.count, $0.weight, $0.karat, $0.owner] }
         return (fields + entries).contains { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
     }
@@ -406,6 +412,7 @@ struct HoldingEditor: View {
                     if ProcessInfo.processInfo.environment["COFFEECAN_ONLY_LOTS"] == nil {
                         priceSection
                         groupingSection
+                        if paysIncome { incomeSection }
                     }
                     lotsSection
                 }
@@ -730,6 +737,54 @@ struct HoldingEditor: View {
                 Chip(title: debt ? "Counts as a debt" : "Count as a debt", selected: debt) { debt.toggle() }
             }
         }
+    }
+
+    /// Holdings that can pay a dividend or a yield: anything priced by a
+    /// symbol or a formula, and a plain value. The presets say what they pay
+    /// in their own fields, gold pays nothing, and a debt is not income.
+    private var paysIncome: Bool {
+        if debt || isGold { return false }
+        return kind != .manual || preset == .plain
+    }
+
+    private static let monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+    private var incomeSection: some View {
+        let cycles: [(String, Set<UInt32>)] = [
+            ("Every month", []), ("Mar Jun Sep Dec", [3, 6, 9, 12]), ("Jan Apr Jul Oct", [1, 4, 7, 10]), ("Feb May Aug Nov", [2, 5, 8, 11]),
+        ]
+        return VStack(alignment: .leading, spacing: 14) {
+            Eyebrow("Income")
+            HStack(spacing: 10) {
+                Field(label: "Yield %", text: $payYield, kind: .number, prompt: "Optional, a year").frame(width: 150)
+                Field(label: costCurrency.isEmpty ? "Or dividend per share" : "Or dividend per share, \(costCurrency)",
+                      text: $payDividend, kind: .number, prompt: "Optional, each payment")
+            }
+            VStack(alignment: .leading, spacing: 7) {
+                Eyebrow("Paid in")
+                Flow(spacing: 5) {
+                    ForEach(cycles, id: \.0) { title, months in
+                        Chip(title: title, selected: payMonths == months) { payMonths = months }
+                    }
+                }
+                Flow(spacing: 5) {
+                    ForEach(1...12, id: \.self) { month in
+                        let number = UInt32(month)
+                        Chip(title: Self.monthNames[month - 1], selected: payMonths.contains(number)) {
+                            payMonths.formSymmetricDifference([number])
+                        }
+                    }
+                }
+            }
+            hint("For the Income view. The simple way is the yield: look it up now and then, and the year's income is spread over the months paid. A dividend per share is more exact and is used instead when both are filled in.")
+        }
+    }
+
+    /// A number typed in one of the income fields, or nil when it is empty.
+    private func payNumber(_ text: String, _ what: String) throws -> Double? {
+        if text.trimmingCharacters(in: .whitespaces).isEmpty { return nil }
+        guard let number = parseNumber(text), number >= 0 else { throw FormError("“\(text)” is not a number for the \(what).") }
+        return number
     }
 
     /// A field with the values already in use offered underneath.
@@ -1173,6 +1228,11 @@ struct HoldingEditor: View {
         subtype = holding.subtype
         theme = holding.theme
         debt = holding.debt
+        if preset == .plain {
+            payYield = holding.yieldPct.map(plain) ?? ""
+            payDividend = holding.dividend.map(plain) ?? ""
+            payMonths = Set(holding.payMonths)
+        }
         lots = holding.lots.map(LotDraft.init)
         if preset == .property || preset == .debt || preset == .mortgage {
             // Each entry is an owner; its quantity is the share owned.
@@ -1314,8 +1374,10 @@ struct HoldingEditor: View {
             // A ticker takes the currency Google quotes it in.
             currency: kind == .market ? nil : currency,
             price: price,
-            yieldPct: isDebt || isBank || isDeposit || isFund ? try interest() : nil,
+            yieldPct: isDebt || isBank || isDeposit || isFund ? try interest() : paysIncome ? try payNumber(payYield, "yield") : nil,
             incomeMonthly: isProperty ? try monthlyIncome() : nil,
+            dividend: paysIncome ? try payNumber(payDividend, "dividend") : nil,
+            payMonths: paysIncome ? payMonths.sorted() : [],
             bond: isBond || isDeposit ? try bondTerms() : nil,
             securedBy: isMortgage && !securedBy.isEmpty ? securedBy : nil
         )
@@ -1361,6 +1423,20 @@ struct HoldingEditor: View {
                 changes.yieldPct = typed
                 changes.clearYield = typed == nil
             }
+        }
+
+        if paysIncome {
+            let typed = try payNumber(payYield, "yield")
+            if typed != holding.yieldPct {
+                changes.yieldPct = typed
+                changes.clearYield = typed == nil
+            }
+            let each = try payNumber(payDividend, "dividend")
+            if each != holding.dividend {
+                changes.dividend = each
+                changes.clearDividend = each == nil
+            }
+            if payMonths.sorted() != holding.payMonths { changes.payMonths = payMonths.sorted() }
         }
 
         var edits: [LotEdit] = []

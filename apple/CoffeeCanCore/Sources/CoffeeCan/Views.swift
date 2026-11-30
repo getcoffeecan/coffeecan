@@ -321,6 +321,8 @@ struct PortfolioScreen: View {
             case "byaccount": grouping = .account
             case "composition", "nested": section = .composition
             case "performance", "performanceopen", "performancelots": section = .performance
+            case "income": section = .income
+            case "stock": editing = model.view?.holdings.first { $0.priceSource == "ticker" && $0.key != goldSymbol && $0.assetType == "Stocks" }.map(EditorTarget.existing)
             case "new": model.startNewSpreadsheet()
             case "switch": model.findSpreadsheet(alwaysChoose: true)
             default: break
@@ -354,6 +356,7 @@ struct PortfolioScreen: View {
                     case .overview: Group { content(view) }.id("\(model.hideBalances) \(model.usDates)")
                     case .composition: CompositionView(view: view, whole: whole).padding(.top, 34)
                     case .performance: PerformanceView(view: view) { edit($0) }.padding(.top, 34)
+                    case .income: IncomeView(view: view) { edit($0) }.padding(.top, 34)
                     }
                 } else {
                     Text(model.problem ?? "Reading your spreadsheet")
@@ -520,6 +523,7 @@ enum AppSection: String, CaseIterable, Identifiable {
     case overview = "Overview"
     case composition = "Composition"
     case performance = "Performance"
+    case income = "Income"
 
     var id: String { rawValue }
 }

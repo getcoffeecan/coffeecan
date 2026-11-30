@@ -15,6 +15,7 @@ pub mod ffi;
 pub mod formulas;
 pub mod google;
 pub mod history;
+pub mod income;
 pub mod layout;
 pub mod model;
 pub mod performance;
@@ -1459,6 +1460,8 @@ mod tests {
             price: PriceInput::Ticker,
             yield_pct: None,
             income_monthly: None,
+            dividend: None,
+            pay_months: Vec::new(),
             bond: None,
         };
         let lot = NewLot {

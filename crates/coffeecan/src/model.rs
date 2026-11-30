@@ -116,6 +116,10 @@ pub struct Holding {
     pub yield_pct: Option<f64>,
     /// Net income per month, in the holding's currency.
     pub income_monthly: Option<f64>,
+    /// What one unit pays each time it pays, in the holding's currency.
+    pub dividend: Option<f64>,
+    /// The months income is paid in, 1 to 12. Empty means every month.
+    pub pay_months: Vec<u32>,
     /// Set when the holding is a bond.
     pub bond: Option<Bond>,
     /// For a debt: the key of the holding it is secured by. Empty for none.
@@ -485,6 +489,8 @@ fn build_holding(reader: &Reader, row: &Row, id: &str, notices: &mut Vec<Notice>
         secured_by: reader.text(row, "secured_by").trim().to_string(),
         yield_pct: reader.number(row, "yield_pct", notices),
         income_monthly: reader.number(row, "income_monthly", notices),
+        dividend: reader.number(row, "dividend", notices),
+        pay_months: parse_months(&reader.text(row, "pay_months")),
         bond,
         lots: Vec::new(),
         key,
@@ -583,6 +589,19 @@ fn settle_bonds(holdings: &mut [Holding], today: i64, notices: &mut Vec<Notice>)
 
 /// The weight columns of a lot, when it has a weight and a purity. A missing
 /// count is one piece; a missing unit is grams.
+/// The months in a cell such as `3, 6, 9, 12`, in order, each once.
+/// Anything that is not a month from 1 to 12 is passed over.
+pub fn parse_months(text: &str) -> Vec<u32> {
+    let mut months: Vec<u32> = text
+        .split(|c: char| !c.is_ascii_digit())
+        .filter_map(|part| part.parse().ok())
+        .filter(|month| (1..=12).contains(month))
+        .collect();
+    months.sort_unstable();
+    months.dedup();
+    months
+}
+
 fn build_pieces(reader: &Reader, row: &Row, notices: &mut Vec<Notice>) -> Option<Pieces> {
     let weight = reader.number(row, "unit_weight", notices)?;
     let karat = reader.number(row, "karat", notices)?;

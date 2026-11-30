@@ -443,6 +443,8 @@ mod tests {
             as_of: None,
             yield_pct: None,
             income_monthly: None,
+            dividend: None,
+            pay_months: Vec::new(),
             bond: None,
             lots,
         }

@@ -20,12 +20,12 @@ usage: coffeecan <command>
   layout [spreadsheet-id]      show where tabs and columns are, by metadata
   check SYMBOL                 ask Google about a symbol without adding it
   add KEY [type=T] [subtype=S] [theme=X] [name=N] [currency=CCC] [debt=true]
-          [manual=PRICE | formula==FORMULA] [yield=PCT] [income=AMOUNT]
+          [manual=PRICE | formula==FORMULA] [yield=PCT] [income=AMOUNT] [dividend=PER_SHARE] [months=3,6,9,12]
           [lot=QTY[,YYYY-MM-DD[,COST[,ACCOUNT[,OWNER]]]]]...
                                add a holding (a ticker unless manual= or formula= is given)
   set HOLDING-ID field=value...
                                change a holding: key, name, type, subtype, theme, currency,
-                               debt, manual, formula, ticker=true, yield, income,
+                               debt, manual, formula, ticker=true, yield, income, dividend, months,
                                secured (the key of what secures a debt; empty clears)
   rm HOLDING-ID                delete a holding and its lots
   add-lot HOLDING-ID QTY [YYYY-MM-DD] [COST] [ACCOUNT] [OWNER]
@@ -197,6 +197,10 @@ fn run(args: &[String]) -> Result<(), String> {
                 }),
                 yield_pct: get("yield").map(|v| number(&v)).transpose()?,
                 income_monthly: get("income").map(|v| number(&v)).transpose()?,
+                dividend: get("dividend").map(|v| number(&v)).transpose()?,
+                pay_months: get("months")
+                    .map(|v| coffeecan::model::parse_months(&v))
+                    .unwrap_or_default(),
                 bond,
             };
             let lots = fields
@@ -272,6 +276,8 @@ fn run(args: &[String]) -> Result<(), String> {
                 price: price_input(get("manual"), get("formula"))?.or(ticker),
                 yield_pct: optional("yield")?,
                 income_monthly: optional("income")?,
+                dividend: optional("dividend")?,
+                pay_months: get("months").map(|v| coffeecan::model::parse_months(&v)),
                 bond: bond_terms(&get)?.map(Some),
                 secured_by: get("secured"),
             };

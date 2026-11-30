@@ -160,6 +160,14 @@ pub struct HoldingChanges {
     pub income_monthly: Option<f64>,
     #[uniffi(default = false)]
     pub clear_income: bool,
+    /// What one unit pays each time it pays, in the holding's currency.
+    #[uniffi(default = None)]
+    pub dividend: Option<f64>,
+    #[uniffi(default = false)]
+    pub clear_dividend: bool,
+    /// The months income is paid in, 1 to 12. An empty list clears them.
+    #[uniffi(default = None)]
+    pub pay_months: Option<Vec<u32>>,
     /// Makes the holding a bond, or replaces its terms.
     #[uniffi(default = None)]
     pub bond: Option<BondTerms>,
@@ -240,6 +248,8 @@ impl From<HoldingChanges> for HoldingPatch {
             price: changes.price,
             yield_pct: patch(changes.yield_pct, changes.clear_yield),
             income_monthly: patch(changes.income_monthly, changes.clear_income),
+            dividend: patch(changes.dividend, changes.clear_dividend),
+            pay_months: changes.pay_months,
             bond: patch(changes.bond, changes.clear_bond),
             secured_by: changes.secured_by,
         }
@@ -354,6 +364,13 @@ pub fn performance(
     query: crate::performance::PerformanceQuery,
 ) -> crate::performance::Performance {
     crate::performance::performance(&view, history.as_ref(), &query, crate::dates::today_utc())
+}
+
+/// What the holdings in `view` are expected to pay, month by month. Pure;
+/// does not touch the network.
+#[uniffi::export]
+pub fn income(view: PortfolioView, query: crate::income::IncomeQuery) -> crate::income::Income {
+    crate::income::income(&view, &query, crate::dates::today_utc())
 }
 
 /// The version of the core, for the About box and for `created_with`.

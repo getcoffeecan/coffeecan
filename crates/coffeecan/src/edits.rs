@@ -66,6 +66,10 @@ pub struct NewHolding {
     pub price: PriceInput,
     pub yield_pct: Option<f64>,
     pub income_monthly: Option<f64>,
+    /// What one unit pays each time it pays, in the holding's currency.
+    pub dividend: Option<f64>,
+    /// The months income is paid in, 1 to 12. Empty means every month.
+    pub pay_months: Vec<u32>,
     /// Set to make the holding a bond.
     pub bond: Option<BondTerms>,
     /// For a debt: the key of the holding it is secured by.
@@ -108,6 +112,9 @@ pub struct HoldingPatch {
     pub price: Option<PriceInput>,
     pub yield_pct: Option<Option<f64>>,
     pub income_monthly: Option<Option<f64>>,
+    pub dividend: Option<Option<f64>>,
+    /// The months income is paid in; an empty list clears them.
+    pub pay_months: Option<Vec<u32>>,
     /// `Some(Some(terms))` makes the holding a bond or replaces its terms;
     /// `Some(None)` makes it a plain holding again.
     pub bond: Option<Option<BondTerms>>,
@@ -272,6 +279,21 @@ fn check_bond(terms: &BondTerms) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// The months as the sheet holds them: `3, 6, 9, 12`.
+fn months_cell(months: &[u32]) -> Result<String> {
+    if months.iter().any(|month| !(1..=12).contains(month)) {
+        return invalid("a month must be from 1 to 12");
+    }
+    let mut months = months.to_vec();
+    months.sort_unstable();
+    months.dedup();
+    Ok(months
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(", "))
 }
 
 fn optional_number(value: Option<f64>) -> Cell<'static> {
@@ -505,6 +527,7 @@ pub fn add_holding(
     for (name, value) in [
         ("yield", new.yield_pct),
         ("monthly income", new.income_monthly),
+        ("dividend", new.dividend),
     ] {
         if let Some(value) = value {
             check_number(name, value)?;
@@ -549,6 +572,10 @@ pub fn add_holding(
         writer.set("secured_by", Cell::Text(&security));
     }
     writer.set("income_monthly", optional_number(new.income_monthly));
+    writer.set("dividend", optional_number(new.dividend));
+    if !new.pay_months.is_empty() {
+        writer.set("pay_months", Cell::Text(&months_cell(&new.pay_months)?));
+    }
     requests.extend(writer.requests);
     requests.push(layout::row_metadata_request(
         holdings.sheet_id,
@@ -593,6 +620,8 @@ fn blank_holding() -> Holding {
         as_of: None,
         yield_pct: None,
         income_monthly: None,
+        dividend: None,
+        pay_months: Vec::new(),
         bond: None,
         lots: Vec::new(),
     }
@@ -696,12 +725,20 @@ pub fn update_holding(
     for (column, name, value) in [
         ("yield_pct", "yield", patch.yield_pct),
         ("income_monthly", "monthly income", patch.income_monthly),
+        ("dividend", "dividend", patch.dividend),
     ] {
         if let Some(value) = value {
             if let Some(number) = value {
                 check_number(name, number)?;
             }
             writer.set(column, optional_number(value));
+        }
+    }
+    if let Some(months) = &patch.pay_months {
+        if months.is_empty() {
+            writer.set("pay_months", Cell::Blank);
+        } else {
+            writer.set("pay_months", Cell::Text(&months_cell(months)?));
         }
     }
     requests.extend(writer.requests);
@@ -1121,6 +1158,8 @@ mod tests {
             price: PriceInput::Ticker,
             yield_pct: None,
             income_monthly: None,
+            dividend: None,
+            pay_months: Vec::new(),
             bond: None,
         }
     }

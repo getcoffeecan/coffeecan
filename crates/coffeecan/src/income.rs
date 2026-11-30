@@ -1,0 +1,612 @@
+//! What the holdings are expected to pay, month by month.
+//!
+//! A forecast from what the sheet says today: balances, rates, dividends and
+//! exchange rates as they are now, before tax, with nothing reinvested.
+//! Each holding pays by the first of these that applies:
+//!
+//! 1. A bond: its coupons, in the months counted back from the day it
+//!    matures, and in that month what it pays over its cost.
+//! 2. A monthly income, such as rent: that amount every month.
+//! 3. A dividend per share: that amount on every share, in the months paid.
+//! 4. A yield: that percent of today's value over a year, split between the
+//!    months paid.
+//!
+//! Debts are left out: interest paid is a cost, not income turned negative.
+
+use crate::dates;
+use crate::performance::{self, Cut, HiddenLabel};
+use crate::valuation::{HoldingView, LotView, PortfolioView};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct IncomeQuery {
+    /// The first month shown, `YYYY-MM`. `None` starts with this month.
+    pub start: Option<String>,
+    /// How many months to show.
+    pub months: u32,
+    pub by: Cut,
+    pub hidden: Vec<HiddenLabel>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct IncomeRow {
+    pub holding_id: String,
+    pub name: String,
+    /// `coupon`, `maturity`, `rent`, `income`, `dividend`, `interest` or
+    /// `yield`.
+    pub source: String,
+    /// Worked out from a yield on a quoted holding, so the amounts and the
+    /// months are a guess.
+    pub estimated: bool,
+    /// One amount per month shown, in the view currency.
+    pub amounts: Vec<f64>,
+    pub total: f64,
+    /// The place in `amounts` of the month the holding matures, if shown.
+    pub matures: Option<u32>,
+    /// What comes back that month besides the income.
+    pub principal: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct IncomeGroup {
+    /// Empty for lots that have no label.
+    pub label: String,
+    pub amounts: Vec<f64>,
+    pub total: f64,
+    /// Largest total first.
+    pub holdings: Vec<IncomeRow>,
+}
+
+/// A holding that probably pays something, with nothing entered to say what.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct IncomeMissing {
+    pub holding_id: String,
+    pub name: String,
+    pub value: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct Income {
+    /// The months shown, `YYYY-MM`.
+    pub months: Vec<String>,
+    /// The place in `months` of the month today is in, if shown.
+    pub this_month: Option<u32>,
+    pub amounts: Vec<f64>,
+    pub total: f64,
+    /// Largest total first.
+    pub groups: Vec<IncomeGroup>,
+    pub missing: Vec<IncomeMissing>,
+    /// Some amount shown comes from a yield on a quoted holding.
+    pub estimated: bool,
+}
+
+/// Months since year 0: what makes month arithmetic plain.
+fn month_of(serial: i64) -> i64 {
+    let (year, month, _) = dates::ymd(serial);
+    year * 12 + month - 1
+}
+
+fn parse_month(text: &str) -> Option<i64> {
+    let (year, month) = text.trim().split_once('-')?;
+    let (year, month): (i64, i64) = (year.parse().ok()?, month.parse().ok()?);
+    (1..=12).contains(&month).then_some(year * 12 + month - 1)
+}
+
+fn month_name(month: i64) -> String {
+    format!(
+        "{:04}-{:02}",
+        month.div_euclid(12),
+        month.rem_euclid(12) + 1
+    )
+}
+
+/// How a holding pays.
+enum Method {
+    Bond {
+        /// The month it matures, and whether that day has passed.
+        maturity: Option<i64>,
+        over: bool,
+        /// Coupon per payment as a fraction of face, and months between
+        /// payments. Zero months means the payments do not fall on whole
+        /// months, and a twelfth of the year's coupon counts every month.
+        coupon: Option<(f64, i64)>,
+    },
+    Monthly(f64),
+    Dividend(f64),
+    Yield(f64),
+}
+
+fn method(holding: &HoldingView, today: i64) -> Option<Method> {
+    if let Some(bond) = &holding.bond {
+        let day = bond.maturity_date.as_deref().and_then(dates::parse_iso);
+        let coupon = bond.coupon_pct.filter(|c| *c > 0.0).map(|pct| {
+            let times = bond
+                .coupon_frequency
+                .unwrap_or(2.0)
+                .round()
+                .clamp(1.0, 12.0) as i64;
+            if 12 % times == 0 {
+                (pct / 100.0 / times as f64, 12 / times)
+            } else {
+                (pct / 100.0 / 12.0, 0)
+            }
+        });
+        return Some(Method::Bond {
+            maturity: day.map(month_of),
+            over: day.is_some_and(|d| d < today),
+            coupon,
+        });
+    }
+    if let Some(amount) = holding.income_monthly.filter(|a| *a != 0.0) {
+        return Some(Method::Monthly(amount));
+    }
+    if let Some(each) = holding.dividend.filter(|d| *d > 0.0) {
+        return Some(Method::Dividend(each));
+    }
+    holding.yield_pct.filter(|y| *y > 0.0).map(Method::Yield)
+}
+
+fn source(holding: &HoldingView, method: &Method) -> &'static str {
+    match method {
+        Method::Bond {
+            coupon: Some(_), ..
+        } => "coupon",
+        Method::Bond { .. } => "maturity",
+        Method::Monthly(_)
+            if holding
+                .asset_type
+                .trim()
+                .eq_ignore_ascii_case("real estate") =>
+        {
+            "rent"
+        }
+        Method::Monthly(_) => "income",
+        Method::Dividend(_) => "dividend",
+        Method::Yield(_) if holding.price_source.as_deref() == Some("ticker") => "yield",
+        Method::Yield(_) => "interest",
+    }
+}
+
+/// Whether income is paid in the calendar month of `month`.
+fn pays_in(holding: &HoldingView, month: i64) -> bool {
+    holding.pay_months.is_empty()
+        || holding
+            .pay_months
+            .contains(&(month.rem_euclid(12) as u32 + 1))
+}
+
+/// What one lot pays in `month`, in the holding's currency, and what comes
+/// back besides. `value` is the lot's value today in the view currency and
+/// `rate` turns the holding's currency into it.
+fn pays(
+    holding: &HoldingView,
+    lot: &LotView,
+    method: &Method,
+    month: i64,
+    value: Option<f64>,
+    rate: f64,
+) -> (f64, f64) {
+    let quantity = lot.quantity.unwrap_or(0.0);
+    match method {
+        Method::Bond {
+            maturity,
+            over,
+            coupon,
+        } => {
+            if *over || maturity.is_some_and(|m| month > m) {
+                return (0.0, 0.0);
+            }
+            let mut amount = match (coupon, maturity) {
+                (Some((each, 0)), _) | (Some((each, _)), None) => quantity * each * rate,
+                (Some((each, step)), Some(m)) if (m - month) % step == 0 => quantity * each * rate,
+                _ => 0.0,
+            };
+            let mut back = 0.0;
+            if *maturity == Some(month) {
+                // Without a cost there is no saying what it pays over it.
+                let cost = lot.cost_basis.filter(|c| *c > 0.0);
+                amount += cost.map_or(0.0, |cost| (quantity - cost) * rate);
+                back = cost.unwrap_or(quantity) * rate;
+            }
+            (amount, back)
+        }
+        Method::Monthly(amount) => {
+            let share = if holding.quantity != 0.0 {
+                quantity / holding.quantity
+            } else {
+                0.0
+            };
+            (amount * share * rate, 0.0)
+        }
+        Method::Dividend(each) if pays_in(holding, month) => (quantity * each * rate, 0.0),
+        Method::Yield(pct) if pays_in(holding, month) => {
+            let times = if holding.pay_months.is_empty() {
+                12
+            } else {
+                holding.pay_months.len()
+            };
+            (value.unwrap_or(0.0) * pct / 100.0 / times as f64, 0.0)
+        }
+        _ => (0.0, 0.0),
+    }
+}
+
+#[derive(Default)]
+struct Paid {
+    amounts: Vec<f64>,
+    principal: f64,
+}
+
+/// The income expected from the assets in `view`, month by month. Months
+/// before the one `today` is in are empty: what was paid is not recorded.
+pub fn income(view: &PortfolioView, query: &IncomeQuery, today: i64) -> Income {
+    let now = month_of(today);
+    let first = query.start.as_deref().and_then(parse_month).unwrap_or(now);
+    let count = query.months.clamp(1, 120) as usize;
+    let months: Vec<i64> = (0..count as i64).map(|i| first + i).collect();
+
+    // Label, then holding, then what the holding's lots under that label pay.
+    let mut by_label: BTreeMap<String, BTreeMap<usize, Paid>> = BTreeMap::new();
+    let mut missing = Vec::new();
+    for (index, holding) in view.holdings.iter().enumerate().filter(|(_, h)| !h.debt) {
+        let Some(method) = method(holding, today) else {
+            if performance::income_likely(holding) && holding.quantity != 0.0 {
+                missing.push(IncomeMissing {
+                    holding_id: holding.id.clone(),
+                    name: performance::display_name(holding),
+                    value: holding.value,
+                });
+            }
+            continue;
+        };
+        let Some(rate) = holding.currency_rate else {
+            continue;
+        };
+        for lot in &holding.lots {
+            let quantity = lot.quantity.unwrap_or(0.0);
+            if quantity == 0.0 {
+                continue;
+            }
+            let labels = performance::lot_labels(holding, lot);
+            if performance::is_hidden(&labels, &query.hidden) {
+                continue;
+            }
+            let value = holding
+                .value
+                .filter(|_| holding.quantity != 0.0)
+                .map(|v| v * quantity / holding.quantity);
+            let paid = by_label
+                .entry(labels[query.by as usize].clone())
+                .or_default()
+                .entry(index)
+                .or_insert_with(|| Paid {
+                    amounts: vec![0.0; count],
+                    principal: 0.0,
+                });
+            for (place, month) in months.iter().enumerate().filter(|(_, m)| **m >= now) {
+                let (amount, back) = pays(holding, lot, &method, *month, value, rate);
+                paid.amounts[place] += amount;
+                paid.principal += back;
+            }
+        }
+    }
+
+    let mut result = Income {
+        months: months.iter().map(|m| month_name(*m)).collect(),
+        this_month: months.iter().position(|m| *m == now).map(|p| p as u32),
+        amounts: vec![0.0; count],
+        missing,
+        ..Default::default()
+    };
+    for (label, holdings) in by_label {
+        let mut group = IncomeGroup {
+            label,
+            amounts: vec![0.0; count],
+            total: 0.0,
+            holdings: Vec::new(),
+        };
+        for (index, paid) in holdings {
+            let holding = &view.holdings[index];
+            let Some(method) = method(holding, today) else {
+                continue;
+            };
+            let source = source(holding, &method);
+            let matures = match method {
+                Method::Bond {
+                    maturity: Some(m),
+                    over: false,
+                    ..
+                } => months.iter().position(|month| *month == m && m >= now),
+                _ => None,
+            };
+            let total: f64 = paid.amounts.iter().sum();
+            for (sum, amount) in group.amounts.iter_mut().zip(&paid.amounts) {
+                *sum += amount;
+            }
+            result.estimated |= source == "yield" && total != 0.0;
+            group.holdings.push(IncomeRow {
+                holding_id: holding.id.clone(),
+                name: performance::display_name(holding),
+                source: source.to_string(),
+                estimated: source == "yield",
+                total,
+                matures: matures.map(|p| p as u32),
+                principal: if matures.is_some() {
+                    paid.principal
+                } else {
+                    0.0
+                },
+                amounts: paid.amounts,
+            });
+        }
+        group.total = group.amounts.iter().sum();
+        group.holdings.sort_by(|a, b| {
+            b.total
+                .total_cmp(&a.total)
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        for (sum, amount) in result.amounts.iter_mut().zip(&group.amounts) {
+            *sum += amount;
+        }
+        result.groups.push(group);
+    }
+    result.total = result.amounts.iter().sum();
+    result.groups.sort_by(|a, b| {
+        b.total
+            .total_cmp(&a.total)
+            .then_with(|| a.label.cmp(&b.label))
+    });
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::valuation::BondView;
+
+    fn close(a: f64, b: f64) -> bool {
+        (a - b).abs() < 1e-6
+    }
+
+    fn lot(quantity: f64, cost: Option<f64>, owner: &str) -> LotView {
+        LotView {
+            id: format!("l{quantity}{owner}"),
+            quantity: Some(quantity),
+            purchase_date: None,
+            cost_basis: cost,
+            account: String::new(),
+            owner: owner.into(),
+            tax_treatment: String::new(),
+            pieces: None,
+            note: String::new(),
+        }
+    }
+
+    fn holding(id: &str, kind: &str, source: &str, price: f64, lots: Vec<LotView>) -> HoldingView {
+        let quantity: f64 = lots.iter().filter_map(|l| l.quantity).sum();
+        HoldingView {
+            id: id.into(),
+            key: id.into(),
+            name: id.into(),
+            asset_type: kind.into(),
+            subtype: String::new(),
+            theme: String::new(),
+            debt: false,
+            currency: "USD".into(),
+            price_source: Some(source.into()),
+            quantity,
+            price: Some(price),
+            price_currency: "USD".into(),
+            value: Some(quantity * price),
+            cost: None,
+            gain: None,
+            gain_pct: None,
+            day_change: None,
+            day_change_pct: None,
+            as_of: None,
+            price_date: None,
+            problem: None,
+            yield_pct: None,
+            income_monthly: None,
+            dividend: None,
+            pay_months: Vec::new(),
+            currency_rate: Some(1.0),
+            bond: None,
+            secured_by: None,
+            lots,
+        }
+    }
+
+    fn run(holdings: Vec<HoldingView>, by: Cut, today: &str) -> Income {
+        let view = PortfolioView {
+            view_currency: "USD".into(),
+            holdings,
+            ..Default::default()
+        };
+        let query = IncomeQuery {
+            start: None,
+            months: 12,
+            by,
+            hidden: Vec::new(),
+        };
+        income(&view, &query, dates::parse_iso(today).unwrap())
+    }
+
+    fn only(result: &Income) -> &IncomeRow {
+        assert_eq!(result.groups.len(), 1);
+        &result.groups[0].holdings[0]
+    }
+
+    #[test]
+    fn a_dividend_is_paid_on_every_share_in_its_months() {
+        let mut stock = holding("AAA", "Stocks", "ticker", 100.0, vec![lot(10.0, None, "")]);
+        stock.dividend = Some(0.5);
+        stock.pay_months = vec![3, 6, 9, 12];
+        // A yield is set as well: the written dividend wins.
+        stock.yield_pct = Some(9.0);
+        let result = run(vec![stock], Cut::AssetType, "2026-11-30");
+        assert_eq!(result.months[0], "2026-11");
+        assert_eq!(result.months[11], "2027-10");
+        assert_eq!(result.this_month, Some(0));
+        let row = only(&result);
+        assert_eq!(row.source, "dividend");
+        assert!(!row.estimated);
+        let paid: Vec<usize> = (0..12).filter(|i| row.amounts[*i] != 0.0).collect();
+        // December, March, June, September.
+        assert_eq!(paid, vec![1, 4, 7, 10]);
+        assert!(close(row.amounts[1], 5.0));
+        assert!(close(result.total, 20.0));
+        assert!(!result.estimated);
+    }
+
+    #[test]
+    fn a_yield_is_split_between_the_months_paid() {
+        let mut fund = holding("VTI", "Stocks", "ticker", 100.0, vec![lot(12.0, None, "")]);
+        fund.yield_pct = Some(2.0);
+        let monthly = run(vec![fund.clone()], Cut::AssetType, "2026-11-30");
+        let row = only(&monthly);
+        assert_eq!(row.source, "yield");
+        assert!(row.estimated && monthly.estimated);
+        assert!(row.amounts.iter().all(|a| close(*a, 2.0)));
+        assert!(close(row.total, 24.0));
+
+        fund.pay_months = vec![1, 4, 7, 10];
+        let quarterly = run(vec![fund], Cut::AssetType, "2026-11-30");
+        let row = only(&quarterly);
+        assert!(close(row.amounts[2], 6.0)); // January
+        assert!(close(row.amounts[0], 0.0));
+        assert!(close(row.total, 24.0));
+
+        // A bank balance with a rate is interest, and not a guess.
+        let mut bank = holding(
+            "Savings",
+            "Cash",
+            "manual",
+            1200.0,
+            vec![lot(1.0, None, "")],
+        );
+        bank.yield_pct = Some(4.0);
+        let result = run(vec![bank], Cut::AssetType, "2026-11-30");
+        let row = only(&result);
+        assert_eq!(row.source, "interest");
+        assert!(!row.estimated);
+        assert!(close(row.amounts[5], 4.0));
+    }
+
+    #[test]
+    fn a_bond_pays_coupons_back_from_maturity_and_its_gain_at_the_end() {
+        // 1,000 of face at 4% twice a year, bought for 970, due 15 May 2027.
+        let mut bond = holding(
+            "Note",
+            "Bonds",
+            "manual",
+            0.99,
+            vec![lot(1000.0, Some(970.0), "")],
+        );
+        bond.bond = Some(BondView {
+            maturity_date: Some("2027-05-15".into()),
+            coupon_pct: Some(4.0),
+            coupon_frequency: Some(2.0),
+            identifier: String::new(),
+        });
+        // The yield is the app's own estimate for a bond and is not income.
+        bond.yield_pct = Some(5.0);
+        let result = run(vec![bond], Cut::AssetType, "2026-10-01");
+        let row = only(&result);
+        assert_eq!(row.source, "coupon");
+        // October 2026 first: coupons in November and May, nothing after.
+        assert!(close(row.amounts[1], 20.0));
+        assert!(close(row.amounts[7], 20.0 + 30.0));
+        assert!(close(row.total, 70.0));
+        assert_eq!(row.matures, Some(7));
+        assert!(close(row.principal, 970.0));
+
+        // A deposit: no coupon, what it pays over its cost when it matures.
+        let mut deposit = holding(
+            "CD",
+            "Cash",
+            "estimated",
+            0.97,
+            vec![lot(10_500.0, Some(10_000.0), "")],
+        );
+        deposit.bond = Some(BondView {
+            maturity_date: Some("2027-03-01".into()),
+            coupon_pct: None,
+            coupon_frequency: None,
+            identifier: String::new(),
+        });
+        let result = run(vec![deposit.clone()], Cut::AssetType, "2026-10-01");
+        let row = only(&result);
+        assert_eq!(row.source, "maturity");
+        assert!(close(row.amounts[5], 500.0));
+        assert!(close(row.total, 500.0));
+        // Once it has matured it pays nothing more.
+        let result = run(vec![deposit], Cut::AssetType, "2027-03-02");
+        assert!(close(result.total, 0.0));
+    }
+
+    #[test]
+    fn rent_follows_the_owners_and_what_pays_nothing_known_is_listed() {
+        let mut house = holding(
+            "House",
+            "Real estate",
+            "manual",
+            500_000.0,
+            vec![lot(0.75, None, "Ann"), lot(0.25, None, "Bo")],
+        );
+        house.income_monthly = Some(2000.0);
+        house.currency_rate = Some(2.0);
+        let stock = holding("AAA", "Stocks", "ticker", 10.0, vec![lot(1.0, None, "Ann")]);
+        let coin = holding("BTC", "Crypto", "ticker", 10.0, vec![lot(1.0, None, "Ann")]);
+        let mut loan = holding("Loan", "Debt", "manual", 100.0, vec![lot(1.0, None, "Ann")]);
+        loan.debt = true;
+        loan.yield_pct = Some(6.0);
+        let result = run(vec![house, stock, coin, loan], Cut::Owner, "2026-11-30");
+        let groups: Vec<(&str, f64)> = result
+            .groups
+            .iter()
+            .map(|g| (g.label.as_str(), g.amounts[0]))
+            .collect();
+        assert_eq!(groups, vec![("Ann", 3000.0), ("Bo", 1000.0)]);
+        assert_eq!(result.groups[0].holdings[0].source, "rent");
+        assert!(close(result.total, 48_000.0));
+        let missing: Vec<&str> = result.missing.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(missing, vec!["AAA"]);
+    }
+
+    #[test]
+    fn months_before_this_one_are_empty() {
+        let mut bank = holding(
+            "Savings",
+            "Cash",
+            "manual",
+            1200.0,
+            vec![lot(1.0, None, "")],
+        );
+        bank.yield_pct = Some(4.0);
+        let view = PortfolioView {
+            view_currency: "USD".into(),
+            holdings: vec![bank],
+            ..Default::default()
+        };
+        let query = IncomeQuery {
+            start: Some("2026-09".into()),
+            months: 4,
+            by: Cut::AssetType,
+            hidden: Vec::new(),
+        };
+        let result = income(&view, &query, dates::parse_iso("2026-11-30").unwrap());
+        assert_eq!(
+            result.months,
+            vec!["2026-09", "2026-10", "2026-11", "2026-12"]
+        );
+        assert_eq!(result.this_month, Some(2));
+        assert_eq!(result.amounts, vec![0.0, 0.0, 4.0, 4.0]);
+    }
+}

@@ -1,0 +1,438 @@
+// What the holdings are expected to pay, month by month: a table with a
+// row per holding and a column per month, and bars for a longer stretch.
+// The sums are done in the core; this file only shows them.
+
+import Charts
+import CoffeeCanCore
+import SwiftUI
+
+/// Months counted from year 0, as the core counts them.
+private enum Months {
+    static let calendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        return calendar
+    }()
+
+    static var now: Int {
+        let parts = calendar.dateComponents([.year, .month], from: Date())
+        return (parts.year ?? 0) * 12 + (parts.month ?? 1) - 1
+    }
+
+    /// `YYYY-MM`, the way the core names a month.
+    static func name(_ month: Int) -> String { String(format: "%04d-%02d", month / 12, month % 12 + 1) }
+
+    static func parse(_ name: String) -> Int? {
+        let parts = name.split(separator: "-").compactMap { Int($0) }
+        return parts.count == 2 ? parts[0] * 12 + parts[1] - 1 : nil
+    }
+
+    static let short = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+    static func short(_ month: Int) -> String { short[month % 12] }
+    static func long(_ month: Int) -> String { "\(short(month)) \(month / 12)" }
+}
+
+struct IncomeView: View {
+    /// What is shown: one owner's part when one is picked.
+    let view: PortfolioView
+    let edit: (String) -> Void
+
+    @EnvironmentObject private var model: AppModel
+    /// How many months after this one the table starts.
+    @State private var offset = 0
+    @State private var by = Dimension.holding
+    @State private var expanded: Set<String> = []
+
+    private let shown = 12
+    private let totalWidth: CGFloat = 64
+
+    var body: some View {
+        let first = Months.now + offset
+        let result = income(view: view, query: IncomeQuery(start: Months.name(first), months: UInt32(shown), by: by.cut, hidden: []))
+        // The bars cover two years from now, or as far as the table has gone.
+        let span = max(24, offset + shown)
+        let long = income(view: view, query: IncomeQuery(start: nil, months: UInt32(span), by: .assetType, hidden: []))
+        let year = long.amounts.prefix(12).reduce(0, +)
+
+        VStack(alignment: .leading, spacing: 0) {
+            Eyebrow("Income")
+            if long.total == 0 && result.groups.isEmpty {
+                Text("No income to show yet. Open a holding and enter its yield or its dividend; rent, bank interest, coupons and maturities are picked up from what is already entered.")
+                    .font(.body14).foregroundStyle(Ink.muted)
+                    .frame(maxWidth: 520, minHeight: 160, alignment: .leading)
+            } else {
+                headline(year).padding(.top, 18).id(model.hideBalances)
+                notes(long).padding(.top, 18)
+                IncomeBars(months: long.months, amounts: Array(long.amounts), window: first..<(first + shown))
+                    .padding(.top, 28).id(model.hideBalances)
+                controls(first).padding(.top, 34)
+                table(result).padding(.top, 14).id(model.hideBalances)
+            }
+            if !result.missing.isEmpty {
+                missing(result.missing).padding(.top, 34).id(model.hideBalances)
+            }
+        }
+    }
+
+    // MARK: Headline
+
+    private func headline(_ year: Double) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text(Format.money(year))
+                    .font(.system(size: 60, weight: .semibold))
+                    .tracking(-2)
+                    .monospacedDigit()
+                    .foregroundStyle(Ink.text)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("expected").font(.system(size: 16, weight: .medium)).foregroundStyle(Ink.muted)
+                    Text("in the next 12 months").font(.system(size: 13)).foregroundStyle(Ink.faint)
+                }
+            }
+            HStack(alignment: .top, spacing: 34) {
+                stat("A month, on average", Format.money(year / 12))
+                if let assets = assetsValue, assets > 0 {
+                    stat("Of your assets", Format.percent(year / assets * 100).replacingOccurrences(of: "+", with: ""))
+                }
+            }
+            .padding(.top, 6)
+        }
+    }
+
+    private var assetsValue: Double? {
+        let values = view.holdings.filter { !$0.debt }.compactMap(\.value)
+        return values.isEmpty ? nil : values.reduce(0, +)
+    }
+
+    private func stat(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Eyebrow(label)
+            Text(value).font(.system(size: 16, weight: .medium)).monospacedDigit().foregroundStyle(Ink.text)
+        }
+    }
+
+    private func notes(_ result: Income) -> some View {
+        var lines = ["A forecast from today's balances, rates, dividends and exchange rates, before tax. Nothing is assumed reinvested, and what has matured stops paying."]
+        if result.estimated {
+            lines.append("Amounts in grey are worked out from a yield: the year's total is about right, the months are a guess.")
+        }
+        return VStack(alignment: .leading, spacing: 4) {
+            ForEach(lines, id: \.self) { line in
+                Text(line).font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    // MARK: Controls
+
+    private func controls(_ first: Int) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Text("By").font(.body13).foregroundStyle(Ink.faint)
+                Tabs(options: ([.holding] + Dimension.primary).map { ($0, $0.rawValue) }, selection: $by)
+            }
+            HStack(spacing: 4) {
+                step("chevron.left", "Six months earlier", enabled: offset > 0) { offset = max(0, offset - 6) }
+                Text("\(Months.long(first)) to \(Months.long(first + shown - 1))")
+                    .font(.body13).monospacedDigit().foregroundStyle(Ink.muted)
+                step("chevron.right", "Six months later", enabled: offset < 108) { offset += 6 }
+            }
+            .padding(.leading, -8)
+        }
+    }
+
+    private func step(_ icon: String, _ help: String, enabled: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(enabled ? Ink.text : Ink.faint)
+                .frame(width: 26, height: 26)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .help(enabled ? help : "Income already paid is not recorded yet")
+    }
+
+    // MARK: Table
+
+    private func table(_ result: Income) -> some View {
+        GeometryReader { geometry in
+            // The name takes about a quarter of the width, within limits.
+            let nameWidth = min(240, max(150, geometry.size.width * 0.23))
+            let cell = max(34, (geometry.size.width - nameWidth - totalWidth - 24) / CGFloat(shown))
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 0) {
+                    Eyebrow(by.title).frame(width: nameWidth, alignment: .leading)
+                    ForEach(Array(result.months.enumerated()), id: \.offset) { index, name in
+                        let month = Months.parse(name) ?? 0
+                        VStack(alignment: .trailing, spacing: 1) {
+                            Text(Months.short(month).uppercased())
+                                .font(.system(size: 10, weight: .semibold)).tracking(0.6)
+                                .foregroundStyle(UInt32(index) == result.thisMonth ? Ink.text : Ink.muted)
+                            // The year, where it starts.
+                            Text(index == 0 || month % 12 == 0 ? String(month / 12) : " ")
+                                .font(.system(size: 9)).foregroundStyle(Ink.faint)
+                        }
+                        .frame(width: cell, alignment: .trailing)
+                    }
+                    Eyebrow("Total").frame(width: totalWidth, alignment: .trailing)
+                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 8)
+                Hairline()
+                ForEach(result.groups, id: \.label) { group in
+                    if by == .holding, let row = group.holdings.first {
+                        IncomeLine(name: row.name, detail: detail(row), amounts: row.amounts, total: row.total,
+                                   grey: row.estimated, matures: row.matures, principal: row.principal, strong: false,
+                                   chevron: nil, nameWidth: nameWidth, cell: cell, totalWidth: totalWidth) { edit(row.holdingId) }
+                    } else {
+                        let isOpen = expanded.contains(group.label)
+                        IncomeLine(name: group.label.isEmpty ? by.unlabelled : group.label,
+                                   detail: "\(group.holdings.count) holding\(group.holdings.count == 1 ? "" : "s")",
+                                   amounts: group.amounts, total: group.total, grey: false, matures: nil, principal: 0, strong: true,
+                                   chevron: isOpen, nameWidth: nameWidth, cell: cell, totalWidth: totalWidth) {
+                            expanded.formSymmetricDifference([group.label])
+                        }
+                        if isOpen {
+                            ForEach(group.holdings, id: \.holdingId) { row in
+                                IncomeLine(name: row.name, detail: detail(row), amounts: row.amounts, total: row.total,
+                                           grey: row.estimated, matures: row.matures, principal: row.principal, strong: false,
+                                           chevron: nil, indent: 20, nameWidth: nameWidth, cell: cell, totalWidth: totalWidth) { edit(row.holdingId) }
+                            }
+                        }
+                    }
+                    Hairline()
+                }
+                IncomeLine(name: "Total", detail: "", amounts: result.amounts, total: result.total, grey: false, matures: nil,
+                           principal: 0, strong: true, chevron: nil, nameWidth: nameWidth, cell: cell, totalWidth: totalWidth, action: nil)
+            }
+        }
+        // A GeometryReader takes what it is given, so the height is spelled out.
+        .frame(height: tableHeight(result))
+        .animation(.snappy(duration: 0.18), value: expanded)
+    }
+
+    private func tableHeight(_ result: Income) -> CGFloat {
+        var height: CGFloat = 36 + 54
+        for group in result.groups {
+            if by == .holding {
+                height += 49
+            } else {
+                height += 53
+                if expanded.contains(group.label) { height += CGFloat(group.holdings.count) * 48 }
+            }
+        }
+        return height
+    }
+
+    /// How the holding pays, in a few words.
+    private func detail(_ row: IncomeRow) -> String {
+        let holding = view.holdings.first { $0.id == row.holdingId }
+        let rate = holding?.yieldPct.map { "\($0.formatted(.number.precision(.fractionLength(0...2))))%" }
+        let months = holding?.payMonths ?? []
+        let when = months.isEmpty || months.count == 12 ? "" : ", " + months.map { Months.short[Int($0) - 1] }.joined(separator: " ")
+        switch row.source {
+        case "dividend":
+            let each = holding?.dividend.map { $0.formatted(.number.precision(.fractionLength(0...4))) } ?? ""
+            return "\(each) a share\(when)"
+        case "yield": return "\(rate ?? "") yield\(when)"
+        case "interest": return "\(rate ?? "") interest\(when)"
+        case "rent": return "rent"
+        case "coupon":
+            let coupon = holding?.bond?.couponPct.map { "\($0.formatted(.number.precision(.fractionLength(0...3))))% coupon" } ?? "coupon"
+            return row.matures == nil ? coupon : "\(coupon), matures"
+        case "maturity":
+            guard let date = holding?.bond?.maturityDate else { return "paid when it matures" }
+            return "matures \(Dates.show(date))"
+        default: return "monthly income"
+        }
+    }
+
+    // MARK: Missing
+
+    private func missing(_ rows: [IncomeMissing]) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Eyebrow("Nothing entered for").padding(.horizontal, 12).padding(.bottom, 8)
+            Hairline()
+            ForEach(rows, id: \.holdingId) { row in
+                MissingLine(row: row) { edit(row.holdingId) }
+                Hairline()
+            }
+        }
+    }
+}
+
+/// An amount small enough for a month's column: whole units, thousands from
+/// a hundred thousand on, and nothing at all for nothing.
+private func compact(_ value: Double, tight: Bool = false) -> String {
+    if abs(value) < 0.5 { return "" }
+    if Format.hidden { return "•••" }
+    // In a narrow column five figures do not fit: 12,500 becomes 12.5k.
+    if tight, abs(value) >= 10_000, abs(value) < 100_000 {
+        return "\((value / 1000).formatted(.number.precision(.fractionLength(0...1))))k"
+    }
+    if abs(value) >= 100_000 { return "\((value / 1000).formatted(.number.precision(.fractionLength(0))))k" }
+    return value.formatted(.number.precision(.fractionLength(0)))
+}
+
+/// One row of the table: a group, a holding or the total.
+private struct IncomeLine: View {
+    let name: String
+    let detail: String
+    let amounts: [Double]
+    let total: Double
+    /// Worked out from a yield.
+    let grey: Bool
+    let matures: UInt32?
+    let principal: Double
+    let strong: Bool
+    let chevron: Bool?
+    var indent: CGFloat = 0
+    let nameWidth: CGFloat
+    let cell: CGFloat
+    let totalWidth: CGFloat
+    let action: (() -> Void)?
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action ?? {}) {
+            HStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    if let chevron {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(Ink.faint)
+                            .rotationEffect(.degrees(chevron ? 90 : 0))
+                            .frame(width: 20, alignment: .leading)
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(name).font(.system(size: strong ? 14 : 13, weight: strong ? .medium : .regular))
+                            .foregroundStyle(Ink.text).lineLimit(1)
+                        if !detail.isEmpty {
+                            Text(detail).font(.system(size: 11)).foregroundStyle(Ink.muted).lineLimit(1)
+                        }
+                    }
+                    .padding(.leading, indent)
+                    Spacer(minLength: 6)
+                }
+                .frame(width: nameWidth, alignment: .leading)
+                ForEach(Array(amounts.enumerated()), id: \.offset) { index, amount in
+                    let ends = matures == UInt32(index)
+                    Text(compact(amount, tight: cell < 44))
+                        .font(.system(size: 12, weight: strong ? .medium : .regular)).monospacedDigit()
+                        .foregroundStyle(grey ? Ink.muted : Ink.text)
+                        .lineLimit(1).minimumScaleFactor(0.75)
+                        .padding(.bottom, 2)
+                        // The month it matures is underlined.
+                        .overlay(alignment: .bottom) {
+                            if ends { Rectangle().fill(Ink.muted).frame(height: 1) }
+                        }
+                        .frame(width: cell, alignment: .trailing)
+                        .help(ends ? "Matures this month: \(Format.money(principal)) comes back as well" : "")
+                }
+                Text(Format.hidden ? "•••" : total.formatted(.number.precision(.fractionLength(0))))
+                    .font(.system(size: 12, weight: .medium)).monospacedDigit()
+                    .foregroundStyle(grey ? Ink.muted : Ink.text)
+                    .lineLimit(1).minimumScaleFactor(0.75)
+                    .frame(width: totalWidth, alignment: .trailing)
+            }
+            .padding(.horizontal, 12)
+            .frame(height: strong ? 52 : 47)
+            .background(RoundedRectangle(cornerRadius: 10).fill(hovering && action != nil ? Ink.surface : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(action == nil)
+        .onHover { hovering = $0 }
+    }
+}
+
+private struct MissingLine: View {
+    let row: IncomeMissing
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(row.name).font(.system(size: 14)).foregroundStyle(Ink.text).lineLimit(1)
+                    Text("No yield or dividend. If it pays one, open it to add it.")
+                        .font(.system(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
+                }
+                Spacer(minLength: 12)
+                Text(Format.money(row.value)).font(.figure).foregroundStyle(Ink.muted)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(RoundedRectangle(cornerRadius: 10).fill(hovering ? Ink.surface : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+    }
+}
+
+// MARK: Bars
+
+/// A bar per month over a longer stretch. The months in the table are in
+/// full ink, the rest are fainter.
+private struct IncomeBars: View {
+    let months: [String]
+    let amounts: [Double]
+    let window: Range<Int>
+    @State private var hover: Int?
+
+    var body: some View {
+        let numbers = months.compactMap(Months.parse)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                let at = hover ?? numbers.first
+                if let at, let index = numbers.firstIndex(of: at), index < amounts.count {
+                    Text(Months.long(at)).font(.system(size: 12)).foregroundStyle(Ink.muted)
+                    Text(Format.money(amounts[index])).font(.system(size: 13, weight: .medium)).monospacedDigit().foregroundStyle(Ink.text)
+                }
+                Spacer()
+            }
+            Chart {
+                ForEach(Array(numbers.enumerated()), id: \.offset) { index, month in
+                    // A band per month, named so the bands keep their order.
+                    BarMark(x: .value("Month", months[index]), y: .value("Income", index < amounts.count ? amounts[index] : 0), width: .ratio(0.62))
+                        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 3, topTrailingRadius: 3))
+                        .foregroundStyle(hover == month ? Ink.text : window.contains(month) ? Ink.text.opacity(0.82) : Ink.faint)
+                }
+            }
+            .chartXScale(domain: months)
+            .chartXAxis {
+                AxisMarks(values: months) { value in
+                    if let name = value.as(String.self), let index = months.firstIndex(of: name), index < numbers.count,
+                       index == 0 || numbers[index] % 3 == 0 {
+                        AxisValueLabel(centered: true) {
+                            Text(numbers[index] % 12 == 0 ? Months.long(numbers[index]) : Months.short(numbers[index]))
+                                .font(.system(size: 10)).foregroundStyle(Ink.faint)
+                        }
+                    }
+                }
+            }
+            .chartYAxis(.hidden)
+            .chartLegend(.hidden)
+            .chartOverlay { proxy in
+                GeometryReader { geometry in
+                    Rectangle().fill(.clear).contentShape(Rectangle())
+                        .onContinuousHover { phase in
+                            switch phase {
+                            case .active(let location):
+                                let origin = geometry[proxy.plotAreaFrame].origin.x
+                                let name: String? = proxy.value(atX: location.x - origin)
+                                hover = name.flatMap(Months.parse)
+                            case .ended:
+                                hover = nil
+                            }
+                        }
+                }
+            }
+            .frame(height: 150)
+        }
+    }
+}
