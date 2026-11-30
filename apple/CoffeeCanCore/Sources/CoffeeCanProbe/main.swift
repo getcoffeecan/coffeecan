@@ -58,7 +58,7 @@ do {
     // With --edits: add a holding, change it and its lots in one save, delete it.
     if CommandLine.arguments.contains("--edits") {
         let holding = NewHolding(key: "Probe test", name: nil, assetType: "Other", subtype: "", theme: "", debt: false,
-                                 currency: "USD", price: .manual(100), yieldPct: nil, incomeMonthly: nil, dividend: nil, payMonths: [], taxKind: nil, notInvestable: false, countsAs: [], bond: nil, securedBy: nil)
+                                 currency: "USD", price: .manual(100), yieldPct: nil, incomeMonthly: nil, dividend: nil, payMonths: [], taxKind: nil, notInvestable: false, commitment: nil, countsAs: [], bond: nil, securedBy: nil)
         let lots = [NewLot(quantity: 1, purchaseDate: "2025-01-15", costBasis: 80, account: nil, owner: "Probe owner", pieces: nil, note: nil),
                     NewLot(quantity: 2, purchaseDate: nil, costBasis: 150, account: nil, owner: nil, pieces: nil, note: nil)]
         let added = try core.addHolding(spreadsheetId: sheet, holding: holding, lots: lots)

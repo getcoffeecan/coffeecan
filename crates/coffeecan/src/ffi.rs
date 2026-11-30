@@ -172,6 +172,11 @@ pub struct HoldingChanges {
     /// empty string lets the app decide again.
     #[uniffi(default = None)]
     pub tax_kind: Option<String>,
+    /// For a private fund: what was committed in all.
+    #[uniffi(default = None)]
+    pub commitment: Option<f64>,
+    #[uniffi(default = false)]
+    pub clear_commitment: bool,
     /// Leaves the holding out of target allocations, or puts it back.
     #[uniffi(default = None)]
     pub not_investable: Option<bool>,
@@ -263,6 +268,7 @@ impl From<HoldingChanges> for HoldingPatch {
             pay_months: changes.pay_months,
             tax_kind: changes.tax_kind,
             not_investable: changes.not_investable,
+            commitment: patch(changes.commitment, changes.clear_commitment),
             counts_as: changes.counts_as,
             bond: patch(changes.bond, changes.clear_bond),
             secured_by: changes.secured_by,
@@ -395,6 +401,13 @@ pub fn expected_payments(
     since: String,
 ) -> Vec<crate::income::ExpectedPayment> {
     crate::income::expected_payments(&view, &since, crate::dates::today_utc())
+}
+
+/// The private funds in `view`: commitments, calls, distributions and the
+/// multiples. Pure.
+#[uniffi::export]
+pub fn private_funds(view: PortfolioView) -> crate::private::PrivateReport {
+    crate::private::report(&view, crate::dates::today_utc())
 }
 
 /// What is worth a look: maturities coming up, values typed by hand that

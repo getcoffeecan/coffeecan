@@ -126,6 +126,8 @@ enum ValuePreset {
     case deposit
     /// A money market fund: every share is worth 1.
     case fund
+    /// A private fund: a commitment, called over time and paid back.
+    case privateFund
 }
 
 /// What a lot's fields mean for the holding it belongs to.
@@ -144,6 +146,8 @@ enum LotStyle {
     case gold
     /// A money market fund: only how many shares, and where.
     case fund
+    /// A capital call on a private fund: when, and how much was paid.
+    case call
 }
 
 /// The symbol physical gold is priced with: gold per troy ounce.
@@ -361,6 +365,8 @@ struct HoldingEditor: View {
     /// What a fund that spans several kinds of asset is made of, as typed:
     /// "US stocks 55%; Developed markets stocks 30%".
     @State private var countsAs = ""
+    /// A private fund's commitment, as typed.
+    @State private var commitment = ""
     /// Income received from the holding, as typed.
     @State private var payments: [PaymentDraft] = []
     // Recording a sale. The form is shown when `selling` is on.
@@ -395,7 +401,7 @@ struct HoldingEditor: View {
     /// Everything typed into the form, as one string to compare.
     private var typed: String {
         let fields = [kind.rawValue, "\(preset)", symbol, name, value, formula, currency, assetType, subtype, theme,
-                      "\(debt)", principal, opened, maturity, coupon, frequency, identifier, rate, propertyDate,
+                      "\(debt)", principal, opened, maturity, coupon, frequency, identifier, rate, propertyDate, commitment,
                       propertyPaid, income, securedBy, payYield, payDividend,
                       payMonths.sorted().map(String.init).joined(separator: ","), "\(paysNothing)", taxKind, "\(notInvestable)", countsAs]
         let entries = lots.map {
@@ -410,7 +416,7 @@ struct HoldingEditor: View {
     /// preset, a type or a currency is not writing: those are a click to redo.
     private var hasText: Bool {
         let fields = [symbol, name, value, formula, theme, principal, opened, maturity, coupon, frequency, identifier,
-                      rate, propertyDate, propertyPaid, income, payYield, payDividend, countsAs]
+                      rate, propertyDate, propertyPaid, income, payYield, payDividend, countsAs, commitment]
         let entries = lots.flatMap { [$0.quantity, $0.date, $0.cost, $0.share, $0.note, $0.count, $0.weight, $0.karat, $0.owner] }
         return (fields + entries).contains { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
     }
@@ -523,6 +529,7 @@ struct HoldingEditor: View {
                     Chip(title: "Money market fund", selected: preset == .fund) { choose(.fund) }
                     Chip(title: "Bond or bill", selected: preset == .bond) { choose(.bond) }
                     Chip(title: "Real estate", selected: preset == .property) { choose(.property) }
+                    Chip(title: "Private fund", selected: preset == .privateFund) { choose(.privateFund) }
                     Chip(title: "Mortgage", selected: preset == .mortgage) { choose(.mortgage) }
                     Chip(title: "Debt", selected: preset == .debt) { choose(.debt) }
                 }
@@ -566,6 +573,16 @@ struct HoldingEditor: View {
                     hint(subtype.caseInsensitiveCompare("Business checking") == .orderedSame
                         ? "Enter today's balance and update it here, or in the spreadsheet, when you check in. If you also list the business itself with a value, leave this cash out of that value, or it is counted twice."
                         : "Enter today's balance and update it here, or in the spreadsheet, when you check in. The interest rate is optional.")
+                } else if preset == .privateFund {
+                    Field(label: "Name", text: $name, prompt: "Buyout fund IV, venture fund, real estate syndication")
+                    alreadyHeld(matching: name)
+                    HStack(spacing: 10) {
+                        Field(label: "Committed", text: $commitment, kind: .number, prompt: "500,000")
+                        Field(label: "Value now", text: $value, kind: .number, prompt: "From the last statement")
+                        currencyField
+                    }
+                    currencyChoices
+                    hint("What you committed in all, and what your stake is worth by the fund's latest statement. Each capital call goes under Capital calls below, with its date and what you paid; what is left of the commitment is still to be called. Once the fund is saved, record what it pays back under Distributions received. From these the app works out the multiple and the yearly return.")
                 } else if preset == .property {
                     Field(label: "Name", text: $name, prompt: "Family home, 12 Elm Street rental")
                     alreadyHeld(matching: name)
@@ -811,7 +828,7 @@ struct HoldingEditor: View {
     /// in their own fields, gold pays nothing, and a debt is not income.
     private var paysIncome: Bool {
         if debt || isGold { return false }
-        return kind != .manual || preset == .plain
+        return kind != .manual || preset == .plain || preset == .privateFund
     }
 
     private static let monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
@@ -905,7 +922,7 @@ struct HoldingEditor: View {
 
     private var lotsSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Eyebrow(simpleEntry ? "Details" : isGold ? "Items" : isFund ? "Details" : "Lots")
+            Eyebrow(simpleEntry ? "Details" : isGold ? "Items" : isFund ? "Details" : isPrivate ? "Capital calls" : "Lots")
             if simpleProperty {
                 HStack(spacing: 8) {
                     Field(label: "Purchased", text: $propertyDate, kind: .date, prompt: Dates.show("2019-06-01")).frame(width: 130)
@@ -918,7 +935,7 @@ struct HoldingEditor: View {
                 }
             }
             ForEach($lots) { $lot in
-                LotEditor(lot: $lot, style: simpleBank || simpleDeposit ? .bank : simpleProperty || simpleDebt ? .property : isBond ? .face : isGold ? .gold : isFund ? .fund : .units,
+                LotEditor(lot: $lot, style: simpleBank || simpleDeposit ? .bank : simpleProperty || simpleDebt ? .property : isBond ? .face : isGold ? .gold : isFund ? .fund : isPrivate ? .call : .units,
                           currency: costCurrency, removable: lots.count > 1) {
                     lots.removeAll { $0.id == lot.id }
                 }
@@ -929,7 +946,7 @@ struct HoldingEditor: View {
                     .padding(.leading, -10)
             }
             if !simpleEntry {
-                Button(isGold ? "Add another item" : isFund ? "Add another purchase" : "Add a lot") { lots.append(LotDraft(like: lots.last)) }
+                Button(isGold ? "Add another item" : isFund ? "Add another purchase" : isPrivate ? "Add a capital call" : "Add a lot") { lots.append(LotDraft(like: lots.last)) }
                     .buttonStyle(QuietButtonStyle(tint: Ink.text))
                     .padding(.leading, -10)
             }
@@ -943,6 +960,8 @@ struct HoldingEditor: View {
                 ? "Optional: when the debt started and how much it was for, which draws its past on the chart. Pick who owes it. For a debt shared between owners, each one's share is a percent of the whole; an empty share is all of it."
                 : isFund
                 ? "The number of shares in each account, as your statement shows it. Update it here, or in the spreadsheet, when you check in."
+                : isPrivate
+                ? "One entry for each capital call: the day you paid and how much. The fund's value is shared between the calls by what each one paid in."
                 : isGold
                 ? "Each entry is one kind of item: how many, what one weighs, and its karat. It is valued as the pure gold in it at today's gold price, so jewellery counts for its gold only. For a coin sold by its gold content, such as a 1 oz Krugerrand or Eagle, enter 1 oz at 24k."
                 : isBond
@@ -1045,6 +1064,7 @@ struct HoldingEditor: View {
     private var isProperty: Bool { kind == .manual && preset == .property }
     private var isBank: Bool { kind == .manual && preset == .bank }
     private var isFund: Bool { kind == .manual && preset == .fund }
+    private var isPrivate: Bool { kind == .manual && preset == .privateFund }
     private let bankKinds = ["Checking", "Savings", "Business checking"]
 
     /// A bank account entered the usual way: one entry, a balance, no quantity.
@@ -1113,6 +1133,9 @@ struct HoldingEditor: View {
             if next == .mortgage, subtype.isEmpty { subtype = "Mortgage" }
         case .property:
             if assetType.isEmpty { assetType = "Real estate" }
+        case .privateFund:
+            if assetType.isEmpty { assetType = "Private equity" }
+            if subtype.isEmpty { subtype = "Funds" }
         default:
             break
         }
@@ -1157,6 +1180,20 @@ struct HoldingEditor: View {
     /// property has one entry per owner: the quantity is that owner's share,
     /// and the purchase price is divided between the owners by share.
     private func savedLots() throws -> [LotDraft] {
+        if isPrivate {
+            // The fund is one thing worth its latest value; each call owns
+            // the part of it that it paid for.
+            let paid = lots.map { parseNumber($0.cost) ?? 0 }
+            let total = paid.reduce(0, +)
+            guard total > 0, paid.allSatisfy({ $0 > 0 }) else {
+                throw FormError("Enter what was paid for each capital call. A fund with nothing called yet can wait until its first call.")
+            }
+            return zip(lots, paid).map { lot, amount in
+                var entry = lot
+                entry.quantity = plain(amount / total)
+                return entry
+            }
+        }
         if isFund {
             // A share of a money market fund costs 1, so what was put in
             // is the number of shares. With a date, that gives the fund a
@@ -1311,6 +1348,9 @@ struct HoldingEditor: View {
                 principal = plain(paid)
                 opened = Dates.show(start)
             }
+        } else if holding.priceSource == "manual", !holding.debt, let committed = holding.commitment {
+            preset = .privateFund
+            commitment = plain(committed)
         } else if holding.debt, holding.priceSource == "manual" {
             let onProperty = holding.securedBy != nil || holding.subtype.caseInsensitiveCompare("Mortgage") == .orderedSame
             preset = onProperty ? .mortgage : .debt
@@ -1346,7 +1386,7 @@ struct HoldingEditor: View {
         notInvestable = holding.notInvestable
         countsAs = Self.countsText(holding.countsAs)
         payments = holding.distributions.map(PaymentDraft.init)
-        if preset == .plain {
+        if preset == .plain || preset == .privateFund {
             paysNothing = holding.yieldPct == 0 && holding.dividend == nil
             payYield = paysNothing ? "" : holding.yieldPct.map(plain) ?? ""
             payDividend = holding.dividend.map(plain) ?? ""
@@ -1499,6 +1539,7 @@ struct HoldingEditor: View {
             payMonths: paysIncome ? try paid().months : [],
             taxKind: taxKind.isEmpty ? nil : taxKind,
             notInvestable: notInvestable && !debt && !isDebt,
+            commitment: isPrivate ? try committed() : nil,
             countsAs: try countedParts(),
             bond: isBond || isDeposit ? try bondTerms() : nil,
             securedBy: isMortgage && !securedBy.isEmpty ? securedBy : nil
@@ -1518,6 +1559,11 @@ struct HoldingEditor: View {
         if (debt || isDebt) != holding.debt { changes.debt = debt || isDebt }
         if taxKind != holding.taxKind { changes.taxKind = taxKind }
         if notInvestable != holding.notInvestable { changes.notInvestable = notInvestable }
+        let pledged = isPrivate ? try committed() : nil
+        if pledged != holding.commitment {
+            changes.commitment = pledged
+            changes.clearCommitment = pledged == nil
+        }
         let parts = try countedParts()
         if parts != holding.countsAs { changes.countsAs = parts }
         if kind != .market, currency.uppercased() != holding.currency { changes.currency = currency }
@@ -1697,7 +1743,16 @@ struct HoldingEditor: View {
     // MARK: Payments received
 
     /// What a payment from this holding is called when the user has not said.
+    /// A private fund's commitment as typed.
+    private func committed() throws -> Double {
+        guard let amount = parseNumber(commitment), amount > 0 else {
+            throw FormError("Enter what you committed to the fund in all, as a number.")
+        }
+        return amount
+    }
+
     private var paymentKind: String {
+        if isPrivate { return "distribution" }
         if isBond || isDeposit || isBank || isFund { return "interest" }
         if isProperty { return "rent" }
         return "dividend"
@@ -1705,7 +1760,7 @@ struct HoldingEditor: View {
 
     private var paymentsSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Eyebrow("Payments received")
+            Eyebrow(isPrivate ? "Distributions received" : "Payments received")
             ForEach($payments) { $payment in
                 HStack(alignment: .bottom, spacing: 8) {
                     Field(label: payment.id == payments.first?.id ? "Date" : "", text: $payment.date, kind: .date, prompt: Dates.show("2026-09-15"))
@@ -1883,6 +1938,17 @@ struct LotEditor: View {
                         .buttonStyle(QuietButtonStyle())
                         .padding(.bottom, 3)
                         .help("Remove this owner")
+                    }
+                } else if style == .call {
+                    Field(label: "Called on", text: $lot.date, kind: .date, prompt: Dates.show("2024-03-15")).frame(width: 130)
+                    Field(label: currency.isEmpty ? "Amount paid" : "Amount paid, \(currency)", text: $lot.cost, kind: .number, prompt: "100,000")
+                    if removable {
+                        Button(action: remove) {
+                            Image(systemName: "minus").font(.system(size: 11, weight: .bold)).frame(width: 8, height: 14)
+                        }
+                        .buttonStyle(QuietButtonStyle())
+                        .padding(.bottom, 3)
+                        .help("Remove this capital call")
                     }
                 } else if style == .fund {
                     Field(label: "Shares", text: $lot.quantity, kind: .number, prompt: "12,000")

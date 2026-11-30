@@ -175,6 +175,10 @@ pub struct HoldingView {
     /// The day its value was last typed or confirmed, `YYYY-MM-DD`.
     #[serde(default)]
     pub reviewed: Option<String>,
+    /// For a private fund: what was committed in all, in the holding's
+    /// currency. Each capital call is a lot.
+    #[serde(default)]
+    pub commitment: Option<f64>,
     /// Income actually received from it, oldest first.
     #[serde(default)]
     pub distributions: Vec<Distribution>,
@@ -450,6 +454,7 @@ fn value_holding(
         not_investable: holding.not_investable,
         counts_as: holding.counts_as.clone(),
         reviewed: holding.reviewed.clone(),
+        commitment: holding.commitment,
         distributions: {
             let key = crate::model::normalize_key(&holding.key);
             let mut paid: Vec<Distribution> = book
@@ -895,6 +900,7 @@ mod tests {
             not_investable: false,
             counts_as: Vec::new(),
             reviewed: None,
+            commitment: None,
             bond: None,
             lots,
         }

@@ -13,7 +13,7 @@
     "index": 0,
     "gridProperties": {
      "rowCount": 10,
-     "columnCount": 26
+     "columnCount": 27
     }
    },
    "data": [
@@ -227,6 +227,14 @@
          },
          "effectiveValue": {
           "stringValue": "Last reviewed"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Commitment"
+         },
+         "effectiveValue": {
+          "stringValue": "Commitment"
          }
         }
        ]
@@ -833,6 +841,15 @@
          "metadataId": 990000340,
          "metadataKey": "cc.col",
          "metadataValue": "reviewed"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 990000350,
+         "metadataKey": "cc.col",
+         "metadataValue": "commitment"
         }
        ]
       }

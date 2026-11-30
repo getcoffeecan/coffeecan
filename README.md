@@ -3,9 +3,14 @@
 A private net worth tracker. Your data lives in your own Google Sheet. No
 server, no account with us, nothing we can see.
 
-- **Your Google Sheet is the database.** The app creates one spreadsheet in
-  your own Google Drive and reads and writes only that file (OAuth scope
-  `drive.file`). It cannot see anything else in your Drive.
+- **Your Google Sheet is the database.** The app creates a spreadsheet in
+  your own Google Drive and reads and writes only the files it created
+  (OAuth scope `drive.file`). It cannot see anything else in your Drive.
+- **A spreadsheet for each entity.** Keep one for the household, one for a
+  company, one for a trust, one for a parent whose finances you look after.
+  Each is its own file with its own history, and you switch between them in
+  the app as profiles. Because they are separate files, each can be shared
+  with different people.
 - **There is no Coffee Can server.** The app talks to Google and to nothing
   else. The developer has no way to see what you own, and there are no
   analytics that could.

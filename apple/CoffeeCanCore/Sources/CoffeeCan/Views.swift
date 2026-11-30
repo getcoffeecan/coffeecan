@@ -333,6 +333,8 @@ struct PortfolioScreen: View {
             case "income": section = .income
             case "taxes": section = .taxes
             case "closed": section = .closed
+            case "private": section = .privateFunds
+            case "privatefund": editing = model.view?.holdings.first { $0.commitment != nil }.map(EditorTarget.existing)
             case "review": section = .review
             case "settings": section = .settings
             case "stock": editing = model.view?.holdings.first { $0.priceSource == "ticker" && $0.key != goldSymbol && $0.assetType == "Stocks" }.map(EditorTarget.existing)
@@ -372,6 +374,7 @@ struct PortfolioScreen: View {
                     case .income: IncomeView(view: view) { edit($0) }.padding(.top, 34)
                     case .taxes: TaxesView(view: view, saved: whole.taxInputs) { edit($0) }.padding(.top, 34)
                     case .closed: ClosedView(view: whole, owner: owner).padding(.top, 34)
+                    case .privateFunds: PrivateFundsView(view: view) { edit($0) }.padding(.top, 34)
                     case .review: ReviewView(view: whole) { edit($0) }.padding(.top, 34)
                     case .settings:
                         SettingsView {
@@ -548,6 +551,7 @@ enum AppSection: String, CaseIterable, Identifiable {
     case performance = "Performance"
     case income = "Income"
     case taxes = "Taxes"
+    case privateFunds = "Private funds"
     case closed = "Closed"
     case settings = "Settings"
 
@@ -569,7 +573,9 @@ struct Sidebar: View {
                 .padding(.leading, 10)
             VStack(spacing: 2) {
                 // Settings is reached by the cog below, not from this list.
-                ForEach(AppSection.allCases.filter { $0 != .settings }) { item in
+                // Private funds has an entry once there is one.
+                let hasFunds = model.view?.holdings.contains { $0.commitment != nil } ?? false
+                ForEach(AppSection.allCases.filter { $0 != .settings && ($0 != .privateFunds || hasFunds || section == .privateFunds) }) { item in
                     // Review carries a quiet count of what is due.
                     let due = item == .review ? model.view.map { Int(review(view: $0).due) + model.duePayments(in: $0).count } ?? 0 : 0
                     SidebarItem(title: item.rawValue, selected: section == item, count: due) { section = item }
@@ -1171,6 +1177,15 @@ struct HoldingRow: View {
                 parts.append("\(Format.quantity(quantity)) face at \(per100)\(holding.priceSource == "estimated" ? ", estimated" : "")")
             }
             if let maturity = bond.maturityDate { parts.append("matures \(Dates.show(maturity))") }
+        } else if let committed = holding.commitment, holding.priceSource == "manual", !holding.debt {
+            // A private fund: what has been called of what was committed.
+            let called = holding.lots.compactMap(\.costBasis).reduce(0, +)
+            parts.append("called \(Format.money(called)) of \(Format.money(committed)) \(holding.currency)")
+            if committed > called { parts.append("\(Format.money(committed - called)) still to be called") }
+            if called > 0, let price = holding.price {
+                let paidBack = holding.distributions.reduce(0) { $0 + $1.amount }
+                parts.append("\(((price + paidBack) / called).formatted(.number.precision(.fractionLength(2))))x")
+            }
         } else if isProperty {
             // A property: the share owned when it is not all of it, and its income.
             // In an owner's view, that owner's share.

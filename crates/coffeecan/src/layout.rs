@@ -137,6 +137,9 @@ pub const TABS: &[TabSpec] = &[
             // still right. The app writes it; it decides what the review
             // list brings up.
             col("reviewed", "Last reviewed"),
+            // For a private fund: what was committed in all, in the
+            // holding's currency. Each capital call is a lot.
+            col("commitment", "Commitment"),
         ],
     },
     TabSpec {

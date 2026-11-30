@@ -25,7 +25,7 @@ usage: coffeecan <command>
                                add a holding (a ticker unless manual= or formula= is given)
   set HOLDING-ID field=value...
                                change a holding: key, name, type, subtype, theme, currency,
-                               debt, manual, formula, ticker=true, yield, income, dividend, months, taxed, investable (false leaves it out of targets),
+                               debt, manual, formula, ticker=true, yield, income, dividend, months, taxed, investable (false leaves it out of targets), commitment (a private fund),
                                counts (what a fund is made of: US stocks 55%; Bonds 20%),
                                secured (the key of what secures a debt; empty clears)
   rm HOLDING-ID                delete a holding and its lots
@@ -203,6 +203,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 theme: get("theme").unwrap_or_default(),
                 debt: get("debt").is_some_and(|v| v == "true"),
                 not_investable: get("investable").is_some_and(|v| v == "false"),
+                commitment: get("commitment").map(|v| number(&v)).transpose()?,
                 counts_as: get("counts")
                     .map(|v| coffeecan::allocation::parse_counts(&v))
                     .unwrap_or_default(),
@@ -291,6 +292,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 theme: get("theme"),
                 debt: get("debt").map(|v| v == "true"),
                 not_investable: get("investable").map(|v| v == "false"),
+                commitment: optional("commitment")?,
                 counts_as: get("counts").map(|v| coffeecan::allocation::parse_counts(&v)),
                 currency: get("currency"),
                 price: price_input(get("manual"), get("formula"))?.or(ticker),

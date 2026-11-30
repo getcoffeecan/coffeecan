@@ -76,6 +76,8 @@ pub struct NewHolding {
     pub tax_kind: Option<String>,
     /// Left out of target allocations.
     pub not_investable: bool,
+    /// For a private fund: what was committed in all.
+    pub commitment: Option<f64>,
     /// What a fund that spans several kinds of asset is made of.
     pub counts_as: Vec<crate::allocation::CountsAs>,
     /// Set to make the holding a bond.
@@ -126,6 +128,7 @@ pub struct HoldingPatch {
     /// How its income is taxed; an empty string lets the app decide again.
     pub tax_kind: Option<String>,
     pub not_investable: Option<bool>,
+    pub commitment: Option<Option<f64>>,
     /// What the holding is made of; an empty list clears it.
     pub counts_as: Option<Vec<crate::allocation::CountsAs>>,
     /// `Some(Some(terms))` makes the holding a bond or replaces its terms;
@@ -573,6 +576,7 @@ pub fn add_holding(
         ("yield", new.yield_pct),
         ("monthly income", new.income_monthly),
         ("dividend", new.dividend),
+        ("commitment", new.commitment),
     ] {
         if let Some(value) = value {
             check_number(name, value)?;
@@ -628,6 +632,7 @@ pub fn add_holding(
     }
     writer.set("income_monthly", optional_number(new.income_monthly));
     writer.set("dividend", optional_number(new.dividend));
+    writer.set("commitment", optional_number(new.commitment));
     if !new.pay_months.is_empty() {
         writer.set("pay_months", Cell::Text(&months_cell(&new.pay_months)?));
     }
@@ -687,6 +692,7 @@ fn blank_holding() -> Holding {
         not_investable: false,
         counts_as: Vec::new(),
         reviewed: None,
+        commitment: None,
         bond: None,
         lots: Vec::new(),
     }
@@ -826,6 +832,7 @@ pub fn update_holding(
         ("yield_pct", "yield", patch.yield_pct),
         ("income_monthly", "monthly income", patch.income_monthly),
         ("dividend", "dividend", patch.dividend),
+        ("commitment", "commitment", patch.commitment),
     ] {
         if let Some(value) = value {
             if let Some(number) = value {
@@ -1736,6 +1743,7 @@ mod tests {
             pay_months: Vec::new(),
             tax_kind: Default::default(),
             not_investable: false,
+            commitment: None,
             counts_as: Vec::new(),
             bond: None,
         }

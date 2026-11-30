@@ -946,6 +946,7 @@ mod tests {
             not_investable: false,
             counts_as: Vec::new(),
             reviewed: None,
+            commitment: None,
             distributions: Vec::new(),
             sold: Vec::new(),
             bond: None,

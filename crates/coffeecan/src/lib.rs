@@ -21,6 +21,7 @@ pub mod income;
 pub mod layout;
 pub mod model;
 pub mod performance;
+pub mod private;
 pub mod raw;
 pub mod repair;
 pub mod review;
@@ -1520,6 +1521,7 @@ mod tests {
             pay_months: Vec::new(),
             tax_kind: Default::default(),
             not_investable: false,
+            commitment: None,
             counts_as: Vec::new(),
             bond: None,
         };
