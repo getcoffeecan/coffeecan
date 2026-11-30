@@ -385,12 +385,13 @@ final class AppModel: ObservableObject {
     }
 
     /// Takes the portfolio an edit returned and brings the history up to date.
-    private func apply(_ result: SyncResult) {
+    private func apply(_ result: SyncResult, history: Bool = true) {
         viewNumber += 1
         view = result.view
         notices = result.notices
         repairs = result.repairs
-        loadHistory()
+        // An edit that changes no value or quantity leaves the history as it is.
+        if history { loadHistory() }
     }
 
     func checkSymbol(_ symbol: String) async throws -> SymbolCheck {
@@ -412,7 +413,7 @@ final class AppModel: ObservableObject {
 
     /// Marks holdings as looked at today: their values stand as they are.
     func markReviewed(_ holdingIds: [String]) async throws {
-        apply(try await call { core, sheet in try core.markReviewed(spreadsheetId: sheet, holdingIds: holdingIds) })
+        apply(try await call { core, sheet in try core.markReviewed(spreadsheetId: sheet, holdingIds: holdingIds) }, history: false)
     }
 
     /// Records a sale: the lots, or parts of them, move to the Closed tab.
@@ -426,7 +427,7 @@ final class AppModel: ObservableObject {
     func saveDistributions(holdingId: String, payments: [Distribution]) async throws {
         apply(try await call { core, sheet in
             try core.saveDistributions(spreadsheetId: sheet, holdingId: holdingId, payments: payments)
-        })
+        }, history: false)
     }
 
     /// Replaces the target plans in the spreadsheet's Targets tab.

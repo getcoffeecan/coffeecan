@@ -20,6 +20,9 @@ struct ReviewView: View {
     /// What was ticked or retyped since the page was opened, to show as done.
     @State private var done: [Finished] = []
     @State private var busy: Set<String> = []
+    /// Rows already dealt with, whose save is still on its way: they leave
+    /// the list at once and do not wait for the spreadsheet.
+    @State private var settled: Set<String> = []
     @State private var typed: [String: String] = [:]
     /// What was typed for a payment due: the amount and the day, by row.
     @State private var paidAmount: [String: String] = [:]
@@ -33,9 +36,11 @@ struct ReviewView: View {
     }
 
     var body: some View {
-        let result = review(view: view)
-        let payments = model.duePayments(in: view)
-        let left = Int(result.due) + payments.count
+        let found = review(view: view)
+        let payments = model.duePayments(in: view).filter { !settled.contains($0.key) }
+        let waiting = found.stale.filter { !settled.contains($0.holdingId) }
+        let result = (maturing: found.maturing, stale: waiting, gaps: found.gaps)
+        let left = found.maturing.count + waiting.count + payments.count
         VStack(alignment: .leading, spacing: 0) {
             Eyebrow("Review")
             headline(left: left).padding(.top, 18)
@@ -241,19 +246,23 @@ struct ReviewView: View {
             problem = "Write the day \(payment.name) paid as \(Dates.hint(payment.date))."
             return
         }
-        busy.insert(payment.key)
+        settled.insert(payment.key)
+        done.append(Finished(id: payment.key, name: payment.name, what: "recorded \(Format.money(amount)) \(payment.currency)"))
         problem = nil
         Task {
             do {
-                let all = holding.distributions + [Distribution(date: date, amount: amount, kind: payment.kind, note: "")]
+                // Read again when its turn comes: an earlier payment for the
+                // same holding may have been saved in the meantime.
+                let current = model.view?.holdings.first { $0.id == holding.id }?.distributions ?? holding.distributions
+                let all = current + [Distribution(date: date, amount: amount, kind: payment.kind, note: "")]
                 try await model.saveDistributions(holdingId: holding.id, payments: all)
                 paidAmount[payment.key] = nil
                 paidDate[payment.key] = nil
-                done.append(Finished(id: payment.key, name: payment.name, what: "recorded \(Format.money(amount)) \(payment.currency)"))
             } catch {
-                problem = "\(payment.name) was not changed: \(error.localizedDescription)"
+                settled.remove(payment.key)
+                done.removeAll { $0.id == payment.key }
+                problem = "\(payment.name) was not saved: \(error.localizedDescription)"
             }
-            busy.remove(payment.key)
         }
     }
 
@@ -309,16 +318,19 @@ struct ReviewView: View {
     /// Ticks holdings as still right.
     private func confirm(_ items: [ReviewItem]) {
         let ids = items.map(\.holdingId)
-        busy.formUnion(ids)
+        // Shown as done straight away; the save follows.
+        settled.formUnion(ids)
+        done.append(contentsOf: items.map { Finished(id: $0.holdingId, name: $0.name, what: "still right") })
         problem = nil
         Task {
             do {
                 try await model.markReviewed(ids)
-                done.append(contentsOf: items.map { Finished(id: $0.holdingId, name: $0.name, what: "still right") })
             } catch {
-                problem = error.localizedDescription
+                // It did not save: put the rows back and say so.
+                settled.subtract(ids)
+                done.removeAll { ids.contains($0.id) }
+                problem = "That was not saved: \(error.localizedDescription)"
             }
-            busy.subtract(ids)
         }
     }
 
