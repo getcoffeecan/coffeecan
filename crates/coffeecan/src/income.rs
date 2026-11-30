@@ -12,6 +12,9 @@
 //! 4. A yield: that percent of today's value over a year, split the same
 //!    way.
 //!
+//! A holding with none of these that probably pays something is listed as
+//! missing, unless its yield is set to zero: that says it pays nothing.
+//!
 //! Debts are left out: interest paid is a cost, not income turned negative.
 
 use crate::dates;
@@ -281,7 +284,9 @@ pub fn income(view: &PortfolioView, query: &IncomeQuery, today: i64) -> Income {
             } else {
                 None
             };
-            if let Some(wanting) = wanting.filter(|_| holding.quantity != 0.0) {
+            // A yield of zero is the user saying it pays nothing.
+            let pays_nothing = holding.yield_pct == Some(0.0);
+            if let Some(wanting) = wanting.filter(|_| holding.quantity != 0.0 && !pays_nothing) {
                 missing.push(IncomeMissing {
                     holding_id: holding.id.clone(),
                     name: performance::display_name(holding),
@@ -591,6 +596,9 @@ mod tests {
         house.currency_rate = Some(2.0);
         let stock = holding("AAA", "Stocks", "ticker", 10.0, vec![lot(1.0, None, "Ann")]);
         let coin = holding("BTC", "Crypto", "ticker", 10.0, vec![lot(1.0, None, "Ann")]);
+        // A stock marked as paying nothing is not asked about.
+        let mut growth = holding("GRO", "Stocks", "ticker", 10.0, vec![lot(1.0, None, "Ann")]);
+        growth.yield_pct = Some(0.0);
         let mut loan = holding("Loan", "Debt", "manual", 100.0, vec![lot(1.0, None, "Ann")]);
         loan.debt = true;
         loan.yield_pct = Some(6.0);
@@ -611,7 +619,7 @@ mod tests {
             vec![lot(1.0, None, "Ann")],
         );
         let result = run(
-            vec![house, stock, coin, loan, fund, checking],
+            vec![house, stock, coin, growth, loan, fund, checking],
             Cut::Owner,
             "2026-11-30",
         );
