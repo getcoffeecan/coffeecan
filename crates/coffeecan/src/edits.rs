@@ -73,6 +73,8 @@ pub struct NewHolding {
     /// How its income is taxed: `qualified`, `ordinary` or `exempt`. `None`
     /// lets the app decide.
     pub tax_kind: Option<String>,
+    /// Left out of target allocations.
+    pub not_investable: bool,
     /// Set to make the holding a bond.
     pub bond: Option<BondTerms>,
     /// For a debt: the key of the holding it is secured by.
@@ -120,6 +122,7 @@ pub struct HoldingPatch {
     pub pay_months: Option<Vec<u32>>,
     /// How its income is taxed; an empty string lets the app decide again.
     pub tax_kind: Option<String>,
+    pub not_investable: Option<bool>,
     /// `Some(Some(terms))` makes the holding a bond or replaces its terms;
     /// `Some(None)` makes it a plain holding again.
     pub bond: Option<Option<BondTerms>>,
@@ -571,6 +574,9 @@ pub fn add_holding(
     if new.debt {
         writer.set("debt", Cell::Bool(true));
     }
+    if new.not_investable {
+        writer.set("not_investable", Cell::Bool(true));
+    }
     if let Some(code) = &currency {
         writer.set("currency", Cell::Text(code));
     }
@@ -644,6 +650,7 @@ fn blank_holding() -> Holding {
         dividend: None,
         pay_months: Vec::new(),
         tax_kind: Default::default(),
+        not_investable: false,
         bond: None,
         lots: Vec::new(),
     }
@@ -722,6 +729,12 @@ pub fn update_holding(
     }
     if let Some(debt) = patch.debt {
         writer.set("debt", if debt { Cell::Bool(true) } else { Cell::Blank });
+    }
+    if let Some(out) = patch.not_investable {
+        writer.set(
+            "not_investable",
+            if out { Cell::Bool(true) } else { Cell::Blank },
+        );
     }
     if let Some(code) = &patch.currency {
         writer.set("currency", Cell::Text(&clean_currency(code)?));
@@ -1111,6 +1124,114 @@ pub fn save_holding(
     Ok(requests)
 }
 
+/// Replaces what the Targets tab holds with `plans`: a row per group,
+/// written over the rows that are there, with any rows left over emptied.
+pub fn save_plans(
+    sheet: &Spreadsheet,
+    plans: &[crate::allocation::TargetPlan],
+) -> Result<Vec<Value>> {
+    use crate::allocation::{includes_cell, parse_includes};
+    let targets = the_tab(sheet, tab::TARGETS)?;
+    let keys = ["plan", "group", "target_pct", "band_pct", "includes"];
+    let mut columns = Vec::with_capacity(keys.len());
+    for key in keys {
+        columns.push(targets.column(key).ok_or_else(|| {
+            Error::Unexpected(format!("the Targets tab has lost its {key} column"))
+        })?);
+    }
+
+    // Plan, group, target, band and members, a row per group.
+    let mut rows: Vec<(String, String, f64, f64, String)> = Vec::new();
+    let mut names: Vec<String> = Vec::new();
+    for plan in plans {
+        let name = plan.name.trim();
+        if name.is_empty() {
+            return invalid("a plan needs a name");
+        }
+        if names
+            .iter()
+            .any(|n| model::normalize_key(n) == model::normalize_key(name))
+        {
+            return invalid(format!("there are two plans called {name}"));
+        }
+        names.push(name.to_string());
+        if plan.groups.is_empty() {
+            return invalid(format!("the plan {name} has no groups"));
+        }
+        let mut groups: Vec<&str> = Vec::new();
+        for group in &plan.groups {
+            let label = group.name.trim();
+            if label.is_empty() {
+                return invalid(format!("a group in {name} has no name"));
+            }
+            if groups.iter().any(|g| g.eq_ignore_ascii_case(label)) {
+                return invalid(format!("{name} has two groups called {label}"));
+            }
+            groups.push(label);
+            for (what, value) in [("target", group.target_pct), ("band", group.band_pct)] {
+                if !value.is_finite() || value < 0.0 {
+                    return invalid(format!("the {what} of {label} must be zero or more"));
+                }
+            }
+            if group.target_pct > 100.0 {
+                return invalid(format!("the target of {label} is more than 100%"));
+            }
+            // Read back what would be written, so only known members stay.
+            let includes = includes_cell(&parse_includes(&includes_cell(&group.includes)));
+            rows.push((
+                name.to_string(),
+                label.to_string(),
+                group.target_pct,
+                group.band_pct,
+                includes,
+            ));
+        }
+    }
+
+    let mut requests = Vec::new();
+    if rows.len() + 1 > targets.row_count {
+        requests.push(layout::append_rows_request(
+            targets.sheet_id,
+            rows.len() + 1 - targets.row_count,
+        ));
+    }
+    for (index, (plan, group, target, band, includes)) in rows.iter().enumerate() {
+        let cells = [
+            Cell::Text(plan),
+            Cell::Text(group),
+            Cell::Number(*target),
+            Cell::Number(*band),
+            if includes.is_empty() {
+                Cell::Blank
+            } else {
+                Cell::Text(includes)
+            },
+        ];
+        for (column, cell) in columns.iter().zip(cells) {
+            requests.push(layout::set_cells_request(
+                targets.sheet_id,
+                index + 1,
+                *column,
+                &[cell],
+            ));
+        }
+    }
+    // Rows left over from a longer list.
+    for row in targets.data_rows().filter(|r| r.index > rows.len()) {
+        for column in &columns {
+            if !row.cell(*column).is_empty() {
+                requests.push(layout::set_cells_request(
+                    targets.sheet_id,
+                    row.index,
+                    *column,
+                    &[Cell::Blank],
+                ));
+            }
+        }
+    }
+    Ok(requests)
+}
+
 /// Writes the tax inputs to their Settings rows, adding the rows that are
 /// not there yet under the last one.
 pub fn set_tax_inputs(sheet: &Spreadsheet, inputs: &crate::tax::TaxInputs) -> Result<Vec<Value>> {
@@ -1282,6 +1403,7 @@ mod tests {
             dividend: None,
             pay_months: Vec::new(),
             tax_kind: Default::default(),
+            not_investable: false,
             bond: None,
         }
     }

@@ -765,6 +765,7 @@ mod tests {
             pay_months: Vec::new(),
             currency_rate: Some(1.0),
             tax_kind: String::new(),
+            not_investable: false,
             bond: None,
             secured_by: None,
             lots,

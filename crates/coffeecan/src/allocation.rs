@@ -1,0 +1,559 @@
+//! Target allocations: named plans that split the investable assets into
+//! groups, each with a target share and a band around it, and how far the
+//! portfolio is from each plan.
+//!
+//! A group is a name and a list of what belongs in it: asset types,
+//! subtypes or single holdings. A holding goes to the group that names it
+//! most exactly (itself, then its subtype, then its type), so a new holding
+//! falls into place in every plan without being tagged.
+//!
+//! Everything is counted at what the user owns of it: a property is worth
+//! its value less the mortgage secured by it. Debts that are secured by
+//! nothing are not set against any group. Holdings marked as not investable
+//! are left out.
+
+use crate::performance::display_name;
+use crate::valuation::{HoldingView, PortfolioView};
+use serde::{Deserialize, Serialize};
+
+/// The band a new group gets, as a percent of its target, and the wider one
+/// for crypto, which swings more.
+pub const DEFAULT_BAND: f64 = 20.0;
+pub const CRYPTO_BAND: f64 = 50.0;
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct TargetGroup {
+    pub name: String,
+    /// The share of the investable assets it should be, as a percent.
+    pub target_pct: f64,
+    /// How far it may drift before it is flagged, as a percent of the
+    /// target: 20 on a target of 10 means 8 to 12.
+    pub band_pct: f64,
+    /// What belongs in it: `type:Stocks`, `subtype:US stocks` or
+    /// `holding:AAPL`, as [`selector`] writes them.
+    pub includes: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct TargetPlan {
+    pub name: String,
+    pub groups: Vec<TargetGroup>,
+}
+
+/// The kinds of thing a group can name.
+pub const KINDS: &[&str] = &["type", "subtype", "holding"];
+
+/// A group member as it is kept: the kind, a colon and the label, with the
+/// label trimmed. `None` for an unknown kind or an empty label.
+pub fn selector(kind: &str, label: &str) -> Option<String> {
+    let kind = kind.trim().to_ascii_lowercase();
+    let label = label.trim();
+    (KINDS.contains(&kind.as_str()) && !label.is_empty()).then(|| format!("{kind}:{label}"))
+}
+
+/// The members in a cell such as `type: Stocks; subtype: US stocks`. A part
+/// with no kind is read as an asset type.
+pub fn parse_includes(text: &str) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for part in text.split(';') {
+        let entry = match part.split_once(':') {
+            Some((kind, label)) => selector(kind, label),
+            None => selector("type", part),
+        };
+        if let Some(entry) = entry {
+            if !found.iter().any(|f| f.eq_ignore_ascii_case(&entry)) {
+                found.push(entry);
+            }
+        }
+    }
+    found
+}
+
+/// The members as the sheet holds them: `type: Stocks; subtype: US stocks`.
+pub fn includes_cell(includes: &[String]) -> String {
+    includes
+        .iter()
+        .filter_map(|entry| entry.split_once(':'))
+        .map(|(kind, label)| format!("{kind}: {label}"))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// One holding inside a group.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct AllocationHolding {
+    pub holding_id: String,
+    pub name: String,
+    /// What is counted: its value less any debt secured by it.
+    pub value: f64,
+    /// The debt secured by it, when there is one.
+    pub loan: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct AllocationRow {
+    pub group: String,
+    pub target_pct: f64,
+    pub band_pct: f64,
+    pub value: f64,
+    pub actual_pct: f64,
+    /// How far the actual share is from the target, as a percent of the
+    /// target. `None` when the target is zero.
+    pub drift_pct: Option<f64>,
+    /// The drift is beyond the band.
+    pub outside: bool,
+    /// What to buy (positive) or sell (negative) to be back on target.
+    pub rebalance: f64,
+    /// Largest first.
+    pub holdings: Vec<AllocationHolding>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct Allocation {
+    pub plan: String,
+    /// Everything the shares are of: the investable assets, at what is
+    /// owned of them.
+    pub total: f64,
+    /// What the targets add up to: 100 when the plan is complete.
+    pub target_total_pct: f64,
+    pub rows: Vec<AllocationRow>,
+    /// Investable holdings no group names. They count in `total`.
+    pub unassigned: AllocationRow,
+    /// Holdings marked as not investable, at what is owned of them.
+    pub left_out: f64,
+    /// Debts secured by nothing, which no group is reduced by.
+    pub debts_not_counted: f64,
+}
+
+/// What is owned of an asset: its value less the debts secured by it, and
+/// the sum of those debts. Never below zero.
+fn owned(view: &PortfolioView, holding: &HoldingView) -> (f64, f64) {
+    let value = holding.value.unwrap_or(0.0).max(0.0);
+    let loan: f64 = view
+        .holdings
+        .iter()
+        .filter(|d| d.debt && d.secured_by.as_deref() == Some(holding.id.as_str()))
+        .filter_map(|d| d.value)
+        .sum();
+    ((value - loan).max(0.0), loan.min(value))
+}
+
+/// The view with every asset at what is owned of it, for showing the
+/// composition on the same footing as the plans: a property's value and its
+/// positions are reduced by the debt secured by it. Totals are not redone.
+pub fn at_equity(view: &PortfolioView) -> PortfolioView {
+    let mut result = view.clone();
+    for index in 0..result.holdings.len() {
+        let holding = &view.holdings[index];
+        if holding.debt {
+            continue;
+        }
+        let (equity, loan) = owned(view, holding);
+        if loan <= 0.0 {
+            continue;
+        }
+        let whole = holding.value.unwrap_or(0.0);
+        let factor = if whole > 0.0 { equity / whole } else { 0.0 };
+        result.holdings[index].value = Some(equity);
+        for position in result
+            .positions
+            .iter_mut()
+            .filter(|p| p.holding_id == holding.id)
+        {
+            position.value = position.value.map(|v| v * factor);
+        }
+    }
+    result
+}
+
+/// Debts in the view that are secured by nothing in it.
+pub fn unsecured_debts(view: &PortfolioView) -> f64 {
+    view.holdings
+        .iter()
+        .filter(|d| {
+            d.debt
+                && !d
+                    .secured_by
+                    .as_deref()
+                    .is_some_and(|id| view.holdings.iter().any(|h| h.id == id && !h.debt))
+        })
+        .filter_map(|d| d.value)
+        .sum()
+}
+
+/// How exactly a group names a holding: 3 by itself, 2 by its subtype, 1 by
+/// its type, 0 not at all.
+fn claim(group: &TargetGroup, holding: &HoldingView) -> u8 {
+    let same = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
+    group
+        .includes
+        .iter()
+        .filter_map(|entry| entry.split_once(':'))
+        .map(|(kind, label)| match kind {
+            "holding" if same(label, &holding.key) || same(label, &holding.name) => 3,
+            "subtype" if !holding.subtype.trim().is_empty() && same(label, &holding.subtype) => 2,
+            "type" if same(label, &holding.asset_type) => 1,
+            _ => 0,
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+/// Where the portfolio stands against `plan`.
+pub fn allocation(view: &PortfolioView, plan: &TargetPlan) -> Allocation {
+    let mut rows: Vec<AllocationRow> = plan
+        .groups
+        .iter()
+        .map(|group| AllocationRow {
+            group: group.name.clone(),
+            target_pct: group.target_pct,
+            band_pct: group.band_pct,
+            ..Default::default()
+        })
+        .collect();
+    let mut unassigned = AllocationRow::default();
+    let mut left_out = 0.0;
+    for holding in view.holdings.iter().filter(|h| !h.debt) {
+        let (value, loan) = owned(view, holding);
+        if value <= 0.0 {
+            continue;
+        }
+        if holding.not_investable {
+            left_out += value;
+            continue;
+        }
+        // The most exact claim wins; the earlier group wins a tie.
+        let best = plan
+            .groups
+            .iter()
+            .enumerate()
+            .map(|(index, group)| (claim(group, holding), index))
+            .filter(|(strength, _)| *strength > 0)
+            .max_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
+        let row = match best {
+            Some((_, index)) => &mut rows[index],
+            None => &mut unassigned,
+        };
+        row.value += value;
+        row.holdings.push(AllocationHolding {
+            holding_id: holding.id.clone(),
+            name: display_name(holding),
+            value,
+            loan,
+        });
+    }
+
+    let total: f64 = rows.iter().map(|r| r.value).sum::<f64>() + unassigned.value;
+    for row in rows.iter_mut().chain(std::iter::once(&mut unassigned)) {
+        row.holdings.sort_by(|a, b| {
+            b.value
+                .total_cmp(&a.value)
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        if total <= 0.0 {
+            continue;
+        }
+        row.actual_pct = row.value / total * 100.0;
+        row.rebalance = row.target_pct / 100.0 * total - row.value;
+        if row.target_pct > 0.0 {
+            let drift = (row.actual_pct / row.target_pct - 1.0) * 100.0;
+            row.drift_pct = Some(drift);
+            row.outside = drift.abs() > row.band_pct + 1e-9;
+        }
+    }
+    // Nothing should be unassigned: whatever is there is off target.
+    unassigned.group = String::new();
+    unassigned.outside = unassigned.value > 0.0;
+    Allocation {
+        plan: plan.name.clone(),
+        total,
+        target_total_pct: plan.groups.iter().map(|g| g.target_pct).sum(),
+        rows,
+        unassigned,
+        left_out,
+        debts_not_counted: unsecured_debts(view),
+    }
+}
+
+/// A plan to start from: a group for each asset type among the investable
+/// assets, with today's shares, rounded to whole percents that add up to
+/// 100, as the targets.
+pub fn starter_plan(view: &PortfolioView, name: &str) -> TargetPlan {
+    let mut types: Vec<(String, f64)> = Vec::new();
+    for holding in view
+        .holdings
+        .iter()
+        .filter(|h| !h.debt && !h.not_investable)
+    {
+        let (value, _) = owned(view, holding);
+        let label = holding.asset_type.trim();
+        if value <= 0.0 || label.is_empty() {
+            continue;
+        }
+        match types
+            .iter_mut()
+            .find(|(t, _)| t.eq_ignore_ascii_case(label))
+        {
+            Some(entry) => entry.1 += value,
+            None => types.push((label.to_string(), value)),
+        }
+    }
+    types.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let total: f64 = types.iter().map(|(_, v)| v).sum();
+    // Whole percents by largest remainder, so they add up to 100.
+    let exact: Vec<f64> = types.iter().map(|(_, v)| v / total * 100.0).collect();
+    let mut whole: Vec<f64> = exact.iter().map(|e| e.floor()).collect();
+    let mut order: Vec<usize> = (0..exact.len()).collect();
+    order.sort_by(|a, b| (exact[*b] - whole[*b]).total_cmp(&(exact[*a] - whole[*a])));
+    let short = (100.0 - whole.iter().sum::<f64>()).round().max(0.0) as usize;
+    for index in order.into_iter().take(short) {
+        whole[index] += 1.0;
+    }
+    TargetPlan {
+        name: name.trim().to_string(),
+        groups: types
+            .iter()
+            .zip(whole)
+            .map(|((label, _), target)| TargetGroup {
+                name: label.clone(),
+                target_pct: target,
+                band_pct: if label.eq_ignore_ascii_case("crypto") {
+                    CRYPTO_BAND
+                } else {
+                    DEFAULT_BAND
+                },
+                includes: vec![format!("type:{label}")],
+            })
+            .collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn close(a: f64, b: f64) -> bool {
+        (a - b).abs() < 1e-6
+    }
+
+    fn holding(key: &str, kind: &str, subtype: &str, value: f64) -> HoldingView {
+        HoldingView {
+            id: format!("h_{key}"),
+            key: key.into(),
+            name: key.into(),
+            asset_type: kind.into(),
+            subtype: subtype.into(),
+            theme: String::new(),
+            debt: false,
+            currency: "USD".into(),
+            price_source: Some("manual".into()),
+            quantity: 1.0,
+            price: Some(value),
+            price_currency: "USD".into(),
+            value: Some(value),
+            cost: None,
+            gain: None,
+            gain_pct: None,
+            day_change: None,
+            day_change_pct: None,
+            as_of: None,
+            price_date: None,
+            problem: None,
+            yield_pct: None,
+            income_monthly: None,
+            dividend: None,
+            pay_months: Vec::new(),
+            currency_rate: Some(1.0),
+            tax_kind: String::new(),
+            not_investable: false,
+            bond: None,
+            secured_by: None,
+            lots: Vec::new(),
+        }
+    }
+
+    fn group(name: &str, target: f64, band: f64, includes: &[&str]) -> TargetGroup {
+        TargetGroup {
+            name: name.into(),
+            target_pct: target,
+            band_pct: band,
+            includes: includes.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+
+    fn portfolio() -> PortfolioView {
+        let mut mortgage = holding("Mortgage", "Debt", "Mortgage", 300_000.0);
+        mortgage.debt = true;
+        mortgage.secured_by = Some("h_House".into());
+        let mut card = holding("Card", "Debt", "", 5_000.0);
+        card.debt = true;
+        let mut home = holding("Home", "Real estate", "Primary home", 900_000.0);
+        home.not_investable = true;
+        PortfolioView {
+            view_currency: "USD".into(),
+            holdings: vec![
+                holding("VTI", "Stocks", "US stocks", 500_000.0),
+                holding("VXUS", "Stocks", "International markets stocks", 100_000.0),
+                holding("BTC", "Crypto", "Bitcoin", 100_000.0),
+                // Worth 500,000 with 300,000 owed on it.
+                holding("House", "Real estate", "Rental property", 500_000.0),
+                holding("Savings", "Cash", "Savings", 100_000.0),
+                mortgage,
+                card,
+                home,
+            ],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn groups_take_what_names_them_most_exactly_at_what_is_owned() {
+        let plan = TargetPlan {
+            name: "By type".into(),
+            groups: vec![
+                group("Stocks", 50.0, 20.0, &["type:Stocks"]),
+                group("US", 30.0, 20.0, &["subtype:us stocks"]),
+                group("Bitcoin", 5.0, 50.0, &["holding:BTC"]),
+                group("Property", 15.0, 20.0, &["type:Real estate"]),
+            ],
+        };
+        let result = allocation(&portfolio(), &plan);
+        // 500 + 100 + 100 + (500 - 300) + 100, in thousands. The home is
+        // left out and the card is set against nothing.
+        assert!(close(result.total, 1_000_000.0));
+        assert!(close(result.left_out, 900_000.0));
+        assert!(close(result.debts_not_counted, 5_000.0));
+        assert!(close(result.target_total_pct, 100.0));
+        let values: Vec<(&str, f64)> = result
+            .rows
+            .iter()
+            .map(|r| (r.group.as_str(), r.value))
+            .collect();
+        assert_eq!(
+            values,
+            vec![
+                // VTI goes to US, which names its subtype.
+                ("Stocks", 100_000.0),
+                ("US", 500_000.0),
+                ("Bitcoin", 100_000.0),
+                ("Property", 200_000.0),
+            ]
+        );
+        assert!(close(result.rows[3].holdings[0].loan, 300_000.0));
+        // US is at 50% against a target of 30%: 66.7% over, outside 20%.
+        let us = &result.rows[1];
+        assert!(close(us.actual_pct, 50.0));
+        assert!((us.drift_pct.unwrap() - 66.666_666).abs() < 1e-3);
+        assert!(us.outside);
+        assert!(close(us.rebalance, -200_000.0));
+        // Bitcoin is at 10% against 5%: 100% over, outside even 50%.
+        assert!(result.rows[2].outside);
+        // Property is at 20% against 15%: 33% over.
+        assert!(result.rows[3].outside);
+        // Cash is named by no group.
+        assert!(close(result.unassigned.value, 100_000.0));
+        assert_eq!(result.unassigned.holdings[0].name, "Savings");
+        assert!(result.unassigned.outside);
+    }
+
+    #[test]
+    fn drift_inside_the_band_is_not_flagged() {
+        let plan = TargetPlan {
+            name: "Simple".into(),
+            groups: vec![
+                group("Growth", 75.0, 20.0, &["type:Stocks", "type:Crypto"]),
+                group("Rest", 25.0, 20.0, &["type:Real estate", "type:Cash"]),
+            ],
+        };
+        let result = allocation(&portfolio(), &plan);
+        // 70% against 75% is 6.7% under; 30% against 25% is 20% over, which
+        // is on the edge of the band and not beyond it.
+        assert!((result.rows[0].drift_pct.unwrap() + 6.666_666).abs() < 1e-3);
+        assert!(!result.rows[0].outside);
+        assert!(close(result.rows[0].rebalance, 50_000.0));
+        assert!(close(result.rows[1].drift_pct.unwrap(), 20.0));
+        assert!(!result.rows[1].outside);
+        assert!(close(result.unassigned.value, 0.0));
+        assert!(!result.unassigned.outside);
+    }
+
+    #[test]
+    fn a_starter_plan_has_a_group_per_type_adding_up_to_a_hundred() {
+        let plan = starter_plan(&portfolio(), " Mine ");
+        assert_eq!(plan.name, "Mine");
+        let groups: Vec<(&str, f64, f64)> = plan
+            .groups
+            .iter()
+            .map(|g| (g.name.as_str(), g.target_pct, g.band_pct))
+            .collect();
+        assert_eq!(
+            groups,
+            vec![
+                ("Stocks", 60.0, 20.0),
+                ("Real estate", 20.0, 20.0),
+                ("Cash", 10.0, 20.0),
+                ("Crypto", 10.0, 50.0),
+            ]
+        );
+        assert_eq!(plan.groups[0].includes, vec!["type:Stocks"]);
+        // Shares that do not divide evenly still add up.
+        let mut view = portfolio();
+        view.holdings.truncate(3);
+        view.holdings[2].value = Some(150_000.0);
+        let plan = starter_plan(&view, "x");
+        assert!(close(
+            plan.groups.iter().map(|g| g.target_pct).sum::<f64>(),
+            100.0
+        ));
+    }
+
+    #[test]
+    fn members_are_read_from_and_written_to_a_cell() {
+        let read = parse_includes(
+            " Type: Stocks ; subtype:US stocks; Gold; holding: BTC ;; bogus: x; type:stocks",
+        );
+        assert_eq!(
+            read,
+            vec![
+                "type:Stocks",
+                "subtype:US stocks",
+                "type:Gold",
+                "holding:BTC"
+            ]
+        );
+        assert_eq!(
+            includes_cell(&read),
+            "type: Stocks; subtype: US stocks; type: Gold; holding: BTC"
+        );
+    }
+
+    #[test]
+    fn the_view_at_equity_reduces_a_property_and_its_positions() {
+        let mut view = portfolio();
+        view.positions = vec![crate::valuation::Position {
+            holding_id: "h_House".into(),
+            account: String::new(),
+            owner: "Ann".into(),
+            tax_treatment: String::new(),
+            debt: false,
+            quantity: 1.0,
+            value: Some(250_000.0),
+            cost: None,
+            gain: None,
+            gain_pct: None,
+            day_change: None,
+            day_change_pct: None,
+        }];
+        let net = at_equity(&view);
+        let house = net.holdings.iter().find(|h| h.key == "House").unwrap();
+        assert!(close(house.value.unwrap(), 200_000.0));
+        // Ann's half of the house is worth 40% of what it was.
+        assert!(close(net.positions[0].value.unwrap(), 100_000.0));
+        assert!(close(net.holdings[0].value.unwrap(), 500_000.0));
+    }
+}

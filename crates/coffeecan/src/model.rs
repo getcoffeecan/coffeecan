@@ -123,6 +123,8 @@ pub struct Holding {
     /// How its income is taxed: `qualified`, `ordinary`, `exempt`, or empty
     /// to let the app decide.
     pub tax_kind: String,
+    /// Left out of target allocations.
+    pub not_investable: bool,
     /// Set when the holding is a bond.
     pub bond: Option<Bond>,
     /// For a debt: the key of the holding it is secured by. Empty for none.
@@ -165,6 +167,8 @@ pub struct Book {
     pub history_estimated: bool,
     /// What the user typed for the tax estimate.
     pub tax: crate::tax::TaxInputs,
+    /// Target allocations, from the Targets tab.
+    pub plans: Vec<crate::allocation::TargetPlan>,
     pub holdings: Vec<Holding>,
     pub accounts: Vec<Account>,
     pub orphan_lots: Vec<OrphanLot>,
@@ -462,12 +466,8 @@ fn build_holding(reader: &Reader, row: &Row, id: &str, notices: &mut Vec<Notice>
         }
     };
 
-    let debt = match &reader.cell(row, "debt").computed {
-        Computed::Bool(b) => *b,
-        Computed::Number(n) => *n != 0.0,
-        Computed::Text(t) => matches!(t.trim().to_lowercase().as_str(), "true" | "yes" | "y" | "x"),
-        _ => false,
-    };
+    let debt = truthy(&reader.cell(row, "debt").computed);
+    let not_investable = truthy(&reader.cell(row, "not_investable").computed);
     let name = Some(reader.text(row, "name"))
         .filter(|n| !n.is_empty())
         .unwrap_or_else(|| key.clone());
@@ -496,6 +496,7 @@ fn build_holding(reader: &Reader, row: &Row, id: &str, notices: &mut Vec<Notice>
         income_monthly: reader.number(row, "income_monthly", notices),
         dividend: reader.number(row, "dividend", notices),
         pay_months: parse_months(&reader.text(row, "pay_months")),
+        not_investable,
         tax_kind: Some(reader.text(row, "tax_kind").trim().to_ascii_lowercase())
             .filter(|kind| crate::tax::TAX_KINDS.contains(&kind.as_str()))
             .unwrap_or_default(),
@@ -597,6 +598,56 @@ fn settle_bonds(holdings: &mut [Holding], today: i64, notices: &mut Vec<Notice>)
 
 /// The weight columns of a lot, when it has a weight and a purity. A missing
 /// count is one piece; a missing unit is grams.
+/// A cell that says yes: TRUE, a number other than zero, or a word for it.
+fn truthy(value: &Computed) -> bool {
+    match value {
+        Computed::Bool(b) => *b,
+        Computed::Number(n) => *n != 0.0,
+        Computed::Text(t) => matches!(t.trim().to_lowercase().as_str(), "true" | "yes" | "y" | "x"),
+        _ => false,
+    }
+}
+
+/// The plans in the Targets tab: rows that share a plan name, in the order
+/// they come. A row with no plan or no group is passed over.
+fn build_plans(sheet: &Spreadsheet) -> Vec<crate::allocation::TargetPlan> {
+    use crate::allocation::{parse_includes, TargetGroup, TargetPlan, DEFAULT_BAND};
+    let Some(tab) = sheet.tab(tab::TARGETS) else {
+        return Vec::new();
+    };
+    let reader = Reader::new(tab, tab::TARGETS);
+    let mut plans: Vec<TargetPlan> = Vec::new();
+    for row in tab.data_rows() {
+        let (plan, group) = (reader.text(row, "plan"), reader.text(row, "group"));
+        if plan.is_empty() || group.is_empty() {
+            continue;
+        }
+        let percent = |key: &str| {
+            reader
+                .cell(row, key)
+                .number()
+                .filter(|n| n.is_finite() && *n >= 0.0)
+        };
+        let entry = TargetGroup {
+            name: group,
+            target_pct: percent("target_pct").unwrap_or(0.0),
+            band_pct: percent("band_pct").unwrap_or(DEFAULT_BAND),
+            includes: parse_includes(&reader.text(row, "includes")),
+        };
+        match plans
+            .iter_mut()
+            .find(|p| normalize_key(&p.name) == normalize_key(&plan))
+        {
+            Some(found) => found.groups.push(entry),
+            None => plans.push(TargetPlan {
+                name: plan,
+                groups: vec![entry],
+            }),
+        }
+    }
+    plans
+}
+
 /// The tax inputs kept in the Settings tab. A row that is missing or
 /// unreadable leaves its default.
 fn tax_inputs(settings: &[(String, Cell)]) -> crate::tax::TaxInputs {
@@ -916,6 +967,7 @@ pub fn build(
             view_currency,
             history_estimated,
             tax: tax_inputs(&settings),
+            plans: build_plans(sheet),
             holdings,
             accounts,
             orphan_lots,

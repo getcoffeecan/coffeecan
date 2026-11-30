@@ -25,7 +25,7 @@ usage: coffeecan <command>
                                add a holding (a ticker unless manual= or formula= is given)
   set HOLDING-ID field=value...
                                change a holding: key, name, type, subtype, theme, currency,
-                               debt, manual, formula, ticker=true, yield, income, dividend, months, taxed,
+                               debt, manual, formula, ticker=true, yield, income, dividend, months, taxed, investable (false leaves it out of targets),
                                secured (the key of what secures a debt; empty clears)
   rm HOLDING-ID                delete a holding and its lots
   add-lot HOLDING-ID QTY [YYYY-MM-DD] [COST] [ACCOUNT] [OWNER]
@@ -39,6 +39,7 @@ usage: coffeecan <command>
   set-account ACCOUNT-ID [name=N] [owner=O] [tax=T]
   rm-account ACCOUNT-ID        delete an account that holds nothing
   currency CCC                 change the view currency
+  plans [starter NAME]         print the target allocations; starter adds one from asset types
   tax [status=single|joint|head] [earned=N] [spouse=N] [foreign=true|false]
       [spouse-foreign=true|false] [short=N] [long=N] [deduction=N]
                                save the figures given, then print the tax estimate
@@ -192,6 +193,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 subtype: get("subtype").unwrap_or_default(),
                 theme: get("theme").unwrap_or_default(),
                 debt: get("debt").is_some_and(|v| v == "true"),
+                not_investable: get("investable").is_some_and(|v| v == "false"),
                 currency: get("currency"),
                 price: price_input(get("manual"), get("formula"))?.unwrap_or(if bond.is_some() {
                     PriceInput::Estimated
@@ -276,6 +278,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 subtype: get("subtype"),
                 theme: get("theme"),
                 debt: get("debt").map(|v| v == "true"),
+                not_investable: get("investable").map(|v| v == "false"),
                 currency: get("currency"),
                 price: price_input(get("manual"), get("formula"))?.or(ticker),
                 yield_pct: optional("yield")?,
@@ -452,6 +455,51 @@ fn run(args: &[String]) -> Result<(), String> {
                     .set_view_currency(&current_or(None)?, code)
                     .map_err(fail)?,
             );
+            Ok(())
+        }
+        Some("plans") => {
+            let sheet = current_or(None)?;
+            let mut synced = engine().sync(&sheet, false).map_err(fail)?;
+            // `plans starter NAME` adds a plan with a group per asset type.
+            if args.get(1).map(String::as_str) == Some("starter") {
+                let name = args.get(2).ok_or("usage: coffeecan plans starter NAME")?;
+                let mut plans = synced.view.plans.clone();
+                plans.push(coffeecan::allocation::starter_plan(&synced.view, name));
+                synced = engine().save_plans(&sheet, &plans).map_err(fail)?;
+            }
+            for plan in &synced.view.plans {
+                let a = coffeecan::allocation::allocation(&synced.view, plan);
+                println!(
+                    "{}  (total {}, targets add up to {:.0}%)",
+                    a.plan,
+                    money(Some(a.total)),
+                    a.target_total_pct
+                );
+                for row in a.rows.iter().chain(std::iter::once(&a.unassigned)) {
+                    if row.group.is_empty() && row.value == 0.0 {
+                        continue;
+                    }
+                    println!(
+                        "  {:<22}{:>6.1}% target {:>6.1}% actual {:>8} drift {:>12} to rebalance{}",
+                        if row.group.is_empty() {
+                            "(unassigned)"
+                        } else {
+                            &row.group
+                        },
+                        row.target_pct,
+                        row.actual_pct,
+                        row.drift_pct
+                            .map_or("-".to_string(), |d| format!("{d:+.1}%")),
+                        money(Some(row.rebalance)),
+                        if row.outside { "  OUTSIDE" } else { "" }
+                    );
+                }
+                println!(
+                    "  left out {}   debts not counted {}",
+                    money(Some(a.left_out)),
+                    money(Some(a.debts_not_counted))
+                );
+            }
             Ok(())
         }
         Some("tax") => {

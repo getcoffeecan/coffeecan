@@ -1,0 +1,440 @@
+// The portfolio against a target plan: a named set of groups, each with a
+// share it should be and a band it may drift in. Plans are kept in the
+// spreadsheet's Targets tab; the sums are done in the core.
+
+import CoffeeCanCore
+import SwiftUI
+
+/// A group while it is being edited.
+private struct GroupDraft: Identifiable, Equatable {
+    let id = UUID()
+    var name = ""
+    var target = ""
+    var band = "20"
+    var includes: [String] = []
+
+    init() {}
+
+    init(_ group: TargetGroup) {
+        name = group.name
+        target = plain(group.targetPct)
+        band = plain(group.bandPct)
+        includes = group.includes
+    }
+}
+
+private func percent(_ text: String) -> Double? {
+    parseNumber(text.replacingOccurrences(of: "%", with: ""))
+}
+
+struct TargetsView: View {
+    /// What is shown: one owner's part when one is picked.
+    let view: PortfolioView
+    let edit: (String) -> Void
+
+    @EnvironmentObject private var model: AppModel
+    @AppStorage("targetPlan") private var chosen = ""
+    @State private var expanded: Set<String> = []
+    // The plan being edited: nil when none is.
+    @State private var groups: [GroupDraft]?
+    @State private var name = ""
+    /// The name the plan had when editing began; empty for a new one.
+    @State private var original = ""
+    @State private var saving = false
+    @State private var problem: String?
+
+    private var plan: TargetPlan? {
+        view.plans.first { $0.name == chosen } ?? view.plans.first
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if groups != nil {
+                editor
+            } else if let plan {
+                picker(plan)
+                let result = allocation(view: view, plan: plan)
+                table(result).padding(.top, 22).id(model.hideBalances)
+                notes(result).padding(.top, 18).id(model.hideBalances)
+            } else {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("A plan says what share of your assets each group should be, and how far it may drift before it is worth acting on. You can keep several: one by asset type, one for growth against defensive, and so on.")
+                        .font(.body14).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: 560, alignment: .leading)
+                    Button("Start a plan from what you hold") { begin(starterPlan(view: view, name: "By asset type"), new: true) }
+                        .buttonStyle(PrimaryButtonStyle())
+                }
+                .padding(.top, 20)
+            }
+        }
+        .onAppear {
+            if ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] == "targetsedit" {
+                if let plan { begin(plan, new: false) } else { begin(starterPlan(view: view, name: "By asset type"), new: true) }
+            }
+        }
+    }
+
+    // MARK: Choosing
+
+    private func picker(_ plan: TargetPlan) -> some View {
+        HStack(spacing: 6) {
+            Flow(spacing: 6) {
+                ForEach(view.plans, id: \.name) { other in
+                    Chip(title: other.name, selected: other.name == plan.name) { chosen = other.name }
+                }
+            }
+            Spacer(minLength: 12)
+            Button("Edit") { begin(plan, new: false) }.buttonStyle(QuietButtonStyle())
+            Button("New plan") { begin(starterPlan(view: view, name: ""), new: true) }.buttonStyle(QuietButtonStyle())
+        }
+    }
+
+    private func begin(_ plan: TargetPlan, new: Bool) {
+        name = plan.name
+        original = new ? "" : plan.name
+        groups = plan.groups.map(GroupDraft.init)
+        problem = nil
+    }
+
+    // MARK: Table
+
+    private enum Column {
+        static let target: CGFloat = 70
+        static let actual: CGFloat = 70
+        static let drift: CGFloat = 132
+        static let value: CGFloat = 110
+        static let rebalance: CGFloat = 120
+    }
+
+    private func table(_ result: Allocation) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 0) {
+                Eyebrow("Group")
+                Spacer()
+                Eyebrow("Value").frame(width: Column.value, alignment: .trailing)
+                Eyebrow("Target").frame(width: Column.target, alignment: .trailing)
+                Eyebrow("Actual").frame(width: Column.actual, alignment: .trailing)
+                Eyebrow("Drift").frame(width: Column.drift, alignment: .trailing)
+                Eyebrow("To rebalance").frame(width: Column.rebalance, alignment: .trailing)
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 8)
+            Hairline()
+            ForEach(result.rows, id: \.group) { row in
+                line(row, label: row.group, total: result.total)
+                Hairline()
+            }
+            if result.unassigned.value > 0 {
+                line(result.unassigned, label: "In no group", total: result.total)
+                Hairline()
+            }
+            HStack(spacing: 0) {
+                Text("Total").font(.system(size: 15, weight: .medium)).foregroundStyle(Ink.text)
+                Spacer()
+                Text(Format.money(result.total)).font(.system(size: 14, weight: .medium)).monospacedDigit()
+                    .frame(width: Column.value, alignment: .trailing)
+                let whole = abs(result.targetTotalPct - 100) < 0.05
+                Text(share(result.targetTotalPct)).font(.system(size: 14, weight: .medium)).monospacedDigit()
+                    .foregroundStyle(whole ? Ink.text : Ink.alert)
+                    .frame(width: Column.target, alignment: .trailing)
+                Color.clear.frame(width: Column.actual + Column.drift + Column.rebalance, height: 1)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 13)
+        }
+        .animation(.snappy(duration: 0.18), value: expanded)
+    }
+
+    private func share(_ percent: Double) -> String {
+        "\(percent.formatted(.number.precision(.fractionLength(0...1))))%"
+    }
+
+    @ViewBuilder
+    private func line(_ row: AllocationRow, label: String, total: Double) -> some View {
+        let isOpen = expanded.contains(label)
+        TargetLine(row: row, label: label, isOpen: isOpen) {
+            expanded.formSymmetricDifference([label])
+        }
+        if isOpen {
+            ForEach(row.holdings, id: \.holdingId) { holding in
+                HeldLine(holding: holding, share: total > 0 ? holding.value / total * 100 : 0) { edit(holding.holdingId) }
+            }
+        }
+    }
+
+    private func notes(_ result: Allocation) -> some View {
+        var lines: [String] = []
+        if abs(result.targetTotalPct - 100) >= 0.05 {
+            lines.append("The targets add up to \(share(result.targetTotalPct)), not 100%. Edit the plan to fix that.")
+        }
+        if result.unassigned.value > 0 {
+            lines.append("Some holdings are in no group. Edit the plan to give them one, or leave them out of target plans from their own page.")
+        }
+        lines.append("Drift is how far the actual share is from the target, as a percent of the target. It is marked when it is beyond the group's band. To rebalance is what to buy (+) or sell (−) to be back on target.")
+        lines.append("A property counts at what you own of it, its value less the mortgage on it.")
+        if result.leftOut > 0.5 {
+            lines.append("Left out of target plans: \(Format.money(result.leftOut)) \(view.viewCurrency).")
+        }
+        if result.debtsNotCounted > 0.5 {
+            lines.append("Debts not secured by anything, \(Format.money(result.debtsNotCounted)) \(view.viewCurrency), are not set against any group.")
+        }
+        return VStack(alignment: .leading, spacing: 4) {
+            ForEach(lines, id: \.self) { line in
+                Text(line).font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.leading, 12)
+    }
+
+    // MARK: Editing a plan
+
+    /// The asset types and subtypes a group can be made of: those in use,
+    /// and any the plan already names.
+    private func labels(_ kind: String) -> [String] {
+        var found: [String] = []
+        let add: (String) -> Void = { label in
+            let label = label.trimmingCharacters(in: .whitespaces)
+            if !label.isEmpty, !found.contains(where: { $0.caseInsensitiveCompare(label) == .orderedSame }) { found.append(label) }
+        }
+        for holding in view.holdings where !holding.debt {
+            add(kind == "type" ? holding.assetType : holding.subtype)
+        }
+        for group in groups ?? [] {
+            for entry in group.includes where entry.hasPrefix(kind + ":") { add(String(entry.dropFirst(kind.count + 1))) }
+        }
+        return found.sorted()
+    }
+
+    private func has(_ group: GroupDraft, _ kind: String, _ label: String) -> Bool {
+        group.includes.contains { $0.caseInsensitiveCompare("\(kind):\(label)") == .orderedSame }
+    }
+
+    /// Puts a type or subtype in a group, or takes it out. It can be in one
+    /// group only, so it leaves any other.
+    private func toggle(_ id: UUID, _ kind: String, _ label: String) {
+        guard var all = groups else { return }
+        let entry = "\(kind):\(label)"
+        let same: (String) -> Bool = { $0.caseInsensitiveCompare(entry) == .orderedSame }
+        for index in all.indices {
+            let had = all[index].includes.contains(where: same)
+            all[index].includes.removeAll(where: same)
+            if all[index].id == id, !had { all[index].includes.append(entry) }
+        }
+        groups = all
+    }
+
+    private var editor: some View {
+        let all = groups ?? []
+        let sum = all.compactMap { percent($0.target) }.reduce(0, +)
+        let types = labels("type")
+        let subtypes = labels("subtype")
+        return VStack(alignment: .leading, spacing: 22) {
+            Field(label: "Plan name", text: $name, prompt: "By asset type, Growth and defensive").frame(maxWidth: 360)
+            ForEach(all) { group in
+                let binding = Binding(
+                    get: { groups?.first { $0.id == group.id } ?? group },
+                    set: { value in
+                        if let index = groups?.firstIndex(where: { $0.id == group.id }) { groups?[index] = value }
+                    })
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .bottom, spacing: 10) {
+                        Field(label: "Group", text: binding.name, prompt: "US stocks, Defensive").frame(maxWidth: 260)
+                        Field(label: "Target %", text: binding.target, kind: .percent, prompt: "25").frame(width: 100)
+                        Field(label: "Band %", text: binding.band, kind: .percent, prompt: "20").frame(width: 100)
+                        Button("Remove") { groups?.removeAll { $0.id == group.id } }
+                            .buttonStyle(QuietButtonStyle())
+                            .padding(.bottom, 3)
+                    }
+                    Flow(spacing: 5) {
+                        ForEach(types, id: \.self) { label in
+                            Chip(title: label, selected: has(group, "type", label)) { toggle(group.id, "type", label) }
+                        }
+                    }
+                    if !subtypes.isEmpty {
+                        Flow(spacing: 5) {
+                            ForEach(subtypes, id: \.self) { label in
+                                Chip(title: label, selected: has(group, "subtype", label)) { toggle(group.id, "subtype", label) }
+                            }
+                        }
+                    }
+                    let single = group.includes.filter { $0.hasPrefix("holding:") }.map { String($0.dropFirst(8)) }
+                    if !single.isEmpty {
+                        Text("Also these holdings, set in the spreadsheet: \(single.joined(separator: ", ")).")
+                            .font(.system(size: 12)).foregroundStyle(Ink.muted)
+                    }
+                }
+                Hairline()
+            }
+            HStack(spacing: 14) {
+                Button("Add a group") { groups?.append(GroupDraft()) }.buttonStyle(QuietButtonStyle()).padding(.leading, -10)
+                Text("Targets add up to \(share(sum))")
+                    .font(.body13).monospacedDigit().foregroundStyle(abs(sum - 100) < 0.05 ? Ink.muted : Ink.alert)
+            }
+            Text("Pick what each group is made of: asset types on the first line, subtypes on the second. A holding goes to the group that names its subtype before one that names its type, so “US stocks” can sit beside a general “Stocks”. The band is how far a group may drift, as a percent of its target: 20 on a target of 10 means 8 to 12.")
+                .font(.system(size: 12)).lineSpacing(2).foregroundStyle(Ink.muted)
+                .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 640, alignment: .leading)
+            if let problem {
+                Text(problem).font(.body13).foregroundStyle(Ink.alert).fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 6) {
+                Button(saving ? "Saving" : "Save plan") { save() }.buttonStyle(PrimaryButtonStyle()).disabled(saving)
+                Button("Cancel") { groups = nil; problem = nil }.buttonStyle(QuietButtonStyle()).disabled(saving)
+                Spacer()
+                if !original.isEmpty {
+                    Button("Delete plan") { write(view.plans.filter { $0.name != original }, then: "") }
+                        .buttonStyle(QuietButtonStyle(tint: Ink.alert)).disabled(saving)
+                }
+            }
+        }
+        .padding(.top, 8)
+    }
+
+    private func save() {
+        let title = name.trimmingCharacters(in: .whitespaces)
+        guard !title.isEmpty else { problem = "Give the plan a name."; return }
+        var made: [TargetGroup] = []
+        for group in groups ?? [] {
+            let label = group.name.trimmingCharacters(in: .whitespaces)
+            guard !label.isEmpty else { problem = "Every group needs a name."; return }
+            guard let target = percent(group.target), target >= 0 else { problem = "Enter the target of \(label) as a percent."; return }
+            guard let band = percent(group.band.isEmpty ? "20" : group.band), band >= 0 else { problem = "Enter the band of \(label) as a percent."; return }
+            made.append(TargetGroup(name: label, targetPct: target, bandPct: band, includes: group.includes))
+        }
+        let plan = TargetPlan(name: title, groups: made)
+        var plans = view.plans
+        if let index = plans.firstIndex(where: { $0.name == original }), !original.isEmpty {
+            plans[index] = plan
+        } else {
+            plans.append(plan)
+        }
+        write(plans, then: title)
+    }
+
+    private func write(_ plans: [TargetPlan], then choose: String) {
+        saving = true
+        problem = nil
+        Task {
+            do {
+                try await model.savePlans(plans)
+                chosen = choose
+                groups = nil
+            } catch {
+                problem = error.localizedDescription
+            }
+            saving = false
+        }
+    }
+}
+
+/// One group of the plan.
+private struct TargetLine: View {
+    let row: AllocationRow
+    let label: String
+    let isOpen: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 0) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(Ink.faint)
+                    .rotationEffect(.degrees(isOpen ? 90 : 0))
+                    .frame(width: 26, alignment: .leading)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(label).font(.system(size: 15, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
+                    Text("\(row.holdings.count) holding\(row.holdings.count == 1 ? "" : "s")")
+                        .font(.system(size: 12)).foregroundStyle(Ink.muted)
+                }
+                Spacer(minLength: 12)
+                figure(Format.money(row.value), Ink.text, 110)
+                figure(row.targetPct > 0 ? share(row.targetPct) : "–", Ink.muted, 70)
+                figure(share(row.actualPct), Ink.text, 70)
+                drift.frame(width: 132, alignment: .trailing)
+                figure(abs(row.rebalance) < 0.5 ? "–" : Format.signedMoney(row.rebalance), row.outside ? Ink.text : Ink.muted, 120)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 13)
+            .background(RoundedRectangle(cornerRadius: 10).fill(hovering ? Ink.surface : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+    }
+
+    /// The drift, with a mark when it is beyond the band. Over and under
+    /// are marked alike: neither is good or bad in itself.
+    @ViewBuilder
+    private var drift: some View {
+        if let value = row.driftPct {
+            let text = "\(value >= 0 ? "+" : "−")\(abs(value).formatted(.number.precision(.fractionLength(0...1))))%"
+            if row.outside {
+                Text("\(value >= 0 ? "over" : "under")  \(text)")
+                    .font(.system(size: 13, weight: .semibold)).monospacedDigit()
+                    .foregroundStyle(Ink.background)
+                    .lineLimit(1).fixedSize()
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(Capsule().fill(Ink.text))
+                    .help("Beyond its band of \(share(row.bandPct))")
+            } else {
+                Text(text).font(.system(size: 14)).monospacedDigit().foregroundStyle(Ink.muted)
+                    .help("Inside its band of \(share(row.bandPct))")
+            }
+        } else if row.outside {
+            Text("no target").font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Ink.background)
+                .lineLimit(1).fixedSize()
+                .padding(.horizontal, 8).padding(.vertical, 3)
+                .background(Capsule().fill(Ink.text))
+        } else {
+            Text("–").font(.system(size: 14)).foregroundStyle(Ink.faint)
+        }
+    }
+
+    private func share(_ percent: Double) -> String {
+        "\(percent.formatted(.number.precision(.fractionLength(0...1))))%"
+    }
+
+    private func figure(_ text: String, _ color: Color, _ width: CGFloat) -> some View {
+        Text(text).font(.system(size: 14)).monospacedDigit().foregroundStyle(color)
+            .lineLimit(1).fixedSize().frame(width: width, alignment: .trailing)
+    }
+}
+
+/// A holding inside a group.
+private struct HeldLine: View {
+    let holding: AllocationHolding
+    let share: Double
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(holding.name).font(.system(size: 14)).foregroundStyle(Ink.text).lineLimit(1)
+                    if holding.loan > 0.5 {
+                        Text("worth \(Format.money(holding.value + holding.loan)), with \(Format.money(holding.loan)) owed on it")
+                            .font(.system(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
+                    }
+                }
+                .padding(.leading, 26)
+                Spacer(minLength: 12)
+                Text(Format.money(holding.value)).font(.system(size: 14)).monospacedDigit().foregroundStyle(Ink.text)
+                    .frame(width: 110, alignment: .trailing)
+                Color.clear.frame(width: 70, height: 1)
+                Text("\(share.formatted(.number.precision(.fractionLength(0...1))))%")
+                    .font(.system(size: 14)).monospacedDigit().foregroundStyle(Ink.muted)
+                    .frame(width: 70, alignment: .trailing)
+                Color.clear.frame(width: 252, height: 1)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: 10).fill(hovering ? Ink.surface : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+    }
+}

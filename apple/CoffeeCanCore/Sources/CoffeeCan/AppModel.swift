@@ -266,6 +266,11 @@ final class AppModel: ObservableObject {
         })
     }
 
+    /// Replaces the target plans in the spreadsheet's Targets tab.
+    func savePlans(_ plans: [TargetPlan]) async throws {
+        apply(try await call { core, sheet in try core.savePlans(spreadsheetId: sheet, plans: plans) })
+    }
+
     /// Saves what was typed for the tax estimate to the spreadsheet's settings.
     func setTaxInputs(_ inputs: TaxInputs) async throws {
         apply(try await call { core, sheet in try core.setTaxInputs(spreadsheetId: sheet, inputs: inputs) })

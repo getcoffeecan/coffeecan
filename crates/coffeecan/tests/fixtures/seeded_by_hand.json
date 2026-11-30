@@ -13,7 +13,7 @@
     "index": 0,
     "gridProperties": {
      "rowCount": 10,
-     "columnCount": 23
+     "columnCount": 24
     }
    },
    "data": [
@@ -203,6 +203,14 @@
          },
          "effectiveValue": {
           "stringValue": "Taxed as"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Outside targets"
+         },
+         "effectiveValue": {
+          "stringValue": "Outside targets"
          }
         }
        ]
@@ -782,6 +790,15 @@
          "metadataId": 990000310,
          "metadataKey": "cc.col",
          "metadataValue": "tax_kind"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 990000320,
+         "metadataKey": "cc.col",
+         "metadataValue": "not_investable"
         }
        ]
       }
@@ -1717,6 +1734,173 @@
          "metadataId": 900023,
          "metadataKey": "cc.col",
          "metadataValue": "tax_treatment"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "properties": {
+    "sheetId": 60,
+    "title": "Targets",
+    "index": 100,
+    "gridProperties": {
+     "rowCount": 50,
+     "columnCount": 5
+    }
+   },
+   "developerMetadata": [
+    {
+     "metadataId": 920000,
+     "metadataKey": "cc.tab",
+     "metadataValue": "targets"
+    }
+   ],
+   "data": [
+    {
+     "rowData": [
+      {
+       "values": [
+        {
+         "userEnteredValue": {
+          "stringValue": "Plan"
+         },
+         "effectiveValue": {
+          "stringValue": "Plan"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Group"
+         },
+         "effectiveValue": {
+          "stringValue": "Group"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Target %"
+         },
+         "effectiveValue": {
+          "stringValue": "Target %"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Band %"
+         },
+         "effectiveValue": {
+          "stringValue": "Band %"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Includes"
+         },
+         "effectiveValue": {
+          "stringValue": "Includes"
+         }
+        }
+       ]
+      }
+     ],
+     "rowMetadata": [
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {}
+     ],
+     "columnMetadata": [
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 920010,
+         "metadataKey": "cc.col",
+         "metadataValue": "plan"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 920011,
+         "metadataKey": "cc.col",
+         "metadataValue": "group"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 920012,
+         "metadataKey": "cc.col",
+         "metadataValue": "target_pct"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 920013,
+         "metadataKey": "cc.col",
+         "metadataValue": "band_pct"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 920014,
+         "metadataKey": "cc.col",
+         "metadataValue": "includes"
         }
        ]
       }

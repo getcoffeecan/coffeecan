@@ -319,7 +319,7 @@ struct PortfolioScreen: View {
             case "accounts": showingAccounts = true
             case "owner": owner = model.view?.owners.first
             case "byaccount": grouping = .account
-            case "composition", "nested": section = .composition
+            case "composition", "nested", "targets", "targetsedit": section = .composition
             case "performance", "performanceopen", "performancelots": section = .performance
             case "income": section = .income
             case "taxes": section = .taxes
@@ -355,7 +355,7 @@ struct PortfolioScreen: View {
                     switch section {
                     // Redrawn when balances are hidden or shown.
                     case .overview: Group { content(view) }.id("\(model.hideBalances) \(model.usDates)")
-                    case .composition: CompositionView(view: view, whole: whole).padding(.top, 34)
+                    case .composition: CompositionView(view: view, whole: whole) { edit($0) }.padding(.top, 34)
                     case .performance: PerformanceView(view: view) { edit($0) }.padding(.top, 34)
                     case .income: IncomeView(view: view) { edit($0) }.padding(.top, 34)
                     case .taxes: TaxesView(view: view, saved: whole.taxInputs) { edit($0) }.padding(.top, 34)

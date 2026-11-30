@@ -4,6 +4,7 @@
 //! layout, reads and writes it through the Sheets API, and computes what the
 //! apps display. It holds no data of its own and talks to no other server.
 
+pub mod allocation;
 pub mod backfill;
 pub mod catalog;
 pub mod dates;
@@ -881,6 +882,15 @@ impl Engine {
         })
     }
 
+    /// Replaces the target allocations with `plans`.
+    pub fn save_plans(
+        &self,
+        spreadsheet_id: &str,
+        plans: &[allocation::TargetPlan],
+    ) -> Result<Synced> {
+        self.edit(spreadsheet_id, |sheet, _| edits::save_plans(sheet, plans))
+    }
+
     /// Saves what the user typed for the tax estimate.
     pub fn set_tax_inputs(&self, spreadsheet_id: &str, inputs: &tax::TaxInputs) -> Result<Synced> {
         self.edit(spreadsheet_id, |sheet, _| {
@@ -1471,6 +1481,7 @@ mod tests {
             dividend: None,
             pay_months: Vec::new(),
             tax_kind: Default::default(),
+            not_investable: false,
             bond: None,
         };
         let lot = NewLot {

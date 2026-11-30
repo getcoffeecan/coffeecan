@@ -172,6 +172,9 @@ pub struct HoldingChanges {
     /// empty string lets the app decide again.
     #[uniffi(default = None)]
     pub tax_kind: Option<String>,
+    /// Leaves the holding out of target allocations, or puts it back.
+    #[uniffi(default = None)]
+    pub not_investable: Option<bool>,
     /// Makes the holding a bond, or replaces its terms.
     #[uniffi(default = None)]
     pub bond: Option<BondTerms>,
@@ -255,6 +258,7 @@ impl From<HoldingChanges> for HoldingPatch {
             dividend: patch(changes.dividend, changes.clear_dividend),
             pay_months: changes.pay_months,
             tax_kind: changes.tax_kind,
+            not_investable: changes.not_investable,
             bond: patch(changes.bond, changes.clear_bond),
             secured_by: changes.secured_by,
         }
@@ -376,6 +380,34 @@ pub fn performance(
 #[uniffi::export]
 pub fn income(view: PortfolioView, query: crate::income::IncomeQuery) -> crate::income::Income {
     crate::income::income(&view, &query, crate::dates::today_utc())
+}
+
+/// Where the holdings in `view` stand against a target allocation. Pure.
+#[uniffi::export]
+pub fn allocation(
+    view: PortfolioView,
+    plan: crate::allocation::TargetPlan,
+) -> crate::allocation::Allocation {
+    crate::allocation::allocation(&view, &plan)
+}
+
+/// A plan to start from: a group per asset type, at today's shares.
+#[uniffi::export]
+pub fn starter_plan(view: PortfolioView, name: String) -> crate::allocation::TargetPlan {
+    crate::allocation::starter_plan(&view, &name)
+}
+
+/// The view with each asset at what is owned of it: a property less the
+/// debt secured by it. For showing the composition; totals are not redone.
+#[uniffi::export]
+pub fn at_equity(view: PortfolioView) -> PortfolioView {
+    crate::allocation::at_equity(&view)
+}
+
+/// Debts in the view that are secured by nothing in it.
+#[uniffi::export]
+pub fn unsecured_debts(view: PortfolioView) -> f64 {
+    crate::allocation::unsecured_debts(&view)
 }
 
 /// An estimate of a year's US federal income tax: what the holdings in
@@ -594,6 +626,15 @@ impl CoffeeCan {
             .engine
             .delete_account(&spreadsheet_id, &account_id)?
             .into())
+    }
+
+    /// Replaces the target allocations with `plans`.
+    pub fn save_plans(
+        &self,
+        spreadsheet_id: String,
+        plans: Vec<crate::allocation::TargetPlan>,
+    ) -> Result<SyncResult> {
+        Ok(self.engine.save_plans(&spreadsheet_id, &plans)?.into())
     }
 
     /// Saves what the user typed for the tax estimate.

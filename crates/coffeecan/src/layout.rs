@@ -37,6 +37,7 @@ pub mod tab {
     pub const HOLDINGS: &str = "holdings";
     pub const LOTS: &str = "lots";
     pub const ACCOUNTS: &str = "accounts";
+    pub const TARGETS: &str = "targets";
     pub const RATES: &str = "rates";
     pub const SETTINGS: &str = "settings";
     pub const SNAPSHOTS: &str = "snapshots";
@@ -122,6 +123,9 @@ pub const TABS: &[TabSpec] = &[
             // How the income is taxed, when the user says so: `qualified`,
             // `ordinary` or `exempt`. Empty lets the app decide.
             col("tax_kind", "Taxed as"),
+            // TRUE leaves the holding out of target allocations: something
+            // used and not invested in, such as a home lived in or a car.
+            col("not_investable", "Outside targets"),
         ],
     },
     TabSpec {
@@ -209,6 +213,23 @@ pub const TABS: &[TabSpec] = &[
             // Free text. The app suggests Taxable, Tax-deferred and Tax-free,
             // which exist in most countries under local names.
             col("tax_treatment", "Tax treatment"),
+        ],
+    },
+    // Target allocations: a row per group of a plan. Rows of one plan share
+    // its name and keep their order.
+    TabSpec {
+        key: tab::TARGETS,
+        title: "Targets",
+        initial_rows: 50,
+        columns: &[
+            col("plan", "Plan"),
+            col("group", "Group"),
+            col("target_pct", "Target %"),
+            // How far the group may drift, as a percent of its target.
+            col("band_pct", "Band %"),
+            // What belongs in the group, such as
+            // `type: Stocks; subtype: US stocks; holding: AAPL`.
+            col("includes", "Includes"),
         ],
     },
 ];

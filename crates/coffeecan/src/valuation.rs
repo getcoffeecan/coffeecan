@@ -165,6 +165,9 @@ pub struct HoldingView {
     /// to let the app decide.
     #[serde(default)]
     pub tax_kind: String,
+    /// Left out of target allocations.
+    #[serde(default)]
+    pub not_investable: bool,
     /// Set when the holding is a bond. Its quantity is then a face amount
     /// and `price` is per 1 of face.
     #[serde(default)]
@@ -236,6 +239,9 @@ pub struct PortfolioView {
     /// What the user typed for the tax estimate, from the Settings tab.
     #[serde(default)]
     pub tax_inputs: crate::tax::TaxInputs,
+    /// Target allocations, from the Targets tab.
+    #[serde(default)]
+    pub plans: Vec<crate::allocation::TargetPlan>,
     pub holdings: Vec<HoldingView>,
     /// Holdings left out of every total because they have no value.
     pub unvalued: u32,
@@ -400,6 +406,7 @@ fn value_holding(
         pay_months: holding.pay_months.clone(),
         currency_rate: convert(&holding.currency),
         tax_kind: holding.tax_kind.clone(),
+        not_investable: holding.not_investable,
         bond: holding.bond.as_ref().map(|b| BondView {
             maturity_date: b.maturity_date.clone(),
             coupon_pct: b.coupon_pct,
@@ -625,6 +632,7 @@ fn assemble(
         accounts,
         owners,
         tax_inputs: Default::default(),
+        plans: Vec::new(),
         holdings,
     }
 }
@@ -668,6 +676,7 @@ pub fn value_with(book: &Book, last: &LastPrices) -> PortfolioView {
         .collect();
     let mut view = assemble(&book.view_currency, holdings, positions, accounts);
     view.tax_inputs = book.tax.clone();
+    view.plans = book.plans.clone();
     view
 }
 
@@ -738,6 +747,7 @@ pub fn scope_to_owner(view: &PortfolioView, owner: &str) -> PortfolioView {
     // The filter still offers every owner.
     scoped.owners = view.owners.clone();
     scoped.tax_inputs = view.tax_inputs.clone();
+    scoped.plans = view.plans.clone();
     scoped
 }
 
@@ -784,6 +794,7 @@ mod tests {
             dividend: None,
             pay_months: Vec::new(),
             tax_kind: Default::default(),
+            not_investable: false,
             bond: None,
             lots,
         }
@@ -795,6 +806,7 @@ mod tests {
             view_currency: view.into(),
             history_estimated: false,
             tax: Default::default(),
+            plans: Vec::new(),
             holdings,
             accounts: vec![],
             orphan_lots: vec![],

@@ -405,6 +405,7 @@ mod tests {
             dividend: None,
             pay_months: Vec::new(),
             tax_kind: Default::default(),
+            not_investable: false,
             bond: None,
             lots,
         }
@@ -512,6 +513,7 @@ mod tests {
             view_currency: "EUR".into(),
             history_estimated: false,
             tax: Default::default(),
+            plans: Vec::new(),
             holdings: vec![
                 // The second lot was bought on the 25th, after the last snapshot.
                 holding(

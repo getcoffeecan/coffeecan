@@ -231,6 +231,7 @@ struct CompositionView: View {
     let view: PortfolioView
     /// The whole portfolio, so colours stay put when the owner changes.
     let whole: PortfolioView
+    let edit: (String) -> Void
 
     @EnvironmentObject private var model: AppModel
     @State private var first = Dimension.type
@@ -238,18 +239,32 @@ struct CompositionView: View {
     @State private var hidden: [Dimension: Set<String>] = [:]
     @State private var filtering = false
     @State private var hover: String?
+    /// The breakdown, or the portfolio against a target plan.
+    @State private var showingTargets = false
 
     var body: some View {
-        let everything = Atom.assets(in: view)
+        // Everything is counted at what is owned of it: a property less the
+        // mortgage on it.
+        let net = atEquity(view: view)
+        let loose = unsecuredDebts(view: view)
+        let everything = Atom.assets(in: net)
         let atoms = everything.filter { atom in
             Dimension.filters.allSatisfy { !(hidden[$0]?.contains(atom.label($0)) ?? false) }
         }
         let hues = Hues.assign(Set(Atom.assets(in: whole).map { $0.label(first) }), for: first)
+        let secured = view.debts - loose
         let slices = Slice.cut(atoms, by: first, then: second, hues: hues)
         let total = atoms.reduce(0) { $0 + $1.value }
 
         VStack(alignment: .leading, spacing: 0) {
-            Eyebrow("Composition")
+            HStack {
+                Eyebrow("Composition")
+                Spacer()
+                Tabs(options: [(false, "Breakdown"), (true, "Targets")], selection: $showingTargets)
+            }
+            if showingTargets {
+                TargetsView(view: view, edit: edit).padding(.top, 14)
+            } else {
             controls(everything).padding(.top, 14)
 
             if slices.isEmpty {
@@ -264,14 +279,24 @@ struct CompositionView: View {
                     .id(model.hideBalances)
                 table(slices).padding(.top, 34).id(model.hideBalances)
                 if view.debts > 0 {
-                    Text("Shares are of assets. Debts of \(Format.money(view.debts)) \(view.viewCurrency) are not in this picture.")
-                        .font(.body13).foregroundStyle(Ink.muted)
-                        .padding(.top, 18)
-                        .padding(.leading, 12)
+                    VStack(alignment: .leading, spacing: 4) {
+                        if secured > 0.5 {
+                            Text("A property counts at what you own of it: debt of \(Format.money(secured)) \(view.viewCurrency) secured by property is taken off its value.")
+                        }
+                        if loose > 0.5 {
+                            Text("Other debts of \(Format.money(loose)) \(view.viewCurrency) are not in this picture.")
+                        }
+                    }
+                    .font(.body13).foregroundStyle(Ink.muted)
+                    .padding(.top, 18)
+                    .padding(.leading, 12)
                 }
+            }
             }
         }
         .onAppear {
+            let show = ProcessInfo.processInfo.environment["COFFEECAN_SHOW"]
+            if show == "targets" || show == "targetsedit" { showingTargets = true }
             if ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] == "nested" {
                 second = .subtype
                 filtering = true
