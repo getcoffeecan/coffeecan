@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+"""Cuts what the apps bundle from the logo masters in media/brand:
+
+  apple/Resources/mark-light.png, mark-dark.png   the mark shown inside the app
+  apple/Resources/AppIcon.icns                    the Mac app's icon
+
+The results are committed, so this only needs running when the masters change.
+Needs Pillow (pip install pillow) and, for the icon, macOS's iconutil.
+"""
+import pathlib
+import subprocess
+import tempfile
+
+from PIL import Image, ImageDraw
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+BRAND = ROOT / "media" / "brand"
+OUT = ROOT / "apple" / "Resources"
+OUT.mkdir(parents=True, exist_ok=True)
+
+
+def mark(name: str) -> Image.Image:
+    """A master mark, trimmed to what is drawn."""
+    image = Image.open(BRAND / name).convert("RGBA")
+    return image.crop(image.getbbox())
+
+
+def fitted(image: Image.Image, side: int) -> Image.Image:
+    """The image, scaled to fit a transparent square of this side."""
+    scale = side / max(image.size)
+    small = image.resize((round(image.width * scale), round(image.height * scale)), Image.LANCZOS)
+    square = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+    square.paste(small, ((side - small.width) // 2, (side - small.height) // 2), small)
+    return square
+
+
+# Inside the app the mark is at most about 90 points tall: 288 pixels covers 3x.
+fitted(mark("mark-on-light.png"), 288).save(OUT / "mark-light.png", optimize=True)
+fitted(mark("mark-on-dark.png"), 288).save(OUT / "mark-dark.png", optimize=True)
+
+# The Mac icon: the mark on the master icon's ground, in the rounded square
+# every Mac icon sits in (824 of 1024, drawn at 4x and reduced for a clean edge).
+ground = Image.open(BRAND / "app-icon.png").convert("RGB").getpixel((5, 5))
+big = 4096
+plate = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+inset, radius = 100 * 4, 185 * 4
+ImageDraw.Draw(plate).rounded_rectangle((inset, inset, big - inset, big - inset), radius=radius, fill=ground + (255,))
+art = fitted(mark("mark-on-light.png"), 600 * 4)
+plate.paste(art, ((big - art.width) // 2, (big - art.height) // 2), art)
+icon = plate.resize((1024, 1024), Image.LANCZOS)
+
+with tempfile.TemporaryDirectory() as work:
+    iconset = pathlib.Path(work) / "AppIcon.iconset"
+    iconset.mkdir()
+    for points in (16, 32, 128, 256, 512):
+        icon.resize((points, points), Image.LANCZOS).save(iconset / f"icon_{points}x{points}.png")
+        icon.resize((points * 2, points * 2), Image.LANCZOS).save(iconset / f"icon_{points}x{points}@2x.png")
+    subprocess.run(["iconutil", "-c", "icns", str(iconset), "-o", str(OUT / "AppIcon.icns")], check=True)
+
+print(f"wrote {OUT}/mark-light.png, mark-dark.png, AppIcon.icns")

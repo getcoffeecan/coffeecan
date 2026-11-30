@@ -58,6 +58,7 @@ struct SignInView: View {
 
     var body: some View {
         Centered {
+            BrandMark(size: 96)
             Text("Coffee Can")
                 .font(.ui(size: 40, weight: .semibold))
                 .tracking(-1)
@@ -699,8 +700,11 @@ struct Sidebar: View {
     var body: some View {
         let owners = model.view?.owners ?? []
         VStack(alignment: .leading, spacing: 0) {
-            Text("Coffee Can").font(.ui(size: 13, weight: .semibold)).foregroundStyle(Ink.text)
-                .padding(.leading, 10)
+            HStack(spacing: 7) {
+                BrandMark(size: Device.phone ? 26 : 22)
+                Text("Coffee Can").font(.ui(size: 13, weight: .semibold)).foregroundStyle(Ink.text)
+            }
+            .padding(.leading, 8)
             VStack(spacing: 2) {
                 // Settings is reached by the cog below, not from this list.
                 // Private funds has an entry once there is one.

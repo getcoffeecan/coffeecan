@@ -19,6 +19,11 @@ targets:
     sources:
       # The same sources as the Mac app; what differs is behind Device.phone or #if os.
       - path: CoffeeCanCore/Sources/CoffeeCan
+      # The logo shown inside the app (scripts/make-brand.py).
+      - path: Resources/mark-light.png
+        buildPhase: resources
+      - path: Resources/mark-dark.png
+        buildPhase: resources
     postCompileScripts:
       # The builder's own iOS OAuth client, when there is one. Never committed.
       - name: Bundle the OAuth client

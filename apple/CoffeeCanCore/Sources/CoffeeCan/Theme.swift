@@ -29,6 +29,52 @@ enum Device {
     static let panelTop: CGFloat = phone ? 14 : 40
 }
 
+/// The logo, as bundled with the app (apple/Resources, cut from media/brand
+/// by scripts/make-brand.py).
+enum Brand {
+    #if os(macOS)
+    private typealias Picture = NSImage
+    #else
+    private typealias Picture = UIImage
+    #endif
+
+    private static let light = load("mark-light")
+    private static let dark = load("mark-dark")
+
+    static func mark(dark wanted: Bool) -> Image? { wanted ? dark : light }
+
+    private static func load(_ name: String) -> Image? {
+        var places = [Bundle.main.url(forResource: name, withExtension: "png")]
+        #if DEBUG
+        // Run from the package (swift run) there is no bundle: read the checkout.
+        let apple = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        places.append(apple.appendingPathComponent("Resources/\(name).png"))
+        #endif
+        for url in places.compactMap({ $0 }) {
+            guard let picture = Picture(contentsOfFile: url.path) else { continue }
+            #if os(macOS)
+            return Image(nsImage: picture)
+            #else
+            return Image(uiImage: picture)
+            #endif
+        }
+        return nil
+    }
+}
+
+/// The logo at a given height. Nothing is drawn if the picture is missing.
+struct BrandMark: View {
+    let size: CGFloat
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        if let mark = Brand.mark(dark: scheme == .dark) {
+            mark.resizable().interpolation(.high).scaledToFit().frame(width: size, height: size)
+        }
+    }
+}
+
 /// Opens a web address in the browser.
 @MainActor
 func openInBrowser(_ url: URL) {
