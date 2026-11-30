@@ -694,6 +694,140 @@ fn chart(stakes: &[Stake], prices: &Prices, from: Option<i64>, today: i64) -> Pe
     chart
 }
 
+/// Where a change in net worth came from: what the market did, what was
+/// paid out to the owner, and what the owner added or took out.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct ChangeSources {
+    /// The day the change is counted from, `YYYY-MM-DD`: the last logged
+    /// day on or before the one asked for, or the first logged day when the
+    /// log starts later. `None` counts from nothing: the whole of it.
+    pub since: Option<String>,
+    /// Net worth on that day; zero when counting from nothing.
+    pub start: f64,
+    /// Net worth today.
+    pub end: f64,
+    /// `end` less `start`.
+    pub change: f64,
+    /// What prices did: for what was held all along, its value now against
+    /// its value at the start; for what was bought since, its value now
+    /// against what it cost.
+    pub growth: f64,
+    /// Income recorded as received since the start.
+    pub income: f64,
+    /// The rest: money added, less money taken out. Buying with new money,
+    /// a bank balance that grew, a debt paid down.
+    pub saved: f64,
+    /// Purchases since the start with no cost, whose value therefore
+    /// counts as saved and not as growth.
+    pub unknown_cost: u32,
+}
+
+/// Splits the change in net worth since `from` into growth, income and
+/// what was saved. `history` gives net worth and prices on the starting
+/// day. Without `from`, or without a history, everything is counted from
+/// nothing: growth is value over cost.
+///
+/// Cash kept as a balance and debts are not growth: when they move, money
+/// was added or taken out. Income counts as received whether or not it was
+/// kept. What was sold since the start and had been held before it is not
+/// in the growth figure, so its gain shows up as saved.
+pub fn change_sources(
+    view: &PortfolioView,
+    history: Option<&History>,
+    from: Option<&str>,
+    today: i64,
+) -> ChangeSources {
+    let prices = Prices::new(history);
+    let worths = history.map(|h| h.net_worth.as_slice()).unwrap_or(&[]);
+    // The starting day: one the log has, so there is a net worth for it.
+    let start = from.and_then(dates::parse_iso).and_then(|wanted| {
+        let upto = prices.days.partition_point(|d| *d <= wanted);
+        let index = if upto > 0 { upto - 1 } else { 0 };
+        let day = *prices.days.get(index)?;
+        let worth = *worths.get(index)?;
+        (day < today).then_some((day, worth))
+    });
+    let start_day = start.map(|(day, _)| day);
+    let mut result = ChangeSources {
+        since: start_day.map(dates::iso),
+        start: start.map_or(0.0, |(_, worth)| worth),
+        end: view.total.value,
+        ..Default::default()
+    };
+    result.change = result.end - result.start;
+
+    for holding in view.holdings.iter().filter(|h| !h.debt) {
+        let rate = holding.currency_rate.unwrap_or(0.0);
+        // What it was recorded as paying, whatever it is.
+        result.income += holding
+            .distributions
+            .iter()
+            .filter(|paid| {
+                dates::parse_iso(&paid.date)
+                    .is_some_and(|day| day <= today && start_day.is_none_or(|s| day > s))
+            })
+            .map(|paid| paid.amount * rate)
+            .sum::<f64>();
+        if is_cash(holding) || holding.quantity == 0.0 {
+            continue;
+        }
+        let (Some(value), Some(price), Some(to_view)) =
+            (holding.value, holding.price, today_rate(holding))
+        else {
+            continue;
+        };
+        // Its price on the starting day: the last one logged by then.
+        let before = start_day.and_then(|day| {
+            let values = prices.series.get(holding.id.as_str())?;
+            let upto = prices.days.partition_point(|d| *d <= day);
+            values[..upto].iter().rev().find_map(|p| *p)
+        });
+        for lot in &holding.lots {
+            let quantity = lot.quantity.unwrap_or(0.0);
+            if quantity == 0.0 {
+                continue;
+            }
+            let bought = lot.purchase_date.as_deref().and_then(dates::parse_iso);
+            let held_at_start = match (start_day, bought) {
+                (None, _) => false,
+                (Some(day), Some(bought)) => bought <= day,
+                // No date: taken as held all along.
+                (Some(_), None) => true,
+            };
+            if held_at_start {
+                if let Some(before) = before {
+                    result.growth += quantity * (price - before) * to_view;
+                }
+            } else {
+                let now = value * quantity / holding.quantity;
+                match lot.cost_basis.filter(|c| *c > 0.0) {
+                    Some(cost) => result.growth += now - cost * rate,
+                    None => result.unknown_cost += 1,
+                }
+            }
+        }
+    }
+    // What was sold since the start, if it was also bought since: its gain.
+    // Its payments count as income either way.
+    for lot in &view.closed {
+        let rate = lot.to_view.unwrap_or(0.0);
+        let Some(sold) = dates::parse_iso(&lot.sale_date) else {
+            continue;
+        };
+        if sold > today || start_day.is_some_and(|s| sold <= s) {
+            continue;
+        }
+        let bought = lot.purchase_date.as_deref().and_then(dates::parse_iso);
+        let since_start = start_day.is_none_or(|s| bought.is_some_and(|b| b > s));
+        if let Some(cost) = lot.cost.filter(|c| *c > 0.0 && since_start) {
+            result.growth += (lot.proceeds - cost) * rate;
+        }
+    }
+    result.saved = result.change - result.growth - result.income;
+    result
+}
+
 /// The performance of the assets in `view`. `history` gives past prices,
 /// which a period that starts after a purchase needs; without it such a lot
 /// starts the period at what it cost.
@@ -1275,6 +1409,83 @@ mod tests {
         assert!(close(result.total.income, 400.0));
         assert!(close(result.total.gain, 400.0));
         assert!((result.total.annual_pct.unwrap() - 4.0).abs() < 0.05);
+    }
+
+    #[test]
+    fn a_change_in_net_worth_is_split_into_growth_income_and_saving() {
+        let today = day("2027-01-01");
+        // Held all year: 10 units that went from 100 to 130.
+        let mut old = holding(
+            "AAA",
+            "Stocks",
+            "ticker",
+            130.0,
+            vec![lot("l1", 10.0, Some("2024-01-01"), Some(800.0))],
+        );
+        old.distributions = vec![crate::valuation::Distribution {
+            date: "2026-06-01".into(),
+            amount: 40.0,
+            kind: String::new(),
+            note: String::new(),
+        }];
+        // Bought during the year for 500, now worth 450.
+        let new = holding(
+            "BBB",
+            "Stocks",
+            "ticker",
+            45.0,
+            vec![lot("l2", 10.0, Some("2026-07-01"), Some(500.0))],
+        );
+        // A bank balance that went from 2,000 to 2,600.
+        let bank = holding(
+            "Bank",
+            "Cash",
+            "manual",
+            2600.0,
+            vec![lot("l3", 1.0, None, None)],
+        );
+        let mut portfolio = view(vec![old, new, bank]);
+        portfolio.total.value = 1300.0 + 450.0 + 2600.0;
+        let history = History {
+            dates: vec!["2026-01-01".into(), "2026-09-01".into()],
+            net_worth: vec![3000.0, 4000.0],
+            unit_prices: vec![
+                PriceSeries {
+                    holding_id: "AAA".into(),
+                    values: vec![Some(100.0), Some(120.0)],
+                },
+                PriceSeries {
+                    holding_id: "Bank".into(),
+                    values: vec![Some(2000.0), Some(2500.0)],
+                },
+            ],
+            ..Default::default()
+        };
+        let year = change_sources(&portfolio, Some(&history), Some("2026-01-01"), today);
+        assert_eq!(year.since.as_deref(), Some("2026-01-01"));
+        assert!(close(year.start, 3000.0) && close(year.end, 4350.0));
+        assert!(close(year.change, 1350.0));
+        // +300 on what was held, -50 on what was bought.
+        assert!(close(year.growth, 250.0));
+        assert!(close(year.income, 40.0));
+        // The rest: 500 of new money into BBB, 600 more in the bank, less
+        // the 40 of income that is counted on its own.
+        assert!(close(year.saved, 1060.0));
+
+        // A day between two logged ones starts from the earlier one.
+        let part = change_sources(&portfolio, Some(&history), Some("2026-10-15"), today);
+        assert_eq!(part.since.as_deref(), Some("2026-09-01"));
+        assert!(close(part.growth, 100.0));
+        assert!(close(part.income, 0.0));
+        assert!(close(part.saved, 350.0 - 100.0));
+
+        // From nothing: value over cost, and all the income.
+        let all = change_sources(&portfolio, Some(&history), None, today);
+        assert_eq!(all.since, None);
+        assert!(close(all.change, 4350.0));
+        assert!(close(all.growth, 500.0 - 50.0));
+        assert!(close(all.income, 40.0));
+        assert!(close(all.saved, 4350.0 - 450.0 - 40.0));
     }
 
     #[test]
