@@ -46,6 +46,8 @@ usage: coffeecan <command>
   pay HOLDING-ID YYYY-MM-DD AMOUNT [KIND]
                                record a payment received from a holding
   plans [starter NAME]         print the target allocations; starter adds one from asset types
+  plans add NAME GROUP=TARGET,BAND,INCLUDES...   (INCLUDES as in the sheet: type: A; subtype: B)
+                               add a plan with the groups given
   tax [status=single|joint|head] [earned=N] [spouse=N] [foreign=true|false]
       [spouse-foreign=true|false] [short=N] [long=N] [deduction=N]
                                save the figures given, then print the tax estimate
@@ -560,6 +562,30 @@ fn run(args: &[String]) -> Result<(), String> {
                 let name = args.get(2).ok_or("usage: coffeecan plans starter NAME")?;
                 let mut plans = synced.view.plans.clone();
                 plans.push(coffeecan::allocation::starter_plan(&synced.view, name));
+                synced = engine().save_plans(&sheet, &plans).map_err(fail)?;
+            }
+            // `plans add NAME GROUP=TARGET,BAND,INCLUDES...` adds a plan, with
+            // each group's members written as in the sheet.
+            if args.get(1).map(String::as_str) == Some("add") {
+                let usage =
+                    "usage: coffeecan plans add NAME \"GROUP=TARGET,BAND,type: A; subtype: B\"...";
+                let name = args.get(2).ok_or(usage)?;
+                let mut groups = Vec::new();
+                for spec in &args[3..] {
+                    let (group, rest) = spec.split_once('=').ok_or(usage)?;
+                    let mut parts = rest.splitn(3, ',');
+                    groups.push(coffeecan::allocation::TargetGroup {
+                        name: group.trim().to_string(),
+                        target_pct: number(parts.next().ok_or(usage)?.trim())?,
+                        band_pct: number(parts.next().ok_or(usage)?.trim())?,
+                        includes: coffeecan::allocation::parse_includes(parts.next().unwrap_or("")),
+                    });
+                }
+                let mut plans = synced.view.plans.clone();
+                plans.push(coffeecan::allocation::TargetPlan {
+                    name: name.clone(),
+                    groups,
+                });
                 synced = engine().save_plans(&sheet, &plans).map_err(fail)?;
             }
             for plan in &synced.view.plans {
