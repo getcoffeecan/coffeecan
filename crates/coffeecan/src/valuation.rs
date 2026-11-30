@@ -179,6 +179,15 @@ pub struct HoldingView {
     /// currency. Each capital call is a lot.
     #[serde(default)]
     pub commitment: Option<f64>,
+    /// Set when the holding is a property still being built and paid for in
+    /// instalments. Its lots are the instalments due so far.
+    #[serde(default)]
+    pub off_plan: Option<OffPlanView>,
+    /// For a property under construction or a private fund: instalments or
+    /// calls dated after today, soonest first. They are not in `lots`, and
+    /// count from their date on.
+    #[serde(default)]
+    pub scheduled: Vec<LotView>,
     /// Income actually received from it, oldest first.
     #[serde(default)]
     pub distributions: Vec<Distribution>,
@@ -195,6 +204,22 @@ pub struct HoldingView {
     #[serde(default)]
     pub secured_by: Option<String>,
     pub lots: Vec<LotView>,
+}
+
+/// Where a property under construction stands. Amounts are in the holding's
+/// currency.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct OffPlanView {
+    /// The agreed price of the whole property.
+    pub contract_price: f64,
+    /// What the whole property is worth today, as typed. The holding's
+    /// value is this less `unpaid`.
+    pub full_value: Option<f64>,
+    /// The instalments due so far.
+    pub paid: f64,
+    /// What is still to pay.
+    pub unpaid: f64,
 }
 
 /// A part of a holding that was sold.
@@ -348,6 +373,20 @@ pub struct LastPrice {
 /// Last prices by holding id.
 pub type LastPrices = HashMap<String, LastPrice>;
 
+fn lot_view(lot: &crate::model::Lot) -> LotView {
+    LotView {
+        id: lot.id.clone(),
+        quantity: lot.quantity,
+        purchase_date: lot.purchase_date.clone(),
+        cost_basis: lot.cost_basis,
+        account: lot.account.clone(),
+        owner: lot.owner.clone(),
+        tax_treatment: lot.tax_treatment.clone(),
+        pieces: lot.pieces.clone(),
+        note: lot.note.clone(),
+    }
+}
+
 fn value_holding(
     book: &Book,
     holding: &Holding,
@@ -455,6 +494,16 @@ fn value_holding(
         counts_as: holding.counts_as.clone(),
         reviewed: holding.reviewed.clone(),
         commitment: holding.commitment,
+        off_plan: holding.off_plan.as_ref().map(|plan| {
+            let share: f64 = holding.lots.iter().filter_map(|l| l.quantity).sum();
+            OffPlanView {
+                contract_price: plan.contract_price,
+                full_value: plan.full_value,
+                paid: plan.contract_price * share,
+                unpaid: (plan.contract_price * (1.0 - share)).max(0.0),
+            }
+        }),
+        scheduled: holding.scheduled.iter().map(lot_view).collect(),
         distributions: {
             let key = crate::model::normalize_key(&holding.key);
             let mut paid: Vec<Distribution> = book
@@ -489,21 +538,7 @@ fn value_holding(
             coupon_frequency: b.coupon_frequency,
             identifier: b.identifier.clone(),
         }),
-        lots: holding
-            .lots
-            .iter()
-            .map(|l| LotView {
-                id: l.id.clone(),
-                quantity: l.quantity,
-                purchase_date: l.purchase_date.clone(),
-                cost_basis: l.cost_basis,
-                account: l.account.clone(),
-                owner: l.owner.clone(),
-                tax_treatment: l.tax_treatment.clone(),
-                pieces: l.pieces.clone(),
-                note: l.note.clone(),
-            })
-            .collect(),
+        lots: holding.lots.iter().map(lot_view).collect(),
     };
 
     // Split the holding by where its lots are held and who owns them.
@@ -901,6 +936,8 @@ mod tests {
             counts_as: Vec::new(),
             reviewed: None,
             commitment: None,
+            off_plan: None,
+            scheduled: Vec::new(),
             bond: None,
             lots,
         }

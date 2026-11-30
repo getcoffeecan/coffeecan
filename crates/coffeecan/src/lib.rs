@@ -1522,6 +1522,7 @@ mod tests {
             tax_kind: Default::default(),
             not_investable: false,
             commitment: None,
+            contract_price: None,
             counts_as: Vec::new(),
             bond: None,
         };

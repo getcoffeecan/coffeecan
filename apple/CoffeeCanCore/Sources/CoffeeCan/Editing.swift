@@ -128,6 +128,8 @@ enum ValuePreset {
     case fund
     /// A private fund: a commitment, called over time and paid back.
     case privateFund
+    /// A property bought before it is built, paid for in instalments.
+    case offPlan
 }
 
 /// What a lot's fields mean for the holding it belongs to.
@@ -148,6 +150,8 @@ enum LotStyle {
     case fund
     /// A capital call on a private fund: when, and how much was paid.
     case call
+    /// An instalment on a property under construction: a share of its price, and when it is due.
+    case instalment
 }
 
 /// The symbol physical gold is priced with: gold per troy ounce.
@@ -367,6 +371,10 @@ struct HoldingEditor: View {
     @State private var countsAs = ""
     /// A private fund's commitment, as typed.
     @State private var commitment = ""
+    /// A property under construction: the agreed price of the whole of it, as
+    /// typed, and who owns it. Its `lots` are then the payment schedule.
+    @State private var contract = ""
+    @State private var planOwners: [LotDraft] = [LotDraft()]
     /// Income received from the holding, as typed.
     @State private var payments: [PaymentDraft] = []
     // Recording a sale. The form is shown when `selling` is on.
@@ -401,10 +409,10 @@ struct HoldingEditor: View {
     /// Everything typed into the form, as one string to compare.
     private var typed: String {
         let fields = [kind.rawValue, "\(preset)", symbol, name, value, formula, currency, assetType, subtype, theme,
-                      "\(debt)", principal, opened, maturity, coupon, frequency, identifier, rate, propertyDate, commitment,
+                      "\(debt)", principal, opened, maturity, coupon, frequency, identifier, rate, propertyDate, commitment, contract,
                       propertyPaid, income, securedBy, payYield, payDividend,
                       payMonths.sorted().map(String.init).joined(separator: ","), "\(paysNothing)", taxKind, "\(notInvestable)", countsAs]
-        let entries = lots.map {
+        let entries = (lots + (isOffPlan ? planOwners : [])).map {
             [$0.quantity, $0.date, $0.cost, $0.account, $0.owner, $0.share, $0.note, $0.count, $0.weight, $0.unit, $0.karat]
                 .joined(separator: "\u{1F}")
         }
@@ -416,7 +424,7 @@ struct HoldingEditor: View {
     /// preset, a type or a currency is not writing: those are a click to redo.
     private var hasText: Bool {
         let fields = [symbol, name, value, formula, theme, principal, opened, maturity, coupon, frequency, identifier,
-                      rate, propertyDate, propertyPaid, income, payYield, payDividend, countsAs, commitment]
+                      rate, propertyDate, propertyPaid, income, payYield, payDividend, countsAs, commitment, contract]
         let entries = lots.flatMap { [$0.quantity, $0.date, $0.cost, $0.share, $0.note, $0.count, $0.weight, $0.karat, $0.owner] }
         return (fields + entries).contains { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
     }
@@ -482,6 +490,27 @@ struct HoldingEditor: View {
             load()
             // Once the fields have taken their starting values.
             DispatchQueue.main.async { opening = typed }
+            // Development only: COFFEECAN_TRY_SAVE fills in or changes a property
+            // under construction and saves it, to check the form's way to the
+            // sheet without a hand on the keyboard. Only ever on the dev sheet.
+            if Device.development, let trial = ProcessInfo.processInfo.environment["COFFEECAN_TRY_SAVE"], isOffPlan {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                    if existing == nil {
+                        name = trial
+                        contract = "2,000,000"
+                        currency = "USD"
+                        lots = ["10|2026-03-01|Deposit", "40|2027-09-01|", "50|2029-01-15|Handover"].map { text in
+                            let parts = text.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+                            var entry = LotDraft()
+                            (entry.share, entry.date, entry.note) = (parts[0], Dates.show(parts[1]), parts[2])
+                            return entry
+                        }
+                    } else if lots.count > 1 {
+                        lots[1].date = Dates.show(trial)
+                    }
+                    save()
+                }
+            }
         }
         .onChange(of: closeRequests) { attemptClose() }
     }
@@ -531,6 +560,7 @@ struct HoldingEditor: View {
                     Chip(title: "Money market fund", selected: preset == .fund) { choose(.fund) }
                     Chip(title: "Bond or bill", selected: preset == .bond) { choose(.bond) }
                     Chip(title: "Real estate", selected: preset == .property) { choose(.property) }
+                    Chip(title: "Property under construction", selected: preset == .offPlan) { choose(.offPlan) }
                     Chip(title: "Private fund", selected: preset == .privateFund) { choose(.privateFund) }
                     Chip(title: "Mortgage", selected: preset == .mortgage) { choose(.mortgage) }
                     Chip(title: "Debt", selected: preset == .debt) { choose(.debt) }
@@ -585,6 +615,16 @@ struct HoldingEditor: View {
                     }
                     currencyChoices
                     hint("What you committed in all, and what your stake is worth by the fund's latest statement. Each capital call goes under Capital calls below, with its date and what you paid; what is left of the commitment is still to be called. Once the fund is saved, record what it pays back under Distributions received. From these the app works out the multiple and the yearly return.")
+                } else if preset == .offPlan {
+                    Field(label: "Name", text: $name, prompt: "Marina tower flat, off-plan villa")
+                    alreadyHeld(matching: name)
+                    HStack(spacing: 10) {
+                        Field(label: "Contract price", text: $contract, kind: .number, prompt: "1,000,000")
+                        Field(label: "Worth now", text: $value, kind: .number, prompt: "Same as the price")
+                        currencyField
+                    }
+                    currencyChoices
+                    hint("The price agreed for the whole property, and what the whole of it would be worth today; leave that empty to use the price. Enter the payments under Payment schedule below, the ones still to come included. The app counts the property at what it is worth less what is still to pay, and each payment is counted from its date on. A loan on it is added separately as a mortgage.")
                 } else if preset == .property {
                     Field(label: "Name", text: $name, prompt: "Family home, 12 Elm Street rental")
                     alreadyHeld(matching: name)
@@ -924,7 +964,7 @@ struct HoldingEditor: View {
 
     private var lotsSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Eyebrow(simpleEntry ? "Details" : isGold ? "Items" : isFund ? "Details" : isPrivate ? "Capital calls" : "Lots")
+            Eyebrow(simpleEntry ? "Details" : isGold ? "Items" : isFund ? "Details" : isPrivate ? "Capital calls" : isOffPlan ? "Payment schedule" : "Lots")
             if simpleProperty {
                 HStack(spacing: 8) {
                     Field(label: "Purchased", text: $propertyDate, kind: .date, prompt: Dates.show("2019-06-01")).frame(width: 130)
@@ -937,7 +977,7 @@ struct HoldingEditor: View {
                 }
             }
             ForEach($lots) { $lot in
-                LotEditor(lot: $lot, style: simpleBank || simpleDeposit ? .bank : simpleProperty || simpleDebt ? .property : isBond ? .face : isGold ? .gold : isFund ? .fund : isPrivate ? .call : .units,
+                LotEditor(lot: $lot, style: simpleBank || simpleDeposit ? .bank : simpleProperty || simpleDebt ? .property : isBond ? .face : isGold ? .gold : isFund ? .fund : isPrivate ? .call : isOffPlan ? .instalment : .units,
                           currency: costCurrency, removable: lots.count > 1) {
                     lots.removeAll { $0.id == lot.id }
                 }
@@ -948,11 +988,33 @@ struct HoldingEditor: View {
                     .padding(.leading, -10)
             }
             if !simpleEntry {
-                Button(isGold ? "Add another item" : isFund ? "Add another purchase" : isPrivate ? "Add a capital call" : "Add a lot") { lots.append(LotDraft(like: lots.last)) }
+                Button(isGold ? "Add another item" : isFund ? "Add another purchase" : isPrivate ? "Add a capital call" : isOffPlan ? "Add a payment" : "Add a lot") { lots.append(LotDraft(like: lots.last)) }
                     .buttonStyle(QuietButtonStyle(tint: Ink.text))
                     .padding(.leading, -10)
             }
-            hint(simpleProperty
+            if isOffPlan {
+                Text(scheduleSummary).font(.body13).monospacedDigit().foregroundStyle(scheduleTotal > 100.0001 ? Ink.alert : Ink.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                Eyebrow("Owners").padding(.top, 10)
+                ForEach($planOwners) { $owner in
+                    LotEditor(lot: $owner, style: .property, currency: costCurrency, removable: planOwners.count > 1) {
+                        planOwners.removeAll { $0.id == owner.id }
+                    }
+                }
+                Button("Split with another owner") {
+                    var next = LotDraft()
+                    if planOwners.count == 1, planOwners[0].share.trimmingCharacters(in: .whitespaces).isEmpty {
+                        planOwners[0].share = "50"
+                        next.share = "50"
+                    }
+                    planOwners.append(next)
+                }
+                .buttonStyle(QuietButtonStyle(tint: Ink.text))
+                .padding(.leading, -10)
+            }
+            hint(isOffPlan
+                ? "One entry for each payment: its share of the price and the day it is due. A payment dated ahead waits for its day and then counts by itself; the Review page brings it up as it nears. If a date slips, change it here. Each owner's share is a percent of the whole property; an empty share is all of it."
+                : simpleProperty
                 ? "When it was bought and what was paid for the part you own, which gives the gain and draws its past on the chart. Each owner's share is a percent of the whole property; an empty share is all of it."
                 : simpleDeposit
                 ? "Optional: the account it is held in, or whose it is."
@@ -963,7 +1025,7 @@ struct HoldingEditor: View {
                 : isFund
                 ? "The number of shares in each account, as your statement shows it. Update it here, or in the spreadsheet, when you check in."
                 : isPrivate
-                ? "One entry for each capital call: the day you paid and how much. The fund's value is shared between the calls by what each one paid in."
+                ? "One entry for each capital call: the day you paid and how much. The fund's value is shared between the calls by what each one paid in. A call you know is coming can be entered with its date ahead: it waits for its day, and the Review page brings it up as it nears."
                 : isGold
                 ? "Each entry is one kind of item: how many, what one weighs, and its karat. It is valued as the pure gold in it at today's gold price, so jewellery counts for its gold only. For a coin sold by its gold content, such as a 1 oz Krugerrand or Eagle, enter 1 oz at 24k."
                 : isBond
@@ -1067,6 +1129,136 @@ struct HoldingEditor: View {
     private var isBank: Bool { kind == .manual && preset == .bank }
     private var isFund: Bool { kind == .manual && preset == .fund }
     private var isPrivate: Bool { kind == .manual && preset == .privateFund }
+    private var isOffPlan: Bool { kind == .manual && preset == .offPlan }
+
+    /// The percent of the price the schedule adds up to.
+    private var scheduleTotal: Double {
+        lots.compactMap { parseNumber($0.share.replacingOccurrences(of: "%", with: "")) }.reduce(0, +)
+    }
+
+    /// One line under the schedule: how much of the price it covers, and how
+    /// much of that is due by today.
+    private var scheduleSummary: String {
+        let today = Dates.iso(Date())
+        let due = lots.filter { (Dates.normal($0.date) ?? "9999") <= today }
+            .compactMap { parseNumber($0.share.replacingOccurrences(of: "%", with: "")) }.reduce(0, +)
+        let percent: (Double) -> String = { "\($0.formatted(.number.precision(.fractionLength(0...2))))%" }
+        var text = "The schedule adds up to \(percent(scheduleTotal)) of the price"
+        if scheduleTotal > 100.0001 { return text + ", which is more than all of it." }
+        text += "; \(percent(due)) is due by today"
+        if let price = parseNumber(contract), price > 0, !Format.hidden {
+            text += ", \(Format.money(price * due / 100)) \(costCurrency)"
+        }
+        return text + "."
+    }
+
+    private func contractPrice() throws -> Double {
+        guard let amount = parseNumber(contract), amount > 0 else {
+            throw FormError("Enter the contract price of the whole property, as a number.")
+        }
+        return amount
+    }
+
+    /// The rows a property under construction is saved as: one for each
+    /// payment and owner. The quantity is that part's share of the price.
+    private func instalments() throws -> [NewLot] {
+        let price = try contractPrice()
+        var owners: [(account: String, owner: String, share: Double)] = []
+        for entry in planOwners {
+            let typed = entry.share.replacingOccurrences(of: "%", with: "").trimmingCharacters(in: .whitespaces)
+            let share: Double
+            if typed.isEmpty {
+                guard planOwners.count == 1 else { throw FormError("Enter each owner's share of the property.") }
+                share = 100
+            } else {
+                guard let percent = parseNumber(typed), percent > 0, percent <= 100 else {
+                    throw FormError("An owner's share is a percent between 0 and 100.")
+                }
+                share = percent
+            }
+            owners.append((entry.account, entry.account.isEmpty ? entry.owner.trimmingCharacters(in: .whitespaces) : "", share))
+        }
+        let owned = owners.map(\.share).reduce(0, +)
+        guard planOwners.count == 1 || abs(owned - 100) < 0.01 else {
+            throw FormError("The owners' shares add up to \(plain(owned))%, not 100%. For a part you own with someone outside, enter your part of the price as the contract price.")
+        }
+        var rows: [NewLot] = []
+        for (index, payment) in lots.enumerated() {
+            let typed = payment.share.replacingOccurrences(of: "%", with: "").trimmingCharacters(in: .whitespaces)
+            guard let percent = parseNumber(typed), percent > 0, percent <= 100 else {
+                throw FormError("Payment \(index + 1): enter its share of the price as a percent.")
+            }
+            guard let day = Dates.normal(payment.date) else {
+                throw FormError("Payment \(index + 1): write the day it is due as \(Dates.hint("2027-06-01")).")
+            }
+            let label = payment.note.trimmingCharacters(in: .whitespaces)
+            for owner in owners {
+                let part = percent / 100 * owner.share / owned
+                rows.append(NewLot(quantity: (part * 1e10).rounded() / 1e10, purchaseDate: day,
+                                   costBasis: (price * part * 100).rounded() / 100,
+                                   account: owner.account.isEmpty ? nil : owner.account,
+                                   owner: owner.owner.isEmpty ? nil : owner.owner,
+                                   pieces: nil, note: label.isEmpty ? nil : label))
+            }
+        }
+        guard scheduleTotal <= 100.0001 else { throw FormError("The payments add up to more than the whole price.") }
+        return rows
+    }
+
+    /// Whether the rows in the sheet already say what the form says.
+    private func sameInstalments(_ rows: [NewLot], as held: [LotView]) -> Bool {
+        let wanted = rows.map { "\($0.purchaseDate ?? "")|\(plain($0.quantity))|\(plain($0.costBasis ?? 0))|\($0.account ?? "")|\($0.owner ?? "")|\($0.note ?? "")" }.sorted()
+        let found = held.map { "\($0.purchaseDate ?? "")|\(plain($0.quantity ?? 0))|\(plain($0.costBasis ?? 0))|\($0.account)|\($0.account.isEmpty ? $0.owner : "")|\($0.note)" }.sorted()
+        return wanted == found
+    }
+
+    /// Reads the rows of a property under construction back into a schedule
+    /// and its owners.
+    private func fillSchedule(from holding: HoldingView, plan: OffPlanView) {
+        let rows = (holding.lots + holding.scheduled).filter { ($0.quantity ?? 0) > 0 }
+        let whole = rows.compactMap(\.quantity).reduce(0, +)
+        // Owners, in the order they first appear, each with their part of the whole.
+        var owners: [LotDraft] = []
+        for row in rows {
+            let owner = row.account.isEmpty ? row.owner : ""
+            if let index = owners.firstIndex(where: { $0.account == row.account && $0.owner == owner }) {
+                owners[index].quantity = plain((parseNumber(owners[index].quantity) ?? 0) + (row.quantity ?? 0))
+            } else {
+                var entry = LotDraft()
+                entry.account = row.account
+                entry.owner = owner
+                entry.quantity = plain(row.quantity ?? 0)
+                owners.append(entry)
+            }
+        }
+        for index in owners.indices {
+            let part = (parseNumber(owners[index].quantity) ?? 0) / max(whole, 1e-12)
+            owners[index].share = owners.count == 1 ? "" : plain((part * 100 * 1e4).rounded() / 1e4)
+            owners[index].quantity = ""
+        }
+        planOwners = owners.isEmpty ? [LotDraft()] : owners
+        // Payments, by day and what they are for, each with its share of the price.
+        var payments: [LotDraft] = []
+        for row in rows.sorted(by: { ($0.purchaseDate ?? "") < ($1.purchaseDate ?? "") }) {
+            let day = row.purchaseDate.map(Dates.show) ?? ""
+            if let index = payments.firstIndex(where: { $0.date == day && $0.note == row.note }) {
+                payments[index].quantity = plain((parseNumber(payments[index].quantity) ?? 0) + (row.quantity ?? 0))
+            } else {
+                var entry = LotDraft()
+                entry.date = day
+                entry.note = row.note
+                entry.quantity = plain(row.quantity ?? 0)
+                payments.append(entry)
+            }
+        }
+        for index in payments.indices {
+            payments[index].share = plain(((parseNumber(payments[index].quantity) ?? 0) * 100 * 1e6).rounded() / 1e6)
+            payments[index].quantity = ""
+        }
+        lots = payments.isEmpty ? [LotDraft()] : payments
+        contract = plain(plan.contractPrice)
+        value = plan.fullValue.map(plain) ?? ""
+    }
     private let bankKinds = ["Checking", "Savings", "Business checking"]
 
     /// A bank account entered the usual way: one entry, a balance, no quantity.
@@ -1107,7 +1299,11 @@ struct HoldingEditor: View {
             securedBy = ""
             if subtype == "Mortgage" { subtype = "" }
         }
-        if before == .property, next != .property, assetType == "Real estate" { assetType = "" }
+        if before == .property, next != .property, next != .offPlan, assetType == "Real estate" { assetType = "" }
+        if before == .offPlan, next != .offPlan {
+            if assetType == "Real estate", next != .property { assetType = "" }
+            if subtype == "Under construction" { subtype = "" }
+        }
         if before == .bank, next != .bank {
             if assetType == "Cash" { assetType = "" }
             if bankKinds.contains(subtype) { subtype = "" }
@@ -1138,6 +1334,9 @@ struct HoldingEditor: View {
         case .privateFund:
             if assetType.isEmpty { assetType = "Private equity" }
             if subtype.isEmpty { subtype = "Funds" }
+        case .offPlan:
+            if assetType.isEmpty { assetType = "Real estate" }
+            if subtype.isEmpty { subtype = "Under construction" }
         default:
             break
         }
@@ -1311,6 +1510,10 @@ struct HoldingEditor: View {
                 kind = .manual
                 choose(.fund)
             }
+            if ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] == "construction" {
+                kind = .manual
+                choose(.offPlan)
+            }
             return
         }
         fill(from: holding)
@@ -1350,6 +1553,8 @@ struct HoldingEditor: View {
                 principal = plain(paid)
                 opened = Dates.show(start)
             }
+        } else if holding.priceSource == "manual", !holding.debt, holding.offPlan != nil {
+            preset = .offPlan
         } else if holding.priceSource == "manual", !holding.debt, let committed = holding.commitment {
             preset = .privateFund
             commitment = plain(committed)
@@ -1394,7 +1599,9 @@ struct HoldingEditor: View {
             payDividend = holding.dividend.map(plain) ?? ""
             payMonths = Set(holding.payMonths)
         }
-        lots = holding.lots.map(LotDraft.init)
+        // With them, for a private fund, the calls entered ahead of their date.
+        lots = (holding.lots + holding.scheduled).map(LotDraft.init)
+        if let plan = holding.offPlan, preset == .offPlan { fillSchedule(from: holding, plan: plan) }
         if preset == .property || preset == .debt || preset == .mortgage {
             // Each entry is an owner; its quantity is the share owned.
             let alone = holding.lots.count == 1 && holding.lots[0].quantity == 1
@@ -1445,6 +1652,15 @@ struct HoldingEditor: View {
                 guard let number = parseNumber(value) else { throw FormError("Enter the price per 100 as a number, or leave it empty.") }
                 if wasBond, existing?.priceSource == "manual",
                    let price = existing?.price, abs(price * 100 - number) < 1e-6 { return nil }
+                return .manual(number)
+            }
+            if preset == .offPlan {
+                // What the whole property is worth: its price, unless a better figure is typed.
+                let typed = value.trimmingCharacters(in: .whitespaces)
+                guard let number = typed.isEmpty ? try contractPrice() : parseNumber(typed) else {
+                    throw FormError("Enter what the property is worth now as a number, or leave it empty.")
+                }
+                if existing?.offPlan?.fullValue == number { return nil }
                 return .manual(number)
             }
             // A money market fund share is always worth 1.
@@ -1536,16 +1752,22 @@ struct HoldingEditor: View {
             currency: kind == .market ? nil : currency,
             price: price,
             yieldPct: isDebt || isBank || isDeposit || isFund ? try interest() : paysIncome ? try paid().yield : nil,
-            incomeMonthly: isProperty ? try monthlyIncome() : nil,
+            // Nothing is rented out while it is being built: the Income view need not ask.
+            incomeMonthly: isProperty ? try monthlyIncome() : isOffPlan ? 0 : nil,
             dividend: paysIncome ? try paid().dividend : nil,
             payMonths: paysIncome ? try paid().months : [],
             taxKind: taxKind.isEmpty ? nil : taxKind,
             notInvestable: notInvestable && !debt && !isDebt,
             commitment: isPrivate ? try committed() : nil,
+            contractPrice: isOffPlan ? try contractPrice() : nil,
             countsAs: try countedParts(),
             bond: isBond || isDeposit ? try bondTerms() : nil,
             securedBy: isMortgage && !securedBy.isEmpty ? securedBy : nil
         )
+        if isOffPlan {
+            try await model.addHolding(holding, lots: try instalments())
+            return
+        }
         let entries = try savedLots()
         try await model.addHolding(holding, lots: try entries.indices.map { index in
             try numbered(index, of: entries.count) { try entries[index].asNew() }
@@ -1565,6 +1787,11 @@ struct HoldingEditor: View {
         if pledged != holding.commitment {
             changes.commitment = pledged
             changes.clearCommitment = pledged == nil
+        }
+        let agreed = isOffPlan ? try contractPrice() : nil
+        if agreed != holding.offPlan?.contractPrice {
+            changes.contractPrice = agreed
+            changes.clearContractPrice = agreed == nil
         }
         let parts = try countedParts()
         if parts != holding.countsAs { changes.countsAs = parts }
@@ -1614,6 +1841,20 @@ struct HoldingEditor: View {
 
         var edits: [LotEdit] = []
         var added: [NewLot] = []
+        let held = holding.lots + holding.scheduled
+        if isOffPlan {
+            // The schedule is written as a whole: when it differs from the
+            // rows in the sheet, they are replaced.
+            let rows = try instalments()
+            let same = sameInstalments(rows, as: held)
+            let received = try recordedPayments()
+            try await model.saveHolding(id: holding.id, changes: changes, lotEdits: [], newLots: same ? [] : rows,
+                                        deleted: same ? [] : held.map(\.id))
+            if received != holding.distributions {
+                try await model.saveDistributions(holdingId: holding.id, payments: received)
+            }
+            return
+        }
         let entries = try savedLots()
         for (index, lot) in entries.enumerated() {
             try numbered(index, of: entries.count) {
@@ -1627,7 +1868,7 @@ struct HoldingEditor: View {
             }
         }
         let kept = Set(lots.compactMap { $0.original?.id })
-        let deleted = holding.lots.map(\.id).filter { !kept.contains($0) }
+        let deleted = held.map(\.id).filter { !kept.contains($0) }
         // Read before anything is saved, so a slip here stops the whole save.
         let received = try recordedPayments()
         try await model.saveHolding(id: holding.id, changes: changes, lotEdits: edits, newLots: added, deleted: deleted)
@@ -1941,6 +2182,18 @@ struct LotEditor: View {
                         .padding(.bottom, 3)
                         .help("Remove this owner")
                     }
+                } else if style == .instalment {
+                    Field(label: "% of price", text: $lot.share, kind: .percent, prompt: "10").frame(width: 84)
+                    Field(label: "Due", text: $lot.date, kind: .date, prompt: Dates.show("2027-06-01")).frame(width: 124)
+                    Field(label: "What for", text: $lot.note, prompt: "Deposit, handover")
+                    if removable {
+                        Button(action: remove) {
+                            Image(systemName: "minus").font(.ui(size: 11, weight: .bold)).frame(width: 8, height: 14)
+                        }
+                        .buttonStyle(QuietButtonStyle())
+                        .padding(.bottom, 3)
+                        .help("Remove this payment")
+                    }
                 } else if style == .call {
                     Field(label: "Called on", text: $lot.date, kind: .date, prompt: Dates.show("2024-03-15")).frame(width: 130)
                     Field(label: currency.isEmpty ? "Amount paid" : "Amount paid, \(currency)", text: $lot.cost, kind: .number, prompt: "100,000")
@@ -1976,6 +2229,8 @@ struct LotEditor: View {
                     .help("Remove this lot")
                 }
             }
+            // A payment on a schedule has no place of its own: the owners are set beside it.
+            if style != .instalment {
             Button {
                 choosing.toggle()
                 creating = false
@@ -1988,6 +2243,7 @@ struct LotEditor: View {
             }
             .buttonStyle(QuietButtonStyle(tint: lot.account.isEmpty && lot.owner.isEmpty ? Ink.muted : Ink.text))
             .padding(.leading, -10)
+            }
 
             if choosing {
                 VStack(alignment: .leading, spacing: 10) {

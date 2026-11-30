@@ -40,7 +40,7 @@ struct ReviewView: View {
         let payments = model.duePayments(in: view).filter { !settled.contains($0.key) }
         let waiting = found.stale.filter { !settled.contains($0.holdingId) }
         let result = (maturing: found.maturing, stale: waiting, gaps: found.gaps)
-        let left = found.maturing.count + waiting.count + payments.count
+        let left = found.maturing.count + waiting.count + payments.count + found.upcoming.count
         VStack(alignment: .leading, spacing: 0) {
             Eyebrow("Review")
             headline(left: left).padding(.top, 18)
@@ -51,6 +51,14 @@ struct ReviewView: View {
                 section("Maturing") {
                     ForEach(result.maturing, id: \.holdingId) { item in
                         maturity(item)
+                        Hairline()
+                    }
+                }
+            }
+            if !found.upcoming.isEmpty {
+                section("Payments coming up") {
+                    ForEach(Array(found.upcoming.enumerated()), id: \.offset) { _, payment in
+                        coming(payment)
                         Hairline()
                     }
                 }
@@ -195,6 +203,32 @@ struct ReviewView: View {
             Spacer(minLength: 12)
             Text(Format.money(item.value)).font(.figure).foregroundStyle(Ink.text)
             Button("Open") { edit(item.holdingId) }.buttonStyle(QuietButtonStyle())
+        }
+        .padding(.horizontal, Device.rowEdge).padding(.vertical, 10)
+    }
+
+    /// An instalment or a capital call that was entered ahead and is near.
+    private func coming(_ payment: UpcomingPayment) -> some View {
+        let what = payment.kind == "call" ? "Capital call" : "Instalment"
+        let when = payment.days <= 0 ? "due today" : "due in \(payment.days) day\(payment.days == 1 ? "" : "s")"
+        let whose = payment.owner.isEmpty ? "" : ", \(payment.owner)"
+        return HStack(spacing: 12) {
+            Image(systemName: "calendar").font(.ui(size: 14)).foregroundStyle(Ink.muted).frame(width: 22)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(payment.name).font(.ui(size: 14, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
+                // On a phone the amount has no column of its own.
+                if let amount = payment.amount, Device.phone {
+                    Text("\(Format.money(amount)) \(payment.currency)").font(.ui(size: 13)).monospacedDigit().foregroundStyle(Ink.text)
+                }
+                Text("\(what) \(when), on \(Dates.show(payment.date))\(whose). Counted as paid from that day; open it if the date has moved.")
+                    .font(.ui(size: 12)).foregroundStyle(Ink.muted).lineLimit(Device.phone ? 4 : 1)
+                    .multilineTextAlignment(.leading)
+            }
+            Spacer(minLength: 12)
+            if let amount = payment.amount, !Device.phone {
+                Text("\(Format.money(amount)) \(payment.currency)").font(.figure).foregroundStyle(Ink.text).lineLimit(1).fixedSize()
+            }
+            Button("Open") { edit(payment.holdingId) }.buttonStyle(QuietButtonStyle())
         }
         .padding(.horizontal, Device.rowEdge).padding(.vertical, 10)
     }

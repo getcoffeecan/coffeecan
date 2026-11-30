@@ -387,7 +387,8 @@ struct PortfolioScreen: View {
             // Development only: COFFEECAN_OWNER=name narrows the app to one owner.
             if let name = ProcessInfo.processInfo.environment["COFFEECAN_OWNER"] { owner = name }
             switch ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] {
-            case "add", "bank", "deposit", "fund": editing = .new
+            case "add", "bank", "deposit", "fund", "construction": editing = .new
+            case "offplan": editing = model.view?.holdings.first { $0.offPlan != nil }.map(EditorTarget.existing)
             case "edit": editing = model.view?.holdings.first.map(EditorTarget.existing)
             case "property": editing = model.view?.holdings.first { $0.assetType == "Real estate" }.map(EditorTarget.existing)
             case "debt": editing = model.view?.holdings.first { $0.debt }.map(EditorTarget.existing)
@@ -1383,6 +1384,19 @@ struct HoldingRow: View {
                 parts.append("\(Format.quantity(quantity)) face at \(per100)\(holding.priceSource == "estimated" ? ", estimated" : "")")
             }
             if let maturity = bond.maturityDate { parts.append("matures \(Dates.show(maturity))") }
+        } else if let plan = holding.offPlan {
+            // A property under construction: how far the payments have got,
+            // and the next one. In an owner's view, that owner's part.
+            let share = part.map { holding.quantity > 0 ? $0.quantity / holding.quantity : 0 } ?? 1
+            if plan.contractPrice > 0 {
+                let paid = (plan.paid / plan.contractPrice * 100).formatted(.number.precision(.fractionLength(0...1)))
+                parts.append("paid \(paid)% of \(Format.money(plan.contractPrice * share)) \(holding.currency)")
+            }
+            if plan.unpaid > 0.5 { parts.append("\(Format.money(plan.unpaid * share)) still to pay") }
+            if let next = holding.scheduled.first, let day = next.purchaseDate {
+                let due = holding.scheduled.filter { $0.purchaseDate == day }.compactMap(\.costBasis).reduce(0, +)
+                parts.append("next \(Format.money(due * share)) on \(Dates.show(day))")
+            }
         } else if let committed = holding.commitment, holding.priceSource == "manual", !holding.debt {
             // A private fund: what has been called of what was committed.
             let called = holding.lots.compactMap(\.costBasis).reduce(0, +)

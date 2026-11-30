@@ -25,7 +25,7 @@ usage: coffeecan <command>
                                add a holding (a ticker unless manual= or formula= is given)
   set HOLDING-ID field=value...
                                change a holding: key, name, type, subtype, theme, currency,
-                               debt, manual, formula, ticker=true, yield, income, dividend, months, taxed, investable (false leaves it out of targets), commitment (a private fund),
+                               debt, manual, formula, ticker=true, yield, income, dividend, months, taxed, investable (false leaves it out of targets), commitment (a private fund), contract (the price of a property under construction),
                                counts (what a fund is made of: US stocks 55%; Bonds 20%),
                                secured (the key of what secures a debt; empty clears)
   rm HOLDING-ID                delete a holding and its lots
@@ -204,6 +204,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 debt: get("debt").is_some_and(|v| v == "true"),
                 not_investable: get("investable").is_some_and(|v| v == "false"),
                 commitment: get("commitment").map(|v| number(&v)).transpose()?,
+                contract_price: get("contract").map(|v| number(&v)).transpose()?,
                 counts_as: get("counts")
                     .map(|v| coffeecan::allocation::parse_counts(&v))
                     .unwrap_or_default(),
@@ -293,6 +294,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 debt: get("debt").map(|v| v == "true"),
                 not_investable: get("investable").map(|v| v == "false"),
                 commitment: optional("commitment")?,
+                contract_price: optional("contract")?,
                 counts_as: get("counts").map(|v| coffeecan::allocation::parse_counts(&v)),
                 currency: get("currency"),
                 price: price_input(get("manual"), get("formula"))?.or(ticker),
@@ -488,6 +490,20 @@ fn run(args: &[String]) -> Result<(), String> {
                     item.name,
                     item.days
                         .map_or("never".to_string(), |d| format!("{d} days"))
+                );
+            }
+            for payment in &found.upcoming {
+                println!(
+                    "  {:<10} {:<10} {:<28} in {} days, on {}: {} {}",
+                    payment.holding_id,
+                    payment.kind,
+                    payment.name,
+                    payment.days,
+                    payment.date,
+                    payment
+                        .amount
+                        .map_or("no amount".to_string(), |a| format!("{a:.0}")),
+                    payment.currency
                 );
             }
             println!("{} due", found.due);

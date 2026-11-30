@@ -1024,6 +1024,8 @@ mod tests {
                     counts_as: Vec::new(),
                     reviewed: None,
                     commitment: None,
+                    off_plan: None,
+                    scheduled: Vec::new(),
                     bond: None,
                     lots: vec![Lot {
                         pieces: None,

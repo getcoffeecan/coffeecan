@@ -508,6 +508,8 @@ mod tests {
             counts_as: Vec::new(),
             reviewed: None,
             commitment: None,
+            off_plan: None,
+            scheduled: Vec::new(),
             distributions: Vec::new(),
             sold: Vec::new(),
             bond: None,

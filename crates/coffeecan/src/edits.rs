@@ -78,6 +78,8 @@ pub struct NewHolding {
     pub not_investable: bool,
     /// For a private fund: what was committed in all.
     pub commitment: Option<f64>,
+    /// For a property still being built: the agreed price of the whole of it.
+    pub contract_price: Option<f64>,
     /// What a fund that spans several kinds of asset is made of.
     pub counts_as: Vec<crate::allocation::CountsAs>,
     /// Set to make the holding a bond.
@@ -129,6 +131,7 @@ pub struct HoldingPatch {
     pub tax_kind: Option<String>,
     pub not_investable: Option<bool>,
     pub commitment: Option<Option<f64>>,
+    pub contract_price: Option<Option<f64>>,
     /// What the holding is made of; an empty list clears it.
     pub counts_as: Option<Vec<crate::allocation::CountsAs>>,
     /// `Some(Some(terms))` makes the holding a bond or replaces its terms;
@@ -553,7 +556,7 @@ fn find_holding<'a>(book: &'a Book, id: &str) -> Result<&'a Holding> {
 fn find_lot<'a>(book: &'a Book, id: &str) -> Result<&'a Lot> {
     book.holdings
         .iter()
-        .flat_map(|h| h.lots.iter())
+        .flat_map(|h| h.all_lots())
         .chain(book.orphan_lots.iter().map(|o| &o.lot))
         .find(|l| l.id == id)
         .ok_or_else(|| Error::InvalidInput(format!("no lot with id {id}")))
@@ -577,6 +580,7 @@ pub fn add_holding(
         ("monthly income", new.income_monthly),
         ("dividend", new.dividend),
         ("commitment", new.commitment),
+        ("contract price", new.contract_price),
     ] {
         if let Some(value) = value {
             check_number(name, value)?;
@@ -633,6 +637,7 @@ pub fn add_holding(
     writer.set("income_monthly", optional_number(new.income_monthly));
     writer.set("dividend", optional_number(new.dividend));
     writer.set("commitment", optional_number(new.commitment));
+    writer.set("contract_price", optional_number(new.contract_price));
     if !new.pay_months.is_empty() {
         writer.set("pay_months", Cell::Text(&months_cell(&new.pay_months)?));
     }
@@ -693,6 +698,8 @@ fn blank_holding() -> Holding {
         counts_as: Vec::new(),
         reviewed: None,
         commitment: None,
+        off_plan: None,
+        scheduled: Vec::new(),
         bond: None,
         lots: Vec::new(),
     }
@@ -757,7 +764,7 @@ pub fn update_holding(
         }
         let lots_tab = the_tab(sheet, tab::LOTS)?;
         if let Some(column) = lots_tab.column("holding") {
-            for lot in &holding.lots {
+            for lot in holding.all_lots() {
                 requests.push(layout::set_cells_request(
                     lots_tab.sheet_id,
                     lot.row - 1,
@@ -833,6 +840,7 @@ pub fn update_holding(
         ("income_monthly", "monthly income", patch.income_monthly),
         ("dividend", "dividend", patch.dividend),
         ("commitment", "commitment", patch.commitment),
+        ("contract_price", "contract price", patch.contract_price),
     ] {
         if let Some(value) = value {
             if let Some(number) = value {
@@ -869,10 +877,10 @@ pub fn delete_holding(sheet: &Spreadsheet, book: &Book, id: &str) -> Result<Vec<
         holding.row - 1,
         holding.row,
     )];
-    if !holding.lots.is_empty() {
+    if holding.all_lots().next().is_some() {
         let lots_tab = the_tab(sheet, tab::LOTS)?;
         // Bottom-up, so earlier deletions do not shift the rows still to go.
-        let mut rows: Vec<usize> = holding.lots.iter().map(|l| l.row).collect();
+        let mut rows: Vec<usize> = holding.all_lots().map(|l| l.row).collect();
         rows.sort_unstable_by(|a, b| b.cmp(a));
         requests.extend(
             rows.into_iter()
@@ -1006,7 +1014,7 @@ fn clean_account_name(name: &str, book: &Book, except_id: Option<&str>) -> Resul
 fn lot_rows_in(book: &Book, account: &str) -> Vec<usize> {
     book.holdings
         .iter()
-        .flat_map(|h| h.lots.iter())
+        .flat_map(|h| h.all_lots())
         .chain(book.orphan_lots.iter().map(|o| &o.lot))
         .filter(|lot| model::normalize_key(&lot.account) == model::normalize_key(account))
         .map(|lot| lot.row)
@@ -1132,7 +1140,7 @@ pub fn save_holding(
     new_lot_ids: &[String],
 ) -> Result<Vec<Value>> {
     let holding = find_holding(book, id)?;
-    let owns = |lot_id: &str| holding.lots.iter().any(|l| l.id == lot_id);
+    let owns = |lot_id: &str| holding.all_lots().any(|l| l.id == lot_id);
     let foreign = save
         .lot_changes
         .iter()
@@ -1182,8 +1190,7 @@ pub fn save_holding(
     // Deletions go last and bottom-up, so they do not shift rows written above.
     let lots_tab = the_tab(sheet, tab::LOTS)?;
     let mut rows: Vec<usize> = holding
-        .lots
-        .iter()
+        .all_lots()
         .filter(|l| save.deleted_lots.contains(&l.id))
         .map(|l| l.row)
         .collect();
@@ -1744,6 +1751,7 @@ mod tests {
             tax_kind: Default::default(),
             not_investable: false,
             commitment: None,
+            contract_price: None,
             counts_as: Vec::new(),
             bond: None,
         }

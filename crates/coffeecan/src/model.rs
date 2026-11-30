@@ -131,6 +131,11 @@ pub struct Holding {
     pub reviewed: Option<String>,
     /// For a private fund: what was committed in all.
     pub commitment: Option<f64>,
+    /// Set when the holding is a property still being built and paid for.
+    pub off_plan: Option<OffPlan>,
+    /// For a property under construction or a private fund: instalments or
+    /// calls dated after today, soonest first. They count from their date on.
+    pub scheduled: Vec<Lot>,
     /// Set when the holding is a bond.
     pub bond: Option<Bond>,
     /// For a debt: the key of the holding it is secured by. Empty for none.
@@ -138,7 +143,26 @@ pub struct Holding {
     pub lots: Vec<Lot>,
 }
 
+/// A property bought before it is built and paid for in instalments. Each
+/// lot is an instalment: its quantity is its share of the contract price,
+/// and its date is when it is due. An instalment counts from its date on, so
+/// the schedule can be entered ahead of time.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OffPlan {
+    /// The agreed price of the whole property, in the holding's currency.
+    pub contract_price: f64,
+    /// What the whole property is worth today, as typed. The holding's own
+    /// price is this less what is still to pay.
+    pub full_value: Option<f64>,
+}
+
 impl Holding {
+    /// Every row of the Lots tab that belongs to the holding: what it holds,
+    /// and the instalments or calls still to come.
+    pub fn all_lots(&self) -> impl Iterator<Item = &Lot> {
+        self.lots.iter().chain(self.scheduled.iter())
+    }
+
     pub fn quantity(&self) -> f64 {
         self.lots.iter().filter_map(|l| l.quantity).sum()
     }
@@ -511,6 +535,14 @@ fn build_holding(reader: &Reader, row: &Row, id: &str, notices: &mut Vec<Notice>
         counts_as: crate::allocation::parse_counts(&reader.text(row, "counts_as")),
         reviewed: date_of(reader.cell(row, "reviewed")).ok().flatten(),
         commitment: reader.number(row, "commitment", notices),
+        off_plan: reader
+            .number(row, "contract_price", notices)
+            .filter(|price| *price > 0.0 && !debt)
+            .map(|contract_price| OffPlan {
+                contract_price,
+                full_value: None,
+            }),
+        scheduled: Vec::new(),
         tax_kind: Some(reader.text(row, "tax_kind").trim().to_ascii_lowercase())
             .filter(|kind| crate::tax::TAX_KINDS.contains(&kind.as_str()))
             .unwrap_or_default(),
@@ -627,6 +659,71 @@ pub struct DistributionRow {
 
 /// The payments in the Distributions tab. A row with no holding, no
 /// readable date or no amount is passed over.
+/// Sets aside what is dated after `today` for the two kinds of holding that
+/// are paid for over time, so a schedule can be entered ahead: a property
+/// under construction and a private fund. What is due counts; the rest waits.
+///
+/// A property under construction then gets its price: with a share `f` of
+/// the contract price `P` paid and the whole property worth `V`, what is
+/// owned is `V` less the `(1 - f) * P` still to pay, so each unit of `f` is
+/// worth that over `f`.
+///
+/// A private fund is one thing worth its latest value, and each call owns
+/// the part of it that it paid for: the calls' quantities are made to add up
+/// to one again when a call has fallen due since they were written.
+fn settle_scheduled(holdings: &mut [Holding], today: i64) {
+    for holding in holdings {
+        if holding.debt || (holding.off_plan.is_none() && holding.commitment.is_none()) {
+            continue;
+        }
+        if let Some(plan) = &holding.off_plan {
+            let price = plan.contract_price;
+            for lot in &mut holding.lots {
+                // Either figure stands for the other: 0.1 of the price, or its amount.
+                match (lot.quantity, lot.cost_basis) {
+                    (Some(share), None) => lot.cost_basis = Some(share * price),
+                    (None, Some(amount)) => lot.quantity = Some(amount / price),
+                    _ => {}
+                }
+            }
+        }
+        let due = |lot: &Lot| {
+            lot.purchase_date
+                .as_deref()
+                .and_then(dates::parse_iso)
+                .is_none_or(|day| day <= today)
+        };
+        let (paid, mut scheduled): (Vec<Lot>, Vec<Lot>) =
+            std::mem::take(&mut holding.lots).into_iter().partition(due);
+        scheduled.sort_by(|a, b| a.purchase_date.cmp(&b.purchase_date));
+        holding.lots = paid;
+        let waiting = !scheduled.is_empty();
+        holding.scheduled = scheduled;
+
+        if let Some(plan) = holding.off_plan.as_mut() {
+            plan.full_value = holding.price;
+            let share: f64 = holding.lots.iter().filter_map(|l| l.quantity).sum();
+            if let (Some(value), true) = (holding.price, share > 0.0) {
+                let unpaid = (plan.contract_price * (1.0 - share)).max(0.0);
+                holding.price = Some((value - unpaid) / share);
+            }
+        } else {
+            let total: f64 = holding.lots.iter().filter_map(|l| l.cost_basis).sum();
+            let costed = holding
+                .lots
+                .iter()
+                .all(|l| l.cost_basis.is_some_and(|c| c > 0.0));
+            let sum: f64 = holding.lots.iter().filter_map(|l| l.quantity).sum();
+            // Only when the sheet's own figures no longer add up to the fund.
+            if costed && total > 0.0 && (waiting || (sum - 1.0).abs() > 1e-6) {
+                for lot in &mut holding.lots {
+                    lot.quantity = lot.cost_basis.map(|cost| cost / total);
+                }
+            }
+        }
+    }
+}
+
 fn build_distributions(sheet: &Spreadsheet) -> Vec<DistributionRow> {
     let Some(tab) = sheet.tab(tab::DISTRIBUTIONS) else {
         return Vec::new();
@@ -1055,6 +1152,7 @@ pub fn build(
     // Bonds are valued as of the sheet's own "today" when it is known.
     let today = sheet_now.map_or_else(dates::today_utc, |now| now.floor() as i64);
     settle_bonds(&mut holdings, today, &mut notices);
+    settle_scheduled(&mut holdings, today);
 
     Built {
         book: Book {
@@ -1444,6 +1542,95 @@ mod tests {
             cost_basis: cost,
             ..Lot::default()
         }
+    }
+
+    #[test]
+    fn a_property_under_construction_counts_what_is_paid_and_waits_for_the_rest() {
+        let today = dates::parse_iso("2026-12-01").unwrap();
+        let instalment = |share: f64, date: &str, owner: &str| Lot {
+            owner: owner.into(),
+            ..bond_lot(share, Some(date), None)
+        };
+        let mut holdings = vec![Holding {
+            key: "Tower flat".into(),
+            // The whole flat is worth a little more than its price of 1,000,000.
+            price: Some(1_050_000.0),
+            price_source: Some(PriceSource::Manual),
+            off_plan: Some(OffPlan {
+                contract_price: 1_000_000.0,
+                full_value: None,
+            }),
+            lots: vec![
+                instalment(0.5, "2028-03-01", "Ann"),
+                instalment(0.1, "2026-01-15", "Ann"),
+                instalment(0.1, "2026-01-15", "Ben"),
+                instalment(0.3, "2027-06-01", "Ann"),
+            ],
+            ..built_from(|_| {}).book.holdings[0].clone()
+        }];
+        settle_scheduled(&mut holdings, today);
+        let flat = &holdings[0];
+        // A fifth is paid: the two instalments that are due.
+        assert_eq!(flat.lots.len(), 2);
+        assert!((flat.quantity() - 0.2).abs() < 1e-12);
+        assert_eq!(flat.lots[0].cost_basis, Some(100_000.0));
+        // 1,050,000 less the 800,000 still to pay is 250,000, for 0.2 held.
+        let value = flat.quantity() * flat.price.unwrap();
+        assert!((value - 250_000.0).abs() < 1e-6);
+        let plan = flat.off_plan.as_ref().unwrap();
+        assert_eq!(plan.full_value, Some(1_050_000.0));
+        let dates: Vec<&str> = flat
+            .scheduled
+            .iter()
+            .filter_map(|l| l.purchase_date.as_deref())
+            .collect();
+        assert_eq!(dates, vec!["2027-06-01", "2028-03-01"], "soonest first");
+        assert_eq!(flat.all_lots().count(), 4);
+
+        // The day the next one falls due it counts, with nothing to edit.
+        let mut later = vec![Holding {
+            lots: flat.all_lots().cloned().collect(),
+            scheduled: Vec::new(),
+            price: plan.full_value,
+            ..flat.clone()
+        }];
+        settle_scheduled(&mut later, dates::parse_iso("2027-06-01").unwrap());
+        assert!((later[0].quantity() - 0.5).abs() < 1e-12);
+        let value = later[0].quantity() * later[0].price.unwrap();
+        assert!((value - 550_000.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_private_fund_call_dated_ahead_waits_and_then_takes_its_share() {
+        let call = |share: f64, date: &str, paid: f64| bond_lot(share, Some(date), Some(paid));
+        let fund = Holding {
+            key: "Buyout fund".into(),
+            price: Some(260_000.0),
+            price_source: Some(PriceSource::Manual),
+            commitment: Some(500_000.0),
+            // As the form writes them: each call's share of what was paid
+            // when it was saved, the one still to come included.
+            lots: vec![
+                call(0.4, "2025-01-10", 100_000.0),
+                call(0.4, "2026-02-01", 100_000.0),
+                call(0.2, "2027-03-01", 50_000.0),
+            ],
+            ..built_from(|_| {}).book.holdings[0].clone()
+        };
+        let mut holdings = vec![fund.clone()];
+        settle_scheduled(&mut holdings, dates::parse_iso("2026-12-01").unwrap());
+        let now = &holdings[0];
+        assert_eq!((now.lots.len(), now.scheduled.len()), (2, 1));
+        // The fund is still one thing, shared by the two calls that are paid.
+        assert!((now.quantity() - 1.0).abs() < 1e-12);
+        assert_eq!(now.lots[0].quantity, Some(0.5));
+        assert_eq!(now.price, Some(260_000.0), "a fund's value is its own");
+
+        let mut holdings = vec![fund];
+        settle_scheduled(&mut holdings, dates::parse_iso("2027-03-01").unwrap());
+        assert_eq!(holdings[0].scheduled.len(), 0);
+        assert!((holdings[0].quantity() - 1.0).abs() < 1e-12);
+        assert_eq!(holdings[0].lots[2].quantity, Some(0.2));
     }
 
     #[test]

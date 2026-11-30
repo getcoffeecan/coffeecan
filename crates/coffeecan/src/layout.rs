@@ -140,6 +140,13 @@ pub const TABS: &[TabSpec] = &[
             // For a private fund: what was committed in all, in the
             // holding's currency. Each capital call is a lot.
             col("commitment", "Commitment"),
+            // For a property still being built: the agreed price of the
+            // whole of it, in the holding's currency. Each instalment is a
+            // lot: its quantity is its share of this price (0.1 for 10%)
+            // and its date is when it is due. The value typed for the
+            // holding is what the whole property is worth; the app counts
+            // that less what is still to pay.
+            col("contract_price", "Contract price"),
         ],
     },
     TabSpec {

@@ -13,7 +13,7 @@
     "index": 0,
     "gridProperties": {
      "rowCount": 10,
-     "columnCount": 27
+     "columnCount": 28
     }
    },
    "data": [
@@ -235,6 +235,14 @@
          },
          "effectiveValue": {
           "stringValue": "Commitment"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Contract price"
+         },
+         "effectiveValue": {
+          "stringValue": "Contract price"
          }
         }
        ]
@@ -1064,6 +1072,15 @@
          "metadataId": 990000350,
          "metadataKey": "cc.col",
          "metadataValue": "commitment"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 990000360,
+         "metadataKey": "cc.col",
+         "metadataValue": "contract_price"
         }
        ]
       }

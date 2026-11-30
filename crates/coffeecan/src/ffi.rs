@@ -177,6 +177,11 @@ pub struct HoldingChanges {
     pub commitment: Option<f64>,
     #[uniffi(default = false)]
     pub clear_commitment: bool,
+    /// For a property still being built: the agreed price of the whole of it.
+    #[uniffi(default = None)]
+    pub contract_price: Option<f64>,
+    #[uniffi(default = false)]
+    pub clear_contract_price: bool,
     /// Leaves the holding out of target allocations, or puts it back.
     #[uniffi(default = None)]
     pub not_investable: Option<bool>,
@@ -269,6 +274,7 @@ impl From<HoldingChanges> for HoldingPatch {
             tax_kind: changes.tax_kind,
             not_investable: changes.not_investable,
             commitment: patch(changes.commitment, changes.clear_commitment),
+            contract_price: patch(changes.contract_price, changes.clear_contract_price),
             counts_as: changes.counts_as,
             bond: patch(changes.bond, changes.clear_bond),
             secured_by: changes.secured_by,

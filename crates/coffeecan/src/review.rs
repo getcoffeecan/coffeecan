@@ -17,6 +17,8 @@ pub const BALANCE_DAYS: i64 = 35;
 pub const VALUE_DAYS: i64 = 100;
 /// How far ahead a maturity is brought up.
 pub const MATURITY_DAYS: i64 = 45;
+/// How far ahead a payment that is scheduled is brought up.
+pub const PAYMENT_DAYS: i64 = 45;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
@@ -38,6 +40,26 @@ pub struct ReviewItem {
     pub typed: Option<f64>,
     pub currency: String,
     pub debt: bool,
+}
+
+/// Money that will have to be found: an instalment on a property under
+/// construction, or a capital call on a private fund, entered ahead.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct UpcomingPayment {
+    pub holding_id: String,
+    pub name: String,
+    /// `instalment` or `call`.
+    pub kind: String,
+    /// The day it is due, `YYYY-MM-DD`.
+    pub date: String,
+    /// Days until then.
+    pub days: i64,
+    /// In `currency`, the holding's own. `None` when no amount was entered.
+    pub amount: Option<f64>,
+    pub currency: String,
+    /// Whose it is, when it is one owner's alone. Empty otherwise.
+    pub owner: String,
 }
 
 /// Holdings that are missing something, of one kind.
@@ -65,7 +87,10 @@ pub struct Review {
     pub stale: Vec<ReviewItem>,
     /// Details that are missing. Not counted in `due`.
     pub gaps: Vec<ReviewGap>,
-    /// How many things are due: `maturing` and `stale` together.
+    /// Scheduled payments coming up, soonest first.
+    #[serde(default)]
+    pub upcoming: Vec<UpcomingPayment>,
+    /// How many things are due: `maturing`, `stale` and `upcoming` together.
     pub due: u32,
 }
 
@@ -78,7 +103,42 @@ fn typed_by_hand(holding: &HoldingView) -> bool {
 pub fn review(view: &PortfolioView, today: i64) -> Review {
     let mut maturing = Vec::new();
     let mut stale = Vec::new();
+    let mut upcoming = Vec::new();
     for holding in &view.holdings {
+        // One reminder for each day: a payment split between owners is one payment.
+        let mut days: Vec<UpcomingPayment> = Vec::new();
+        for lot in &holding.scheduled {
+            let Some(day) = lot.purchase_date.as_deref().and_then(dates::parse_iso) else {
+                continue;
+            };
+            if day - today > PAYMENT_DAYS {
+                continue;
+            }
+            match days.iter_mut().find(|p| p.days == day - today) {
+                Some(found) => {
+                    found.amount = found.amount.zip(lot.cost_basis).map(|(a, b)| a + b);
+                    if found.owner != lot.owner {
+                        found.owner.clear();
+                    }
+                }
+                None => days.push(UpcomingPayment {
+                    holding_id: holding.id.clone(),
+                    name: display_name(holding),
+                    kind: if holding.off_plan.is_some() {
+                        "instalment"
+                    } else {
+                        "call"
+                    }
+                    .to_string(),
+                    date: dates::iso(day),
+                    days: day - today,
+                    amount: lot.cost_basis,
+                    currency: holding.currency.clone(),
+                    owner: lot.owner.clone(),
+                }),
+            }
+        }
+        upcoming.append(&mut days);
         if holding.quantity == 0.0 {
             continue;
         }
@@ -190,11 +250,13 @@ pub fn review(view: &PortfolioView, today: i64) -> Review {
             })
             .collect(),
     );
+    upcoming.sort_by(|a, b| a.days.cmp(&b.days).then_with(|| a.name.cmp(&b.name)));
     Review {
-        due: (maturing.len() + stale.len()) as u32,
+        due: (maturing.len() + stale.len() + upcoming.len()) as u32,
         maturing,
         stale,
         gaps,
+        upcoming,
     }
 }
 
@@ -240,6 +302,8 @@ mod tests {
             counts_as: Vec::new(),
             reviewed: None,
             commitment: None,
+            off_plan: None,
+            scheduled: Vec::new(),
             distributions: Vec::new(),
             sold: Vec::new(),
             bond: None,
@@ -256,6 +320,56 @@ mod tests {
                 note: String::new(),
             }],
         }
+    }
+
+    #[test]
+    fn scheduled_payments_come_up_as_their_day_nears() {
+        let today = day("2026-12-01");
+        let ahead = |date: &str, amount: f64| LotView {
+            id: format!("l_{date}"),
+            quantity: Some(0.1),
+            purchase_date: Some(date.into()),
+            cost_basis: Some(amount),
+            account: String::new(),
+            owner: String::new(),
+            tax_treatment: String::new(),
+            pieces: None,
+            note: String::new(),
+        };
+        let mut flat = holding("Tower flat", "Real estate", "manual", 0.2, 1_250_000.0);
+        flat.off_plan = Some(crate::valuation::OffPlanView {
+            contract_price: 1_000_000.0,
+            full_value: Some(1_050_000.0),
+            paid: 200_000.0,
+            unpaid: 800_000.0,
+        });
+        flat.reviewed = Some("2026-11-30".into());
+        flat.scheduled = vec![
+            ahead("2026-12-20", 300_000.0),
+            ahead("2028-03-01", 500_000.0),
+        ];
+        // A fund with nothing paid yet still says when its first call is.
+        let mut fund = holding("New fund", "Private equity", "manual", 0.0, 0.0);
+        fund.commitment = Some(100_000.0);
+        fund.scheduled = vec![ahead("2026-12-05", 25_000.0)];
+
+        let view = PortfolioView {
+            holdings: vec![flat, fund],
+            ..Default::default()
+        };
+        let result = review(&view, today);
+        let found: Vec<(&str, &str, i64)> = result
+            .upcoming
+            .iter()
+            .map(|p| (p.name.as_str(), p.kind.as_str(), p.days))
+            .collect();
+        assert_eq!(
+            found,
+            vec![("New fund", "call", 4), ("Tower flat", "instalment", 19)],
+            "soonest first; the one in 2028 waits"
+        );
+        assert_eq!(result.upcoming[1].amount, Some(300_000.0));
+        assert_eq!(result.due, 2);
     }
 
     #[test]
