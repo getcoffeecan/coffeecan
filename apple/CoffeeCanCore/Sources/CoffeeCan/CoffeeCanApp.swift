@@ -44,7 +44,8 @@ struct CoffeeCanApp: App {
         }
         // No title bar and no toolbar: the content runs to the top edge.
         .windowStyle(.hiddenTitleBar)
-        .defaultSize(width: 1200, height: 780)
+        // Development only: COFFEECAN_TALL=1 opens a tall window, to see a long page whole.
+        .defaultSize(width: 1200, height: ProcessInfo.processInfo.environment["COFFEECAN_TALL"] == nil ? 780 : 1700)
         .commands {
             CommandGroup(replacing: .newItem) {}
         }

@@ -285,6 +285,9 @@ struct PortfolioScreen: View {
     /// Counts clicks beside the holding editor, which asks before it closes.
     @State private var closeRequests = 0
 
+    /// The holding whose page is open, by id. On the Mac a click on a holding
+    /// opens its page to read; the editor is a button on it.
+    @State private var detail: String?
     /// The phone's menu: the sidebar, slid in from the left.
     @State private var showingMenu = false
     /// On a phone one figure sits under each value: the gain, or today's change.
@@ -339,7 +342,9 @@ struct PortfolioScreen: View {
     private var desk: some View {
         ZStack(alignment: .trailing) {
             HStack(spacing: 0) {
-                Sidebar(section: $section, owner: $owner, showingAccount: $showingAccount) {
+                // Picking a view, even the one already open, leaves a holding's page.
+                Sidebar(section: Binding(get: { section }, set: { section = $0; detail = nil }),
+                        owner: $owner, showingAccount: $showingAccount) {
                     showingAccount = false
                     showingAccounts = true
                 }
@@ -388,6 +393,13 @@ struct PortfolioScreen: View {
             if let name = ProcessInfo.processInfo.environment["COFFEECAN_OWNER"] { owner = name }
             switch ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] {
             case "add", "bank", "deposit", "fund", "construction": editing = .new
+            case "holding":
+                // Development only: COFFEECAN_HOLDING=name picks which; a stock otherwise.
+                let wanted = ProcessInfo.processInfo.environment["COFFEECAN_HOLDING"]?.lowercased()
+                detail = model.view?.holdings.first { holding in
+                    wanted.map { holding.name.lowercased().contains($0) || holding.key.lowercased().contains($0) }
+                        ?? (holding.priceSource == "ticker" && holding.assetType == "Stocks")
+                }?.id
             case "offplan": editing = model.view?.holdings.first { $0.offPlan != nil }.map(EditorTarget.existing)
             case "edit": editing = model.view?.holdings.first.map(EditorTarget.existing)
             case "property": editing = model.view?.holdings.first { $0.assetType == "Real estate" }.map(EditorTarget.existing)
@@ -434,8 +446,41 @@ struct PortfolioScreen: View {
     /// Space above a page's first line.
     private var pageTop: CGFloat { Device.phone ? 14 : 34 }
 
-    /// The part of the window to the right of the sidebar.
+    /// The part of the window to the right of the sidebar: the view picked,
+    /// and over it the page of a holding when one is open. The view stays
+    /// underneath as it was, to come back to.
     private var page: some View {
+        let shown: (holding: HoldingView, view: PortfolioView)? = detail.flatMap { id in
+            guard let whole = model.view else { return nil }
+            let view = owner.map { scopeToOwner(view: whole, owner: $0) } ?? whole
+            return (view.holdings.first { $0.id == id } ?? whole.holdings.first { $0.id == id }).map { ($0, view) }
+        }
+        return ZStack {
+            sectionPage
+                .opacity(shown == nil ? 1 : 0)
+                .allowsHitTesting(shown == nil)
+            if let shown {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        TopBar(add: { editing = .new })
+                        HoldingPage(holding: shown.holding, view: shown.view, from: section.rawValue,
+                                    back: { detail = nil }, edit: { change(shown.holding.id) }, open: { detail = $0 })
+                            .padding(.top, 14)
+                    }
+                    .frame(maxWidth: 900)
+                    .padding(.horizontal, 48)
+                    .padding(.bottom, 48)
+                    .frame(maxWidth: .infinity)
+                }
+                .scrollIndicators(.never)
+                .defaultScrollAnchor(Device.scrollStart)
+                .background(Ink.background)
+                .id(shown.holding.id)
+            }
+        }
+    }
+
+    private var sectionPage: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 if !Device.phone { TopBar(add: { editing = .new }) }
@@ -451,7 +496,8 @@ struct PortfolioScreen: View {
                     case .taxes: TaxesView(view: view, saved: whole.taxInputs) { edit($0) }.padding(.top, pageTop)
                     case .closed: ClosedView(view: whole, owner: owner).padding(.top, pageTop)
                     case .privateFunds: PrivateFundsView(view: view) { edit($0) }.padding(.top, pageTop)
-                    case .review: ReviewView(view: whole) { edit($0) }.padding(.top, pageTop)
+                    // What Review lists is there to be changed: it opens the editor.
+                    case .review: ReviewView(view: whole) { change($0) }.padding(.top, pageTop)
                     case .settings:
                         SettingsView {
                             showingAccount = false
@@ -478,8 +524,18 @@ struct PortfolioScreen: View {
         .simultaneousGesture(TapGesture().onEnded { if showingAccount { showingAccount = false } }, including: showingAccount ? .all : .subviews)
     }
 
-    /// Opens the editor on the whole holding, whatever part of it was clicked.
+    /// Opens a holding: its page to read on the Mac, the editor on a phone,
+    /// which has no page for it yet.
     private func edit(_ holdingID: String) {
+        if Device.phone {
+            change(holdingID)
+        } else if model.view?.holdings.contains(where: { $0.id == holdingID }) == true {
+            detail = holdingID
+        }
+    }
+
+    /// Opens the editor on the whole holding, whatever part of it was clicked.
+    private func change(_ holdingID: String) {
         if let holding = model.view?.holdings.first(where: { $0.id == holdingID }) {
             editing = .existing(holding)
         }
@@ -1510,7 +1566,7 @@ struct HoldingRow: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help("Edit \(holding.name)")
+        .help(Device.phone ? "Edit \(holding.name)" : "Open \(holding.name)")
     }
 }
 
