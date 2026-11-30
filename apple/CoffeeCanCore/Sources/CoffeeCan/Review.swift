@@ -226,11 +226,12 @@ struct ReviewView: View {
                 .frame(width: 112)
             Button(working ? "Saving" : "Record") { record(payment) }
                 .buttonStyle(QuietButtonStyle(tint: Ink.text)).disabled(working)
-            Button("Not paid") {
+            Button("Dismiss") {
                 model.skipPayment(payment)
-                done.append(Finished(id: payment.key, name: payment.name, what: "not paid in \(month)"))
+                done.append(Finished(id: payment.key, name: payment.name, what: "dismissed for \(month)"))
             }
             .buttonStyle(QuietButtonStyle()).disabled(working)
+            .help("Not paid, or already recorded: stop asking about \(month)")
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
     }
@@ -239,7 +240,7 @@ struct ReviewView: View {
     private func record(_ payment: ExpectedPayment) {
         guard let holding = view.holdings.first(where: { $0.id == payment.holdingId }) else { return }
         guard let amount = parseNumber(paidAmount[payment.key] ?? plain(payment.amount)), amount > 0 else {
-            problem = "Enter what \(payment.name) paid as a number, or press Not paid."
+            problem = "Enter what \(payment.name) paid as a number, or press Dismiss."
             return
         }
         guard let date = Dates.normal(paidDate[payment.key] ?? Dates.show(payment.date)) else {

@@ -489,6 +489,20 @@ fn run(args: &[String]) -> Result<(), String> {
                 );
             }
             println!("{} due", found.due);
+            let since = args
+                .iter()
+                .find_map(|a| a.strip_prefix("since="))
+                .unwrap_or("2026-10");
+            for paid in coffeecan::income::expected_payments(
+                &synced.view,
+                since,
+                coffeecan::dates::today_utc(),
+            ) {
+                println!(
+                    "  expected {} {:<28} {:>10} {} on {}",
+                    paid.month, paid.name, paid.amount, paid.kind, paid.date
+                );
+            }
             for holding in synced.view.holdings.iter().filter(|h| h.reviewed.is_some()) {
                 println!(
                     "  reviewed {} {}",
