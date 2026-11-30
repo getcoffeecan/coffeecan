@@ -271,7 +271,8 @@ fn lot_row(
     }
 }
 
-/// Money kept as a balance: it has no cost and no gain to measure.
+/// Money kept as a balance. Its price does not move, so without a date and
+/// an amount put in there is nothing to measure.
 fn is_cash(holding: &HoldingView) -> bool {
     holding.asset_type.trim().eq_ignore_ascii_case("cash")
         && holding.price_source.as_deref() == Some("manual")
@@ -378,7 +379,15 @@ fn stakes<'a>(
                 leave("no_value", None, &mut left);
                 continue;
             };
-            if is_cash(holding) {
+            // A cash balance is measured only when it says when the money
+            // went in and how much: then the interest it earns is a return.
+            let dated = lot
+                .purchase_date
+                .as_deref()
+                .and_then(dates::parse_iso)
+                .is_some()
+                && lot.cost_basis.is_some_and(|c| c > 0.0);
+            if is_cash(holding) && !dated {
                 leave("cash", Some(value), &mut left);
                 continue;
             }
@@ -1224,6 +1233,30 @@ mod tests {
         // No price change, so the gain is the income.
         assert!(close(result.total.gain, 140.0));
         assert!(result.total.annual_pct.unwrap() > 0.0);
+    }
+
+    #[test]
+    fn dated_cash_is_measured_by_the_interest_it_pays() {
+        let today = day("2027-01-01");
+        // 10,000 shares of a money market fund, bought a year ago at 1 each.
+        let mut fund = holding(
+            "SNSXX",
+            "Cash",
+            "manual",
+            1.0,
+            vec![lot("l1", 10_000.0, Some("2026-01-01"), Some(10_000.0))],
+        );
+        fund.distributions = vec![crate::valuation::Distribution {
+            date: "2026-12-31".into(),
+            amount: 400.0,
+            kind: "interest".into(),
+            note: String::new(),
+        }];
+        let result = performance(&view(vec![fund]), None, &query(None), today);
+        assert!(result.left_out.is_empty());
+        assert!(close(result.total.income, 400.0));
+        assert!(close(result.total.gain, 400.0));
+        assert!((result.total.annual_pct.unwrap() - 4.0).abs() < 0.05);
     }
 
     #[test]
