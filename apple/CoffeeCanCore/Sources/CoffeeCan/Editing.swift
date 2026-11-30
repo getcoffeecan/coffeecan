@@ -534,7 +534,7 @@ struct HoldingEditor: View {
                         currencyField
                     }
                     currencyChoices
-                    hint("Every share is worth 1, so the number of shares is the balance. Enter the shares under Details below, one entry for each account that holds the fund. The yield is optional and is used for the income figures. Add the date the money went in if you want the fund in Performance: without it there is nothing to measure its interest against.")
+                    hint("Every share is worth 1, so the number of shares is the balance. Enter the shares under Details below: one entry is enough for a balance, or add one for each purchase and each account, with its own date. The yield is optional and is used for the income figures. An entry needs its date to count in Performance: without it there is nothing to measure its interest against.")
                 } else if preset == .deposit {
                     Field(label: "Name", text: $name, prompt: "Marcus 12-month CD, fixed deposit 2027")
                     alreadyHeld(matching: name)
@@ -929,7 +929,7 @@ struct HoldingEditor: View {
                     .padding(.leading, -10)
             }
             if !simpleEntry {
-                Button(isGold ? "Add another item" : isFund ? "Add another account" : "Add a lot") { lots.append(LotDraft(like: lots.last)) }
+                Button(isGold ? "Add another item" : isFund ? "Add another purchase" : "Add a lot") { lots.append(LotDraft(like: lots.last)) }
                     .buttonStyle(QuietButtonStyle(tint: Ink.text))
                     .padding(.leading, -10)
             }
@@ -1893,7 +1893,7 @@ struct LotEditor: View {
                         }
                         .buttonStyle(QuietButtonStyle())
                         .padding(.bottom, 3)
-                        .help("Remove this account")
+                        .help("Remove this entry")
                     }
                 } else {
                     Field(label: style == .face ? "Face amount" : "Quantity", text: $lot.quantity, kind: .number,
