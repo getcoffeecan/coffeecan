@@ -168,6 +168,10 @@ pub struct HoldingView {
     /// Left out of target allocations.
     #[serde(default)]
     pub not_investable: bool,
+    /// What a fund that spans several kinds of asset is made of. Each part
+    /// is placed in target plans as if it were that subtype or type.
+    #[serde(default)]
+    pub counts_as: Vec<crate::allocation::CountsAs>,
     /// Set when the holding is a bond. Its quantity is then a face amount
     /// and `price` is per 1 of face.
     #[serde(default)]
@@ -407,6 +411,7 @@ fn value_holding(
         currency_rate: convert(&holding.currency),
         tax_kind: holding.tax_kind.clone(),
         not_investable: holding.not_investable,
+        counts_as: holding.counts_as.clone(),
         bond: holding.bond.as_ref().map(|b| BondView {
             maturity_date: b.maturity_date.clone(),
             coupon_pct: b.coupon_pct,
@@ -795,6 +800,7 @@ mod tests {
             pay_months: Vec::new(),
             tax_kind: Default::default(),
             not_investable: false,
+            counts_as: Vec::new(),
             bond: None,
             lots,
         }

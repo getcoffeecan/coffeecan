@@ -339,6 +339,9 @@ struct HoldingEditor: View {
     @State private var taxKind = ""
     /// Left out of target plans: something used, not invested in.
     @State private var notInvestable = false
+    /// What a fund that spans several kinds of asset is made of, as typed:
+    /// "US stocks 55%; Developed markets stocks 30%".
+    @State private var countsAs = ""
 
     @State private var check: SymbolCheck?
     @State private var checking = false
@@ -365,7 +368,7 @@ struct HoldingEditor: View {
         let fields = [kind.rawValue, "\(preset)", symbol, name, value, formula, currency, assetType, subtype, theme,
                       "\(debt)", principal, opened, maturity, coupon, frequency, identifier, rate, propertyDate,
                       propertyPaid, income, securedBy, payYield, payDividend,
-                      payMonths.sorted().map(String.init).joined(separator: ","), "\(paysNothing)", taxKind, "\(notInvestable)"]
+                      payMonths.sorted().map(String.init).joined(separator: ","), "\(paysNothing)", taxKind, "\(notInvestable)", countsAs]
         let entries = lots.map {
             [$0.quantity, $0.date, $0.cost, $0.account, $0.owner, $0.share, $0.note, $0.count, $0.weight, $0.unit, $0.karat]
                 .joined(separator: "\u{1F}")
@@ -377,7 +380,7 @@ struct HoldingEditor: View {
     /// preset, a type or a currency is not writing: those are a click to redo.
     private var hasText: Bool {
         let fields = [symbol, name, value, formula, theme, principal, opened, maturity, coupon, frequency, identifier,
-                      rate, propertyDate, propertyPaid, income, payYield, payDividend]
+                      rate, propertyDate, propertyPaid, income, payYield, payDividend, countsAs]
         let entries = lots.flatMap { [$0.quantity, $0.date, $0.cost, $0.share, $0.note, $0.count, $0.weight, $0.karat, $0.owner] }
         return (fields + entries).contains { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
     }
@@ -750,6 +753,12 @@ struct HoldingEditor: View {
                 Chip(title: notInvestable ? "Left out of target plans" : "Leave out of target plans", selected: notInvestable) { notInvestable.toggle() }
                     .help("For what you use and do not invest in: a home you live in, a car, personal items")
             }
+            if !debt && !isDebt && !isGold {
+                VStack(alignment: .leading, spacing: 6) {
+                    Field(label: "Counts as, in target plans", text: $countsAs, prompt: "Optional: US stocks 55%; Developed markets stocks 30%")
+                    hint("For a fund that holds several kinds of asset, such as a global fund. Name each part by a subtype or an asset type with its share, separated by semicolons. Each part is placed in your target plans as if it were held on its own; whatever is left over counts as the subtype above.")
+                }
+            }
             // For the tax estimate. A debt and gold pay nothing to tax.
             if !debt && !isDebt && !isGold {
                 VStack(alignment: .leading, spacing: 7) {
@@ -816,6 +825,28 @@ struct HoldingEditor: View {
     private func paid() throws -> (yield: Double?, dividend: Double?, months: [UInt32]) {
         if paysNothing { return (0, nil, []) }
         return (try payNumber(payYield, "yield"), try payNumber(payDividend, "dividend"), payMonths.sorted())
+    }
+
+    /// The parts as text, for the field.
+    private static func countsText(_ parts: [CountsAs]) -> String {
+        parts.map { "\($0.label) \(plain($0.pct))%" }.joined(separator: "; ")
+    }
+
+    /// What the holding counts as, as typed. Empty for a debt or gold.
+    private func countedParts() throws -> [CountsAs] {
+        let typed = countsAs.trimmingCharacters(in: .whitespacesAndNewlines)
+        if typed.isEmpty || debt || isDebt || isGold { return [] }
+        let parts = parseCounts(text: typed)
+        // Every piece typed must have been understood.
+        let pieces = typed.split(whereSeparator: { ";,\n".contains($0) })
+            .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        guard !parts.isEmpty, parts.count == pieces.count else {
+            throw FormError("Write what it counts as like this: US stocks 55%; Developed markets stocks 30%.")
+        }
+        if parts.reduce(0, { $0 + $1.pct }) > 100.0001 {
+            throw FormError("The parts it counts as add up to more than 100%.")
+        }
+        return parts
     }
 
     /// A number typed in one of the income fields, or nil when it is empty.
@@ -1271,6 +1302,7 @@ struct HoldingEditor: View {
         debt = holding.debt
         taxKind = holding.taxKind
         notInvestable = holding.notInvestable
+        countsAs = Self.countsText(holding.countsAs)
         if preset == .plain {
             paysNothing = holding.yieldPct == 0 && holding.dividend == nil
             payYield = paysNothing ? "" : holding.yieldPct.map(plain) ?? ""
@@ -1424,6 +1456,7 @@ struct HoldingEditor: View {
             payMonths: paysIncome ? try paid().months : [],
             taxKind: taxKind.isEmpty ? nil : taxKind,
             notInvestable: notInvestable && !debt && !isDebt,
+            countsAs: try countedParts(),
             bond: isBond || isDeposit ? try bondTerms() : nil,
             securedBy: isMortgage && !securedBy.isEmpty ? securedBy : nil
         )
@@ -1442,6 +1475,8 @@ struct HoldingEditor: View {
         if (debt || isDebt) != holding.debt { changes.debt = debt || isDebt }
         if taxKind != holding.taxKind { changes.taxKind = taxKind }
         if notInvestable != holding.notInvestable { changes.notInvestable = notInvestable }
+        let parts = try countedParts()
+        if parts != holding.countsAs { changes.countsAs = parts }
         if kind != .market, currency.uppercased() != holding.currency { changes.currency = currency }
         changes.price = try priceInput()
         if isBond || isDeposit {

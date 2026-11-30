@@ -175,6 +175,10 @@ pub struct HoldingChanges {
     /// Leaves the holding out of target allocations, or puts it back.
     #[uniffi(default = None)]
     pub not_investable: Option<bool>,
+    /// What a fund that spans several kinds of asset is made of. An empty
+    /// list clears it.
+    #[uniffi(default = None)]
+    pub counts_as: Option<Vec<crate::allocation::CountsAs>>,
     /// Makes the holding a bond, or replaces its terms.
     #[uniffi(default = None)]
     pub bond: Option<BondTerms>,
@@ -259,6 +263,7 @@ impl From<HoldingChanges> for HoldingPatch {
             pay_months: changes.pay_months,
             tax_kind: changes.tax_kind,
             not_investable: changes.not_investable,
+            counts_as: changes.counts_as,
             bond: patch(changes.bond, changes.clear_bond),
             secured_by: changes.secured_by,
         }
@@ -389,6 +394,13 @@ pub fn allocation(
     plan: crate::allocation::TargetPlan,
 ) -> crate::allocation::Allocation {
     crate::allocation::allocation(&view, &plan)
+}
+
+/// Reads what a holding counts as from text such as
+/// `US stocks 55%; Developed markets stocks 30%`.
+#[uniffi::export]
+pub fn parse_counts(text: String) -> Vec<crate::allocation::CountsAs> {
+    crate::allocation::parse_counts(&text)
 }
 
 /// A plan to start from: a group per asset type, at today's shares.

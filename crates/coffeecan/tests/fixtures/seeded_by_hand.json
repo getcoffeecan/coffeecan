@@ -13,7 +13,7 @@
     "index": 0,
     "gridProperties": {
      "rowCount": 10,
-     "columnCount": 24
+     "columnCount": 25
     }
    },
    "data": [
@@ -211,6 +211,14 @@
          },
          "effectiveValue": {
           "stringValue": "Outside targets"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Counts as"
+         },
+         "effectiveValue": {
+          "stringValue": "Counts as"
          }
         }
        ]
@@ -799,6 +807,15 @@
          "metadataId": 990000320,
          "metadataKey": "cc.col",
          "metadataValue": "not_investable"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 990000330,
+         "metadataKey": "cc.col",
+         "metadataValue": "counts_as"
         }
        ]
       }

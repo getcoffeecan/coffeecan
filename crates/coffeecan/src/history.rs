@@ -988,6 +988,7 @@ mod tests {
                     pay_months: Vec::new(),
                     tax_kind: Default::default(),
                     not_investable: false,
+                    counts_as: Vec::new(),
                     bond: None,
                     lots: vec![Lot {
                         pieces: None,

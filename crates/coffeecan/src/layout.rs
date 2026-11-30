@@ -126,6 +126,11 @@ pub const TABS: &[TabSpec] = &[
             // TRUE leaves the holding out of target allocations: something
             // used and not invested in, such as a home lived in or a car.
             col("not_investable", "Outside targets"),
+            // For a fund that spans several kinds of asset: what it is made
+            // of, such as `US stocks 55%; Developed markets stocks 30%`. Each
+            // part is placed in target plans as if it were that subtype or
+            // type; what is left over counts as the holding's own.
+            col("counts_as", "Counts as"),
         ],
     },
     TabSpec {

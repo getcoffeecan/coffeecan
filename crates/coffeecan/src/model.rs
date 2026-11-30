@@ -125,6 +125,8 @@ pub struct Holding {
     pub tax_kind: String,
     /// Left out of target allocations.
     pub not_investable: bool,
+    /// What a fund that spans several kinds of asset is made of.
+    pub counts_as: Vec<crate::allocation::CountsAs>,
     /// Set when the holding is a bond.
     pub bond: Option<Bond>,
     /// For a debt: the key of the holding it is secured by. Empty for none.
@@ -497,6 +499,7 @@ fn build_holding(reader: &Reader, row: &Row, id: &str, notices: &mut Vec<Notice>
         dividend: reader.number(row, "dividend", notices),
         pay_months: parse_months(&reader.text(row, "pay_months")),
         not_investable,
+        counts_as: crate::allocation::parse_counts(&reader.text(row, "counts_as")),
         tax_kind: Some(reader.text(row, "tax_kind").trim().to_ascii_lowercase())
             .filter(|kind| crate::tax::TAX_KINDS.contains(&kind.as_str()))
             .unwrap_or_default(),

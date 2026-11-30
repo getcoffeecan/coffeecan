@@ -26,6 +26,7 @@ usage: coffeecan <command>
   set HOLDING-ID field=value...
                                change a holding: key, name, type, subtype, theme, currency,
                                debt, manual, formula, ticker=true, yield, income, dividend, months, taxed, investable (false leaves it out of targets),
+                               counts (what a fund is made of: US stocks 55%; Bonds 20%),
                                secured (the key of what secures a debt; empty clears)
   rm HOLDING-ID                delete a holding and its lots
   add-lot HOLDING-ID QTY [YYYY-MM-DD] [COST] [ACCOUNT] [OWNER]
@@ -194,6 +195,9 @@ fn run(args: &[String]) -> Result<(), String> {
                 theme: get("theme").unwrap_or_default(),
                 debt: get("debt").is_some_and(|v| v == "true"),
                 not_investable: get("investable").is_some_and(|v| v == "false"),
+                counts_as: get("counts")
+                    .map(|v| coffeecan::allocation::parse_counts(&v))
+                    .unwrap_or_default(),
                 currency: get("currency"),
                 price: price_input(get("manual"), get("formula"))?.unwrap_or(if bond.is_some() {
                     PriceInput::Estimated
@@ -279,6 +283,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 theme: get("theme"),
                 debt: get("debt").map(|v| v == "true"),
                 not_investable: get("investable").map(|v| v == "false"),
+                counts_as: get("counts").map(|v| coffeecan::allocation::parse_counts(&v)),
                 currency: get("currency"),
                 price: price_input(get("manual"), get("formula"))?.or(ticker),
                 yield_pct: optional("yield")?,

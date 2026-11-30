@@ -75,6 +75,8 @@ pub struct NewHolding {
     pub tax_kind: Option<String>,
     /// Left out of target allocations.
     pub not_investable: bool,
+    /// What a fund that spans several kinds of asset is made of.
+    pub counts_as: Vec<crate::allocation::CountsAs>,
     /// Set to make the holding a bond.
     pub bond: Option<BondTerms>,
     /// For a debt: the key of the holding it is secured by.
@@ -123,6 +125,8 @@ pub struct HoldingPatch {
     /// How its income is taxed; an empty string lets the app decide again.
     pub tax_kind: Option<String>,
     pub not_investable: Option<bool>,
+    /// What the holding is made of; an empty list clears it.
+    pub counts_as: Option<Vec<crate::allocation::CountsAs>>,
     /// `Some(Some(terms))` makes the holding a bond or replaces its terms;
     /// `Some(None)` makes it a plain holding again.
     pub bond: Option<Option<BondTerms>>,
@@ -287,6 +291,28 @@ fn check_bond(terms: &BondTerms) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// What a holding is made of, as the sheet holds it. The parts must be
+/// named, above zero, and add up to no more than the whole.
+fn counts_cell(parts: &[crate::allocation::CountsAs]) -> Result<String> {
+    let mut total = 0.0;
+    for part in parts {
+        if part.label.trim().is_empty() {
+            return invalid("each part a holding counts as needs a name");
+        }
+        if !part.pct.is_finite() || part.pct <= 0.0 {
+            return invalid(format!(
+                "the share that counts as {} must be above zero",
+                part.label.trim()
+            ));
+        }
+        total += part.pct;
+    }
+    if total > 100.0 + 1e-6 {
+        return invalid("the parts a holding counts as add up to more than 100%");
+    }
+    Ok(crate::allocation::counts_cell(parts))
 }
 
 /// How income is taxed, as the sheet holds it: one of the known kinds.
@@ -577,6 +603,9 @@ pub fn add_holding(
     if new.not_investable {
         writer.set("not_investable", Cell::Bool(true));
     }
+    if !new.counts_as.is_empty() {
+        writer.set("counts_as", Cell::Text(&counts_cell(&new.counts_as)?));
+    }
     if let Some(code) = &currency {
         writer.set("currency", Cell::Text(code));
     }
@@ -651,6 +680,7 @@ fn blank_holding() -> Holding {
         pay_months: Vec::new(),
         tax_kind: Default::default(),
         not_investable: false,
+        counts_as: Vec::new(),
         bond: None,
         lots: Vec::new(),
     }
@@ -729,6 +759,13 @@ pub fn update_holding(
     }
     if let Some(debt) = patch.debt {
         writer.set("debt", if debt { Cell::Bool(true) } else { Cell::Blank });
+    }
+    if let Some(parts) = &patch.counts_as {
+        if parts.is_empty() {
+            writer.set("counts_as", Cell::Blank);
+        } else {
+            writer.set("counts_as", Cell::Text(&counts_cell(parts)?));
+        }
     }
     if let Some(out) = patch.not_investable {
         writer.set(
@@ -1404,6 +1441,7 @@ mod tests {
             pay_months: Vec::new(),
             tax_kind: Default::default(),
             not_investable: false,
+            counts_as: Vec::new(),
             bond: None,
         }
     }

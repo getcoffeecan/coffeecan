@@ -766,6 +766,7 @@ mod tests {
             currency_rate: Some(1.0),
             tax_kind: String::new(),
             not_investable: false,
+            counts_as: Vec::new(),
             bond: None,
             secured_by: None,
             lots,

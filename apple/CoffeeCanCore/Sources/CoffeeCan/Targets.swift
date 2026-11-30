@@ -414,7 +414,10 @@ private struct HeldLine: View {
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(holding.name).font(.system(size: 14)).foregroundStyle(Ink.text).lineLimit(1)
-                    if holding.loan > 0.5 {
+                    if holding.partPct < 99.95 {
+                        Text("\(holding.partPct.formatted(.number.precision(.fractionLength(0...1))))% of it counts here")
+                            .font(.system(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
+                    } else if holding.loan > 0.5 {
                         Text("worth \(Format.money(holding.value + holding.loan)), with \(Format.money(holding.loan)) owed on it")
                             .font(.system(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
                     }

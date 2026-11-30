@@ -42,6 +42,59 @@ pub struct TargetPlan {
     pub groups: Vec<TargetGroup>,
 }
 
+/// A part of a holding that counts as something else: a share of a global
+/// fund that is, in effect, US stocks.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct CountsAs {
+    /// An asset type or a subtype, as the plans name them.
+    pub label: String,
+    /// The share of the holding, as a percent.
+    pub pct: f64,
+}
+
+/// What a holding is made of, from a cell such as
+/// `US stocks 55%; Developed markets stocks 30%`. Parts are split by
+/// semicolons, commas or line breaks; a part with no label or no share
+/// above zero is passed over.
+pub fn parse_counts(text: &str) -> Vec<CountsAs> {
+    let mut parts: Vec<CountsAs> = Vec::new();
+    for piece in text.split([';', ',', '\n']) {
+        let piece = piece.trim().trim_end_matches('%').trim_end();
+        let Some(at) = piece.rfind(|c: char| !(c.is_ascii_digit() || c == '.')) else {
+            continue;
+        };
+        let (label, number) = piece.split_at(at + 1);
+        let label = label.trim().trim_end_matches([':', '=']).trim();
+        let Ok(pct) = number.parse::<f64>() else {
+            continue;
+        };
+        if label.is_empty() || !pct.is_finite() || pct <= 0.0 {
+            continue;
+        }
+        match parts
+            .iter_mut()
+            .find(|p| p.label.eq_ignore_ascii_case(label))
+        {
+            Some(found) => found.pct += pct,
+            None => parts.push(CountsAs {
+                label: label.to_string(),
+                pct,
+            }),
+        }
+    }
+    parts
+}
+
+/// The parts as the sheet holds them: `US stocks 55%; Bonds 20%`.
+pub fn counts_cell(parts: &[CountsAs]) -> String {
+    parts
+        .iter()
+        .map(|p| format!("{} {}%", p.label.trim(), p.pct))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
 /// The kinds of thing a group can name.
 pub const KINDS: &[&str] = &["type", "subtype", "holding"];
 
@@ -91,6 +144,9 @@ pub struct AllocationHolding {
     pub value: f64,
     /// The debt secured by it, when there is one.
     pub loan: f64,
+    /// The share of the holding that is in this group, as a percent: under
+    /// 100 when the holding counts as several things.
+    pub part_pct: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -186,22 +242,45 @@ pub fn unsecured_debts(view: &PortfolioView) -> f64 {
         .sum()
 }
 
-/// How exactly a group names a holding: 3 by itself, 2 by its subtype, 1 by
-/// its type, 0 not at all.
-fn claim(group: &TargetGroup, holding: &HoldingView) -> u8 {
+/// How exactly a group names a piece of a holding: 3 by the holding itself,
+/// 2 by its subtype, 1 by its type, 0 not at all. `counts_as` is what the
+/// piece counts as, when the holding is made of several things: it is read
+/// as a subtype first and as a type second, and the holding's own type
+/// still speaks for it when no group names the part.
+fn claim(group: &TargetGroup, holding: &HoldingView, counts_as: Option<&str>) -> u8 {
     let same = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
+    let subtype = counts_as.unwrap_or(&holding.subtype);
     group
         .includes
         .iter()
         .filter_map(|entry| entry.split_once(':'))
         .map(|(kind, label)| match kind {
             "holding" if same(label, &holding.key) || same(label, &holding.name) => 3,
-            "subtype" if !holding.subtype.trim().is_empty() && same(label, &holding.subtype) => 2,
+            "subtype" if !subtype.trim().is_empty() && same(label, subtype) => 2,
+            "type" if counts_as.is_some_and(|part| same(label, part)) => 2,
             "type" if same(label, &holding.asset_type) => 1,
             _ => 0,
         })
         .max()
         .unwrap_or(0)
+}
+
+/// A holding in pieces: each part it counts as with its share, then what is
+/// left over as the holding's own. The shares are fractions that add up to 1.
+fn pieces(holding: &HoldingView) -> Vec<(Option<&str>, f64)> {
+    let mut result = Vec::new();
+    let mut left = 1.0_f64;
+    for part in &holding.counts_as {
+        let share = (part.pct / 100.0).clamp(0.0, left);
+        if share > 0.0 {
+            result.push((Some(part.label.as_str()), share));
+            left -= share;
+        }
+    }
+    if left > 1e-9 {
+        result.push((None, left));
+    }
+    result
 }
 
 /// Where the portfolio stands against `plan`.
@@ -227,25 +306,36 @@ pub fn allocation(view: &PortfolioView, plan: &TargetPlan) -> Allocation {
             left_out += value;
             continue;
         }
-        // The most exact claim wins; the earlier group wins a tie.
-        let best = plan
-            .groups
-            .iter()
-            .enumerate()
-            .map(|(index, group)| (claim(group, holding), index))
-            .filter(|(strength, _)| *strength > 0)
-            .max_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
-        let row = match best {
-            Some((_, index)) => &mut rows[index],
-            None => &mut unassigned,
-        };
-        row.value += value;
-        row.holdings.push(AllocationHolding {
-            holding_id: holding.id.clone(),
-            name: display_name(holding),
-            value,
-            loan,
-        });
+        for (counts_as, share) in pieces(holding) {
+            // The most exact claim wins; the earlier group wins a tie.
+            let best = plan
+                .groups
+                .iter()
+                .enumerate()
+                .map(|(index, group)| (claim(group, holding, counts_as), index))
+                .filter(|(strength, _)| *strength > 0)
+                .max_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
+            let row = match best {
+                Some((_, index)) => &mut rows[index],
+                None => &mut unassigned,
+            };
+            row.value += value * share;
+            // Two parts of one holding can land in the same group.
+            match row.holdings.iter_mut().find(|h| h.holding_id == holding.id) {
+                Some(entry) => {
+                    entry.value += value * share;
+                    entry.loan += loan * share;
+                    entry.part_pct += share * 100.0;
+                }
+                None => row.holdings.push(AllocationHolding {
+                    holding_id: holding.id.clone(),
+                    name: display_name(holding),
+                    value: value * share,
+                    loan: loan * share,
+                    part_pct: share * 100.0,
+                }),
+            }
+        }
     }
 
     let total: f64 = rows.iter().map(|r| r.value).sum::<f64>() + unassigned.value;
@@ -371,6 +461,7 @@ mod tests {
             currency_rate: Some(1.0),
             tax_kind: String::new(),
             not_investable: false,
+            counts_as: Vec::new(),
             bond: None,
             secured_by: None,
             lots: Vec::new(),
@@ -459,6 +550,81 @@ mod tests {
         assert!(close(result.unassigned.value, 100_000.0));
         assert_eq!(result.unassigned.holdings[0].name, "Savings");
         assert!(result.unassigned.outside);
+    }
+
+    #[test]
+    fn a_fund_made_of_several_things_is_split_between_groups() {
+        let mut fund = holding("Global fund", "Stocks", "", 100_000.0);
+        fund.counts_as = parse_counts("US stocks 55%; Developed markets stocks: 30; Bonds 5%");
+        assert_eq!(
+            counts_cell(&fund.counts_as),
+            "US stocks 55%; Developed markets stocks 30%; Bonds 5%"
+        );
+        let view = PortfolioView {
+            view_currency: "USD".into(),
+            holdings: vec![fund, holding("VTI", "Stocks", "US stocks", 100_000.0)],
+            ..Default::default()
+        };
+        let detailed = TargetPlan {
+            name: "Detailed".into(),
+            groups: vec![
+                group("US", 50.0, 20.0, &["subtype:US stocks"]),
+                group(
+                    "Developed",
+                    20.0,
+                    20.0,
+                    &["subtype:Developed markets stocks"],
+                ),
+                group("Other stocks", 20.0, 20.0, &["type:Stocks"]),
+                group("Fixed income", 10.0, 20.0, &["type:Bonds"]),
+            ],
+        };
+        let result = allocation(&view, &detailed);
+        let values: Vec<(&str, f64)> = result
+            .rows
+            .iter()
+            .map(|r| (r.group.as_str(), r.value.round()))
+            .collect();
+        // 55, 30 and 5 thousand go where they count; the 10 left over is
+        // the fund's own, placed by its type.
+        assert_eq!(
+            values,
+            vec![
+                ("US", 155_000.0),
+                ("Developed", 30_000.0),
+                ("Other stocks", 10_000.0),
+                ("Fixed income", 5_000.0),
+            ]
+        );
+        let part = &result.rows[0].holdings[1];
+        assert_eq!(part.name, "Global fund");
+        assert!(close(part.part_pct, 55.0));
+        assert!(close(result.unassigned.value, 0.0));
+
+        // A plan that only knows types: the stock parts follow the fund's
+        // type, the bond part goes to bonds.
+        let simple = TargetPlan {
+            name: "Simple".into(),
+            groups: vec![
+                group("Equity", 90.0, 20.0, &["type:Stocks"]),
+                group("Fixed income", 10.0, 20.0, &["type:Bonds"]),
+            ],
+        };
+        let result = allocation(&view, &simple);
+        assert!(close(result.rows[0].value, 195_000.0));
+        assert!(close(result.rows[0].holdings.len() as f64, 2.0));
+        assert!(close(result.rows[1].value, 5_000.0));
+        // A plan that names the fund itself takes all of it.
+        let whole = TargetPlan {
+            name: "Whole".into(),
+            groups: vec![
+                group("The fund", 50.0, 20.0, &["holding:Global fund"]),
+                group("US", 50.0, 20.0, &["subtype:US stocks"]),
+            ],
+        };
+        let result = allocation(&view, &whole);
+        assert!(close(result.rows[0].value, 100_000.0));
+        assert!(close(result.rows[0].holdings[0].part_pct, 100.0));
     }
 
     #[test]
