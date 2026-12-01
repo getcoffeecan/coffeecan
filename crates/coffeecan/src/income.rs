@@ -353,7 +353,11 @@ fn rhythm(holding: &HoldingView) -> Option<(i64, i64, i64)> {
         .filter_map(|paid| dates::parse_iso(&paid.date))
         .collect();
     days.sort_unstable();
-    days.dedup();
+    // One a month, the latest: a holding in several accounts is paid in each,
+    // days apart, and that is still one payment for the rhythm.
+    days.reverse();
+    days.dedup_by_key(|day| month_of(*day));
+    days.reverse();
     if days.len() < 3 {
         return None;
     }
@@ -448,7 +452,16 @@ pub fn expected_payments(view: &PortfolioView, since: &str, today: i64) -> Vec<E
             let amount = match (&planned, last) {
                 (Some((amounts, _)), _) => amounts[index],
                 (None, Some(paid)) if held != 0.0 => {
-                    paid.amount * lots.iter().filter_map(|l| l.quantity).sum::<f64>() / held
+                    // What was paid last time was one account's, where it is noted with one.
+                    let of = parts
+                        .iter()
+                        .find(|(name, _)| {
+                            !name.is_empty() && name.eq_ignore_ascii_case(paid.note.trim())
+                        })
+                        .map(|(_, lots)| lots.iter().filter_map(|l| l.quantity).sum::<f64>())
+                        .filter(|quantity| *quantity != 0.0)
+                        .unwrap_or(held);
+                    paid.amount * lots.iter().filter_map(|l| l.quantity).sum::<f64>() / of
                 }
                 (None, Some(paid)) => paid.amount / parts.len() as f64,
                 (None, None) => continue,
@@ -479,10 +492,16 @@ pub fn expected_payments(view: &PortfolioView, since: &str, today: i64) -> Vec<E
             .distributions
             .iter()
             .rfind(|paid| dates::parse_iso(&paid.date) == Some(last));
-        for step in 1..=3 {
-            let due = months_on(last, months * step, by_day);
+        // The month last paid in comes first: where the holding is in several
+        // accounts, the ones not yet recorded for it are still to do.
+        for step in 0..=3 {
+            let due = if step == 0 {
+                last
+            } else {
+                months_on(last, months * step, by_day)
+            };
             // Asked about the day after it was due, and not before.
-            if due >= today || month_of(due) < first {
+            if (step > 0 && due >= today) || month_of(due) < first {
                 continue;
             }
             ask(holding, month_of(due), due, latest);
@@ -1300,6 +1319,68 @@ mod tests {
         single.distributions.clear();
         single.lots.truncate(1);
         assert_eq!(on_december_first(&single), vec![(String::new(), 48.0)]);
+    }
+
+    #[test]
+    fn recording_one_account_of_a_holding_with_a_rhythm_leaves_the_others() {
+        // A fund with no yield entered, paid monthly in two accounts before.
+        let mut fund = holding(
+            "Fund",
+            "Cash",
+            "manual",
+            1.0,
+            vec![
+                LotView {
+                    account: "Schwab".into(),
+                    ..lot(12_000.0, None, "")
+                },
+                LotView {
+                    account: "Fidelity".into(),
+                    ..lot(6_000.0, None, "")
+                },
+            ],
+        );
+        let paid = |date: &str, amount: f64, note: &str| crate::valuation::Distribution {
+            date: date.into(),
+            amount,
+            kind: "interest".into(),
+            note: note.into(),
+        };
+        fund.distributions = vec![
+            paid("2026-08-31", 72.0, ""),
+            paid("2026-09-30", 72.0, ""),
+            paid("2026-10-30", 48.0, "Schwab"),
+            paid("2026-10-31", 24.0, "Fidelity"),
+        ];
+        let asked = |fund: &HoldingView, day: &str| -> Vec<(String, String, f64)> {
+            let view = PortfolioView {
+                view_currency: "USD".into(),
+                holdings: vec![fund.clone()],
+                ..Default::default()
+            };
+            expected_payments(&view, "2026-09", dates::parse_iso(day).unwrap())
+                .into_iter()
+                .map(|p| (p.account, p.month, p.amount))
+                .collect()
+        };
+        // November's is asked about for both, each at its own share.
+        assert_eq!(
+            asked(&fund, "2026-12-02"),
+            vec![
+                ("Fidelity".to_string(), "2026-11".to_string(), 24.0),
+                ("Schwab".to_string(), "2026-11".to_string(), 48.0)
+            ]
+        );
+        // One of them recorded, even today: the other stays.
+        fund.distributions.push(paid("2026-12-02", 49.0, "Schwab"));
+        let left = asked(&fund, "2026-12-02");
+        assert_eq!(left.len(), 1, "{left:?}");
+        assert_eq!(left[0].0, "Fidelity");
+        assert_eq!(left[0].2, 24.5);
+        // Both recorded: nothing more until the next is due.
+        fund.distributions
+            .push(paid("2026-12-02", 24.5, "Fidelity"));
+        assert!(asked(&fund, "2026-12-02").is_empty());
     }
 
     #[test]
