@@ -1,0 +1,236 @@
+// How the assets have done: the money-weighted return, the gain, and value
+// against the money put in, in total and cut any way.
+
+package app.coffeecan
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import java.time.LocalDate
+import uniffi.coffeecan.Measure
+import uniffi.coffeecan.PerformanceChart
+import uniffi.coffeecan.PerformanceQuery
+import uniffi.coffeecan.PortfolioView
+import uniffi.coffeecan.performance
+
+private val Periods = listOf("1M", "3M", "This year", "1Y", "3Y", "All")
+
+/** The day a period starts, or none for all of it. */
+private fun start(period: String): String? {
+    val today = LocalDate.now()
+    return when (period) {
+        "1M" -> today.minusMonths(1)
+        "3M" -> today.minusMonths(3)
+        "This year" -> today.withDayOfYear(1)
+        "1Y" -> today.minusYears(1)
+        "3Y" -> today.minusYears(3)
+        else -> null
+    }?.toString()
+}
+
+/** A yearly rate is only shown once there is a year to speak of. */
+private val Measure.yearly: Double? get() = if (days >= 365u) annualPct else null
+
+private fun since(measure: Measure): String {
+    val from = measure.since?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: return ""
+    var text = "since ${from.month.name.take(3).lowercase().replaceFirstChar { it.uppercase() }} ${from.year}"
+    if (measure.lots > 1u) text = "${measure.lots} lots, $text"
+    if (kotlin.math.abs(measure.income) >= 0.5) text += ", income ${Format.money(measure.income)}"
+    return text
+}
+
+private fun rates(measure: Measure): String =
+    listOfNotNull(measure.simplePct?.let { Format.percent(it) }, measure.yearly?.let { "${Format.percent(it)} a year" }).joinToString("  ·  ")
+
+@Composable
+fun PerformancePage(model: AppModel, view: PortfolioView) {
+    var period by remember { mutableStateOf(model.remembered("performance_period", "All")) }
+    var by by remember { mutableStateOf(model.remembered("performance_by", "Holding")) }
+    var open by remember { mutableStateOf(setOf<String>()) }
+    val history = model.history
+    val result = remember(view, history, period, by) {
+        performance(view, history, PerformanceQuery(start(period), Cuts.first { it.first == by }.second, emptyList()))
+    }
+    val total = result.total
+
+    Screen(model, "Performance") {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+            for (name in Periods) Pill(name, name == period) { period = name; model.remember("performance_period", name) }
+        }
+        Spacer(Modifier.height(14.dp))
+        // Over less than a year, the return so far; from a year on, per year.
+        val rate = total.yearly ?: total.periodPct ?: total.simplePct
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(rate?.let { Format.percent(it) } ?: "–", color = Ink.text, fontSize = 46.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-1.6).sp)
+            Column(Modifier.padding(start = 12.dp, bottom = 8.dp)) {
+                Text(if (total.yearly != null) "a year" else "so far", color = Ink.muted, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                total.since?.let { Text("since ${day(it)}", color = Ink.faint, fontSize = 13.sp) }
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        Halves({ Stat("Gain", Format.signedMoney(total.gain), color = tone(total.gain), modifier = it) },
+               { Stat("Of it, income", Format.money(total.income), modifier = it) })
+        Spacer(Modifier.height(16.dp))
+        Halves({ Stat("Return in all", total.simplePct?.let { p -> Format.percent(p) } ?: "–", modifier = it) },
+               { Stat("Money in", Format.money(total.moneyIn), modifier = it) })
+        Spacer(Modifier.height(16.dp))
+        Stat("Value now", Format.money(total.value))
+        Spacer(Modifier.height(10.dp))
+        result.coveredPct?.takeIf { it < 99.5 }?.let { Note("Covers ${String.format("%.0f", it)}% of your assets by value; the rest is listed at the end.") }
+        result.incomeSince?.let { from ->
+            Note(when {
+                result.incomeRecorded && result.incomeEstimated -> "Includes income since ${day(from)}: the payments you recorded, and for the rest an estimate from the yield, dividend, rent or coupon entered."
+                result.incomeRecorded -> "Includes the payments you recorded as received, from ${day(from)}."
+                else -> "Includes estimated income since ${day(from)}, from the yield, dividend, rent or coupon entered on each holding."
+            })
+        }
+        Note("Holdings you have sold are not included. Costs in other currencies are converted at today's rate.")
+
+        if (result.chart.dates.size >= 2) {
+            Spacer(Modifier.height(22.dp))
+            ValueChart(result.chart)
+        }
+
+        Spacer(Modifier.height(20.dp))
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+            Text("By", color = Ink.faint, fontSize = 14.sp, modifier = Modifier.padding(end = 6.dp))
+            for ((name, _) in Cuts) Pill(name, name == by) { by = name; open = setOf(); model.remember("performance_by", name) }
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            Eyebrow(by)
+            Eyebrow("Gain · Return")
+        }
+        Hairline()
+        for (group in result.groups) {
+            if (by == "Holding") {
+                for (row in group.holdings) {
+                    Entry(row.name, since(row.measure), Format.signedMoney(row.measure.gain), rates(row.measure), tone(row.measure.gain)) {
+                        model.holding = row.holdingId
+                    }
+                }
+            } else {
+                val shown = group.label in open
+                Entry((if (shown) "⌄  " else "›  ") + group.label.ifEmpty { "None" }, since(group.measure),
+                      Format.signedMoney(group.measure.gain), rates(group.measure), tone(group.measure.gain), strong = true) {
+                    open = if (shown) open - group.label else open + group.label
+                }
+                if (shown) for (row in group.holdings) {
+                    Entry(row.name, since(row.measure), Format.signedMoney(row.measure.gain), rates(row.measure), tone(row.measure.gain), inset = true) {
+                        model.holding = row.holdingId
+                    }
+                }
+            }
+            Hairline()
+        }
+        if (result.leftOut.isNotEmpty()) {
+            Section("Left out")
+            for (left in result.leftOut) {
+                Entry(left.name, when (left.reason) {
+                    "cash" -> "A cash balance with no date for when the money went in"
+                    "no_date" -> "No purchase date on a lot"
+                    "no_cost" -> "No cost on a lot"
+                    else -> "No value today"
+                }, Format.money(left.value)) { model.holding = left.holdingId }
+                Hairline()
+            }
+        }
+    }
+}
+
+/** Value against the money put in, and with the income counted so far where there is any. */
+@Composable
+private fun ValueChart(chart: PerformanceChart) {
+    val count = chart.dates.size
+    var touched by remember(count) { mutableStateOf<Int?>(null) }
+    val at = (touched ?: (count - 1)).coerceIn(0, count - 1)
+    val withIncome = chart.income.any { it >= 0.5 }
+    val ink = Ink.text
+    val muted = Ink.muted
+    val faint = Ink.faint
+    val up = Ink.up
+    Column {
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Key("Value", Format.money(chart.value[at]), ink)
+            Key("Money in", Format.money(chart.moneyIn[at]), muted)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.padding(top = 2.dp)) {
+            if (withIncome) Key("With income", Format.money(chart.value[at] + chart.income[at]), up)
+            Text(day(chart.dates[at]), color = Ink.muted, fontSize = 13.sp)
+        }
+        Spacer(Modifier.height(14.dp))
+        Canvas(
+            Modifier.fillMaxWidth().height(180.dp)
+                .pointerInput(count) {
+                    detectTapGestures(onPress = { place ->
+                        touched = Math.round(place.x / size.width * (count - 1))
+                        tryAwaitRelease()
+                        touched = null
+                    })
+                }
+                .pointerInput(count) {
+                    detectHorizontalDragGestures(onDragEnd = { touched = null }, onDragCancel = { touched = null }) { change, _ ->
+                        touched = Math.round(change.position.x / size.width * (count - 1))
+                    }
+                },
+        ) {
+            val top = chart.value.indices.map { chart.value[it] + if (withIncome) chart.income[it] else 0.0 }
+            val all = chart.value + chart.moneyIn + top
+            val low = all.min()
+            val span = (all.max() - low).takeIf { it > 0 } ?: 1.0
+            val step = size.width / (count - 1)
+            fun place(index: Int, value: Double) = Offset(index * step, (size.height * (1 - (value - low) / span)).toFloat())
+            fun line(values: List<Double>, color: Color, width: Float, dashed: Boolean = false) {
+                val path = Path()
+                values.forEachIndexed { i, v -> place(i, v).let { if (i == 0) path.moveTo(it.x, it.y) else path.lineTo(it.x, it.y) } }
+                drawPath(path, color, style = Stroke(width = width.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round,
+                    pathEffect = if (dashed) PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx())) else null))
+            }
+            line(chart.moneyIn, muted, 1.2f, dashed = true)
+            if (withIncome) line(top, up, 1.4f)
+            line(chart.value, ink, 1.8f)
+            touched?.let {
+                val spot = place(at, chart.value[at])
+                drawLine(faint, Offset(spot.x, 0f), Offset(spot.x, size.height), strokeWidth = 1.dp.toPx())
+                drawCircle(ink, radius = 4.dp.toPx(), center = spot)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Key(label: String, figure: String, color: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Canvas(Modifier.padding(end = 2.dp).height(2.dp).fillMaxWidth(0.04f)) { drawRect(color) }
+        Text(label, color = Ink.muted, fontSize = 13.sp)
+        Text(figure, color = Ink.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+    }
+}

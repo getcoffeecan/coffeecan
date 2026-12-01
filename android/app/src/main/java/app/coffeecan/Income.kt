@@ -1,0 +1,147 @@
+// What the holdings are expected to pay over the next twelve months, month
+// by month, in total and cut any way.
+
+package app.coffeecan
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import java.time.YearMonth
+import java.time.format.TextStyle
+import java.util.Locale
+import uniffi.coffeecan.IncomeQuery
+import uniffi.coffeecan.PortfolioView
+import uniffi.coffeecan.income
+
+/** "2027-01" as "Jan 2027". */
+private fun monthName(month: String, year: Boolean = true): String =
+    runCatching { YearMonth.parse(month) }.getOrNull()?.let {
+        it.month.getDisplayName(TextStyle.SHORT, Locale.getDefault()) + if (year) " ${it.year}" else ""
+    } ?: month
+
+@Composable
+fun IncomePage(model: AppModel, view: PortfolioView) {
+    var by by remember { mutableStateOf(model.remembered("income_by", "Holding")) }
+    var open by remember { mutableStateOf(setOf<String>()) }
+    // A month picked on the chart: the lists then show that month alone.
+    var picked by remember { mutableStateOf<Int?>(null) }
+    val result = remember(view, by) {
+        income(view, IncomeQuery(YearMonth.now().toString(), 12u, Cuts.first { it.first == by }.second, emptyList(), true))
+    }
+    fun amount(amounts: List<Double>, total: Double) = picked?.let { amounts.getOrNull(it) } ?: total
+
+    Screen(model, "Income") {
+        Eyebrow("Income")
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(Format.money(result.total), color = Ink.text, fontSize = 46.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-1.6).sp)
+            Column(Modifier.padding(start = 12.dp, bottom = 8.dp)) {
+                Text("expected", color = Ink.muted, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                Text("in the next 12 months", color = Ink.faint, fontSize = 13.sp)
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        Halves({ Stat("A month, on average", Format.money(result.total / 12), modifier = it) },
+               { Stat("Of your assets", if (view.assets > 0) String.format("%.1f%%", result.total / view.assets * 100) else "–", modifier = it) })
+        Spacer(Modifier.height(10.dp))
+        Note("A forecast from today's balances, rates, dividends and exchange rates, before tax. When something matures, what you paid for it is assumed to be put to work again at the rate it had.")
+        if (result.estimated) Note("Some of it is an estimate: income worked out from a yield, where the months are a guess.")
+
+        Spacer(Modifier.height(22.dp))
+        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(picked?.let { monthName(result.months[it]) } ?: "12 months", color = Ink.muted, fontSize = 13.sp)
+            Text(Format.money(amount(result.amounts, result.total)), color = Ink.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            if (picked != null) Text("Tap it again for the year", color = Ink.faint, fontSize = 12.sp)
+        }
+        Spacer(Modifier.height(10.dp))
+        Bars(result.amounts, picked) { picked = if (picked == it) null else it }
+        Row(Modifier.fillMaxWidth()) {
+            for (month in result.months) {
+                Text(monthName(month, year = false).take(1), color = Ink.faint, fontSize = 11.sp, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+            }
+        }
+
+        Spacer(Modifier.height(20.dp))
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+            Text("By", color = Ink.faint, fontSize = 14.sp, modifier = Modifier.padding(end = 6.dp))
+            for ((name, _) in Cuts) Pill(name, name == by) { by = name; open = setOf(); model.remember("income_by", name) }
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            Eyebrow(by)
+            Eyebrow(picked?.let { monthName(result.months[it]) } ?: "12 months")
+        }
+        Hairline()
+        for (group in result.groups) {
+            if (by == "Holding") {
+                for (row in group.holdings) {
+                    Entry(row.name, row.source + if (row.estimated) ", estimated" else "", Format.money(amount(row.amounts, row.total))) {
+                        model.holding = row.holdingId
+                    }
+                }
+            } else {
+                val shown = group.label in open
+                Entry((if (shown) "⌄  " else "›  ") + group.label.ifEmpty { "None" }, figure = Format.money(amount(group.amounts, group.total)), strong = true) {
+                    open = if (shown) open - group.label else open + group.label
+                }
+                if (shown) for (row in group.holdings) {
+                    Entry(row.name, row.source + if (row.estimated) ", estimated" else "", Format.money(amount(row.amounts, row.total)), inset = true) {
+                        model.holding = row.holdingId
+                    }
+                }
+            }
+            Hairline()
+        }
+        if (result.missing.isNotEmpty()) {
+            Section("Nothing known about what these pay")
+            for (missing in result.missing) {
+                Entry(missing.name, if (missing.wanting == "rate") "No interest rate entered" else "No dividend, yield or rent entered", Format.money(missing.value)) { model.holding = missing.holdingId }
+                Hairline()
+            }
+        }
+    }
+}
+
+/** A bar a month; a tap picks one. */
+@Composable
+private fun Bars(amounts: List<Double>, picked: Int?, pick: (Int) -> Unit) {
+    val ink = Ink.text
+    val faint = Ink.faint
+    val line = Ink.line
+    Canvas(Modifier.fillMaxWidth().height(140.dp).pointerInput(amounts.size) {
+        detectTapGestures { place -> pick((place.x / size.width * amounts.size).toInt().coerceIn(0, amounts.size - 1)) }
+    }) {
+        val high = amounts.maxOrNull()?.takeIf { it > 0 } ?: 1.0
+        val slot = size.width / amounts.size
+        val width = slot * 0.56f
+        drawLine(line, Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = 1.dp.toPx())
+        amounts.forEachIndexed { i, amount ->
+            val tall = (size.height * (amount / high)).toFloat().coerceAtLeast(if (amount > 0) 2.dp.toPx() else 0f)
+            drawRoundRect(if (picked == null || picked == i) ink else faint, Offset(i * slot + (slot - width) / 2, size.height - tall),
+                          Size(width, tall), CornerRadius(3.dp.toPx()))
+        }
+    }
+}

@@ -46,6 +46,18 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     /** The history could not be read this time: the page goes without its chart. */
     var historyMissing by mutableStateOf(false)
         private set
+    /** The page showing, one of Pages. */
+    var page by mutableStateOf("Overview")
+        private set
+    /** Whether the menu is up. */
+    var menu by mutableStateOf(false)
+
+    fun show(page: String) {
+        this.page = page
+        holding = null
+        menu = false
+    }
+
     /** The holding whose page is open over the current view, by id. */
     var holding by mutableStateOf<String?>(null)
     var spreadsheet by mutableStateOf<SpreadsheetRef?>(null)
@@ -209,6 +221,17 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             }.onFailure { historyMissing = history == null }
         }
     }
+
+    /**
+     * The month payments are asked about from, `YYYY-MM`: the month this device first showed them, so that
+     * a new install does not ask about the past. A development run looks one month back.
+     */
+    val promptsSince: String
+        get() {
+            val now = java.time.YearMonth.now()
+            if (development) return now.minusMonths(1).toString()
+            return settings.getString("prompts_since", null) ?: now.toString().also { settings.edit().putString("prompts_since", it).apply() }
+        }
 
     /** A choice the app remembers between launches (a development run starts from the defaults). */
     fun remembered(key: String, fallback: String): String =

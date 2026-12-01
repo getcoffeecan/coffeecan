@@ -116,14 +116,6 @@ fun HoldingPage(model: AppModel, view: PortfolioView, holding: HoldingView) {
     }
 }
 
-@Composable
-private fun Section(title: String) {
-    Spacer(Modifier.height(28.dp))
-    Eyebrow(title)
-    Spacer(Modifier.height(8.dp))
-    Hairline()
-}
-
 /** A name and its value on one line. */
 @Composable
 private fun Fact(label: String, value: String) {

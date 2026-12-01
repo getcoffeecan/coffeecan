@@ -77,11 +77,11 @@ fun Halves(left: @Composable (Modifier) -> Unit, right: @Composable (Modifier) -
 }
 
 /** One row under a grouping: a holding, or the part of one in an account. */
-private data class Entry(val holding: HoldingView, val value: Double?, val gain: Double?, val gainPct: Double?,
+private data class Part(val holding: HoldingView, val value: Double?, val gain: Double?, val gainPct: Double?,
                          val today: Double?, val todayPct: Double?)
 
 private fun entry(holding: HoldingView) =
-    Entry(holding, holding.value, holding.gain, holding.gainPct, holding.dayChange, holding.dayChangePct)
+    Part(holding, holding.value, holding.gain, holding.gainPct, holding.dayChange, holding.dayChangePct)
 
 private val Groupings = listOf("Asset type", "Subtype", "Theme", "Account", "Owner", "Tax", "Holding")
 private val Sorts = listOf("Value", "Gain", "Today")
@@ -96,7 +96,7 @@ private fun lines(view: PortfolioView, grouping: String): List<Line> = when (gro
 }
 
 /** What a group's line is made of. */
-private fun entries(view: PortfolioView, grouping: String, label: String): List<Entry> = when (grouping) {
+private fun entries(view: PortfolioView, grouping: String, label: String): List<Part> = when (grouping) {
     "Asset type" -> view.holdings.filter { it.assetType.trim() == label }.map(::entry)
     "Subtype" -> view.holdings.filter { it.subtype.trim() == label }.map(::entry)
     "Theme" -> view.holdings.filter { it.theme.trim() == label }.map(::entry)
@@ -109,7 +109,7 @@ private fun entries(view: PortfolioView, grouping: String, label: String): List<
                 else -> it.taxTreatment
             }.trim() == label
         }.mapNotNull { part ->
-            byId[part.holdingId]?.let { Entry(it, part.value, part.gain, part.gainPct, part.dayChange, part.dayChangePct) }
+            byId[part.holdingId]?.let { Part(it, part.value, part.gain, part.gainPct, part.dayChange, part.dayChangePct) }
         }
     }
 }
@@ -138,21 +138,7 @@ fun Overview(model: AppModel, view: PortfolioView) {
     var sort by remember { mutableStateOf(model.remembered("sort", "Value")) }
     var open by remember { mutableStateOf(setOf<String>()) }
 
-    Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Overview", color = Ink.text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-            Row {
-                QuietButton(if (model.working) "Updating" else "Refresh") { model.refresh(force = true) }
-                if (!model.development) QuietButton("Sign out") { model.signOut() }
-            }
-        }
-        Hairline()
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 18.dp)) {
-            model.problem?.let {
-                Text(it, color = Ink.alert, fontSize = 13.sp)
-                Spacer(Modifier.height(14.dp))
-            }
+    Screen(model, "Overview") {
             Eyebrow("Net worth")
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(Format.money(view.total.value), color = Ink.text, fontSize = 46.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-1.6).sp)
@@ -235,8 +221,6 @@ fun Overview(model: AppModel, view: PortfolioView) {
                 Text("${view.unvalued} holding${if (view.unvalued == 1u) "" else "s"} without a value ${if (view.unvalued == 1u) "is" else "are"} left out of the totals.",
                      color = Ink.muted, fontSize = 13.sp)
             }
-            Spacer(Modifier.height(30.dp))
-        }
     }
 }
 
@@ -255,7 +239,7 @@ private fun Figures(value: Double?, change: Double?, pct: Double?, size: Int) {
 }
 
 @Composable
-private fun HoldingRow(row: Entry, sort: String, open: () -> Unit) {
+private fun HoldingRow(row: Part, sort: String, open: () -> Unit) {
     val holding = row.holding
     Row(Modifier.fillMaxWidth().clickable(onClick = open).padding(vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = 12.dp)) {

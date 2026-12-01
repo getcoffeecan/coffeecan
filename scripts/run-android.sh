@@ -2,6 +2,7 @@
 # Builds the Android app and runs it in the emulator on the development sheet
 # (the CLI's token and current spreadsheet, as COFFEECAN_DEV=1 does on the Mac).
 #   scripts/run-android.sh
+# SHOW=Review|Composition|Performance|Income opens on that page.
 # BUILD=0 runs what was built last time. SHOT=path.png also saves a screenshot
 # once the app has settled (WAIT=seconds, 12 by default). AVD=name picks the
 # emulator to start when none is running.
@@ -34,7 +35,7 @@ fi
 for NAME in token.json credentials.json current-sheet.json; do
   "$ADB" shell "run-as app.coffeecan sh -c 'cat > files/dev/$NAME'" < "$DEV/$NAME"
 done
-"$ADB" shell am start -n app.coffeecan/.MainActivity >/dev/null
+"$ADB" shell am start -n app.coffeecan/.MainActivity ${SHOW:+--es show "$SHOW"} >/dev/null
 if [ -n "${SHOT:-}" ]; then
   sleep "${WAIT:-12}"
   "$ADB" exec-out screencap -p > "$SHOT"

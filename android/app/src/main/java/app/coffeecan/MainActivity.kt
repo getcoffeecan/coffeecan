@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 
 class MainActivity : ComponentActivity() {
@@ -25,6 +26,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         model.start()
+        // A development run can open on a page: scripts/run-android.sh with SHOW=Income.
+        if (savedInstanceState == null && model.development) {
+            intent.getStringExtra("show")?.let { asked -> Pages.firstOrNull { it.equals(asked, ignoreCase = true) }?.let(model::show) }
+        }
         setContent { Root(model) }
     }
 }
@@ -54,7 +59,15 @@ private fun Root(model: AppModel) {
                 when {
                     view != null -> {
                         val holding = model.holding?.let { id -> view.holdings.firstOrNull { it.id == id } }
-                        if (holding != null) HoldingPage(model, view, holding) else Overview(model, view)
+                        when {
+                            model.menu -> Menu(model, remember(view) { dueCount(view, model.promptsSince) })
+                            holding != null -> HoldingPage(model, view, holding)
+                            model.page == "Review" -> ReviewPage(model, view)
+                            model.page == "Composition" -> CompositionPage(model, view)
+                            model.page == "Performance" -> PerformancePage(model, view)
+                            model.page == "Income" -> IncomePage(model, view)
+                            else -> Overview(model, view)
+                        }
                     }
                     model.problem != null -> Problem(model)
                     else -> Loading("Reading your spreadsheet")
