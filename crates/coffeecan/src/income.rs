@@ -428,8 +428,7 @@ pub fn expected_payments(view: &PortfolioView, since: &str, today: i64) -> Vec<E
         let latest = holding
             .distributions
             .iter()
-            .filter(|paid| dates::parse_iso(&paid.date) == Some(last))
-            .next_back();
+            .rfind(|paid| dates::parse_iso(&paid.date) == Some(last));
         for step in 1..=3 {
             let due = months_on(last, months * step, by_day);
             let month = month_of(due);
