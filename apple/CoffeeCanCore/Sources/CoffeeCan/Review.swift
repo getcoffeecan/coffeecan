@@ -354,9 +354,12 @@ struct ReviewView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(payment.name).font(.ui(size: 14, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
                 // A holding in several accounts has a line for each, to enter as each statement shows it.
-                Text(payment.account.isEmpty ? "\(what) due in \(month). How much arrived?" : "\(what) due in \(month)  ·  \(payment.account)")
+                // The account comes first, so a long name loses its end and not the whole of it.
+                Text(payment.account.isEmpty ? "\(what) due in \(month). How much arrived?" : "\(payment.account)  ·  \(what) due in \(month)")
                     .font(.ui(size: 12)).foregroundStyle(Ink.muted).lineLimit(Device.phone ? 2 : 1)
             }
+            .help(payment.account.isEmpty ? "\(payment.name): \(what.lowercased()) due in \(month)"
+                  : "\(payment.name) in \(payment.account): \(what.lowercased()) due in \(month)")
             if Device.phone {
                 // Beside the name: the line of fields below has no room for it.
                 Spacer(minLength: 4)
