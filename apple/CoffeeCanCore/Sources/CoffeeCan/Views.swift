@@ -285,8 +285,8 @@ struct PortfolioScreen: View {
     /// Counts clicks beside the holding editor, which asks before it closes.
     @State private var closeRequests = 0
 
-    /// The holding whose page is open, by id. On the Mac a click on a holding
-    /// opens its page to read; the editor is a button on it.
+    /// The holding whose page is open, by id. A click on a holding opens its
+    /// page to read; the editor is a button on it.
     @State private var detail: String?
     /// The phone's menu: the sidebar, slid in from the left.
     @State private var showingMenu = false
@@ -313,7 +313,9 @@ struct PortfolioScreen: View {
                     .ignoresSafeArea()
                     .onTapGesture { showingMenu = false }
                     .transition(.opacity)
-                Sidebar(section: $section, owner: $owner, showingAccount: $showingAccount) {
+                // Picking a view, even the one already open, leaves a holding's page.
+                Sidebar(section: Binding(get: { section }, set: { section = $0; detail = nil; showingMenu = false }),
+                        owner: $owner, showingAccount: $showingAccount) {
                     showingAccount = false
                     showingMenu = false
                     showingAccounts = true
@@ -462,13 +464,14 @@ struct PortfolioScreen: View {
             if let shown {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        TopBar(add: { editing = .new })
+                        // A phone has its bar fixed above the page.
+                        if !Device.phone { TopBar(add: { editing = .new }) }
                         HoldingPage(holding: shown.holding, view: shown.view, from: section.rawValue,
                                     back: { detail = nil }, edit: { change(shown.holding.id) }, open: { detail = $0 })
-                            .padding(.top, 14)
+                            .padding(.top, Device.phone ? 6 : 14)
                     }
                     .frame(maxWidth: 900)
-                    .padding(.horizontal, 48)
+                    .padding(.horizontal, Device.phone ? Device.gutter : 48)
                     .padding(.bottom, 48)
                     .frame(maxWidth: .infinity)
                 }
@@ -524,12 +527,9 @@ struct PortfolioScreen: View {
         .simultaneousGesture(TapGesture().onEnded { if showingAccount { showingAccount = false } }, including: showingAccount ? .all : .subviews)
     }
 
-    /// Opens a holding: its page to read on the Mac, the editor on a phone,
-    /// which has no page for it yet.
+    /// Opens a holding's page, to read. The editor is a button on it.
     private func edit(_ holdingID: String) {
-        if Device.phone {
-            change(holdingID)
-        } else if model.view?.holdings.contains(where: { $0.id == holdingID }) == true {
+        if model.view?.holdings.contains(where: { $0.id == holdingID }) == true {
             detail = holdingID
         }
     }

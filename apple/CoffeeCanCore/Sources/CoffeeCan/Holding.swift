@@ -96,16 +96,19 @@ struct HoldingPage: View {
 
             if let shown = charts.contains(chart) ? chart : charts.first {
                 VStack(alignment: .leading, spacing: 10) {
-                    HStack {
+                    // On a phone the two rows of tabs do not fit side by side.
+                    let layout = Device.phone ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout())
+                    layout {
                         if charts.count > 1 {
                             Tabs(options: charts.map { ($0, $0.rawValue) }, selection: Binding(get: { shown }, set: { chart = $0 }))
                                 .padding(.leading, -11)
                         } else {
                             Eyebrow(shown.rawValue)
                         }
-                        Spacer()
+                        if !Device.phone { Spacer() }
                         if shown != .income {
                             Tabs(options: ChartRange.allCases.map { ($0, $0.rawValue) }, selection: $range)
+                                .padding(.leading, Device.phone ? -11 : 0)
                         }
                     }
                     switch shown {
@@ -119,11 +122,13 @@ struct HoldingPage: View {
                 .id("\(model.hideBalances) \(shown.rawValue)")
             }
 
-            HStack(alignment: .top, spacing: 48) {
+            // Side by side, or one under the other on a phone.
+            let pair = Device.phone ? AnyLayout(VStackLayout(alignment: .leading, spacing: 30)) : AnyLayout(HStackLayout(alignment: .top, spacing: 48))
+            pair {
                 facts("Position", position(row))
                 facts("Details", details())
             }
-            .padding(.top, 38)
+            .padding(.top, Device.phone ? 30 : 38)
             .id(model.hideBalances)
 
             if let special = special(), !special.rows.isEmpty {
@@ -151,14 +156,14 @@ struct HoldingPage: View {
         return VStack(alignment: .leading, spacing: 10) {
             Eyebrow(labels.isEmpty ? (holding.debt ? "Debt" : "Holding") : labels.joined(separator: "  ·  "))
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(holding.name).font(.ui(size: 30, weight: .semibold)).tracking(-0.6).foregroundStyle(Ink.text).lineLimit(1)
+                Text(holding.name).font(.ui(size: Device.phone ? 24 : 30, weight: .semibold)).tracking(-0.6).foregroundStyle(Ink.text).lineLimit(1)
                 if holding.name != holding.key, !holding.key.isEmpty {
                     Text(holding.key).font(.ui(size: 15, weight: .medium)).foregroundStyle(Ink.faint).lineLimit(1)
                 }
             }
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(Format.money(holding.value.map { $0 * sign }))
-                    .font(.ui(size: 56, weight: .semibold)).tracking(-1.8).monospacedDigit().foregroundStyle(Ink.text)
+                    .font(.ui(size: Device.phone ? 42 : 56, weight: .semibold)).tracking(-1.8).monospacedDigit().foregroundStyle(Ink.text)
                     .lineLimit(1).minimumScaleFactor(0.5)
                 Text(view.viewCurrency).font(.ui(size: 18, weight: .medium)).foregroundStyle(Ink.faint)
             }
@@ -269,7 +274,7 @@ struct HoldingPage: View {
         VStack(alignment: .leading, spacing: 0) {
             Eyebrow(title).padding(.bottom, 8)
             Hairline()
-            if columns == 2 {
+            if columns == 2, !Device.phone {
                 // Two columns of the same facts, read down the first and then the second.
                 let half = (rows.count + 1) / 2
                 HStack(alignment: .top, spacing: 48) {
@@ -286,7 +291,7 @@ struct HoldingPage: View {
     private func factRow(_ fact: Fact) -> some View {
         VStack(spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Text(fact.label).font(.body13).foregroundStyle(Ink.muted)
+                Text(fact.label).font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 12)
                 if let action = fact.action {
                     Button(action: action) {
@@ -477,7 +482,7 @@ struct HoldingPage: View {
             ForEach(holding.scheduled, id: \.id) { lot in
                 HStack(spacing: 12) {
                     Text(lot.purchaseDate.map(Dates.show) ?? "No date").font(.ui(size: 14)).monospacedDigit().foregroundStyle(Ink.text)
-                        .frame(width: 110, alignment: .leading)
+                        .frame(width: Device.phone ? 92 : 110, alignment: .leading)
                     Text([lot.note, lot.fee ? "on top of the price" : "", lot.account.isEmpty ? lot.owner : lot.account].filter { !$0.isEmpty }.joined(separator: "  ·  "))
                         .font(.body13).foregroundStyle(Ink.muted).lineLimit(1)
                     Spacer(minLength: 12)
@@ -502,16 +507,36 @@ struct HoldingPage: View {
             HStack(spacing: 0) {
                 Eyebrow("Performance")
                 Spacer()
-                Eyebrow("Measured from").frame(width: PeriodColumn.from, alignment: .trailing)
-                Eyebrow("Start and added").frame(width: PeriodColumn.money, alignment: .trailing)
-                Eyebrow("Gain").frame(width: PeriodColumn.money, alignment: .trailing)
-                Eyebrow("Return").frame(width: PeriodColumn.rate, alignment: .trailing)
-                Eyebrow("A year").frame(width: PeriodColumn.rate, alignment: .trailing)
+                if !Device.phone {
+                    Eyebrow("Measured from").frame(width: PeriodColumn.from, alignment: .trailing)
+                    Eyebrow("Start and added").frame(width: PeriodColumn.money, alignment: .trailing)
+                    Eyebrow("Gain").frame(width: PeriodColumn.money, alignment: .trailing)
+                    Eyebrow("Return").frame(width: PeriodColumn.rate, alignment: .trailing)
+                    Eyebrow("A year").frame(width: PeriodColumn.rate, alignment: .trailing)
+                }
             }
             .padding(.bottom, 8)
             Hairline()
             ForEach(PerformancePeriod.allCases) { period in
                 let measure = period == .all ? everything : measured(from: period.start()).total
+                if Device.phone {
+                    // The columns do not fit: the figures go under the period.
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(Self.periodName(period)).font(.ui(size: 14, weight: period == .all ? .medium : .regular)).foregroundStyle(Ink.text)
+                            Spacer(minLength: 8)
+                            Text(measure.since.map { "from \(Dates.show($0))" } ?? "").font(.ui(size: 12)).monospacedDigit().foregroundStyle(Ink.muted)
+                        }
+                        HStack(alignment: .top, spacing: 8) {
+                            Mini(label: "Start and added", value: Format.money(measure.moneyIn), color: Ink.muted)
+                            Mini(label: "Gain", value: Format.signedMoney(measure.gain), color: Ink.change(measure.gain))
+                            Mini(label: "Return", value: measure.simplePct.map { Format.percent($0) } ?? "–")
+                            Mini(label: "A year", value: measure.shownAnnual.map { Format.percent($0) } ?? "–",
+                                 color: measure.shownAnnual == nil ? Ink.faint : Ink.text)
+                        }
+                    }
+                    .padding(.vertical, 10)
+                } else {
                 HStack(spacing: 0) {
                     Text(Self.periodName(period)).font(.ui(size: 14, weight: period == .all ? .medium : .regular)).foregroundStyle(Ink.text)
                     Spacer()
@@ -523,6 +548,7 @@ struct HoldingPage: View {
                     figure(measure.shownAnnual.map { Format.percent($0) } ?? "–", measure.shownAnnual == nil ? Ink.faint : Ink.text, PeriodColumn.rate)
                 }
                 .padding(.vertical, 9)
+                }
                 Hairline()
             }
             Text("A period starts from what the holding was worth on its first day, by the logged history, and adds what was bought since. The return weighs each amount by its date, and counts income where it is recorded or entered.")
@@ -571,6 +597,9 @@ struct HoldingPage: View {
             HStack(spacing: 0) {
                 Eyebrow(lotsTitle)
                 Spacer()
+                if Device.phone {
+                    Eyebrow(holding.debt ? "Owed" : "Value")
+                } else {
                 if countsUnits { Eyebrow(holding.bond != nil ? "Face" : "Quantity").frame(width: LotColumn.quantity, alignment: .trailing) }
                 Eyebrow(holding.debt ? "Amount" : "Cost").frame(width: LotColumn.money, alignment: .trailing)
                 Eyebrow(holding.debt ? "Owed" : "Value").frame(width: LotColumn.money, alignment: .trailing)
@@ -579,15 +608,44 @@ struct HoldingPage: View {
                     Eyebrow("Return").frame(width: LotColumn.rate, alignment: .trailing)
                     Eyebrow("A year").frame(width: LotColumn.rate, alignment: .trailing)
                 }
+                }
             }
             .padding(.bottom, 8)
             Hairline()
             ForEach(holding.lots, id: \.id) { lot in
                 let measured = row?.lots.first { $0.lotId == lot.id }
-                let measure = measured?.measure
-                let worth = measured?.value ?? holding.value.flatMap { value in
+                // A fee holds nothing: a gain and a return of its own would say nothing.
+                let measure = lot.fee ? nil : measured?.measure
+                let worth: Double? = lot.fee ? nil : measured?.value ?? holding.value.flatMap { value in
                     holding.quantity != 0 ? value * (lot.quantity ?? 0) / holding.quantity : nil
                 }
+                if Device.phone {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(lot.purchaseDate.map(Dates.show) ?? "No date").font(.ui(size: 14)).monospacedDigit()
+                                .foregroundStyle(lot.purchaseDate == nil ? Ink.faint : Ink.text)
+                            Spacer(minLength: 8)
+                            Text(Format.money(worth)).font(.ui(size: 14)).monospacedDigit().foregroundStyle(Ink.text)
+                        }
+                        let where_ = lotDetail(lot, measured)
+                        if !where_.isEmpty {
+                            Text(where_).font(.ui(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                        }
+                        HStack(alignment: .top, spacing: 8) {
+                            if countsUnits { Mini(label: holding.bond != nil ? "Face" : "Quantity", value: Format.quantity(lot.quantity ?? 0)) }
+                            Mini(label: holding.debt ? "Amount" : "Cost", value: lot.costBasis.map { Format.money($0) } ?? "–", color: Ink.muted)
+                            if !holding.debt {
+                                Mini(label: "Gain", value: measure.map { Format.signedMoney($0.gain) } ?? "–",
+                                     color: measure.map { Ink.change($0.gain) } ?? Ink.faint)
+                                Mini(label: "Return", value: measure?.simplePct.map { Format.percent($0) } ?? "–",
+                                     color: measure?.simplePct == nil ? Ink.faint : Ink.text)
+                                Mini(label: "A year", value: measure?.shownAnnual.map { Format.percent($0) } ?? "–",
+                                     color: measure?.shownAnnual == nil ? Ink.faint : Ink.text)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 10)
+                } else {
                 HStack(spacing: 0) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(lot.purchaseDate.map(Dates.show) ?? "No date").font(.ui(size: 14)).monospacedDigit()
@@ -608,11 +666,12 @@ struct HoldingPage: View {
                     }
                 }
                 .padding(.vertical, 8)
+                }
                 Hairline()
             }
             if holding.currency != view.viewCurrency, !holding.debt {
                 Text("Cost is in \(holding.currency), as entered. Value and gain are in \(view.viewCurrency).")
-                    .font(.ui(size: 12)).foregroundStyle(Ink.muted).padding(.top, 10)
+                    .font(.ui(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true).padding(.top, 10)
             }
         }
     }
@@ -658,7 +717,7 @@ struct HoldingPage: View {
                 ForEach(Array((showingAllPayments ? received : Array(received.prefix(6))).enumerated()), id: \.offset) { _, payment in
                     HStack(spacing: 12) {
                         Text(Dates.show(payment.date)).font(.ui(size: 14)).monospacedDigit().foregroundStyle(Ink.text)
-                            .frame(width: 110, alignment: .leading)
+                            .frame(width: Device.phone ? 92 : 110, alignment: .leading)
                         Text([payment.kind.capitalized, payment.note].filter { !$0.isEmpty }.joined(separator: "  ·  "))
                             .font(.body13).foregroundStyle(Ink.muted).lineLimit(1)
                         Spacer(minLength: 12)
@@ -763,11 +822,14 @@ private struct MonthBars: View {
         return long ? "\(Self.short[parts[1] - 1]) \(parts[0])" : Self.short[parts[1] - 1]
     }
 
+    /// How many months apart the names under the bars are: fewer fit on a phone.
+    private static var step: Int { Device.phone ? 6 : 3 }
+
     /// Under the bars: the month, with its year where a year is first seen.
     private func tick(_ index: Int) -> String {
         let month = months[index]
         let year = month.prefix(4)
-        let firstOfYear = index < 3 || months[index - 3].prefix(4) != year
+        let firstOfYear = index < Self.step || months[index - Self.step].prefix(4) != year
         let parts = month.split(separator: "-").compactMap { Int($0) }
         guard parts.count == 2, (1...12).contains(parts[1]) else { return month }
         return firstOfYear ? "\(Self.short[parts[1] - 1]) ’\(String(year.suffix(2)))" : Self.short[parts[1] - 1]
@@ -797,7 +859,7 @@ private struct MonthBars: View {
             .chartXScale(domain: Array(months.prefix(count)))
             .chartXAxis {
                 AxisMarks(values: Array(months.prefix(count))) { value in
-                    if let month = value.as(String.self), let index = months.firstIndex(of: month), index % 3 == 0 {
+                    if let month = value.as(String.self), let index = months.firstIndex(of: month), index % Self.step == 0 {
                         AxisValueLabel(centered: true) {
                             Text(tick(index)).font(.ui(size: 10)).foregroundStyle(Ink.faint)
                         }

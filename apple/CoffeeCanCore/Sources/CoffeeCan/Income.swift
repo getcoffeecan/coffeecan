@@ -530,7 +530,9 @@ private struct IncomeBars: View {
                     if let name = value.as(String.self), let index = months.firstIndex(of: name), index < numbers.count,
                        (index == 0 && !Device.phone) || numbers[index] % (Device.phone ? 6 : 3) == 0 {
                         AxisValueLabel(centered: true) {
-                            Text(numbers[index] % 12 == 0 ? Months.long(numbers[index]) : Months.short(numbers[index]))
+                            // A phone has room for the year alone where one begins.
+                            Text(numbers[index] % 12 != 0 ? Months.short(numbers[index])
+                                 : Device.phone ? String(numbers[index] / 12) : Months.long(numbers[index]))
                                 .font(.ui(size: 10)).foregroundStyle(Ink.faint)
                         }
                     }
