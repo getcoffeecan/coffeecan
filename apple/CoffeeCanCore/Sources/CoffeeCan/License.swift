@@ -133,6 +133,16 @@ final class License: ObservableObject {
         }
     }
 
+    /// The app's number in the App Store, for the redeem page.
+    static let storeID = "6841485268"
+
+    /// Opens the App Store's own page for redeeming an offer code. There is no
+    /// call that takes a code typed here: Apple does the redeeming, and what
+    /// it grants arrives as a purchase and unlocks the app like any other.
+    func redeemCode() {
+        if let url = URL(string: "https://apps.apple.com/redeem?ctx=offercodes&id=\(Self.storeID)") { openInBrowser(url) }
+    }
+
     // MARK: State
 
     func refresh() async {
@@ -263,9 +273,11 @@ struct PurchaseView: View {
                 }
                 .buttonStyle(PrimaryButtonStyle())
                 .disabled(license.busy)
-                HStack(spacing: 2) {
+                Flow(spacing: 2) {
                     Button("Restore purchase") { Task { await license.restore() } }
                         .buttonStyle(QuietButtonStyle()).disabled(license.busy)
+                    Button("Redeem a code") { license.redeemCode() }
+                        .buttonStyle(QuietButtonStyle())
                     Button(license.readOnly ? "Keep reading" : "Not now") { license.offering = false }
                         .buttonStyle(QuietButtonStyle())
                 }

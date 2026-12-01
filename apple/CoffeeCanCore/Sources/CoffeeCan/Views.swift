@@ -1127,6 +1127,7 @@ struct SettingsView: View {
                     Flow(spacing: 2) {
                         Button("Unlock Coffee Can") { license.offering = true }.buttonStyle(QuietButtonStyle(tint: Ink.text))
                         Button("Restore purchase") { Task { await license.restore() } }.buttonStyle(QuietButtonStyle())
+                        Button("Redeem a code") { license.redeemCode() }.buttonStyle(QuietButtonStyle())
                     }
                     .padding(.leading, -10)
                     if let problem = license.problem, !license.offering {
