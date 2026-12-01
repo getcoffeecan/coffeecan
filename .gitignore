@@ -61,3 +61,6 @@ media/
 apple/Resources/
 apple/iOS/Assets.xcassets/
 apple/macOS/Assets.xcassets/
+
+# Archives for the App Store and their build folders (scripts/archive-apple.sh)
+apple/archives/

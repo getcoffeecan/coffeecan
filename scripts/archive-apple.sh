@@ -20,7 +20,7 @@ mkdir -p archives
 
 archive() { # scheme, destination, name
   xcodebuild -project CoffeeCan.xcodeproj -scheme "$1" -configuration Release \
-    -destination "$2" -derivedDataPath "build/archive-$3" \
+    -destination "$2" -derivedDataPath "archives/derived-$3" \
     -archivePath "archives/CoffeeCan-$3-$BUILD.xcarchive" \
     CURRENT_PROJECT_VERSION="$BUILD" -allowProvisioningUpdates archive 2>&1 \
     | grep -E "error:|ARCHIVE (SUCCEEDED|FAILED)" | sort -u
