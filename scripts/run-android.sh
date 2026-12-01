@@ -26,6 +26,9 @@ if ! "$ADB" devices | grep -q "emulator-.*device$"; then
   until [ "$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do sleep 2; done
 fi
 
+# Only ever an emulator: a phone that is plugged in keeps its owner's sign-in.
+ANDROID_SERIAL=$("$ADB" devices | awk '/^emulator-.*device$/ { print $1; exit }')
+export ANDROID_SERIAL
 "$ADB" install -r android/app/build/outputs/apk/debug/app-debug.apk >/dev/null
 "$ADB" shell am force-stop app.coffeecan
 # The CLI's sign-in, into the app's own folder (a debug build lets run-as in).
