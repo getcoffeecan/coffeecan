@@ -78,3 +78,6 @@ if [ "$WHICH" != mac ]; then
   done
   xcrun simctl status_bar "$SIM" clear
 fi
+
+# Every picture flattened, and the trial banner on the first of each set.
+python3 scripts/banner-screenshot.py
