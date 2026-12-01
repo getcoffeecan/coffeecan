@@ -3,10 +3,12 @@
 
   apple/Resources/mark-light.png, mark-dark.png   the mark shown inside the app
   apple/Resources/AppIcon.icns                    the Mac app's icon
+  apple/iOS/Assets.xcassets/AppIcon.appiconset    the iPhone app's icon
 
 The results are committed, so this only needs running when the masters change.
 Needs Pillow (pip install pillow) and, for the icon, macOS's iconutil.
 """
+import json
 import pathlib
 import subprocess
 import tempfile
@@ -57,4 +59,19 @@ with tempfile.TemporaryDirectory() as work:
         icon.resize((points * 2, points * 2), Image.LANCZOS).save(iconset / f"icon_{points}x{points}@2x.png")
     subprocess.run(["iconutil", "-c", "icns", str(iconset), "-o", str(OUT / "AppIcon.icns")], check=True)
 
-print(f"wrote {OUT}/mark-light.png, mark-dark.png, AppIcon.icns")
+# The iPhone icon: one square of 1024 with no corners cut and nothing see-through,
+# which the phone rounds itself. The mark fills as much of it as it does of the
+# Mac's plate.
+square = Image.new("RGB", (big, big), ground)
+art = fitted(mark("mark-on-light.png"), 745 * 4)
+square.paste(art, ((big - art.width) // 2, (big - art.height) // 2), art)
+iconset = ROOT / "apple" / "iOS" / "Assets.xcassets" / "AppIcon.appiconset"
+iconset.mkdir(parents=True, exist_ok=True)
+square.resize((1024, 1024), Image.LANCZOS).save(iconset / "icon-1024.png", optimize=True)
+(iconset / "Contents.json").write_text(json.dumps({
+    "images": [{"filename": "icon-1024.png", "idiom": "universal", "platform": "ios", "size": "1024x1024"}],
+    "info": {"author": "xcode", "version": 1},
+}, indent=2) + "\n")
+(iconset.parent / "Contents.json").write_text(json.dumps({"info": {"author": "xcode", "version": 1}}, indent=2) + "\n")
+
+print(f"wrote {OUT}/mark-light.png, mark-dark.png, AppIcon.icns and {iconset}")

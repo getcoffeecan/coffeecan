@@ -24,6 +24,8 @@ targets:
         buildPhase: resources
       - path: Resources/mark-dark.png
         buildPhase: resources
+      # The app's icon (scripts/make-brand.py).
+      - path: iOS/Assets.xcassets
     postCompileScripts:
       # The builder's own iOS OAuth client, when there is one. Never committed.
       - name: Bundle the OAuth client
@@ -41,6 +43,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.coffeecan
         PRODUCT_NAME: Coffee Can
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         DEVELOPMENT_TEAM: NJSQ533MG8
         CODE_SIGN_STYLE: Automatic
         SWIFT_VERSION: "5.9"
