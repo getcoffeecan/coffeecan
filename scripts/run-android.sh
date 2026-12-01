@@ -28,6 +28,8 @@ fi
 "$ADB" install -r android/app/build/outputs/apk/debug/app-debug.apk >/dev/null
 "$ADB" shell am force-stop app.coffeecan
 # The CLI's sign-in, into the app's own folder (a debug build lets run-as in).
+# A read by the CLI first renews its token when that has run out.
+[ -x target/debug/coffeecan ] && [ "$DEV" = "$HOME/.config/coffee-can" ] && ./target/debug/coffeecan find >/dev/null 2>&1 || true
 "$ADB" shell run-as app.coffeecan mkdir -p files/dev
 for NAME in token.json credentials.json current-sheet.json; do
   "$ADB" shell "run-as app.coffeecan sh -c 'cat > files/dev/$NAME'" < "$DEV/$NAME"

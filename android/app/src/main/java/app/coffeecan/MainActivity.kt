@@ -52,7 +52,10 @@ private fun Root(model: AppModel) {
             Stage.Ready -> {
                 val view = model.view
                 when {
-                    view != null -> Overview(model, view)
+                    view != null -> {
+                        val holding = model.holding?.let { id -> view.holdings.firstOrNull { it.id == id } }
+                        if (holding != null) HoldingPage(model, view, holding) else Overview(model, view)
+                    }
                     model.problem != null -> Problem(model)
                     else -> Loading("Reading your spreadsheet")
                 }

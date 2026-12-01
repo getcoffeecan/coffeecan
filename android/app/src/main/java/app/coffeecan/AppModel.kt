@@ -20,6 +20,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.coffeecan.AccessTokens
 import uniffi.coffeecan.CoffeeCan
+import uniffi.coffeecan.History
 import uniffi.coffeecan.PortfolioView
 import uniffi.coffeecan.SpreadsheetRef
 
@@ -39,6 +40,14 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         private set
     var view by mutableStateOf<PortfolioView?>(null)
         private set
+    /** Net worth over time; arrives a little after the view. */
+    var history by mutableStateOf<History?>(null)
+        private set
+    /** The history could not be read this time: the page goes without its chart. */
+    var historyMissing by mutableStateOf(false)
+        private set
+    /** The holding whose page is open over the current view, by id. */
+    var holding by mutableStateOf<String?>(null)
     var spreadsheet by mutableStateOf<SpreadsheetRef?>(null)
         private set
     var problem by mutableStateOf<String?>(null)
@@ -137,6 +146,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         settings.edit().clear().apply()
         core = null
         view = null
+        history = null
+        holding = null
         spreadsheet = null
         problem = null
         stage = Stage.SignedOut
@@ -179,7 +190,32 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     fun refresh(force: Boolean = false) {
         val core = core ?: return
         val sheet = spreadsheet ?: return
-        run({ core.sync(sheet.id, force).view }) { view = it }
+        run({ core.sync(sheet.id, force).view }) {
+            view = it
+            updateHistory()
+        }
+    }
+
+    /** Logs today and reads the history. Quiet: the page is already up, and a failure leaves it without a chart. */
+    private fun updateHistory() {
+        val core = core ?: return
+        val sheet = spreadsheet ?: return
+        viewModelScope.launch {
+            historyMissing = false
+            runCatching { withContext(Dispatchers.IO) { core.updateHistory(sheet.id) } }.onSuccess {
+                if (spreadsheet?.id != sheet.id) return@onSuccess
+                history = it.history
+                view = it.view
+            }.onFailure { historyMissing = history == null }
+        }
+    }
+
+    /** A choice the app remembers between launches (a development run starts from the defaults). */
+    fun remembered(key: String, fallback: String): String =
+        if (development) fallback else settings.getString("choice_$key", fallback) ?: fallback
+
+    fun remember(key: String, value: String) {
+        if (!development) settings.edit().putString("choice_$key", value).apply()
     }
 
     /** Does the work off the main thread and hands the result back on it. */
@@ -190,7 +226,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             try {
                 then(withContext(Dispatchers.IO) { work() })
             } catch (error: Exception) {
-                problem = error.message ?: error.toString()
+                problem = (error.message ?: error.toString()).lineSequence().first()
                 if (stage == Stage.Finding) stage = Stage.SignedOut
             } finally {
                 working = false

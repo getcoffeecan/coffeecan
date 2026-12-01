@@ -1,0 +1,136 @@
+// A line over time, as the other apps draw it: one stroke, no axes, and a
+// finger along it reads off a day.
+
+package app.coffeecan
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+/** One day of a chart. */
+data class Point(val date: String, val value: Double)
+
+val Ranges = listOf("1M", "3M", "1Y", "All")
+
+/** The points of the range's last month, three months or year; all of them otherwise. */
+fun List<Point>.inRange(range: String): List<Point> {
+    val last = lastOrNull()?.let { runCatching { LocalDate.parse(it.date) }.getOrNull() } ?: return this
+    val from = when (range) {
+        "1M" -> last.minusMonths(1)
+        "3M" -> last.minusMonths(3)
+        "1Y" -> last.minusYears(1)
+        else -> return this
+    }.toString()
+    return filter { it.date >= from }
+}
+
+private val Day = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.getDefault())
+
+/** "2026-12-01" as "1 Dec 2026". */
+fun day(date: String?): String =
+    if (date.isNullOrEmpty()) "" else runCatching { LocalDate.parse(date.take(10)).format(Day) }.getOrDefault(date)
+
+/**
+ * The line, with the figure it stands at above it and the ranges under it.
+ * `figure` writes a value the way the page wants it read.
+ */
+@Composable
+fun LineChart(points: List<Point>, range: String, pick: (String) -> Unit, figure: (Double) -> String = { Format.money(it) }) {
+    val shown = points.inRange(range)
+    var touched by remember(shown.size, range) { mutableStateOf<Int?>(null) }
+    val at = shown.getOrNull(touched ?: (shown.size - 1))
+    val ink = Ink.text
+    val faint = Ink.faint
+    Column {
+        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(at?.let { figure(it.value) } ?: " ", color = Ink.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Text(day(at?.date), color = Ink.muted, fontSize = 13.sp)
+        }
+        Spacer(Modifier.height(14.dp))
+        if (shown.size < 2) {
+            Text("The chart fills in as days go by.", color = Ink.muted, fontSize = 13.sp, modifier = Modifier.padding(vertical = 40.dp))
+        } else {
+            Canvas(
+                Modifier.fillMaxWidth().height(170.dp)
+                    .pointerInput(shown.size) {
+                        detectTapGestures(onPress = { place ->
+                            touched = nearest(place.x, size.width.toFloat(), shown.size)
+                            tryAwaitRelease()
+                            touched = null
+                        })
+                    }
+                    .pointerInput(shown.size) {
+                        detectHorizontalDragGestures(
+                            onDragEnd = { touched = null }, onDragCancel = { touched = null },
+                        ) { change, _ -> touched = nearest(change.position.x, size.width.toFloat(), shown.size) }
+                    },
+            ) {
+                val low = shown.minOf { it.value }
+                val high = shown.maxOf { it.value }
+                val span = (high - low).takeIf { it > 0 } ?: 1.0
+                val step = size.width / (shown.size - 1)
+                fun place(index: Int) = Offset(index * step, (size.height * (1 - (shown[index].value - low) / span)).toFloat())
+                val path = Path()
+                shown.indices.forEach { i -> place(i).let { if (i == 0) path.moveTo(it.x, it.y) else path.lineTo(it.x, it.y) } }
+                drawPath(path, ink, style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+                touched?.let { i ->
+                    val spot = place(i.coerceIn(0, shown.size - 1))
+                    drawLine(faint, Offset(spot.x, 0f), Offset(spot.x, size.height), strokeWidth = 1.dp.toPx())
+                    drawCircle(ink, radius = 4.dp.toPx(), center = spot)
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+            for (name in Ranges) Pill(name, name == range) { pick(name) }
+        }
+    }
+}
+
+private fun nearest(x: Float, width: Float, count: Int): Int =
+    if (width <= 0f) 0 else ((x / width) * (count - 1)).let { Math.round(it) }.coerceIn(0, count - 1)
+
+/** One of a row of choices; the chosen one sits on a pill. */
+@Composable
+fun Pill(title: String, chosen: Boolean, action: () -> Unit) {
+    Text(
+        title,
+        color = if (chosen) Ink.text else Ink.muted,
+        fontSize = 14.sp,
+        fontWeight = FontWeight.Medium,
+        maxLines = 1,
+        modifier = Modifier.clip(RoundedCornerShape(50)).background(if (chosen) Ink.surface else androidx.compose.ui.graphics.Color.Transparent)
+            .clickable(onClick = action).padding(horizontal = 13.dp, vertical = 8.dp),
+    )
+}

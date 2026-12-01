@@ -41,6 +41,20 @@ class DevTokens(private val directory: File) : AccessTokens {
 
     /** Called by the core from a background thread, so it may wait for the network. */
     private fun refresh(refreshToken: String): Pair<String, Long> {
+        // The emulator's network drops a connection now and then: a dropped one is tried again.
+        var failure: java.io.IOException? = null
+        repeat(3) {
+            try {
+                return ask(refreshToken)
+            } catch (error: java.io.IOException) {
+                failure = error
+                Thread.sleep(800)
+            }
+        }
+        throw CoffeeCanException.Network("Google could not be reached to renew the sign-in: ${failure?.message}")
+    }
+
+    private fun ask(refreshToken: String): Pair<String, Long> {
         val client = runCatching {
             JSONObject(File(directory, "credentials.json").readText()).getJSONObject("installed")
         }.getOrNull() ?: throw CoffeeCanException.Auth("credentials.json is missing or is not a Desktop app client.")

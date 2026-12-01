@@ -48,6 +48,10 @@ object Format {
     fun signedMoney(value: Double?): String =
         if (value == null) "–" else (if (value.roundToLong() > 0) "+" else "") + money(value)
 
+    /** A price or a quantity: as many decimals as it has, up to `places`. */
+    fun number(value: Double?, places: Int = 2): String =
+        if (value == null) "–" else NumberFormat.getNumberInstance().apply { maximumFractionDigits = places }.format(value)
+
     fun percent(value: Double?): String =
         if (value == null) "" else (if (value > 0) "+" else "") + String.format("%.1f%%", value)
 }
