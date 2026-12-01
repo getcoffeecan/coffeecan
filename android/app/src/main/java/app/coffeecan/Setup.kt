@@ -20,6 +20,11 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -92,18 +97,35 @@ fun SignInScreen(model: AppModel) {
     }
 }
 
+/** What a field takes, which decides the keyboard. */
+enum class Typing { Words, Number, Date, Code }
+
 /** A plain field: a label over a filled box. */
 @Composable
-fun Field(label: String, text: String, prompt: String = "", change: (String) -> Unit) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (label.isNotEmpty()) Eyebrow(label)
+fun Field(label: String, text: String, prompt: String = "", modifier: Modifier = Modifier, typing: Typing = Typing.Words,
+          focused: ((Boolean) -> Unit)? = null, change: (String) -> Unit) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (label.isNotEmpty()) Eyebrow(label, maxLines = 1)
         Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Ink.surface).padding(horizontal = 12.dp, vertical = 12.dp)) {
-            if (text.isEmpty()) Text(prompt, color = Ink.faint, fontSize = 16.sp)
+            if (text.isEmpty()) Text(prompt, color = Ink.faint, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             BasicTextField(
                 value = text, onValueChange = change, singleLine = true,
                 textStyle = TextStyle(color = Ink.text, fontSize = 16.sp),
                 cursorBrush = SolidColor(Ink.text),
-                modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = when (typing) {
+                        Typing.Number -> KeyboardType.Decimal
+                        Typing.Date -> KeyboardType.Number
+                        else -> KeyboardType.Text
+                    },
+                    capitalization = when (typing) {
+                        Typing.Code -> KeyboardCapitalization.Characters
+                        Typing.Words -> KeyboardCapitalization.Sentences
+                        else -> KeyboardCapitalization.None
+                    },
+                    autoCorrect = false,
+                ),
+                modifier = Modifier.fillMaxWidth().then(if (focused != null) Modifier.onFocusChanged { focused(it.isFocused) } else Modifier),
             )
         }
     }
@@ -138,6 +160,7 @@ fun CreateSpreadsheetScreen(model: AppModel) {
         QuietButton("Sign out") { model.signOut() }
     }
 }
+
 
 @Composable
 fun Chip(title: String, selected: Boolean, action: () -> Unit) {

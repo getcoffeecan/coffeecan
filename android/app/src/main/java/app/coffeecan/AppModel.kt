@@ -55,6 +55,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     fun show(page: String) {
         this.page = page
         holding = null
+        editor = null
         menu = false
     }
 
@@ -197,6 +198,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         stage = Stage.Ready
         // What was read last time shows at once; the fresh read replaces it.
         view = runCatching { core.cachedView(sheet.id) }.getOrNull()
+        openAsked()
         refresh()
     }
 
@@ -205,6 +207,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         val sheet = spreadsheet ?: return
         run({ core.sync(sheet.id, force).view }) {
             view = it
+            openAsked()
             updateHistory()
         }
     }
@@ -235,6 +238,59 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         }
 
     // MARK: Changes
+
+    /** Development only: a holding to open the editor on once the portfolio is read, by name or symbol; "new" for the add form. */
+    var editing: String? = null
+
+    private fun openAsked() {
+        val asked = editing ?: return
+        val holdings = view?.holdings ?: return
+        editor = if (asked == "new") "new" else holdings.firstOrNull { it.name.equals(asked, true) || it.key.equals(asked, true) }?.id
+        editing = null
+    }
+
+    /** The holding editor: "new", a holding's id, or none when it is closed. */
+    var editor by mutableStateOf<String?>(null)
+
+    private suspend fun <T> call(work: (CoffeeCan, String) -> T): T {
+        val core = core ?: throw IllegalStateException("Not signed in.")
+        val sheet = spreadsheet ?: throw IllegalStateException("No spreadsheet is open.")
+        return withContext(Dispatchers.IO) { work(core, sheet.id) }
+    }
+
+    /** Shows the portfolio as a change left it. The history is read again where the change can move the past. */
+    private fun took(result: uniffi.coffeecan.SyncResult, history: Boolean = true) {
+        view = result.view
+        if (history) updateHistory()
+    }
+
+    suspend fun checkSymbol(symbol: String) = call { core, sheet -> core.checkSymbol(sheet, symbol) }
+
+    suspend fun addHolding(holding: uniffi.coffeecan.NewHolding, lots: List<uniffi.coffeecan.NewLot>) =
+        took(call { core, sheet -> core.addHolding(sheet, holding, lots) }.result)
+
+    suspend fun saveHolding(id: String, changes: uniffi.coffeecan.HoldingChanges, edits: List<uniffi.coffeecan.LotEdit>,
+                            added: List<uniffi.coffeecan.NewLot>, deleted: List<String>) =
+        took(call { core, sheet -> core.saveHolding(sheet, id, changes, edits, added, deleted) })
+
+    suspend fun saveDistributions(id: String, payments: List<uniffi.coffeecan.Distribution>) =
+        took(call { core, sheet -> core.saveDistributions(sheet, id, payments) }, history = false)
+
+    suspend fun closeLots(id: String, date: String, sales: List<uniffi.coffeecan.Sale>, note: String) =
+        took(call { core, sheet -> core.closeLots(sheet, id, date, sales, note) })
+
+    suspend fun deleteHolding(id: String) {
+        took(call { core, sheet -> core.deleteHolding(sheet, id) })
+        if (holding == id) holding = null
+    }
+
+    suspend fun addAccount(name: String, owner: String, taxTreatment: String) =
+        took(call { core, sheet -> core.addAccount(sheet, uniffi.coffeecan.NewAccount(name, owner, taxTreatment)) }.result, history = false)
+
+    suspend fun updateAccount(id: String, changes: uniffi.coffeecan.AccountChanges) =
+        took(call { core, sheet -> core.updateAccount(sheet, id, changes) })
+
+    suspend fun deleteAccount(id: String) = took(call { core, sheet -> core.deleteAccount(sheet, id) })
 
     /** Payments the user said were not paid or are already in, as ExpectedPayment keys. Kept on this device. */
     var skippedPayments by mutableStateOf(setOf<String>())

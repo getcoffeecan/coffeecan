@@ -43,6 +43,9 @@ fun Screen(model: AppModel, title: String, content: @Composable ColumnScope.() -
                  modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { model.menu = true }.padding(horizontal = 12.dp, vertical = 2.dp))
             Text(title, color = Ink.text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).padding(start = 2.dp))
             QuietButton(if (model.working) "Updating" else "Refresh") { model.refresh(force = true) }
+            Text("Add", color = Ink.background, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                 modifier = Modifier.padding(start = 2.dp, end = 6.dp).clip(RoundedCornerShape(50)).background(Ink.text)
+                     .clickable { model.editor = "new" }.padding(horizontal = 16.dp, vertical = 8.dp))
         }
         Hairline()
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 18.dp)) {

@@ -29,6 +29,8 @@ class MainActivity : ComponentActivity() {
         // A development run can open on a page: scripts/run-android.sh with SHOW=Income.
         if (savedInstanceState == null && model.development) {
             intent.getStringExtra("show")?.let { asked -> Pages.firstOrNull { it.equals(asked, ignoreCase = true) }?.let(model::show) }
+            // EDIT=<a holding's name or symbol>, or EDIT=new, opens the editor once the portfolio is read.
+            model.editing = intent.getStringExtra("edit")
         }
         setContent { Root(model) }
     }
@@ -60,6 +62,7 @@ private fun Root(model: AppModel) {
                     view != null -> {
                         val holding = model.holding?.let { id -> view.holdings.firstOrNull { it.id == id } }
                         when {
+                            model.editor != null -> Editor(model, view.holdings.firstOrNull { it.id == model.editor })
                             model.menu -> Menu(model, remember(view, model.skippedPayments) { dueCount(view, model) })
                             holding != null -> HoldingPage(model, view, holding)
                             model.page == "Review" -> ReviewPage(model, view)

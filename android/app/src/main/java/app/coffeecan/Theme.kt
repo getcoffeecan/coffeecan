@@ -62,8 +62,9 @@ object Format {
 
 /** A small uppercase label above a figure or a section. */
 @Composable
-fun Eyebrow(text: String, modifier: Modifier = Modifier) {
-    Text(text.uppercase(), color = Ink.muted, fontSize = 11.sp, fontWeight = FontWeight.Medium, letterSpacing = 1.1.sp, modifier = modifier)
+fun Eyebrow(text: String, modifier: Modifier = Modifier, maxLines: Int = Int.MAX_VALUE) {
+    Text(text.uppercase(), color = Ink.muted, fontSize = 11.sp, fontWeight = FontWeight.Medium, letterSpacing = 1.1.sp, modifier = modifier,
+         maxLines = maxLines, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
 }
 
 @Composable
