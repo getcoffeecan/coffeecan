@@ -217,7 +217,8 @@ final class AppModel: ObservableObject {
         core = CoffeeCan(cacheDir: cacheDirectory + "-dev", tokens: tokens)
         account = "development"
         development = true
-        open(SpreadsheetRef(id: id, name: "Coffee Can (dev)", url: "https://docs.google.com/spreadsheets/d/\(id)/edit"), remember: false)
+        // COFFEECAN_PROFILE=name gives the profile another name, for a screenshot.
+        open(SpreadsheetRef(id: id, name: environment["COFFEECAN_PROFILE"] ?? "Coffee Can (dev)", url: "https://docs.google.com/spreadsheets/d/\(id)/edit"), remember: false)
         return true
     }
 

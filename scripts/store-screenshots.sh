@@ -31,7 +31,7 @@ for w in list where (w[kCGWindowOwnerPID as String] as? Int32) == pid && (w[kCGW
 }
 SWIFT
   echo "$SHOTS" | while IFS=: read -r NAME SHOW EXTRA; do
-    env COFFEECAN_DEV=1 COFFEECAN_APPEARANCE=light COFFEECAN_SIZE=1440x900 COFFEECAN_SHOW="$SHOW" $EXTRA \
+    env COFFEECAN_DEV=1 COFFEECAN_PROFILE=Household COFFEECAN_APPEARANCE=light COFFEECAN_SIZE=1440x900 COFFEECAN_SHOW="$SHOW" $EXTRA \
       apple/CoffeeCanCore/.build/debug/CoffeeCan >/dev/null 2>&1 &
     PID=$!
     sleep 10
@@ -48,7 +48,7 @@ if [ "$WHICH" != mac ]; then
   xcrun simctl status_bar "$SIM" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3
   FIRST=1
   echo "$SHOTS" | while IFS=: read -r NAME SHOW EXTRA; do
-    env $EXTRA COFFEECAN_APPEARANCE=light SIM="$SIM" BUILD=$FIRST WAIT=10 SHOT="$PWD/$OUT/iphone/$NAME.png" ./scripts/run-ios.sh $SHOW >/dev/null
+    env $EXTRA COFFEECAN_PROFILE=Household COFFEECAN_APPEARANCE=light SIM="$SIM" BUILD=$FIRST WAIT=10 SHOT="$PWD/$OUT/iphone/$NAME.png" ./scripts/run-ios.sh $SHOW >/dev/null
     FIRST=0
     echo "$OUT/iphone/$NAME.png"
   done

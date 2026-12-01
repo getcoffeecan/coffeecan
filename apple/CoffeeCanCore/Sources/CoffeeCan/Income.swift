@@ -528,7 +528,7 @@ private struct IncomeBars: View {
             .chartXAxis {
                 AxisMarks(values: months) { value in
                     if let name = value.as(String.self), let index = months.firstIndex(of: name), index < numbers.count,
-                       (index == 0 && !Device.phone) || numbers[index] % (Device.phone ? 6 : 3) == 0 {
+                       (index == 0 && !Device.phone && numbers[0] % 3 != 2) || numbers[index] % (Device.phone ? 6 : 3) == 0 {
                         AxisValueLabel(centered: true) {
                             // A phone has room for the year alone where one begins.
                             Text(numbers[index] % 12 != 0 ? Months.short(numbers[index])
