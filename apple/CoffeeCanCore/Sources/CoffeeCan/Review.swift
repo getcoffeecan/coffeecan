@@ -81,7 +81,7 @@ struct ReviewView: View {
                 }
             }
             if !result.stale.isEmpty {
-                section("Still right?", trailing: result.stale.count > 1 ? ("All still right", { confirm(result.stale) }) : nil) {
+                section("Balances and values to check", trailing: result.stale.count > 1 ? ("No change to any", { confirm(result.stale) }) : nil) {
                     ForEach(result.stale, id: \.holdingId) { item in
                         stale(item)
                         Hairline()
@@ -173,7 +173,7 @@ struct ReviewView: View {
                 }
                 .frame(width: Device.phone ? nil : 260, height: 4)
             }
-            Text("Prices from the market look after themselves. What you type by hand, a balance, a property's value, a private fund, comes back here when it has sat a while: balances after about a month, other values after about three. Tick it if it is still right, or type the new figure.")
+            Text("Prices from the market look after themselves. What you type by hand, a balance, a property's value, a private fund, comes back here when it has not been updated for a while: balances after about a month, other values after about three. Type the new figure, or say there is no change.")
                 .font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: 620, alignment: .leading)
         }
@@ -421,7 +421,8 @@ struct ReviewView: View {
 
     private func stale(_ item: ReviewItem) -> some View {
         let what = item.kind == "balance" ? (item.debt ? "Balance owed" : "Balance") : "Value"
-        let age = item.days.map { "last confirmed \($0) days ago" } ?? "never confirmed"
+        // How long since the figure was typed or looked at here.
+        let age = item.days.map { "not updated in \($0) days" } ?? "not checked since it was entered"
         let working = busy.contains(item.holdingId)
         let entered = typed[item.holdingId] ?? ""
         let changed = parseNumber(entered).map { $0 != item.typed } ?? false
@@ -429,7 +430,7 @@ struct ReviewView: View {
             Button { confirm([item]) } label: { tick(on: working) }
                 .buttonStyle(.plain)
                 .disabled(working)
-                .help("Still right")
+                .help("No change: the figure is still right")
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.name).font(.ui(size: 14, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
                 Text("\(what) \(age)").font(.ui(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
@@ -458,7 +459,7 @@ struct ReviewView: View {
             // The same as the circle, spelled out. On a phone the circle is enough
             // once a new figure is being typed.
             if !(Device.phone && changed) {
-                Button("Still right") { confirm([item]) }
+                Button("No change") { confirm([item]) }
                     .buttonStyle(QuietButtonStyle(tint: Ink.text)).disabled(working)
             }
             Button("Open") { edit(item.holdingId) }.buttonStyle(QuietButtonStyle())
@@ -481,7 +482,7 @@ struct ReviewView: View {
         let ids = items.map(\.holdingId)
         // Shown as done straight away; the save follows.
         settled.formUnion(ids)
-        done.append(contentsOf: items.map { Finished(id: $0.holdingId, name: $0.name, what: "still right") })
+        done.append(contentsOf: items.map { Finished(id: $0.holdingId, name: $0.name, what: "no change") })
         problem = nil
         Task {
             do {

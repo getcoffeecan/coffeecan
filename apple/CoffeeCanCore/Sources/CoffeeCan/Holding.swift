@@ -389,7 +389,7 @@ struct HoldingPage: View {
         rows.append(Fact("Priced by", source))
         if let quoted = holding.asOf, holding.priceSource == "ticker" { rows.append(Fact("Last trade", quoted)) }
         if holding.priceSource == "manual", holding.bond == nil {
-            rows.append(Fact("Last confirmed", holding.reviewed.map(Dates.show) ?? "Never"))
+            rows.append(Fact("Last checked", holding.reviewed.map(Dates.show) ?? "Not since it was entered"))
         }
         if holding.currency != view.viewCurrency { rows.append(Fact("Currency", holding.currency)) }
         if let rate = holding.yieldPct, !holding.debt, rate > 0 { rows.append(Fact("Yield entered", percent(rate, digits: 3))) }
