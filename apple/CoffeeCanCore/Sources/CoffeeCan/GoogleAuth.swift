@@ -1,8 +1,9 @@
 // Google sign-in for the Mac and iPhone apps.
 //
-// OAuth for installed apps with PKCE (RFC 8252). The Mac waits for Google's
-// redirect on a loopback port; the iPhone, where that is not allowed, uses the
-// system sign-in sheet and the client's own URL scheme. The only scope asked for is
+// OAuth for installed apps with PKCE (RFC 8252). With an iOS-type client (no
+// secret), which is what the App Store builds bundle, both apps use the system
+// sign-in sheet and the client's own URL scheme. A Mac build from source with
+// a Desktop-type client waits for Google's redirect on a loopback port. The only scope asked for is
 // `drive.file`: files this app created, nothing else in the user's Drive.
 // The refresh token is kept in the keychain and nowhere else.
 
@@ -10,11 +11,11 @@ import CoffeeCanCore
 import CryptoKit
 import Foundation
 import Security
+import AuthenticationServices
 #if os(macOS)
 import AppKit
 import Network
 #else
-import AuthenticationServices
 import UIKit
 #endif
 
@@ -183,7 +184,8 @@ private final class LoopbackReceiver: @unchecked Sendable {
     }
 }
 
-#else
+#endif
+
 /// Shows the system sign-in sheet and waits for Google's redirect to the
 /// client's own URL scheme.
 @MainActor
@@ -191,8 +193,12 @@ private final class SignInSheet: NSObject, ASWebAuthenticationPresentationContex
     private var session: ASWebAuthenticationSession?
 
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        #if os(macOS)
+        return NSApplication.shared.keyWindow ?? NSApplication.shared.windows.first ?? ASPresentationAnchor()
+        #else
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         return scenes.flatMap(\.windows).first { $0.isKeyWindow } ?? ASPresentationAnchor()
+        #endif
     }
 
     /// The query parameters of the redirect, once it arrives.
@@ -218,7 +224,6 @@ private final class SignInSheet: NSObject, ASWebAuthenticationPresentationContex
         }
     }
 }
-#endif
 
 /// One signed-in Google account. Hands the core access tokens, refreshing
 /// them from the keychain's refresh token when they expire.
@@ -243,14 +248,14 @@ final class GoogleSession: AccessTokens, @unchecked Sendable {
     /// Opens the browser for the user to sign in and waits for the answer.
     static func signIn() async throws -> GoogleSession {
         guard let client = GoogleClient.load() else { throw SignInError.noClient }
-        #if os(macOS)
-        let receiver = try LoopbackReceiver()
-        defer { receiver.stop() }
-        let redirectURI = "http://127.0.0.1:\(try await receiver.start())"
-        #else
         // An iOS client's redirect is its id turned round, as a URL scheme.
         let scheme = client.id.split(separator: ".").reversed().joined(separator: ".")
-        let redirectURI = "\(scheme):/oauth2redirect"
+        var redirectURI = "\(scheme):/oauth2redirect"
+        #if os(macOS)
+        // A Desktop client has a secret and is answered on a loopback port.
+        let receiver = client.secret == nil ? nil : try LoopbackReceiver()
+        defer { receiver?.stop() }
+        if let receiver { redirectURI = "http://127.0.0.1:\(try await receiver.start())" }
         #endif
 
         let verifier = random()
@@ -269,12 +274,18 @@ final class GoogleSession: AccessTokens, @unchecked Sendable {
             URLQueryItem(name: "prompt", value: "consent"),
         ]
         let signInPage = url.url!
+        let answer: [String: String]
         #if os(macOS)
-        await MainActor.run { _ = NSWorkspace.shared.open(signInPage) }
-        let answer = try await receiver.redirect()
+        if let receiver {
+            await MainActor.run { _ = NSWorkspace.shared.open(signInPage) }
+            answer = try await receiver.redirect()
+        } else {
+            let sheet = await SignInSheet()
+            answer = try await sheet.redirect(from: signInPage, scheme: scheme)
+        }
         #else
         let sheet = await SignInSheet()
-        let answer = try await sheet.redirect(from: signInPage, scheme: scheme)
+        answer = try await sheet.redirect(from: signInPage, scheme: scheme)
         #endif
         if let error = answer["error"] {
             throw error == "access_denied" ? SignInError.cancelled : SignInError.refused(error)

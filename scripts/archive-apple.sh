@@ -1,0 +1,32 @@
+#!/bin/sh
+# Archives the iPhone and Mac apps for the App Store. Each archive is then
+# uploaded from Xcode's Organizer (Window > Organizer > Distribute App), which
+# signs it for distribution with the account signed in to Xcode.
+#   scripts/archive-apple.sh            both
+#   scripts/archive-apple.sh ios|mac    one
+# The build number is the number of commits, so every upload has a new one.
+# Needs the OAuth client in apple/iOS/credentials.json (never committed).
+set -eu
+cd "$(dirname "$0")/.."
+WHICH=${1:-both}
+BUILD=$(git rev-list --count HEAD)
+[ -f apple/iOS/credentials.json ] || { echo "apple/iOS/credentials.json is missing: the app could not sign in"; exit 1; }
+
+UNIVERSAL=1 ./scripts/build-apple.sh
+cd apple
+xcodegen generate --spec project.yml >/dev/null
+# Not under build/, which the core's build script clears.
+mkdir -p archives
+
+archive() { # scheme, destination, name
+  xcodebuild -project CoffeeCan.xcodeproj -scheme "$1" -configuration Release \
+    -destination "$2" -derivedDataPath "build/archive-$3" \
+    -archivePath "archives/CoffeeCan-$3-$BUILD.xcarchive" \
+    CURRENT_PROJECT_VERSION="$BUILD" -allowProvisioningUpdates archive 2>&1 \
+    | grep -E "error:|ARCHIVE (SUCCEEDED|FAILED)" | sort -u
+  echo "apple/archives/CoffeeCan-$3-$BUILD.xcarchive"
+}
+
+[ "$WHICH" = mac ] || archive CoffeeCanPhone "generic/platform=iOS" ios
+[ "$WHICH" = ios ] || archive CoffeeCanMac "generic/platform=macOS" mac
+echo "Open one with: open <archive>, then Distribute App in the Organizer."

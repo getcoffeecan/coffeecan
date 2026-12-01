@@ -4,6 +4,7 @@
   apple/Resources/mark-light.png, mark-dark.png   the mark shown inside the app
   apple/Resources/AppIcon.icns                    the Mac app's icon
   apple/iOS/Assets.xcassets/AppIcon.appiconset    the iPhone app's icon
+  apple/macOS/Assets.xcassets/AppIcon.appiconset  the Mac app's icon, for the App Store build
 
 The results are committed, so this only needs running when the masters change.
 Needs Pillow (pip install pillow) and, for the icon, macOS's iconutil.
@@ -58,6 +59,18 @@ with tempfile.TemporaryDirectory() as work:
         icon.resize((points, points), Image.LANCZOS).save(iconset / f"icon_{points}x{points}.png")
         icon.resize((points * 2, points * 2), Image.LANCZOS).save(iconset / f"icon_{points}x{points}@2x.png")
     subprocess.run(["iconutil", "-c", "icns", str(iconset), "-o", str(OUT / "AppIcon.icns")], check=True)
+
+# The same Mac icon as an asset catalog, for the App Store build (apple/project.yml).
+macset = ROOT / "apple" / "macOS" / "Assets.xcassets" / "AppIcon.appiconset"
+macset.mkdir(parents=True, exist_ok=True)
+images = []
+for points in (16, 32, 128, 256, 512):
+    for scale in (1, 2):
+        name = f"icon_{points}x{points}{'@2x' if scale == 2 else ''}.png"
+        icon.resize((points * scale, points * scale), Image.LANCZOS).save(macset / name, optimize=True)
+        images.append({"filename": name, "idiom": "mac", "scale": f"{scale}x", "size": f"{points}x{points}"})
+(macset / "Contents.json").write_text(json.dumps({"images": images, "info": {"author": "xcode", "version": 1}}, indent=2) + "\n")
+(macset.parent / "Contents.json").write_text(json.dumps({"info": {"author": "xcode", "version": 1}}, indent=2) + "\n")
 
 # The iPhone icon: one square of 1024 with no corners cut and nothing see-through,
 # which the phone rounds itself. The mark fills as much of it as it does of the

@@ -41,6 +41,7 @@ Status: early development. Nothing here is usable as an app yet.
 | `scripts/build-apple.sh` | Builds the core for macOS, iPhone and the iPhone simulator and generates the Swift bindings |
 | `scripts/run-ios.sh` | Builds the iPhone app and runs it in the simulator |
 | `scripts/install-mac.sh` | Builds the Mac app as a release and installs it in /Applications |
+| `scripts/archive-apple.sh` | Archives the iPhone app and the sandboxed Mac app for the App Store |
 | `media/brand` | The logo masters; `scripts/make-brand.py` cuts the Mac and iPhone icons and the in-app mark from them |
 
 The apps are native on each platform and share the Rust core. The core owns
