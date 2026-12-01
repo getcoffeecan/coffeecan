@@ -41,6 +41,9 @@ Status: early development. Nothing here is usable as an app yet.
 | `scripts/build-apple.sh` | Builds the core for macOS, iPhone and the iPhone simulator and generates the Swift bindings |
 | `scripts/run-ios.sh` | Builds the iPhone app and runs it in the simulator |
 | `scripts/install-mac.sh` | Builds the Mac app as a release and installs it in /Applications |
+| `android` | The Android app (Kotlin, Jetpack Compose), on the same Rust core. An early start |
+| `scripts/build-android.sh` | Builds the core for Android and generates the Kotlin bindings |
+| `scripts/run-android.sh` | Builds the Android app and runs it in the emulator |
 | `scripts/archive-apple.sh` | Archives the iPhone app and the sandboxed Mac app for the App Store |
 | `scripts/make-brand.py` | Cuts the icons and the in-app mark from the logo masters, or draws a plain stand-in when they are absent |
 

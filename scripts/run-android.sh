@@ -1,0 +1,40 @@
+#!/bin/sh
+# Builds the Android app and runs it in the emulator on the development sheet
+# (the CLI's token and current spreadsheet, as COFFEECAN_DEV=1 does on the Mac).
+#   scripts/run-android.sh
+# BUILD=0 runs what was built last time. SHOT=path.png also saves a screenshot
+# once the app has settled (WAIT=seconds, 12 by default). AVD=name picks the
+# emulator to start when none is running.
+set -eu
+cd "$(dirname "$0")/.."
+SDK=${ANDROID_HOME:-$(sed -n 's/^sdk.dir=//p' android/local.properties 2>/dev/null)}
+ADB="$SDK/platform-tools/adb"
+export JAVA_HOME=${JAVA_HOME:-/opt/homebrew/opt/openjdk@17}
+DEV=${COFFEECAN_DEV_DIR:-$HOME/.config/coffee-can}
+
+if [ "${BUILD:-1}" = 1 ]; then
+  [ -d android/Generated/jniLibs ] || ./scripts/build-android.sh
+  (cd android && ./gradlew assembleDebug -q 2>&1 | grep -v "^w:" | grep -v "^$" || true)
+fi
+
+# An emulator, started when there is none.
+if ! "$ADB" devices | grep -q "emulator-.*device$"; then
+  AVD=${AVD:-$("$SDK/emulator/emulator" -list-avds | head -1)}
+  nohup "$SDK/emulator/emulator" -avd "$AVD" -no-snapshot-save -no-boot-anim >/dev/null 2>&1 &
+  "$ADB" wait-for-device
+  until [ "$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do sleep 2; done
+fi
+
+"$ADB" install -r android/app/build/outputs/apk/debug/app-debug.apk >/dev/null
+"$ADB" shell am force-stop app.coffeecan
+# The CLI's sign-in, into the app's own folder (a debug build lets run-as in).
+"$ADB" shell run-as app.coffeecan mkdir -p files/dev
+for NAME in token.json credentials.json current-sheet.json; do
+  "$ADB" shell "run-as app.coffeecan sh -c 'cat > files/dev/$NAME'" < "$DEV/$NAME"
+done
+"$ADB" shell am start -n app.coffeecan/.MainActivity >/dev/null
+if [ -n "${SHOT:-}" ]; then
+  sleep "${WAIT:-12}"
+  "$ADB" exec-out screencap -p > "$SHOT"
+  echo "saved $SHOT"
+fi
