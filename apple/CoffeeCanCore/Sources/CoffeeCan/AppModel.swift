@@ -238,6 +238,8 @@ final class AppModel: ObservableObject {
         session?.signOut()
         session = nil
         core = nil
+        // What was last read from the spreadsheets goes with the sign-in.
+        try? FileManager.default.removeItem(atPath: cacheDirectory)
         spreadsheet = nil
         defaults.removeObject(forKey: spreadsheetKey)
         defaults.removeObject(forKey: profilesKey)

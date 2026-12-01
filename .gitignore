@@ -50,3 +50,6 @@ apple/CoffeeCan.xcodeproj/
 apple/build/
 apple/CoffeeCanCore/CoffeeCanFFI.xcframework/
 apple/CoffeeCanCore/Sources/CoffeeCanCore/CoffeeCan.generated.swift
+
+# The website (tracked in the private repo)
+site/
