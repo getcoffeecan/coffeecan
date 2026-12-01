@@ -6,7 +6,10 @@
   apple/iOS/Assets.xcassets/AppIcon.appiconset    the iPhone app's icon
   apple/macOS/Assets.xcassets/AppIcon.appiconset  the Mac app's icon, for the App Store build
 
-The results are committed, so this only needs running when the masters change.
+The Coffee Can name and logo are not part of the open source licence, and the
+masters are not in the public repository. Without them this draws a plain
+stand-in, so a build from source still has an icon and a mark. Nothing it
+writes is committed; scripts/build-apple.sh runs it when the results are missing.
 Needs Pillow (pip install pillow) and, for the icon, macOS's iconutil.
 """
 import json
@@ -22,9 +25,25 @@ OUT = ROOT / "apple" / "Resources"
 OUT.mkdir(parents=True, exist_ok=True)
 
 
+OWN = (BRAND / "mark-on-light.png").exists()
+
+
+def stand_in(ink: tuple) -> Image.Image:
+    """A plain tin with a band round it, for a build without the logo."""
+    image = Image.new("RGBA", (1024, 1024), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    draw.rounded_rectangle((232, 200, 792, 904), radius=56, fill=ink + (255,))
+    draw.rounded_rectangle((208, 160, 816, 264), radius=40, fill=ink + (255,))
+    draw.rectangle((232, 440, 792, 680), fill=(214, 164, 72, 255))
+    return image
+
+
 def mark(name: str) -> Image.Image:
     """A master mark, trimmed to what is drawn."""
-    image = Image.open(BRAND / name).convert("RGBA")
+    if not OWN:
+        image = stand_in((236, 232, 222) if "dark" in name else (52, 44, 40))
+    else:
+        image = Image.open(BRAND / name).convert("RGBA")
     return image.crop(image.getbbox())
 
 
@@ -43,7 +62,7 @@ fitted(mark("mark-on-dark.png"), 288).save(OUT / "mark-dark.png", optimize=True)
 
 # The Mac icon: the mark on the master icon's ground, in the rounded square
 # every Mac icon sits in (824 of 1024, drawn at 4x and reduced for a clean edge).
-ground = Image.open(BRAND / "app-icon.png").convert("RGB").getpixel((5, 5))
+ground = Image.open(BRAND / "app-icon.png").convert("RGB").getpixel((5, 5)) if OWN else (244, 240, 230)
 big = 4096
 plate = Image.new("RGBA", (big, big), (0, 0, 0, 0))
 inset, radius = 100 * 4, 185 * 4
@@ -87,4 +106,4 @@ square.resize((1024, 1024), Image.LANCZOS).save(iconset / "icon-1024.png", optim
 }, indent=2) + "\n")
 (iconset.parent / "Contents.json").write_text(json.dumps({"info": {"author": "xcode", "version": 1}}, indent=2) + "\n")
 
-print(f"wrote {OUT}/mark-light.png, mark-dark.png, AppIcon.icns and {iconset}")
+print(("" if OWN else "no logo masters in media/brand: drew a stand-in. ") + f"wrote {OUT}/mark-light.png, mark-dark.png, AppIcon.icns and {iconset}")

@@ -49,4 +49,8 @@ for T in $IOS_TARGETS; do
 done
 xcodebuild -create-xcframework $LIBS -output "$PACKAGE/CoffeeCanFFI.xcframework" >/dev/null
 
+# The icon and the in-app mark are drawn from the logo masters, or as a plain
+# stand-in where there are none (the logo is not in the public repository).
+[ -f apple/Resources/mark-light.png ] || python3 scripts/make-brand.py
+
 echo "built $PACKAGE/CoffeeCanFFI.xcframework ($PROFILE: $TARGET $INTEL $IOS_TARGETS)"

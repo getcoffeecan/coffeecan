@@ -42,7 +42,7 @@ Status: early development. Nothing here is usable as an app yet.
 | `scripts/run-ios.sh` | Builds the iPhone app and runs it in the simulator |
 | `scripts/install-mac.sh` | Builds the Mac app as a release and installs it in /Applications |
 | `scripts/archive-apple.sh` | Archives the iPhone app and the sandboxed Mac app for the App Store |
-| `media/brand` | The logo masters; `scripts/make-brand.py` cuts the Mac and iPhone icons and the in-app mark from them |
+| `scripts/make-brand.py` | Cuts the icons and the in-app mark from the logo masters, or draws a plain stand-in when they are absent |
 
 The apps are native on each platform and share the Rust core. The core owns
 everything about the spreadsheet; the apps own sign-in and the interface.
@@ -103,3 +103,8 @@ apple/project.yml`) and run the `CoffeeCanPhone` scheme on a device.
 ## License
 
 GPL-3.0-only. See `LICENSE`.
+
+The name "Coffee Can" and the Coffee Can logo are not covered by that licence
+and are not in this repository. You are welcome to build and change the code;
+a version you distribute needs its own name and icon. A build from source
+draws a plain stand-in icon.
