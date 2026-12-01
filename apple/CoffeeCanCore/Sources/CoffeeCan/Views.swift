@@ -913,7 +913,7 @@ struct ProfileTile: View {
 }
 
 /// The panel over the profile button: the profiles, to switch between, and
-/// nothing else. Everything that used to be here is in Settings.
+/// where to get help. Everything else that used to be here is in Settings.
 struct ProfileMenu: View {
     @EnvironmentObject private var model: AppModel
     let manage: () -> Void
@@ -933,11 +933,28 @@ struct ProfileMenu: View {
             Hairline()
             Button("Manage profiles", action: manage)
                 .buttonStyle(QuietButtonStyle()).padding(.leading, -10)
+            Hairline()
+            Eyebrow("Help")
+            // Both open in the browser; nothing from the spreadsheet goes with them.
+            VStack(alignment: .leading, spacing: 2) {
+                Button("Report a bug or give feedback") { visit("https://coffeecan.userjot.com/") }
+                    .buttonStyle(QuietButtonStyle(tint: Ink.text))
+                Button("Support") { visit("https://getcoffeecan.com/support") }
+                    .buttonStyle(QuietButtonStyle())
+            }
+            .padding(.leading, -10)
         }
         .padding(16)
         .frame(width: 286, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 12).fill(Ink.background))
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Ink.line, lineWidth: 1))
+    }
+}
+
+private extension ProfileMenu {
+    func visit(_ address: String) {
+        close()
+        if let url = URL(string: address) { openInBrowser(url) }
     }
 }
 
