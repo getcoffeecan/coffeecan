@@ -73,3 +73,7 @@ android/Generated/
 android/build/
 android/app/build/
 android/.kotlin/
+
+# The Android app's artwork, cut by scripts/make-brand.py (private, like the rest of the logo)
+android/app/src/main/res/drawable-nodpi/
+android/app/src/main/res/values/icon.xml

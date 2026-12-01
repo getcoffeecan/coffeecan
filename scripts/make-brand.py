@@ -5,6 +5,7 @@
   apple/Resources/AppIcon.icns                    the Mac app's icon
   apple/iOS/Assets.xcassets/AppIcon.appiconset    the iPhone app's icon
   apple/macOS/Assets.xcassets/AppIcon.appiconset  the Mac app's icon, for the App Store build
+  android/app/src/main/res/drawable-nodpi/        the Android app's mark and launcher icon layer
 
 The Coffee Can name and logo are not part of the open source licence, and the
 masters are not in the public repository. Without them this draws a plain
@@ -136,5 +137,20 @@ ground_set.mkdir(parents=True, exist_ok=True)
     ],
     "info": {"author": "xcode", "version": 1},
 }, indent=2) + "\n")
+
+# The Android app: the mark for inside the app, and the launcher icon's two
+# layers (the system cuts the shape; what matters sits in the middle two thirds).
+res = ROOT / "android" / "app" / "src" / "main" / "res"
+(res / "drawable-nodpi").mkdir(parents=True, exist_ok=True)
+fitted(mark("mark-on-light.png"), 480).save(res / "drawable-nodpi" / "mark_light.png", optimize=True)
+fitted(mark("mark-on-dark.png"), 480).save(res / "drawable-nodpi" / "mark_dark.png", optimize=True)
+layer = Image.new("RGBA", (432, 432), (0, 0, 0, 0))
+small = fitted(mark("mark-on-light.png"), 250)
+layer.paste(small, ((432 - small.width) // 2, (432 - small.height) // 2), small)
+layer.save(res / "drawable-nodpi" / "ic_launcher_foreground.png", optimize=True)
+(res / "values" / "icon.xml").write_text(
+    '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n'
+    f'    <!-- The icon\'s ground, from the logo masters (scripts/make-brand.py). -->\n'
+    f'    <color name="icon_ground">#FF{ground[0]:02X}{ground[1]:02X}{ground[2]:02X}</color>\n</resources>\n')
 
 print(("" if OWN else "no logo masters in media/brand: drew a stand-in. ") + f"wrote {OUT}/mark-light.png, mark-dark.png, AppIcon.icns and {iconset}")

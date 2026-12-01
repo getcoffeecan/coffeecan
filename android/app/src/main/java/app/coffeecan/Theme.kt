@@ -1,0 +1,92 @@
+// The look of the app, as in the Mac and iPhone apps' Theme.swift: flat, one
+// ground, one ink, no shadows.
+
+package app.coffeecan
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import java.text.NumberFormat
+import kotlin.math.roundToLong
+
+/** The app's colours, light and dark. */
+data class Palette(
+    val background: Color, val surface: Color, val text: Color, val muted: Color, val faint: Color,
+    val line: Color, val up: Color, val down: Color, val alert: Color,
+)
+
+private val Light = Palette(
+    background = Color(0xFFFCFCFB), surface = Color(0xFFF2F2EF), text = Color(0xFF161616), muted = Color(0xFF85857F),
+    faint = Color(0xFFB9B9B3), line = Color(0xFFE9E9E4), up = Color(0xFF15803D), down = Color(0xFFC2410C), alert = Color(0xFFB91C1C),
+)
+private val Dark = Palette(
+    background = Color(0xFF0E0E0F), surface = Color(0xFF1C1C1E), text = Color(0xFFF5F5F4), muted = Color(0xFF8E8E93),
+    faint = Color(0xFF55555A), line = Color(0xFF2A2A2D), up = Color(0xFF4ADE80), down = Color(0xFFFB923C), alert = Color(0xFFF87171),
+)
+
+val Ink: Palette
+    @Composable @ReadOnlyComposable get() = if (isSystemInDarkTheme()) Dark else Light
+
+object Format {
+    fun money(value: Double?): String =
+        if (value == null) "–" else NumberFormat.getIntegerInstance().format(value.roundToLong())
+
+    fun signedMoney(value: Double?): String =
+        if (value == null) "–" else (if (value.roundToLong() > 0) "+" else "") + money(value)
+
+    fun percent(value: Double?): String =
+        if (value == null) "" else (if (value > 0) "+" else "") + String.format("%.1f%%", value)
+}
+
+/** A small uppercase label above a figure or a section. */
+@Composable
+fun Eyebrow(text: String, modifier: Modifier = Modifier) {
+    Text(text.uppercase(), color = Ink.muted, fontSize = 11.sp, fontWeight = FontWeight.Medium, letterSpacing = 1.1.sp, modifier = modifier)
+}
+
+@Composable
+fun Hairline() {
+    Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.line))
+}
+
+/** The one filled button on a screen. */
+@Composable
+fun PrimaryButton(title: String, enabled: Boolean = true, action: () -> Unit) {
+    Text(
+        title,
+        color = Ink.background,
+        fontSize = 15.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (enabled) Ink.text else Ink.faint)
+            .clickable(enabled = enabled, onClick = action)
+            .padding(horizontal = 22.dp, vertical = 12.dp),
+    )
+}
+
+/** A button that is only its words. */
+@Composable
+fun QuietButton(title: String, strong: Boolean = false, action: () -> Unit) {
+    Text(
+        title,
+        color = if (strong) Ink.text else Ink.muted,
+        fontSize = 14.sp,
+        fontWeight = FontWeight.Medium,
+        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = action).padding(horizontal = 10.dp, vertical = 8.dp),
+    )
+}

@@ -63,6 +63,9 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
 
+    // Google sign-in: access to the files this app created, through Play services.
+    implementation("com.google.android.gms:play-services-auth:21.2.0")
+
     // The generated bindings reach the core through JNA.
     implementation("net.java.dev.jna:jna:5.14.0@aar")
 
