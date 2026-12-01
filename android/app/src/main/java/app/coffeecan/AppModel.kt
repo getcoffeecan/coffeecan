@@ -478,6 +478,35 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     /** Says a hand-typed value still stands as it is. */
     fun markReviewed(holdingId: String) = change(holdingId) { core, sheet -> core.markReviewed(sheet, listOf(holdingId)).view }
 
+    /** Says several hand-typed values still stand. */
+    fun markReviewed(holdingIds: List<String>) = change("all") { core, sheet -> core.markReviewed(sheet, holdingIds).view }
+
+    /** Types a new figure over a hand-typed value. */
+    fun updateValue(holdingId: String, value: Double) = change(holdingId) { core, sheet ->
+        core.saveHolding(sheet, holdingId, uniffi.coffeecan.HoldingChanges(price = uniffi.coffeecan.PriceInput.Manual(value)), emptyList(), emptyList(), emptyList()).view
+    }
+
+    /**
+     * Says what was paid of a scheduled payment whose day has come, and when: its rows take the date and their
+     * share of the amount, and stop being a plan unless the day is still ahead.
+     */
+    fun confirmPayment(payment: uniffi.coffeecan.UpcomingPayment, amount: Double, date: String) {
+        val holding = view?.holdings?.firstOrNull { it.id == payment.holdingId } ?: return
+        val rows = holding.lots.filter { it.planned && it.purchaseDate == payment.date }
+        val before = rows.mapNotNull { it.costBasis }.sum()
+        val later = date > java.time.LocalDate.now().toString()
+        val edits = rows.map { row ->
+            val cost = row.costBasis
+            uniffi.coffeecan.LotEdit(row.id, uniffi.coffeecan.LotChanges(
+                purchaseDate = if (date != row.purchaseDate) date else null,
+                costBasis = if (before > 0 && kotlin.math.abs(amount - before) > 0.005 && cost != null) Math.round(cost * amount / before * 100) / 100.0 else null,
+                planned = if (later) null else false))
+        }
+        change("confirm|${payment.holdingId}|${payment.date}") { core, sheet ->
+            core.saveHolding(sheet, holding.id, uniffi.coffeecan.HoldingChanges(), edits, emptyList(), emptyList()).view
+        }
+    }
+
     /**
      * Records a payment that arrived. Its account goes in the note where the holding has a line for each
      * account: that is how the next look knows this part is done.

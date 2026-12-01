@@ -49,8 +49,12 @@ fun IncomePage(model: AppModel, view: PortfolioView) {
     var open by remember { mutableStateOf(setOf<String>()) }
     // A month picked on the chart: the lists then show that month alone.
     var picked by remember { mutableStateOf<Int?>(null) }
-    val result = remember(view, by) {
-        income(view, IncomeQuery(YearMonth.now().toString(), 12u, Cuts.first { it.first == by }.second, emptyList(), true))
+    // The twelve months shown start this many months from now; before now they show what was received.
+    var shift by remember { mutableStateOf(0) }
+    var reinvest by remember { mutableStateOf(model.remembered("income_reinvest", "yes") == "yes") }
+    val first = YearMonth.now().plusMonths(shift.toLong())
+    val result = remember(view, by, shift, reinvest) {
+        income(view, IncomeQuery(first.toString(), 12u, Cuts.first { it.first == by }.second, emptyList(), reinvest))
     }
     fun amount(amounts: List<Double>, total: Double) = picked?.let { amounts.getOrNull(it) } ?: total
 
@@ -59,15 +63,17 @@ fun IncomePage(model: AppModel, view: PortfolioView) {
         Row(verticalAlignment = Alignment.Bottom) {
             Text(Format.money(result.total), color = Ink.text, fontSize = 46.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-1.6).sp)
             Column(Modifier.padding(start = 12.dp, bottom = 8.dp)) {
-                Text("expected", color = Ink.muted, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                Text("in the next 12 months", color = Ink.faint, fontSize = 13.sp)
+                Text(if (shift <= -12) "received" else if (shift < 0) "received and expected" else "expected", color = Ink.muted, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                Text(if (shift == 0) "in the next 12 months" else "${monthName(result.months.first())} to ${monthName(result.months.last())}", color = Ink.faint, fontSize = 13.sp)
             }
         }
         Spacer(Modifier.height(14.dp))
         Halves({ Stat("A month, on average", Format.money(result.total / 12), modifier = it) },
                { Stat("Of your assets", if (view.assets > 0) String.format("%.1f%%", result.total / view.assets * 100) else "–", modifier = it) })
         Spacer(Modifier.height(10.dp))
-        Note("A forecast from today's balances, rates, dividends and exchange rates, before tax. When something matures, what you paid for it is assumed to be put to work again at the rate it had.")
+        Note("A forecast from today's balances, rates, dividends and exchange rates, before tax. Months behind us show the payments you recorded on each holding's page.")
+        Note(if (reinvest) "When something matures, what you paid for it is assumed to be put to work again at the rate it had. The gain, and all other income, is not assumed reinvested."
+             else "Nothing is assumed reinvested: what matures stops paying from then on.")
         if (result.estimated) Note("Some of it is an estimate: income worked out from a yield, where the months are a guess.")
 
         Spacer(Modifier.height(22.dp))
@@ -77,14 +83,26 @@ fun IncomePage(model: AppModel, view: PortfolioView) {
             if (picked != null) Text("Tap it again for the year", color = Ink.faint, fontSize = 12.sp)
         }
         Spacer(Modifier.height(10.dp))
-        Bars(result.amounts, picked) { picked = if (picked == it) null else it }
+        Bars(result.amounts, picked, if (shift < 0) minOf(12, -shift) else 0) { picked = if (picked == it) null else it }
         Row(Modifier.fillMaxWidth()) {
             for (month in result.months) {
                 Text(monthName(month, year = false).take(1), color = Ink.faint, fontSize = 11.sp, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
             }
         }
 
-        Spacer(Modifier.height(20.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 10.dp)) {
+            QuietButton("‹", strong = true) { shift -= 12; picked = null }
+            Text("${monthName(result.months.first())} to ${monthName(result.months.last())}", color = Ink.muted, fontSize = 14.sp)
+            QuietButton("›", strong = true) { shift += 12; picked = null }
+            if (shift != 0) QuietButton("Now") { shift = 0; picked = null }
+        }
+        Chips {
+            Chip("Assume principal is reinvested at maturity", reinvest) {
+                reinvest = !reinvest
+                model.remember("income_reinvest", if (reinvest) "yes" else "no")
+            }
+        }
+        Spacer(Modifier.height(14.dp))
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
             Text("By", color = Ink.faint, fontSize = 14.sp, modifier = Modifier.padding(end = 6.dp))
             for ((name, _) in Cuts) Pill(name, name == by) { by = name; open = setOf(); model.remember("income_by", name) }

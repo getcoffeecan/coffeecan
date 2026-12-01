@@ -56,19 +56,16 @@ fun ReviewPage(model: AppModel, view: PortfolioView) {
             Text(if (count == 1) "thing to look at" else "things to look at", color = Ink.muted, fontSize = 16.sp, fontWeight = FontWeight.Medium,
                  modifier = Modifier.padding(start = 12.dp, bottom = 9.dp))
         }
-        Note("Prices from the market look after themselves. What you type by hand comes back here when it has not been updated for a while. Say there is no change, or open the holding to see it.")
+        Note("Prices from the market look after themselves. What you type by hand comes back here when it has not been updated for a while. Type the new figure, or say there is no change.")
 
         if (payments.isNotEmpty()) {
             Section("Payments to record")
+            Aside("Turn these off", strong = false) { model.setPrompts(false) }
             for (payment in payments) PaymentLine(model, payment)
         }
         if (found.unconfirmed.isNotEmpty()) {
-            Section("Scheduled payments to confirm")
-            for (item in found.unconfirmed) {
-                Entry(item.name, listOf(item.owner, "due ${day(item.date)}").filter { it.isNotBlank() }.joinToString("  ·  "),
-                      amount(item.amount, item.currency)) { model.holding = item.holdingId }
-                Hairline()
-            }
+            Section("Payments to confirm")
+            for (item in found.unconfirmed) ConfirmLine(model, item)
         }
         if (found.maturing.isNotEmpty()) {
             Section("Maturing")
@@ -81,17 +78,10 @@ fun ReviewPage(model: AppModel, view: PortfolioView) {
         }
         if (found.stale.isNotEmpty()) {
             Section("Balances and values to check")
-            for (item in found.stale) {
-                val what = if (item.kind == "balance") (if (item.debt) "Balance owed" else "Balance") else "Value"
-                val age = item.days?.let { "not updated in $it days" } ?: "not checked since it was entered"
-                Entry(item.name, "$what $age", amount(item.typed ?: item.value, item.currency)) { model.holding = item.holdingId }
-                Row(Modifier.padding(start = 0.dp, bottom = 6.dp).offset(x = (-10).dp)) {
-                    val working = item.holdingId in model.busy
-                    QuietButton(if (working) "Saving" else "No change", strong = true) { if (!working) model.markReviewed(item.holdingId) }
-                    QuietButton("Open") { model.holding = item.holdingId }
-                }
-                Hairline()
+            if (found.stale.size > 1) {
+                Aside(if ("all" in model.busy) "Saving" else "No change to any", strong = false) { if ("all" !in model.busy) model.markReviewed(found.stale.map { it.holdingId }) }
             }
+            for (item in found.stale) StaleLine(model, item)
         }
         if (found.upcoming.isNotEmpty()) {
             Section("Coming up")
@@ -114,6 +104,7 @@ fun ReviewPage(model: AppModel, view: PortfolioView) {
             }
         }
         if (count == 0 && found.gaps.isEmpty() && found.upcoming.isEmpty()) Note("Nothing needs a look.")
+        if (!model.paymentPrompts) Note("Payment prompts are off. You can turn them back on in Settings, under Review.")
     }
 }
 
@@ -123,21 +114,62 @@ private fun PaymentLine(model: AppModel, payment: ExpectedPayment) {
     val key = paymentKey(payment)
     val working = key in model.busy
     var amount by remember(key) { mutableStateOf(Format.plain(payment.amount)) }
-    var date by remember(key) { mutableStateOf(payment.date) }
+    var date by remember(key) { mutableStateOf(Dates.show(payment.date)) }
     val month = runCatching { YearMonth.parse(payment.month).month.name.lowercase().replaceFirstChar { it.uppercase() } }.getOrDefault(payment.month)
     val what = "${kindName(payment.kind)} due in $month"
     val paid = amount.replace(",", "").trim().toDoubleOrNull()
-    val on = runCatching { LocalDate.parse(date.trim()) }.getOrNull()
+    val on = Dates.parse(date)
     Entry(payment.name, if (payment.account.isEmpty()) "$what. How much arrived?" else "${payment.account}  ·  $what", payment.currency)
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(Modifier.width(110.dp)) { Field("", amount, Format.plain(payment.amount)) { amount = it } }
-        Box(Modifier.width(132.dp)) { Field("", date, "YYYY-MM-DD") { date = it } }
+        Box(Modifier.width(110.dp)) { Field("", amount, Format.plain(payment.amount), typing = Typing.Number) { amount = it } }
+        Box(Modifier.width(132.dp)) { Field("", date, Dates.show(payment.date), typing = Typing.Date) { date = it } }
     }
     Row(Modifier.padding(top = 2.dp, bottom = 6.dp).offset(x = (-10).dp)) {
         QuietButton(if (working) "Saving" else "Record", strong = paid != null && on != null) {
             if (!working && paid != null && on != null) model.recordPayment(payment, paid, on.toString())
         }
         QuietButton("Dismiss") { if (!working) model.skipPayment(payment) }
+        QuietButton("Open") { model.holding = payment.holdingId }
+    }
+    Hairline()
+}
+
+/** A hand-typed figure to look at: a new one can be typed over it, or it can be left as it is. */
+@Composable
+private fun StaleLine(model: AppModel, item: uniffi.coffeecan.ReviewItem) {
+    val working = item.holdingId in model.busy || "all" in model.busy
+    val current = item.typed
+    var typed by remember(item.holdingId, current) { mutableStateOf(current?.let(::plain) ?: "") }
+    val entered = parseNumber(typed)
+    val changed = entered != null && entered != current
+    val what = if (item.kind == "balance") (if (item.debt) "Balance owed" else "Balance") else "Value"
+    val age = item.days?.let { "not updated in $it days" } ?: "not checked since it was entered"
+    Entry(item.name, "$what $age", if (current == null || model.hideBalances) "${Format.money(item.value)} ${item.currency}" else item.currency)
+    if (current != null && !model.hideBalances) Box(Modifier.width(190.dp)) { Field("", typed, plain(current), typing = Typing.Number) { typed = it } }
+    Row(Modifier.padding(top = 2.dp, bottom = 6.dp).offset(x = (-10).dp)) {
+        if (changed) QuietButton(if (working) "Saving" else "Update", strong = true) { if (!working && entered != null && entered >= 0) model.updateValue(item.holdingId, entered) }
+        else QuietButton(if (working) "Saving" else "No change", strong = true) { if (!working) model.markReviewed(item.holdingId) }
+        QuietButton("Open") { model.holding = item.holdingId }
+    }
+    Hairline()
+}
+
+/** A scheduled payment whose day has come: what was paid, and when. */
+@Composable
+private fun ConfirmLine(model: AppModel, payment: uniffi.coffeecan.UpcomingPayment) {
+    val key = "confirm|${payment.holdingId}|${payment.date}"
+    val working = key in model.busy
+    var amount by remember(key) { mutableStateOf(payment.amount?.let(::plain) ?: "") }
+    var date by remember(key) { mutableStateOf(Dates.show(payment.date)) }
+    val paid = parseNumber(amount)?.takeIf { it > 0 }
+    val on = Dates.normal(date)
+    Entry(payment.name, "${if (payment.kind == "call") "Capital call" else "Instalment"} planned for ${Dates.show(payment.date)}. What was paid, and when?", payment.currency)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!model.hideBalances) Box(Modifier.width(130.dp)) { Field("", amount, payment.amount?.let(::plain) ?: "", typing = Typing.Number) { amount = it } }
+        Box(Modifier.width(140.dp)) { Field("", date, Dates.show(payment.date), typing = Typing.Date) { date = it } }
+    }
+    Row(Modifier.padding(top = 2.dp, bottom = 6.dp).offset(x = (-10).dp)) {
+        QuietButton(if (working) "Saving" else "Confirm", strong = paid != null && on != null) { if (!working && paid != null && on != null) model.confirmPayment(payment, paid, on) }
         QuietButton("Open") { model.holding = payment.holdingId }
     }
     Hairline()
