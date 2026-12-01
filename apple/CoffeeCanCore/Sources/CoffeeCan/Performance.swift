@@ -152,6 +152,11 @@ struct PerformanceView: View {
             let show = ProcessInfo.processInfo.environment["COFFEECAN_SHOW"]
             // The development states that open groups need groups to open.
             if Device.development { by = .holding }
+            // Development only: COFFEECAN_FILTER="Asset type:Stocks" starts narrowed, as in Composition.
+            if let preset = ProcessInfo.processInfo.environment["COFFEECAN_FILTER"]?.split(separator: ":", maxSplits: 1).map(String.init),
+               preset.count == 2, let dimension = Dimension.filters.first(where: { $0.rawValue == preset[0] }), facets.isEmpty {
+                for label in preset[1].split(separator: ",") { facets.toggle(dimension, String(label)) }
+            }
             if show == "performanceopen" || show == "performancelots" {
                 // These states open groups, so they need a cut that has some.
                 by = .type

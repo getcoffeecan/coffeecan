@@ -26,7 +26,7 @@ for NAME in $(env | grep '^COFFEECAN_' | cut -d= -f1); do
   eval "export SIMCTL_CHILD_$NAME=\"\$$NAME\""
 done
 export SIMCTL_CHILD_COFFEECAN_DEV=1
-export SIMCTL_CHILD_COFFEECAN_DEV_DIR="$HOME/.config/coffee-can"
+export SIMCTL_CHILD_COFFEECAN_DEV_DIR="${COFFEECAN_DEV_DIR:-$HOME/.config/coffee-can}"
 [ $# -gt 0 ] && export SIMCTL_CHILD_COFFEECAN_SHOW="$1"
 xcrun simctl launch "$SIM" app.coffeecan >/dev/null
 if [ -n "${SHOT:-}" ]; then

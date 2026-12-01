@@ -5,22 +5,41 @@
 # Run scripts/build-apple.sh first. What the sheet holds is what is shown, so
 # look at each picture before uploading it.
 #   scripts/store-screenshots.sh [mac|iphone]
+# SHEET=<spreadsheet id> takes them from another sheet the CLI can open, and
+# puts the current one back afterwards. The holdings named below are that
+# demonstration sheet's.
 set -eu
 cd "$(dirname "$0")/.."
 WHICH=${1:-both}
 OUT=media/store
 SIM=${SIM:-iPhone 18 Pro Max}
-# name:show:extra environment (space-separated NAME=value)
-SHOTS="1-overview::
-2-holding:holding:COFFEECAN_HOLDING=Vodafone
-3-performance:performance:
-4-income:income:
-5-composition:composition:
-6-property:holding:COFFEECAN_HOLDING=Beach"
+# name|show|extra environment (NAME=value;NAME=value)
+SHOTS="1-overview||
+2-holding|holding|COFFEECAN_HOLDING=Total
+3-performance|performance|COFFEECAN_FILTER=Asset type:Stocks
+4-income|income|
+5-composition|composition|
+6-rental|holding|COFFEECAN_HOLDING=Rental;COFFEECAN_CHART=Income
+7-review|review|"
+
+# The CLI's sign-in, and with SHEET another sheet than its current one, from a
+# folder of its own: nothing the CLI keeps is changed.
+DEV="$HOME/.config/coffee-can"
+if [ -n "${SHEET:-}" ]; then
+  DEV="$PWD/apple/build/store-dev"
+  mkdir -p "$DEV"
+  cp "$HOME/.config/coffee-can/token.json" "$HOME/.config/coffee-can/credentials.json" "$DEV/"
+  printf '{"id": "%s"}\n' "$SHEET" > "$DEV/current-sheet.json"
+fi
+export COFFEECAN_DEV_DIR="$DEV"
+
+# The extra environment of a shot, exported in the shell that runs it.
+extra() { OLD=$IFS; IFS=';'; for PAIR in $1; do export "$PAIR"; done; IFS=$OLD; }
 
 if [ "$WHICH" != iphone ]; then
   mkdir -p "$OUT/mac"
   (cd apple/CoffeeCanCore && swift build 2>&1 | grep -E "error|Build complete")
+  mkdir -p apple/build
   cat > apple/build/window.swift <<'SWIFT'
 import CoreGraphics
 import Foundation
@@ -30,9 +49,10 @@ for w in list where (w[kCGWindowOwnerPID as String] as? Int32) == pid && (w[kCGW
     print(w[kCGWindowNumber as String] as! Int); break
 }
 SWIFT
-  echo "$SHOTS" | while IFS=: read -r NAME SHOW EXTRA; do
-    env COFFEECAN_DEV=1 COFFEECAN_PROFILE=Household COFFEECAN_APPEARANCE=light COFFEECAN_SIZE=1440x900 COFFEECAN_SHOW="$SHOW" $EXTRA \
-      apple/CoffeeCanCore/.build/debug/CoffeeCan >/dev/null 2>&1 &
+  echo "$SHOTS" | while IFS='|' read -r NAME SHOW EXTRA; do
+    ( extra "$EXTRA"
+      exec env COFFEECAN_DEV=1 COFFEECAN_PROFILE=Household COFFEECAN_APPEARANCE=light COFFEECAN_SIZE=1440x900 COFFEECAN_SHOW="$SHOW" \
+        apple/CoffeeCanCore/.build/debug/CoffeeCan >/dev/null 2>&1 ) &
     PID=$!
     sleep 10
     screencapture -x -o -l "$(swift apple/build/window.swift $PID)" "$OUT/mac/$NAME.png"
@@ -47,8 +67,9 @@ if [ "$WHICH" != mac ]; then
   xcrun simctl bootstatus "$SIM" >/dev/null
   xcrun simctl status_bar "$SIM" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3
   FIRST=1
-  echo "$SHOTS" | while IFS=: read -r NAME SHOW EXTRA; do
-    env $EXTRA COFFEECAN_PROFILE=Household COFFEECAN_APPEARANCE=light SIM="$SIM" BUILD=$FIRST WAIT=10 SHOT="$PWD/$OUT/iphone/$NAME.png" ./scripts/run-ios.sh $SHOW >/dev/null
+  echo "$SHOTS" | while IFS='|' read -r NAME SHOW EXTRA; do
+    ( extra "$EXTRA"
+      env COFFEECAN_PROFILE=Household COFFEECAN_APPEARANCE=light SIM="$SIM" BUILD=$FIRST WAIT=10 SHOT="$PWD/$OUT/iphone/$NAME.png" ./scripts/run-ios.sh $SHOW >/dev/null )
     FIRST=0
     echo "$OUT/iphone/$NAME.png"
   done
