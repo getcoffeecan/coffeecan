@@ -60,7 +60,7 @@ private fun Root(model: AppModel) {
                     view != null -> {
                         val holding = model.holding?.let { id -> view.holdings.firstOrNull { it.id == id } }
                         when {
-                            model.menu -> Menu(model, remember(view) { dueCount(view, model.promptsSince) })
+                            model.menu -> Menu(model, remember(view, model.skippedPayments) { dueCount(view, model) })
                             holding != null -> HoldingPage(model, view, holding)
                             model.page == "Review" -> ReviewPage(model, view)
                             model.page == "Composition" -> CompositionPage(model, view)

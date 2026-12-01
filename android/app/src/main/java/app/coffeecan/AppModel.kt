@@ -82,6 +82,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     /** Called once when the app opens. */
     fun start() {
         if (stage != Stage.Starting) return
+        skippedPayments = settings.getStringSet("skipped_payments", emptySet())?.toSet() ?: emptySet()
         val dev = DevTokens(File(context.filesDir, "dev"))
         val sheet = dev.currentSpreadsheetId()
         if (dev.present && sheet != null) {
@@ -233,6 +234,51 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             return settings.getString("prompts_since", null) ?: now.toString().also { settings.edit().putString("prompts_since", it).apply() }
         }
 
+    // MARK: Changes
+
+    /** Payments the user said were not paid or are already in, as ExpectedPayment keys. Kept on this device. */
+    var skippedPayments by mutableStateOf(setOf<String>())
+        private set
+
+    /** What Review is working on, by the line's key: its buttons wait. */
+    var busy by mutableStateOf(setOf<String>())
+        private set
+
+    /** Makes a change in the spreadsheet and shows the portfolio as it then stands. */
+    private fun change(key: String, work: (CoffeeCan, String) -> PortfolioView) {
+        val core = core ?: return
+        val sheet = spreadsheet ?: return
+        busy = busy + key
+        problem = null
+        viewModelScope.launch {
+            try {
+                view = withContext(Dispatchers.IO) { work(core, sheet.id) }
+            } catch (error: Exception) {
+                problem = (error.message ?: error.toString()).lineSequence().first()
+            } finally {
+                busy = busy - key
+            }
+        }
+    }
+
+    /** Says a hand-typed value still stands as it is. */
+    fun markReviewed(holdingId: String) = change(holdingId) { core, sheet -> core.markReviewed(sheet, listOf(holdingId)).view }
+
+    /**
+     * Records a payment that arrived. Its account goes in the note where the holding has a line for each
+     * account: that is how the next look knows this part is done.
+     */
+    fun recordPayment(payment: uniffi.coffeecan.ExpectedPayment, amount: Double, date: String) {
+        val current = view?.holdings?.firstOrNull { it.id == payment.holdingId }?.distributions ?: return
+        val all = current + uniffi.coffeecan.Distribution(date, amount, payment.kind, payment.account)
+        change(paymentKey(payment)) { core, sheet -> core.saveDistributions(sheet, payment.holdingId, all).view }
+    }
+
+    fun skipPayment(payment: uniffi.coffeecan.ExpectedPayment) {
+        skippedPayments = skippedPayments + paymentKey(payment)
+        if (!development) settings.edit().putStringSet("skipped_payments", skippedPayments).apply()
+    }
+
     /** A choice the app remembers between launches (a development run starts from the defaults). */
     fun remembered(key: String, fallback: String): String =
         if (development) fallback else settings.getString("choice_$key", fallback) ?: fallback
@@ -257,3 +303,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         }
     }
 }
+
+/** One payment Review asks about: the holding and month, and the account where there is a line for each. */
+fun paymentKey(payment: uniffi.coffeecan.ExpectedPayment): String =
+    if (payment.account.isEmpty()) "${payment.holdingId}|${payment.month}" else "${payment.holdingId}|${payment.month}|${payment.account}"
