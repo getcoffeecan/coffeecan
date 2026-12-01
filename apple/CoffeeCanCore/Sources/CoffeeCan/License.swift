@@ -258,7 +258,7 @@ struct PurchaseView: View {
                 .fixedSize(horizontal: false, vertical: true)
             VStack(alignment: .leading, spacing: 8) {
                 point("One purchase, yours to keep. No subscription.")
-                point("It covers the iPhone and the Mac, and Family Sharing.")
+                point("It covers the iPhone, the iPad and the Mac, and Family Sharing.")
                 point(license.readOnly
                       ? "Until then the app is read-only: your figures stay up to date, and adding or changing anything waits."
                       : "After the trial the app becomes read-only until it is unlocked.")

@@ -10,6 +10,21 @@ struct RootView: View {
     @ObservedObject private var license = License.shared
 
     var body: some View {
+        #if os(iOS)
+        // The layout follows the window: wide where there is room (an iPad,
+        // a phone unfolded and turned), narrow otherwise. A change of layout
+        // draws everything again.
+        GeometryReader { window in
+            let wide = window.size.width >= Device.wideAtLeast.width && window.size.height >= Device.wideAtLeast.height
+            let _ = (Device.wide = wide)
+            screen.id(wide)
+        }
+        #else
+        screen
+        #endif
+    }
+
+    private var screen: some View {
         ZStack {
             Ink.background.ignoresSafeArea()
             // Kept in place while locked, so nothing typed is lost; only
@@ -43,7 +58,7 @@ struct RootView: View {
         .animation(.snappy(duration: 0.18), value: license.offering)
         .environmentObject(model)
         .environmentObject(lock)
-        .frame(minWidth: Device.phone ? nil : 1000, minHeight: Device.phone ? nil : 620)
+        .frame(minWidth: Device.touch ? nil : 1000, minHeight: Device.touch ? nil : 620)
         .preferredColorScheme(nil)
         .onAppear { model.start() }
     }
@@ -276,7 +291,7 @@ private enum Column {
     static let gain: CGFloat = 160
     static let today: CGFloat = 180
     /// Space between a row's content and its edge.
-    static let edge: CGFloat = Device.phone ? 2 : 12
+    static var edge: CGFloat { Device.phone ? 2 : 12 }
 }
 
 struct PortfolioScreen: View {
@@ -483,7 +498,7 @@ struct PortfolioScreen: View {
                             .padding(.top, Device.phone ? 6 : 14)
                     }
                     .frame(maxWidth: 900)
-                    .padding(.horizontal, Device.phone ? Device.gutter : 48)
+                    .padding(.horizontal, Device.margin)
                     .padding(.bottom, 48)
                     .frame(maxWidth: .infinity)
                 }
@@ -529,7 +544,7 @@ struct PortfolioScreen: View {
                 }
             }
             .frame(maxWidth: 900)
-            .padding(.horizontal, Device.phone ? Device.gutter : 48)
+            .padding(.horizontal, Device.margin)
             .padding(.bottom, 48)
             .frame(maxWidth: .infinity)
         }
@@ -1107,7 +1122,7 @@ struct SettingsView: View {
                 Text("Signed in as \(model.account ?? "your Google account").").font(.body13).foregroundStyle(Ink.muted)
                 if confirmingSignOut {
                     Row(spacing: 6) {
-                        Text("Sign out on this \(Device.phone ? "iPhone" : "Mac")? Your spreadsheets stay as they are.")
+                        Text("Sign out on this \(Device.name)? Your spreadsheets stay as they are.")
                             .font(.body13).foregroundStyle(Ink.text).fixedSize(horizontal: false, vertical: true)
                     } controls: {
                         Button("Sign out") { model.signOut() }.buttonStyle(QuietButtonStyle(tint: Ink.alert))
@@ -1122,7 +1137,7 @@ struct SettingsView: View {
                 part("Purchase") {
                     Text(license.readOnly
                          ? "Your free trial has ended. The app is read-only until it is unlocked with a one-time purchase."
-                         : "You are on the free trial. A one-time purchase unlocks the app for good, on the iPhone and the Mac.")
+                         : "You are on the free trial. A one-time purchase unlocks the app for good, on the iPhone, the iPad and the Mac.")
                         .font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                     Flow(spacing: 2) {
                         Button("Unlock Coffee Can") { license.offering = true }.buttonStyle(QuietButtonStyle(tint: Ink.text))

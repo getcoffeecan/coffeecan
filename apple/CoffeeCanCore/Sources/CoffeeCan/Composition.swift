@@ -386,8 +386,8 @@ struct SliceRow: View {
     @Binding var hover: String?
 
     /// A phone has no room for the bar, and less for the figures.
-    static let valueWidth: CGFloat = Device.phone ? 96 : 130
-    static let shareWidth: CGFloat = Device.phone ? 64 : 80
+    static var valueWidth: CGFloat { Device.phone ? 96 : 130 }
+    static var shareWidth: CGFloat { Device.phone ? 64 : 80 }
 
     var body: some View {
         HStack(spacing: 0) {

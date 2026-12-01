@@ -58,7 +58,7 @@ enum SignInError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .noClient:
-            Device.phone
+            Device.touch
                 ? "This build has no Google client ID. Save an iOS OAuth client as apple/iOS/credentials.json and build again."
                 : "This build has no Google client ID. Save a Desktop app OAuth client as ~/.config/coffee-can/credentials.json."
         case .cancelled:

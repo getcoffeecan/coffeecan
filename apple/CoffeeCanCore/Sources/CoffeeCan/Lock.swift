@@ -95,7 +95,7 @@ final class AppLock: ObservableObject {
         var failure: NSError?
         // Touch ID or a watch when there is one, the Mac's password otherwise.
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &failure) else {
-            problem = "This \(Device.phone ? "iPhone cannot ask for Face ID or a passcode" : "Mac cannot ask for Touch ID or a password"): \(failure?.localizedDescription ?? "no reason given")."
+            problem = "This \(Device.touch ? "\(Device.name) cannot ask for Face ID or a passcode" : "Mac cannot ask for Touch ID or a password"): \(failure?.localizedDescription ?? "no reason given")."
             return
         }
         asking = true

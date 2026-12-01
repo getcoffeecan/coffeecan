@@ -9,19 +9,39 @@ import UIKit
 #endif
 
 /// Which kind of screen the interface is laid out for.
+///
+/// There are two layouts. The narrow one is a phone's: a fixed bar, the
+/// sidebar as a menu, tables folded into rows. The wide one is the Mac's:
+/// the sidebar beside the page, and tables in columns. An iPad, and a phone
+/// that unfolds, get the wide one whenever the window has room for it and
+/// the narrow one otherwise, so `phone` here means "narrow", not the device.
 enum Device {
     #if os(iOS)
-    static let phone = true
+    /// Whether the window has room for the wide layout. Set by the root view
+    /// from the window's size, which then draws everything again.
+    nonisolated(unsafe) static var wide = false
+    static var phone: Bool { !wide }
+    /// Fingers, not a pointer.
+    static let touch = true
+    /// What to call the device in a sentence.
+    static var name: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone" }
     #else
     static let phone = false
+    static let touch = false
+    static let name = "Mac"
     #endif
 
+    /// The least window the wide layout fits in, in points.
+    static let wideAtLeast = CGSize(width: 900, height: 600)
+
     /// Space between the content and the edge of a page or panel.
-    static let gutter: CGFloat = phone ? 20 : 28
+    static var gutter: CGFloat { phone ? 20 : 28 }
+    /// Space either side of a page: a touch screen's wide layout is tighter than the Mac's.
+    static var margin: CGFloat { phone ? gutter : touch ? 32 : 48 }
     /// The editor panels: a column on the right on the Mac, the whole screen on a phone.
-    static let panelWidth: CGFloat? = phone ? nil : 460
+    static var panelWidth: CGFloat? { phone ? nil : 460 }
     /// Space between a table row's content and its edge.
-    static let rowEdge: CGFloat = phone ? 2 : 12
+    static var rowEdge: CGFloat { phone ? 2 : 12 }
     /// A development run (COFFEECAN_DEV=1): choices remembered between launches
     /// start from their defaults, so a screenshot does not depend on the last run.
     static let development = ProcessInfo.processInfo.environment["COFFEECAN_DEV"] == "1"
@@ -29,7 +49,7 @@ enum Device {
     /// to check in a screenshot what a phone's screen does not reach.
     static let scrollStart: UnitPoint? = ProcessInfo.processInfo.environment["COFFEECAN_BOTTOM"] == nil ? nil : .bottom
     /// Space above a panel's title: the Mac's has no title bar over it.
-    static let panelTop: CGFloat = phone ? 14 : 40
+    static var panelTop: CGFloat { phone ? 14 : 40 }
 }
 
 /// The logo, as bundled with the app (apple/Resources, cut from media/brand
@@ -145,10 +165,10 @@ extension Font {
     }
 
     /// Small uppercase labels above figures and sections.
-    static let label = Font.ui(size: 11, weight: .medium)
-    static let body13 = Font.ui(size: 13)
-    static let body14 = Font.ui(size: 14)
-    static let figure = Font.ui(size: 14).monospacedDigit()
+    static var label: Font { Font.ui(size: 11, weight: .medium) }
+    static var body13: Font { Font.ui(size: 13) }
+    static var body14: Font { Font.ui(size: 14) }
+    static var figure: Font { Font.ui(size: 14).monospacedDigit() }
 }
 
 struct Eyebrow: View {
@@ -408,7 +428,7 @@ struct Scrub: View {
                 .onChanged { value in
                     if case .second(true, let drag?) = value { pick(drag.location.x) }
                 }
-                .onEnded { _ in end() }, including: Device.phone ? .all : .subviews)
+                .onEnded { _ in end() }, including: Device.touch ? .all : .subviews)
     }
 }
 
