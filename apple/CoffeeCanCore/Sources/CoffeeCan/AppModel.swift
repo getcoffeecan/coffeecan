@@ -397,17 +397,22 @@ final class AppModel: ObservableObject {
         if history { loadHistory() }
     }
 
+    // What follows changes the spreadsheet. Past the free trial, until the app
+    // is unlocked, each of these is refused and the purchase screen comes up.
+
     func checkSymbol(_ symbol: String) async throws -> SymbolCheck {
         try await call { core, sheet in try core.checkSymbol(spreadsheetId: sheet, symbol: symbol) }
     }
 
     func addHolding(_ holding: NewHolding, lots: [NewLot]) async throws {
+        try License.shared.requireUnlocked()
         apply(try await call { core, sheet in
             try core.addHolding(spreadsheetId: sheet, holding: holding, lots: lots).result
         })
     }
 
     func saveHolding(id: String, changes: HoldingChanges, lotEdits: [LotEdit], newLots: [NewLot], deleted: [String]) async throws {
+        try License.shared.requireUnlocked()
         apply(try await call { core, sheet in
             try core.saveHolding(spreadsheetId: sheet, holdingId: id, changes: changes,
                                  lotEdits: lotEdits, newLots: newLots, deletedLots: deleted)
@@ -416,11 +421,13 @@ final class AppModel: ObservableObject {
 
     /// Marks holdings as looked at today: their values stand as they are.
     func markReviewed(_ holdingIds: [String]) async throws {
+        try License.shared.requireUnlocked()
         apply(try await call { core, sheet in try core.markReviewed(spreadsheetId: sheet, holdingIds: holdingIds) }, history: false)
     }
 
     /// Records a sale: the lots, or parts of them, move to the Closed tab.
     func closeLots(holdingId: String, date: String, sales: [Sale], note: String) async throws {
+        try License.shared.requireUnlocked()
         apply(try await call { core, sheet in
             try core.closeLots(spreadsheetId: sheet, holdingId: holdingId, date: date, sales: sales, note: note)
         })
@@ -428,6 +435,7 @@ final class AppModel: ObservableObject {
 
     /// Replaces the payments recorded as received from one holding.
     func saveDistributions(holdingId: String, payments: [Distribution]) async throws {
+        try License.shared.requireUnlocked()
         apply(try await call { core, sheet in
             try core.saveDistributions(spreadsheetId: sheet, holdingId: holdingId, payments: payments)
         }, history: false)
@@ -435,30 +443,36 @@ final class AppModel: ObservableObject {
 
     /// Replaces the target plans in the spreadsheet's Targets tab.
     func savePlans(_ plans: [TargetPlan]) async throws {
+        try License.shared.requireUnlocked()
         apply(try await call { core, sheet in try core.savePlans(spreadsheetId: sheet, plans: plans) })
     }
 
     /// Saves what was typed for the tax estimate to the spreadsheet's settings.
     func setTaxInputs(_ inputs: TaxInputs) async throws {
+        try License.shared.requireUnlocked()
         apply(try await call { core, sheet in try core.setTaxInputs(spreadsheetId: sheet, inputs: inputs) })
     }
 
     func deleteHolding(id: String) async throws {
+        try License.shared.requireUnlocked()
         apply(try await call { core, sheet in try core.deleteHolding(spreadsheetId: sheet, holdingId: id) })
     }
 
     func addAccount(name: String, owner: String, taxTreatment: String) async throws {
+        try License.shared.requireUnlocked()
         let account = NewAccount(name: name, owner: owner, taxTreatment: taxTreatment)
         apply(try await call { core, sheet in try core.addAccount(spreadsheetId: sheet, account: account).result })
     }
 
     func updateAccount(id: String, changes: AccountChanges) async throws {
+        try License.shared.requireUnlocked()
         apply(try await call { core, sheet in
             try core.updateAccount(spreadsheetId: sheet, accountId: id, changes: changes)
         })
     }
 
     func deleteAccount(id: String) async throws {
+        try License.shared.requireUnlocked()
         apply(try await call { core, sheet in try core.deleteAccount(spreadsheetId: sheet, accountId: id) })
     }
 

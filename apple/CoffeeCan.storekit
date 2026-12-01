@@ -1,0 +1,31 @@
+{
+  "identifier": "C0FFEE01",
+  "nonRenewingSubscriptions": [],
+  "products": [
+    {
+      "displayPrice": "19.99",
+      "familyShareable": true,
+      "internalID": "C0FFEE02",
+      "localizations": [
+        {
+          "description": "Unlocks Coffee Can after the 14-day free trial.",
+          "displayName": "Coffee Can",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "app.coffeecan.unlock",
+      "referenceName": "Coffee Can unlock",
+      "type": "NonConsumable"
+    }
+  ],
+  "settings": {
+    "_developerTeamID": "NJSQ533MG8",
+    "_locale": "en_US",
+    "_storefront": "USA"
+  },
+  "subscriptionGroups": [],
+  "version": {
+    "major": 3,
+    "minor": 0
+  }
+}

@@ -7,6 +7,7 @@ import SwiftUI
 struct RootView: View {
     @StateObject private var model = AppModel()
     @StateObject private var lock = AppLock()
+    @ObservedObject private var license = License.shared
 
     var body: some View {
         ZStack {
@@ -29,8 +30,17 @@ struct RootView: View {
             }
             .opacity(lock.locked ? 0 : 1)
             .disabled(lock.locked)
+            if license.offering, !lock.locked {
+                Ink.text.opacity(Device.phone ? 0 : 0.14).ignoresSafeArea()
+                    .onTapGesture { license.offering = false }
+                PurchaseView()
+                    .frame(maxWidth: .infinity, maxHeight: Device.phone ? .infinity : nil, alignment: .top)
+                    .background(Device.phone ? Ink.background : .clear)
+                    .transition(.opacity)
+            }
             if lock.locked { LockView() }
         }
+        .animation(.snappy(duration: 0.18), value: license.offering)
         .environmentObject(model)
         .environmentObject(lock)
         .frame(minWidth: Device.phone ? nil : 1000, minHeight: Device.phone ? nil : 620)
@@ -305,7 +315,7 @@ struct PortfolioScreen: View {
     private var phone: some View {
         ZStack(alignment: .leading) {
             VStack(spacing: 0) {
-                TopBar(title: section.rawValue, menu: { showingMenu = true }, add: { editing = .new })
+                TopBar(title: section.rawValue, menu: { showingMenu = true }, add: add)
                 page
             }
             if showingMenu {
@@ -467,7 +477,7 @@ struct PortfolioScreen: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         // A phone has its bar fixed above the page.
-                        if !Device.phone { TopBar(add: { editing = .new }) }
+                        if !Device.phone { TopBar(add: add) }
                         HoldingPage(holding: shown.holding, view: shown.view, from: section.rawValue,
                                     back: { detail = nil }, edit: { change(shown.holding.id) }, open: { detail = $0 })
                             .padding(.top, Device.phone ? 6 : 14)
@@ -488,7 +498,8 @@ struct PortfolioScreen: View {
     private var sectionPage: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                if !Device.phone { TopBar(add: { editing = .new }) }
+                if !Device.phone { TopBar(add: add) }
+                LicenseLine().padding(.top, Device.phone ? 10 : 14).padding(.leading, 0)
                 if let whole = model.view {
                     // Everything below shows one owner's part when one is picked.
                     let view = owner.map { scopeToOwner(view: whole, owner: $0) } ?? whole
@@ -527,6 +538,12 @@ struct PortfolioScreen: View {
         .defaultScrollAnchor(Device.scrollStart)
         // A click anywhere else closes the account panel.
         .simultaneousGesture(TapGesture().onEnded { if showingAccount { showingAccount = false } }, including: showingAccount ? .all : .subviews)
+    }
+
+    /// Opens the form for a new holding, or the purchase screen once the free
+    /// trial is over and the app is read-only.
+    private func add() {
+        if License.shared.readOnly { License.shared.offering = true } else { editing = .new }
     }
 
     /// Opens a holding's page, to read. The editor is a button on it.
@@ -584,7 +601,7 @@ struct PortfolioScreen: View {
                 Text("Nothing here yet").font(.ui(size: 17, weight: .medium)).foregroundStyle(Ink.text)
                 Text("Add what you own and what you owe: stocks, funds, crypto, property, cash, loans.")
                     .font(.body14).foregroundStyle(Ink.muted)
-                Button("Add your first holding") { editing = .new }.buttonStyle(PrimaryButtonStyle())
+                Button("Add your first holding", action: add).buttonStyle(PrimaryButtonStyle())
             }
             .frame(maxWidth: .infinity, minHeight: 240)
         } else {
@@ -982,6 +999,7 @@ private struct ProfileChoice: View {
 /// Settings, as a page: how things are shown, the lock, the profiles, the
 /// accounts and owners, and the Google account with sign-out at the end.
 struct SettingsView: View {
+    @ObservedObject private var license = License.shared
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var lock: AppLock
     let manageAccounts: () -> Void
@@ -1098,6 +1116,22 @@ struct SettingsView: View {
                 } else {
                     Button("Sign out") { confirmingSignOut = true }
                         .buttonStyle(QuietButtonStyle()).padding(.leading, -10)
+                }
+            }
+            if license.state != .unlocked, license.state != .loading {
+                part("Purchase") {
+                    Text(license.readOnly
+                         ? "Your free trial has ended. The app is read-only until it is unlocked with a one-time purchase."
+                         : "You are on the free trial. A one-time purchase unlocks the app for good, on the iPhone and the Mac.")
+                        .font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                    Flow(spacing: 2) {
+                        Button("Unlock Coffee Can") { license.offering = true }.buttonStyle(QuietButtonStyle(tint: Ink.text))
+                        Button("Restore purchase") { Task { await license.restore() } }.buttonStyle(QuietButtonStyle())
+                    }
+                    .padding(.leading, -10)
+                    if let problem = license.problem, !license.offering {
+                        Text(problem).font(.ui(size: 12)).foregroundStyle(Ink.alert).fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
             part("Help") {

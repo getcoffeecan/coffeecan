@@ -108,3 +108,6 @@ The name "Coffee Can" and the Coffee Can logo are not covered by that licence
 and are not in this repository. You are welcome to build and change the code;
 a version you distribute needs its own name and icon. A build from source
 draws a plain stand-in icon.
+
+The App Store version is free to try for 14 days and then needs a one-time
+purchase. A build from this package has no trial and no purchase.
