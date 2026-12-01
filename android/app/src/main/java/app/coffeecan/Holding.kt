@@ -64,7 +64,7 @@ fun HoldingPage(model: AppModel, view: PortfolioView, holding: HoldingView) {
             )
 
             // The price over time, where the history has one for this holding.
-            val history = model.history
+            val history = model.shownHistory
             val prices = history?.unitPrices?.firstOrNull { it.holdingId == holding.id }?.values
             val points = if (history == null || prices == null) emptyList()
                          else history.dates.zip(prices).mapNotNull { (date, price) -> price?.let { Point(date, it) } }

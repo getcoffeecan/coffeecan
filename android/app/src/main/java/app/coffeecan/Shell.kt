@@ -22,6 +22,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,7 +36,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-val Pages = listOf("Overview", "Review", "Composition", "Performance", "Income")
+val Pages = listOf("Overview", "Review", "Composition", "Performance", "Income", "Taxes", "Private funds", "Closed", "Settings", "Accounts")
 
 /** A page: its name in a bar that stays put, and what it holds scrolling under it. */
 @Composable
@@ -59,38 +63,68 @@ fun Screen(model: AppModel, title: String, content: @Composable ColumnScope.() -
     }
 }
 
-/** The pages, and at the foot the spreadsheet and the ways out. */
+/** The pages, the owner to show, and at the foot the profiles and settings. */
 @Composable
-fun Menu(model: AppModel, due: Int) {
+fun Menu(model: AppModel, view: uniffi.coffeecan.PortfolioView, due: Int) {
     BackHandler { model.menu = false }
     val context = LocalContext.current
+    var choosing by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().background(Ink.background).padding(horizontal = 14.dp, vertical = 14.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             BrandMark(30.dp)
             Text("Coffee Can", color = Ink.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).padding(start = 10.dp))
+            QuietButton(if (model.hideBalances) "Show balances" else "Hide balances") { model.hideBalances = !model.hideBalances }
             QuietButton("Close") { model.menu = false }
         }
-        Spacer(Modifier.height(18.dp))
-        for (page in Pages) {
-            val here = page == model.page
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (here) Ink.surface else Color.Transparent)
-                    .clickable { model.show(page) }.padding(horizontal = 14.dp, vertical = 13.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(page, color = if (here) Ink.text else Ink.muted, fontSize = 17.sp, fontWeight = FontWeight.Medium)
-                if (page == "Review" && due > 0) Text("$due", color = Ink.muted, fontSize = 13.sp)
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 14.dp)) {
+            // Settings is reached from the foot, and Private funds has an entry once there is one.
+            val funds = view.holdings.any { it.commitment != null }
+            for (page in Pages.filter { it != "Settings" && it != "Accounts" && (it != "Private funds" || funds || model.page == it) }) {
+                MenuItem(page, page == model.page, if (page == "Review") due else 0) { model.show(page) }
+            }
+            if (view.owners.size > 1) {
+                Eyebrow("Show", Modifier.padding(start = 14.dp, top = 24.dp, bottom = 8.dp))
+                MenuItem("Everyone", model.owner == null) { model.showOwner(null) }
+                for (name in view.owners) MenuItem(name, model.owner == name) { model.showOwner(name) }
             }
         }
-        Spacer(Modifier.weight(1f))
         Hairline()
-        Spacer(Modifier.height(10.dp))
-        Text(model.spreadsheet?.name?.ifEmpty { "Coffee Can" } ?: "", color = Ink.text, fontSize = 15.sp, fontWeight = FontWeight.Medium,
-             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 10.dp))
-        Row {
-            QuietButton("Help and support") {
-                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://getcoffeecan.com/support"))) }
+        if (choosing) {
+            Eyebrow("Profiles", Modifier.padding(start = 10.dp, top = 12.dp, bottom = 4.dp))
+            for (sheet in model.profiles) {
+                val current = sheet.id == model.spreadsheet?.id
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { if (current) model.menu = false else model.open(sheet) }
+                        .padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ProfileTile(sheet, 30.dp)
+                    Text(sheet.name.ifEmpty { "Untitled" }, color = if (current) Ink.text else Ink.muted, fontSize = 15.sp,
+                         fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
-            if (!model.development) QuietButton("Sign out") { model.signOut() }
+            Row {
+                QuietButton("Manage profiles") { model.show("Settings") }
+                QuietButton("Help and support") {
+                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://getcoffeecan.com/support"))) }
+                }
+            }
         }
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable { choosing = !choosing }.padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ProfileTile(model.spreadsheet, 30.dp)
+                Text(model.spreadsheet?.name?.ifEmpty { "Coffee Can" } ?: "Profile", color = Ink.muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            QuietButton("Settings", strong = model.page == "Settings") { model.show("Settings") }
+        }
+    }
+}
+
+@Composable
+private fun MenuItem(title: String, here: Boolean, count: Int = 0, action: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (here) Ink.surface else Color.Transparent)
+            .clickable(onClick = action).padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(title, color = if (here) Ink.text else Ink.muted, fontSize = 17.sp, fontWeight = FontWeight.Medium)
+        if (count > 0) Text("$count", color = Ink.muted, fontSize = 13.sp)
     }
 }
 

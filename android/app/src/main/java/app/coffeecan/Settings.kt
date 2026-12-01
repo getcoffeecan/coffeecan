@@ -1,0 +1,250 @@
+// Settings, as a page: how things are shown, the lock, the profiles, the
+// accounts and owners, and the Google account with sign-out at the end.
+// The accounts have a page of their own.
+
+package app.coffeecan
+
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
+import uniffi.coffeecan.AccountChanges
+import uniffi.coffeecan.AccountView
+import uniffi.coffeecan.PortfolioView
+import uniffi.coffeecan.SpreadsheetRef
+
+/** The colours things are told apart by, in the order they are handed out. */
+val Hues = listOf(0xFF2A78D6, 0xFFEB6834, 0xFF1BAF7A, 0xFFEDA100, 0xFFE87BA4, 0xFF008300, 0xFF6250D6, 0xFFE34948).map { Color(it) }
+val OtherHue = Color(0xFF9A9A94)
+
+/** A profile's mark: a coloured square with the first letter of its name. The colour comes from the spreadsheet's id. */
+@Composable
+fun ProfileTile(sheet: SpreadsheetRef?, size: Dp) {
+    val hue = sheet?.id?.takeIf { it.isNotEmpty() }?.let { id -> Hues[id.fold(0) { sum, c -> (sum + c.code) % 9973 } % Hues.size] } ?: OtherHue
+    Box(Modifier.size(size).clip(RoundedCornerShape(size * 0.24f)).background(hue), contentAlignment = Alignment.Center) {
+        Text((sheet?.name?.trim()?.take(1)?.ifEmpty { "?" } ?: "?").uppercase(), color = Color.White, fontSize = (size.value * 0.42f).sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun Part(title: String, content: @Composable () -> Unit) {
+    Column(Modifier.padding(bottom = 34.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Text(title, color = Ink.text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.3).sp)
+        content()
+    }
+}
+
+@Composable
+private fun Label(text: String) = Text(text, color = Ink.text, fontSize = 13.sp)
+
+@Composable
+private fun Words(text: String) = Text(text, color = Ink.muted, fontSize = 13.sp, lineHeight = 18.sp)
+
+@Composable
+fun SettingsPage(model: AppModel, view: PortfolioView) {
+    val context = LocalContext.current
+    var confirmingSignOut by remember { mutableStateOf(false) }
+    val visit = { address: String -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(address))) }; Unit }
+
+    Screen(model, "Settings") {
+        Part("Display") {
+            Label("Show amounts in")
+            Chips { for (code in CommonCurrencies) Chip(code, code == view.viewCurrency) { model.setViewCurrency(code) } }
+            Label("Dates in the app")
+            Chips {
+                Chip("2019-10-16", !model.usDates) { model.setDates(false) }
+                Chip("10/16/2019", model.usDates) { model.setDates(true) }
+            }
+            Label("Balances")
+            Chips {
+                Chip("Shown", !model.hideBalances) { model.hideBalances = false }
+                Chip("Hidden", model.hideBalances) { model.hideBalances = true }
+            }
+            Words("Hidden, amounts and quantities are written as dots; percentages stay.")
+        }
+        Part("Privacy") {
+            Label("Lock the app")
+            Chips {
+                Chip("Off", !Lock.enabled) { Lock.set(false, context) }
+                Chip("Fingerprint, face or screen lock", Lock.enabled) { Lock.set(true, context) }
+            }
+            if (Lock.enabled) Aside("Lock now", strong = false) { Lock.lock() }
+            Words("Asked for when the app opens and after five minutes in the background.")
+            Lock.problem?.let { Text(it, color = Ink.alert, fontSize = 12.sp) }
+        }
+        Part("Review") {
+            Label("Ask me about payments I have not recorded")
+            Chips {
+                Chip("On", model.paymentPrompts) { model.setPrompts(true) }
+                Chip("Off", !model.paymentPrompts) { model.setPrompts(false) }
+            }
+            Words("The Review page asks what arrived of the dividends, interest and rent that were due. Where a holding's earlier payments come at a regular pace, it asks the day after the next one was due; otherwise once the month is over. The rest of the Review page is not affected.")
+        }
+        Part("Profiles") {
+            Words("Each profile is its own spreadsheet in your Google Drive, with its own holdings and history.")
+            Column {
+                Hairline()
+                for (sheet in model.profiles) {
+                    val current = sheet.id == model.spreadsheet?.id
+                    Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ProfileTile(sheet, 32.dp)
+                        Column {
+                            Text(sheet.name.ifEmpty { "Untitled" }, color = Ink.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            if (current) Text("Open now", color = Ink.muted, fontSize = 12.sp)
+                        }
+                    }
+                    Row(Modifier.offset(x = (-10).dp).padding(bottom = 4.dp)) {
+                        if (!current) QuietButton("Switch to it", strong = true) { model.open(sheet) }
+                        if (sheet.url.isNotEmpty()) QuietButton("Open in Google Sheets") { visit(sheet.url) }
+                        if (!current) QuietButton("Remove") { model.removeProfile(sheet) }
+                    }
+                    Hairline()
+                }
+            }
+            if (!model.development) {
+                Row(Modifier.offset(x = (-10).dp)) {
+                    QuietButton("New profile", strong = true) { model.startNewSpreadsheet() }
+                    QuietButton("Look in your Drive for others") { model.refreshProfiles() }
+                }
+            }
+            if (model.removedProfiles.isNotEmpty()) {
+                val count = model.removedProfiles.size
+                Words("$count profile${if (count == 1) "" else "s"} removed from this app. The spreadsheet${if (count == 1) " is" else "s are"} still in your Drive.")
+                Aside("Show again", strong = false) { model.restoreRemovedProfiles() }
+            }
+        }
+        Part("Accounts and owners") {
+            Words("Where things are held, who owns them and how they are taxed.")
+            Aside("Manage accounts and owners") { model.show("Accounts") }
+        }
+        Part("Google account") {
+            Words(if (model.development) "A development run, on the command line tool's sign-in." else "Signed in with your Google account.")
+            if (!model.development) {
+                if (confirmingSignOut) {
+                    Label("Sign out on this device? Your spreadsheets stay as they are.")
+                    Row(Modifier.offset(x = (-10).dp)) {
+                        QuietButton("Sign out", strong = true) { model.signOut() }
+                        QuietButton("Stay signed in") { confirmingSignOut = false }
+                    }
+                } else {
+                    Aside("Sign out", strong = false) { confirmingSignOut = true }
+                }
+            }
+        }
+        Part("Help") {
+            Words("Found something wrong, or missing something? The support page says where to report a bug, ask for a feature or write to us. It opens in your browser; nothing from your spreadsheet is sent.")
+            Row(Modifier.offset(x = (-10).dp)) {
+                QuietButton("Help and support", strong = true) { visit("https://getcoffeecan.com/support") }
+                QuietButton("Privacy policy") { visit("https://getcoffeecan.com/privacy") }
+                QuietButton("Terms") { visit("https://getcoffeecan.com/terms") }
+            }
+        }
+    }
+}
+
+// MARK: Accounts
+
+@Composable
+fun AccountsPage(model: AppModel, view: PortfolioView) {
+    var adding by remember { mutableStateOf(false) }
+    Screen(model, "Accounts and owners") {
+        Words("An account is where things are held, such as a brokerage or a pension. Everything in it belongs to its owner and is taxed the same way. Put a lot in an account from the holding it belongs to.")
+        Spacer(Modifier.height(18.dp))
+        if (view.accounts.isEmpty() && !adding) Text("No accounts yet.", color = Ink.muted, fontSize = 14.sp)
+        for (account in view.accounts) {
+            AccountRow(model, account, view.byAccount.firstOrNull { it.label == account.name }?.value)
+        }
+        Spacer(Modifier.height(8.dp))
+        if (adding) NewAccountForm(model) { adding = false } else Aside("Add an account") { adding = true }
+    }
+}
+
+/** One account: a summary line that opens into its fields. */
+@Composable
+private fun AccountRow(model: AppModel, account: AccountView, value: Double?) {
+    val stamp = "${account.id}|${account.name}|${account.owner}|${account.taxTreatment}"
+    var open by remember(account.id) { mutableStateOf(false) }
+    var name by remember(stamp) { mutableStateOf(account.name) }
+    var owner by remember(stamp) { mutableStateOf(account.owner) }
+    var treatment by remember(stamp) { mutableStateOf(account.taxTreatment) }
+    var saving by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    var confirmingDelete by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val changed = name != account.name || owner != account.owner || treatment != account.taxTreatment
+    val run = { work: suspend () -> Unit ->
+        saving = true
+        problem = null
+        scope.launch {
+            try {
+                work()
+            } catch (error: Exception) {
+                problem = words(error)
+            }
+            saving = false
+            confirmingDelete = false
+        }
+        Unit
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.fillMaxWidth().clickable { open = !open }.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(account.name, color = Ink.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Text(listOf(account.owner.ifEmpty { "No owner set" }, account.taxTreatment).filter { it.isNotEmpty() }.joinToString("  ·  "), color = Ink.muted, fontSize = 12.sp)
+            }
+            Text(Format.money(value), color = if (value == null) Ink.faint else Ink.text, fontSize = 15.sp)
+        }
+        if (open) {
+            Field("Account name", name) { name = it }
+            Suggesting("Owner", owner, model.view?.owners ?: emptyList(), "Who owns what is in it") { owner = it }
+            TaxTreatmentPicker(treatment) { treatment = it }
+            problem?.let { Text(it, color = Ink.alert, fontSize = 13.sp) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).offset(x = (-10).dp)) {
+                    if (confirmingDelete) {
+                        QuietButton("Delete this account", strong = true) { run { model.deleteAccount(account.id) } }
+                        QuietButton("Keep") { confirmingDelete = false }
+                    } else if (!saving) {
+                        QuietButton("Delete") { confirmingDelete = true }
+                    }
+                }
+                PrimaryButton(if (saving) "Saving" else "Save", enabled = !saving && changed) {
+                    run {
+                        model.updateAccount(account.id, AccountChanges(
+                            if (name != account.name) name else null, if (owner != account.owner) owner else null,
+                            if (treatment != account.taxTreatment) treatment else null))
+                    }
+                }
+            }
+        }
+        Hairline()
+    }
+}

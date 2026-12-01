@@ -30,7 +30,7 @@ import uniffi.coffeecan.review
 
 /** The payments that were due and are not recorded, over the last three months. */
 private fun due(view: PortfolioView, model: AppModel): List<ExpectedPayment> =
-    expectedPayments(view, model.promptsSince).filter {
+    if (!model.paymentPrompts) emptyList() else expectedPayments(view, model.promptsSince).filter {
         paymentKey(it) !in model.skippedPayments && "${it.holdingId}|${it.month}" !in model.skippedPayments
     }
 
@@ -46,7 +46,7 @@ private fun kindName(kind: String) = when (kind) {
 @Composable
 fun ReviewPage(model: AppModel, view: PortfolioView) {
     val found = remember(view) { review(view) }
-    val payments = remember(view, model.skippedPayments) { due(view, model) }
+    val payments = remember(view, model.skippedPayments, model.paymentPrompts) { due(view, model) }
     val count = found.due.toInt() + payments.size
     fun amount(value: Double?, currency: String) = if (value == null) "" else "${Format.number(value)} $currency".trim()
 

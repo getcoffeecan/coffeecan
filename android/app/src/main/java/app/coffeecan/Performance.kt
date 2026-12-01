@@ -75,7 +75,7 @@ fun PerformancePage(model: AppModel, view: PortfolioView) {
     var period by remember { mutableStateOf(model.remembered("performance_period", "All")) }
     var by by remember { mutableStateOf(model.remembered("performance_by", "Holding")) }
     var open by remember { mutableStateOf(setOf<String>()) }
-    val history = model.history
+    val history = model.shownHistory
     val result = remember(view, history, period, by) {
         performance(view, history, PerformanceQuery(start(period), Cuts.first { it.first == by }.second, emptyList()))
     }

@@ -18,17 +18,19 @@ if [ "${BUILD:-1}" = 1 ]; then
   (cd android && ./gradlew assembleDebug -q 2>&1 | grep -v "^w:" | grep -v "^$" || true)
 fi
 
-# An emulator, started when there is none.
-if ! "$ADB" devices | grep -q "emulator-.*device$"; then
+# An emulator, started when there is none. Only ever an emulator: a phone that
+# is plugged in keeps its owner's sign-in.
+running() { "$ADB" devices | awk '/^emulator-.*(device|offline)$/ { print $1; exit }'; }
+if [ -z "$(running)" ]; then
   AVD=${AVD:-$("$SDK/emulator/emulator" -list-avds | head -1)}
   nohup "$SDK/emulator/emulator" -avd "$AVD" -no-snapshot-save -no-boot-anim >/dev/null 2>&1 &
-  "$ADB" wait-for-device
-  until [ "$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do sleep 2; done
+  until [ -n "$(running)" ]; do sleep 2; done
 fi
-
-# Only ever an emulator: a phone that is plugged in keeps its owner's sign-in.
-ANDROID_SERIAL=$("$ADB" devices | awk '/^emulator-.*device$/ { print $1; exit }')
+ANDROID_SERIAL=$(running)
 export ANDROID_SERIAL
+"$ADB" wait-for-device
+until [ "$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do sleep 2; done
+
 "$ADB" install -r android/app/build/outputs/apk/debug/app-debug.apk >/dev/null
 "$ADB" shell am force-stop app.coffeecan
 # The CLI's sign-in, into the app's own folder (a debug build lets run-as in).
@@ -38,7 +40,7 @@ export ANDROID_SERIAL
 for NAME in token.json credentials.json current-sheet.json; do
   "$ADB" shell "run-as app.coffeecan sh -c 'cat > files/dev/$NAME'" < "$DEV/$NAME"
 done
-"$ADB" shell am start -n app.coffeecan/.MainActivity ${SHOW:+--es show "$SHOW"} ${EDIT:+--es edit "'$EDIT'"} >/dev/null
+"$ADB" shell am start -n app.coffeecan/.MainActivity ${SHOW:+--es show "'$SHOW'"} ${EDIT:+--es edit "'$EDIT'"} >/dev/null
 if [ -n "${SHOT:-}" ]; then
   sleep "${WAIT:-12}"
   "$ADB" exec-out screencap -p > "$SHOT"

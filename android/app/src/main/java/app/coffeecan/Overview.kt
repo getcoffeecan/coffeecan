@@ -157,7 +157,7 @@ fun Overview(model: AppModel, view: PortfolioView) {
             }
 
             Spacer(Modifier.height(26.dp))
-            val history = model.history
+            val history = model.shownHistory
             if (history == null) {
                 Text(if (model.historyMissing) "The history could not be read just now." else "Reading the history", color = Ink.muted, fontSize = 13.sp, modifier = Modifier.padding(vertical = 40.dp))
             } else {

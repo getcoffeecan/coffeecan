@@ -14,6 +14,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -42,14 +44,22 @@ val Ink: Palette
     @Composable @ReadOnlyComposable get() = if (isSystemInDarkTheme()) Dark else Light
 
 object Format {
+    /** While set, amounts and quantities are written as dots; percentages stay. */
+    var hidden by androidx.compose.runtime.mutableStateOf(false)
+    const val dots = "•••"
+
     fun money(value: Double?): String =
-        if (value == null) "–" else NumberFormat.getIntegerInstance().format(value.roundToLong())
+        if (value == null) "–" else if (hidden) dots else NumberFormat.getIntegerInstance().format(value.roundToLong())
 
     fun signedMoney(value: Double?): String =
-        if (value == null) "–" else (if (value.roundToLong() > 0) "+" else "") + money(value)
+        if (value == null) "–" else if (hidden) dots else (if (value.roundToLong() > 0) "+" else "") + money(value)
 
     /** A price or a quantity: as many decimals as it has, up to `places`. */
     fun number(value: Double?, places: Int = 2): String =
+        if (value == null) "–" else if (hidden) dots else NumberFormat.getNumberInstance().apply { maximumFractionDigits = places }.format(value)
+
+    /** A price or a rate, which is nobody's secret: shown even while balances are hidden. */
+    fun open(value: Double?, places: Int = 2): String =
         if (value == null) "–" else NumberFormat.getNumberInstance().apply { maximumFractionDigits = places }.format(value)
 
     /** An amount as it is typed: no grouping, cents only where there are any. */

@@ -84,6 +84,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     fun start() {
         if (stage != Stage.Starting) return
         skippedPayments = settings.getStringSet("skipped_payments", emptySet())?.toSet() ?: emptySet()
+        loadProfiles()
+        Format.hidden = settings.getBoolean("hide_balances", false)
+        usDates = settings.getBoolean("us_dates", false)
+        Dates.us = usDates
+        paymentPrompts = settings.getBoolean("payment_prompts", true)
         val dev = DevTokens(File(context.filesDir, "dev"))
         val sheet = dev.currentSpreadsheetId()
         if (dev.present && sheet != null) {
@@ -161,6 +166,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         core = null
         view = null
         history = null
+        shownHistory = null
+        owner = null
+        profiles = emptyList()
         holding = null
         spreadsheet = null
         problem = null
@@ -190,8 +198,18 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     fun open(sheet: SpreadsheetRef, remember: Boolean = true) {
         val core = core ?: return
+        if (sheet.id != spreadsheet?.id) {
+            // Nothing from the previous spreadsheet may stay on screen.
+            history = null
+            shownHistory = null
+            holding = null
+            editor = null
+            owner = null
+        }
         spreadsheet = sheet
-        if (remember) {
+        rememberProfile(sheet)
+        menu = false
+        if (remember && !development) {
             settings.edit().putString("sheet_id", sheet.id).putString("sheet_name", sheet.name)
                 .putString("sheet_url", sheet.url).apply()
         }
@@ -221,6 +239,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             runCatching { withContext(Dispatchers.IO) { core.updateHistory(sheet.id) } }.onSuccess {
                 if (spreadsheet?.id != sheet.id) return@onSuccess
                 history = it.history
+                scopeHistory()
                 view = it.view
             }.onFailure { historyMissing = history == null }
         }
@@ -236,6 +255,136 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             if (development) return now.minusMonths(1).toString()
             return settings.getString("prompts_since", null) ?: now.toString().also { settings.edit().putString("prompts_since", it).apply() }
         }
+
+    // MARK: Profiles
+
+    /** The spreadsheets this device has opened, to switch between: each one is a profile. Only name, id and address are kept. */
+    var profiles by mutableStateOf(listOf<SpreadsheetRef>())
+        private set
+
+    /** Ids of spreadsheets taken off the profiles here. They stay in the user's Drive. */
+    var removedProfiles by mutableStateOf(setOf<String>())
+        private set
+
+    private fun loadProfiles() {
+        removedProfiles = settings.getStringSet("removed_profiles", emptySet())?.toSet() ?: emptySet()
+        profiles = (settings.getString("profiles", "") ?: "").lines().mapNotNull { line ->
+            val parts = line.split("\t")
+            if (parts.size == 3 && parts[0].isNotEmpty()) SpreadsheetRef(parts[0], parts[1], parts[2]) else null
+        }
+    }
+
+    private fun saveProfiles() {
+        if (development) return
+        settings.edit().putString("profiles", profiles.joinToString("\n") { "${it.id}\t${it.name.replace("\t", " ").replace("\n", " ")}\t${it.url}" })
+            .putStringSet("removed_profiles", removedProfiles).apply()
+    }
+
+    /** Adds a spreadsheet to the profiles, or brings its name up to date. Opening one that was removed puts it back. */
+    private fun rememberProfile(sheet: SpreadsheetRef) {
+        profiles = if (profiles.any { it.id == sheet.id }) profiles.map { if (it.id == sheet.id && sheet.name.isNotEmpty()) sheet else it } else profiles + sheet
+        removedProfiles = removedProfiles - sheet.id
+        saveProfiles()
+    }
+
+    /** Takes a spreadsheet off the profiles. The spreadsheet itself is not touched; the one that is open stays. */
+    fun removeProfile(sheet: SpreadsheetRef) {
+        if (sheet.id == spreadsheet?.id) return
+        profiles = profiles.filter { it.id != sheet.id }
+        removedProfiles = removedProfiles + sheet.id
+        saveProfiles()
+    }
+
+    fun restoreRemovedProfiles() {
+        removedProfiles = emptySet()
+        saveProfiles()
+        refreshProfiles()
+    }
+
+    /** Asks Google for the Coffee Can spreadsheets in the user's Drive and makes them the profiles. */
+    fun refreshProfiles() {
+        val core = core ?: return
+        if (development) return
+        run({ core.findSpreadsheets() }) { found ->
+            val all = found.filter { it.id !in removedProfiles }.toMutableList()
+            spreadsheet?.let { open -> if (all.none { it.id == open.id }) all.add(0, open) }
+            profiles = all
+            saveProfiles()
+        }
+    }
+
+    /** Shows the create screen while a spreadsheet is already open, so a second one can be started. */
+    fun startNewSpreadsheet() {
+        problem = null
+        menu = false
+        stage = Stage.NeedsSpreadsheet
+    }
+
+    val canGoBack: Boolean get() = spreadsheet != null
+
+    fun backToPortfolio() {
+        if (spreadsheet == null) return
+        problem = null
+        stage = Stage.Ready
+    }
+
+    // MARK: How things are shown
+
+    /** One owner's holdings alone, or everyone's. */
+    var owner by mutableStateOf<String?>(null)
+        private set
+
+    /** The history as the chosen owner's. */
+    var shownHistory by mutableStateOf<History?>(null)
+        private set
+
+    fun showOwner(owner: String?) {
+        this.owner = owner
+        menu = false
+        scopeHistory()
+    }
+
+    private fun scopeHistory() {
+        val all = history
+        val who = owner
+        shownHistory = if (all == null || who == null) all else uniffi.coffeecan.historyForOwner(all, who)
+    }
+
+    /** Amounts are written as dots while this is on. Remembered between launches. */
+    var hideBalances: Boolean
+        get() = Format.hidden
+        set(value) {
+            Format.hidden = value
+            if (!development) settings.edit().putBoolean("hide_balances", value).apply()
+        }
+
+    /** Dates typed and shown the American way. */
+    var usDates by mutableStateOf(false)
+        private set
+
+    fun setDates(us: Boolean) {
+        usDates = us
+        Dates.us = us
+        if (!development) settings.edit().putBoolean("us_dates", us).apply()
+    }
+
+    /** Whether Review asks about payments that were due. */
+    var paymentPrompts by mutableStateOf(true)
+        private set
+
+    fun setPrompts(on: Boolean) {
+        paymentPrompts = on
+        settings.edit().putBoolean("payment_prompts", on).apply()
+    }
+
+    fun setViewCurrency(code: String) {
+        val core = core ?: return
+        val sheet = spreadsheet ?: return
+        run({ core.setViewCurrency(sheet.id, code).view }) {
+            view = it
+            updateHistory()
+        }
+    }
 
     // MARK: Changes
 
@@ -289,6 +438,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     suspend fun updateAccount(id: String, changes: uniffi.coffeecan.AccountChanges) =
         took(call { core, sheet -> core.updateAccount(sheet, id, changes) })
+
+    suspend fun setTaxInputs(inputs: uniffi.coffeecan.TaxInputs) = took(call { core, sheet -> core.setTaxInputs(sheet, inputs) }, history = false)
 
     suspend fun deleteAccount(id: String) = took(call { core, sheet -> core.deleteAccount(sheet, id) })
 
