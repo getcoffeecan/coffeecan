@@ -3,6 +3,7 @@
 #   media/store/mac/*.png      2880x1800, the Mac listing's size
 #   media/store/iphone-6.3/*.png   1206x2622, the 6.1 and 6.3-inch iPhone size
 #   media/store/iphone-6.9/*.png   1320x2868, the 6.9-inch iPhone size
+#   media/store/ipad-13/*.png      2064x2752, the 13-inch iPad size
 # Run scripts/build-apple.sh first. What the sheet holds is what is shown, so
 # look at each picture before uploading it.
 #   scripts/store-screenshots.sh [mac|iphone]
@@ -13,9 +14,10 @@ set -eu
 cd "$(dirname "$0")/.."
 WHICH=${1:-both}
 OUT=media/store
-# simulator|folder, one a line: the 6.3-inch size (1206x2622) and the 6.9-inch one (1320x2868).
+# simulator|folder, one a line.
 IPHONES=${IPHONES:-"iPhone 17|iphone-6.3
-iPhone 18 Pro Max|iphone-6.9"}
+iPhone 18 Pro Max|iphone-6.9
+iPad Pro 13-inch (M5)|ipad-13"}
 # name|show|extra environment (NAME=value;NAME=value)
 SHOTS="1-overview||
 2-holding|holding|COFFEECAN_HOLDING=Total
