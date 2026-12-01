@@ -34,7 +34,7 @@ struct RootView: View {
             case .signedOut, .signingIn:
                 SignInView()
             case .finding:
-                Centered { Text("Looking for your spreadsheet").font(.body14).foregroundStyle(Ink.muted) }
+                Centered { Loading(text: "Looking for your spreadsheet") }
             case .needsSpreadsheet:
                 CreateSpreadsheetView()
             case .choosing(let sheets):
@@ -73,6 +73,20 @@ struct Centered<Content: View>: View {
             .frame(maxWidth: 420)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(40)
+    }
+}
+
+/// What is shown while the app waits for the spreadsheet. On an iPhone and an
+/// iPad the mark stands over the words, as it does on the launch screen
+/// before this, so the two run into one another.
+struct Loading: View {
+    let text: String
+
+    var body: some View {
+        VStack(spacing: 20) {
+            if Device.touch { BrandMark(size: 120) }
+            Text(text).font(.body14).foregroundStyle(Ink.muted)
+        }
     }
 }
 
@@ -537,10 +551,14 @@ struct PortfolioScreen: View {
                         .padding(.top, pageTop)
                     }
                 } else {
-                    Text(model.problem ?? "Reading your spreadsheet")
-                        .font(.body14)
-                        .foregroundStyle(model.problem == nil ? Ink.muted : Ink.alert)
-                        .frame(maxWidth: .infinity, minHeight: 420)
+                    Group {
+                        if let problem = model.problem {
+                            Text(problem).font(.body14).foregroundStyle(Ink.alert)
+                        } else {
+                            Loading(text: "Reading your spreadsheet")
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 420)
                 }
             }
             .frame(maxWidth: 900)

@@ -32,6 +32,14 @@ targets:
       # What the app collects (nothing) and the system calls it gives a reason for.
       - path: PrivacyInfo.xcprivacy
         buildPhase: resources
+    # The launch screen: the mark in the middle of the app's ground, both from
+    # the asset catalog. The rest of the Info.plist comes from the settings below.
+    info:
+      path: iOS/Info.plist
+      properties:
+        UILaunchScreen:
+          UIImageName: LaunchMark
+          UIColorName: LaunchBackground
     postCompileScripts:
       # The builder's own iOS OAuth client, when there is one. Never committed.
       - name: Bundle the OAuth client
@@ -62,7 +70,6 @@ targets:
         CURRENT_PROJECT_VERSION: "1"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Coffee Can
-        INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
         INFOPLIST_KEY_NSFaceIDUsageDescription: Coffee Can can ask for Face ID before showing your balances.

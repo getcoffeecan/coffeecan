@@ -64,3 +64,6 @@ apple/macOS/Assets.xcassets/
 
 # Archives for the App Store and their build folders (scripts/archive-apple.sh)
 apple/archives/
+
+# Written by xcodegen from apple/project.yml
+apple/iOS/Info.plist

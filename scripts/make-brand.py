@@ -106,4 +106,35 @@ square.resize((1024, 1024), Image.LANCZOS).save(iconset / "icon-1024.png", optim
 }, indent=2) + "\n")
 (iconset.parent / "Contents.json").write_text(json.dumps({"info": {"author": "xcode", "version": 1}}, indent=2) + "\n")
 
+# The launch screen of the iPhone and iPad app: the mark in the middle of the
+# app's own ground, in both appearances (apple/project.yml names the two).
+launch = iconset.parent / "LaunchMark.imageset"
+launch.mkdir(parents=True, exist_ok=True)
+pictures = []
+for look, master in (("light", "mark-on-light.png"), ("dark", "mark-on-dark.png")):
+    for scale in (2, 3):
+        name = f"launch-{look}@{scale}x.png"
+        fitted(mark(master), 150 * scale).save(launch / name, optimize=True)
+        entry = {"filename": name, "idiom": "universal", "scale": f"{scale}x"}
+        if look == "dark":
+            entry["appearances"] = [{"appearance": "luminosity", "value": "dark"}]
+        pictures.append(entry)
+(launch / "Contents.json").write_text(json.dumps({"images": pictures, "info": {"author": "xcode", "version": 1}}, indent=2) + "\n")
+
+
+def colour(red: int, green: int, blue: int) -> dict:
+    return {"color-space": "srgb", "components": {"alpha": "1.000", "red": f"0x{red:02X}", "green": f"0x{green:02X}", "blue": f"0x{blue:02X}"}}
+
+
+ground_set = iconset.parent / "LaunchBackground.colorset"
+ground_set.mkdir(parents=True, exist_ok=True)
+(ground_set / "Contents.json").write_text(json.dumps({
+    # Ink.background in Theme.swift.
+    "colors": [
+        {"idiom": "universal", "color": colour(0xFC, 0xFC, 0xFB)},
+        {"idiom": "universal", "appearances": [{"appearance": "luminosity", "value": "dark"}], "color": colour(0x0E, 0x0E, 0x0F)},
+    ],
+    "info": {"author": "xcode", "version": 1},
+}, indent=2) + "\n")
+
 print(("" if OWN else "no logo masters in media/brand: drew a stand-in. ") + f"wrote {OUT}/mark-light.png, mark-dark.png, AppIcon.icns and {iconset}")
