@@ -143,6 +143,10 @@ pub struct PerformanceChart {
     pub dates: Vec<String>,
     pub value: Vec<f64>,
     pub money_in: Vec<f64>,
+    /// The income counted up to each date, added up and not put back in:
+    /// `value` plus this is what the holdings have come to with what they paid.
+    #[serde(default)]
+    pub income: Vec<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -670,6 +674,19 @@ fn chart(stakes: &[Stake], prices: &Prices, from: Option<i64>, today: i64) -> Pe
     if days.first() != Some(&start) {
         days.insert(0, start);
     }
+    // What each lot paid over the stretch it is measured, as `measure` counts it.
+    let paid: Vec<Flow> = stakes
+        .iter()
+        .flat_map(|stake| {
+            let begins = match from {
+                Some(start) if stake.bought <= start => start,
+                _ => stake.bought,
+            };
+            prices.income_flows(stake, begins, today)
+        })
+        .collect();
+    let income_by =
+        |day: i64| -> f64 { paid.iter().filter(|f| f.day <= day).map(|f| f.amount).sum() };
     let mut chart = PerformanceChart::default();
     for day in days {
         let (mut value, mut money_in) = (0.0, 0.0);
@@ -683,8 +700,10 @@ fn chart(stakes: &[Stake], prices: &Prices, from: Option<i64>, today: i64) -> Pe
         chart.dates.push(dates::iso(day));
         chart.value.push(value);
         chart.money_in.push(money_in);
+        chart.income.push(income_by(day));
     }
     // Today, at today's prices.
+    chart.income.push(income_by(today));
     chart.dates.push(dates::iso(today));
     chart.value.push(stakes.iter().map(|s| s.value).sum());
     chart.money_in.push(
@@ -1286,6 +1305,11 @@ mod tests {
         // No price change, so the gain is the income.
         assert!(close(result.total.gain, 140.0));
         assert!(result.total.annual_pct.unwrap() > 0.0);
+        // The chart adds it up as it came: none by the logged day in January
+        // 2026 (after the first purchase), all of it by today.
+        assert_eq!(result.chart.income.len(), result.chart.dates.len());
+        assert!(close(result.chart.income[1], 0.0));
+        assert!(close(*result.chart.income.last().unwrap(), 140.0));
     }
 
     #[test]

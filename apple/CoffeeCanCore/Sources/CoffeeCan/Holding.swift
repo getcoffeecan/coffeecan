@@ -257,7 +257,8 @@ struct HoldingPage: View {
     private func ranged(_ chart: PerformanceChart) -> PerformanceChart {
         guard let last = chart.dates.last.flatMap(Dates.parse), let start = range.start(from: last) else { return chart }
         let kept = chart.dates.indices.filter { (Dates.parse(chart.dates[$0]) ?? .distantPast) >= start }
-        return PerformanceChart(dates: kept.map { chart.dates[$0] }, value: kept.map { chart.value[$0] }, moneyIn: kept.map { chart.moneyIn[$0] })
+        return PerformanceChart(dates: kept.map { chart.dates[$0] }, value: kept.map { chart.value[$0] }, moneyIn: kept.map { chart.moneyIn[$0] },
+                                income: kept.map { $0 < chart.income.count ? chart.income[$0] : 0 })
     }
 
     /// What it paid in the last twelve months and is expected to pay in the

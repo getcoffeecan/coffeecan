@@ -648,43 +648,66 @@ private struct LeftOutLine: View {
 struct PerformanceChartView: View {
     let chart: PerformanceChart
     @State private var hover: Point?
+    /// Whether the line of value with income is drawn, where there is income.
+    @AppStorage("chartWithIncome") private var withIncome = true
 
     struct Point: Identifiable, Equatable {
         let date: Date
         let value: Double
         let moneyIn: Double
+        /// What it had paid by then, added up and not put back in.
+        let income: Double
         var id: Date { date }
     }
 
     private var points: [Point] {
         chart.dates.indices.compactMap { index in
-            Dates.parse(chart.dates[index]).map { Point(date: $0, value: chart.value[index], moneyIn: chart.moneyIn[index]) }
+            Dates.parse(chart.dates[index]).map {
+                Point(date: $0, value: chart.value[index], moneyIn: chart.moneyIn[index],
+                      income: index < chart.income.count ? chart.income[index] : 0)
+            }
         }
     }
 
     var body: some View {
         let shown = points
-        let all = shown.flatMap { [$0.value, $0.moneyIn] }
+        // A third line, value with the income paid so far, when there is income
+        // to add and it is wanted.
+        let pays = (shown.last?.income ?? 0) >= 0.5
+        let paying = pays && withIncome
+        let all = shown.flatMap { [$0.value, $0.moneyIn, $0.value + (paying ? $0.income : 0)] }
         let low = all.min() ?? 0
         let high = all.max() ?? 1
         let pad = max((high - low) * 0.12, 1)
         VStack(alignment: .leading, spacing: 8) {
             if let point = hover ?? shown.last {
+                // The third line's key: a click takes the line away or brings it back.
+                let incomeKey = Group {
+                    if pays {
+                        Button { withIncome.toggle() } label: {
+                            key(paying ? Ink.up : Ink.faint, "With income", paying ? Format.money(point.value + point.income) : "off", dashed: false)
+                        }
+                        .buttonStyle(.plain)
+                        .help(paying ? "Hide the line of value with the income it has paid" : "Show value with the income it has paid, added up and not reinvested")
+                    }
+                }
                 let lines = Group {
                     key(Ink.text, "Value", Format.money(point.value), dashed: false)
+                    if !Device.phone { incomeKey }
                     key(Ink.muted, "Money in", Format.money(point.moneyIn), dashed: true)
                 }
+                let gain = point.value + (paying ? point.income : 0) - point.moneyIn
                 let rest = Group {
-                    Text(Format.signedMoney(point.value - point.moneyIn))
-                        .font(.ui(size: 13)).monospacedDigit().foregroundStyle(Ink.change(point.value - point.moneyIn))
+                    Text(Format.signedMoney(gain))
+                        .font(.ui(size: 13)).monospacedDigit().foregroundStyle(Ink.change(gain))
                     Text(point.date.formatted(.dateTime.day().month(.abbreviated).year()))
                         .font(.ui(size: 12)).foregroundStyle(Ink.muted)
                 }
                 if Device.phone {
-                    // Two lines: all four do not fit across.
+                    // Two lines: all of them do not fit across.
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(alignment: .firstTextBaseline, spacing: 14) { lines }
-                        HStack(alignment: .firstTextBaseline, spacing: 14) { rest }
+                        HStack(alignment: .firstTextBaseline, spacing: 14) { incomeKey; rest }
                     }
                     .lineLimit(1)
                 } else {
@@ -697,6 +720,14 @@ struct PerformanceChartView: View {
                         .interpolationMethod(.stepEnd)
                         .lineStyle(StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round, dash: [4, 4]))
                         .foregroundStyle(Ink.muted)
+                }
+                if paying {
+                    ForEach(shown) { point in
+                        LineMark(x: .value("Date", point.date), y: .value("Amount", point.value + point.income), series: .value("Line", "With income"))
+                            .interpolationMethod(.linear)
+                            .lineStyle(StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
+                            .foregroundStyle(Ink.up)
+                    }
                 }
                 ForEach(shown) { point in
                     LineMark(x: .value("Date", point.date), y: .value("Amount", point.value), series: .value("Line", "Value"))
@@ -739,7 +770,8 @@ struct PerformanceChartView: View {
             .stroke(color, style: StrokeStyle(lineWidth: 2, dash: dashed ? [4, 3] : []))
             .frame(width: 16, height: 2)
             Text(name).font(.ui(size: 12)).foregroundStyle(Ink.muted)
-            Text(figure).font(.ui(size: 13, weight: .medium)).monospacedDigit().foregroundStyle(Ink.text)
+            Text(figure).font(.ui(size: 13, weight: .medium)).monospacedDigit().foregroundStyle(figure == "off" ? Ink.faint : Ink.text)
         }
+        .contentShape(Rectangle())
     }
 }
