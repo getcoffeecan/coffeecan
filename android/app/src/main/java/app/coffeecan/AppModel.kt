@@ -315,6 +315,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     /** Shows the create screen while a spreadsheet is already open, so a second one can be started. */
     fun startNewSpreadsheet() {
+        if (License.readOnly) {
+            License.offering = true
+            return
+        }
         problem = null
         menu = false
         stage = Stage.NeedsSpreadsheet
@@ -380,6 +384,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     fun setViewCurrency(code: String) {
         val core = core ?: return
         val sheet = spreadsheet ?: return
+        if (License.readOnly) {
+            License.offering = true
+            return
+        }
         run({ core.setViewCurrency(sheet.id, code).view }) {
             view = it
             updateHistory()
@@ -406,7 +414,16 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     /** The holding editor: "new", a holding's id, or none when it is closed. */
     var editor by mutableStateOf<String?>(null)
 
+    /** Asks Google about a symbol. Reading is never held back. */
+    suspend fun checkSymbol(symbol: String): uniffi.coffeecan.SymbolCheck {
+        val core = core ?: throw IllegalStateException("Not signed in.")
+        val sheet = spreadsheet ?: throw IllegalStateException("No spreadsheet is open.")
+        return withContext(Dispatchers.IO) { core.checkSymbol(sheet.id, symbol) }
+    }
+
+    /** Makes a change in the spreadsheet. Past the free trial, changes wait for the app to be unlocked. */
     private suspend fun <T> call(work: (CoffeeCan, String) -> T): T {
+        License.requireUnlocked()
         val core = core ?: throw IllegalStateException("Not signed in.")
         val sheet = spreadsheet ?: throw IllegalStateException("No spreadsheet is open.")
         return withContext(Dispatchers.IO) { work(core, sheet.id) }
@@ -417,8 +434,6 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         view = result.view
         if (history) updateHistory()
     }
-
-    suspend fun checkSymbol(symbol: String) = call { core, sheet -> core.checkSymbol(sheet, symbol) }
 
     suspend fun addHolding(holding: uniffi.coffeecan.NewHolding, lots: List<uniffi.coffeecan.NewLot>) =
         took(call { core, sheet -> core.addHolding(sheet, holding, lots) }.result)
@@ -462,6 +477,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private fun change(key: String, work: (CoffeeCan, String) -> PortfolioView) {
         val core = core ?: return
         val sheet = spreadsheet ?: return
+        if (License.readOnly) {
+            License.offering = true
+            return
+        }
         busy = busy + key
         problem = null
         viewModelScope.launch {

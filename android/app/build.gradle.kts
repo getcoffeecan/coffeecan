@@ -25,8 +25,14 @@ android {
     }
 
     buildTypes {
+        // The trial and the purchase are in the build that goes to Google Play.
+        // A debug build, like one made from source, is not limited.
+        debug {
+            buildConfigField("boolean", "STORE", "false")
+        }
         release {
             isMinifyEnabled = false
+            buildConfigField("boolean", "STORE", "true")
         }
     }
 
@@ -41,6 +47,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     // The Rust core and its Kotlin bindings (scripts/build-android.sh): generated, not committed.
@@ -68,6 +75,9 @@ dependencies {
 
     // Google sign-in: access to the files this app created, through Play services.
     implementation("com.google.android.gms:play-services-auth:21.2.0")
+
+    // The one-time purchase that unlocks the app after the free trial.
+    implementation("com.android.billingclient:billing-ktx:7.1.1")
 
     // The generated bindings reach the core through JNA.
     implementation("net.java.dev.jna:jna:5.17.0@aar")

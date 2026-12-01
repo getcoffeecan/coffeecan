@@ -12,6 +12,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
@@ -27,6 +33,7 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge()
         Lock.start(this)
         model.start()
+        License.start(this, model.development, if (model.development) intent.getStringExtra("license") else null)
         // A development run can open on a page: scripts/run-android.sh with SHOW=Income.
         if (savedInstanceState == null && model.development) {
             intent.getStringExtra("show")?.let { asked -> Pages.firstOrNull { it.equals(asked, ignoreCase = true) }?.let(model::show) }
@@ -34,7 +41,7 @@ class MainActivity : FragmentActivity() {
             model.editing = intent.getStringExtra("edit")
             model.opening = intent.getStringExtra("holding")
         }
-        setContent { Root(model) { Lock.unlock(this) } }
+        setContent { Root(model, this) { Lock.unlock(this) } }
     }
 
     override fun onStop() {
@@ -49,7 +56,7 @@ class MainActivity : FragmentActivity() {
 }
 
 @Composable
-private fun Root(model: AppModel, unlock: () -> Unit) {
+private fun Root(model: AppModel, activity: android.app.Activity, unlock: () -> Unit) {
     // Google's own consent screen, opened when the model has one waiting.
     val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         model.consentAnswered(result.data)
@@ -61,11 +68,16 @@ private fun Root(model: AppModel, unlock: () -> Unit) {
         }
     }
 
-    Box(Modifier.fillMaxSize().background(Ink.background).safeDrawingPadding()) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(Ink.background).safeDrawingPadding()) {
+        Device.wide = maxWidth >= 900.dp && maxHeight >= 500.dp
         if (Lock.locked) {
             LaunchedEffect(Unit) { unlock() }
             Locked(unlock)
-            return@Box
+            return@BoxWithConstraints
+        }
+        if (License.offering) {
+            PurchaseScreen(activity)
+            return@BoxWithConstraints
         }
         when (val stage = model.stage) {
             Stage.Starting -> Loading("Coffee Can")
@@ -81,9 +93,10 @@ private fun Root(model: AppModel, unlock: () -> Unit) {
                         val owner = model.owner?.takeIf { it in all.owners }
                         val view = remember(all, owner) { if (owner == null) all else uniffi.coffeecan.scopeToOwner(all, owner) }
                         val holding = model.holding?.let { id -> view.holdings.firstOrNull { it.id == id } }
-                        when {
+                        val due = remember(view, model.skippedPayments, model.paymentPrompts) { dueCount(view, model) }
+                        val page: @Composable () -> Unit = { when {
                             model.editor != null -> Editor(model, all.holdings.firstOrNull { it.id == model.editor })
-                            model.menu -> Menu(model, all, remember(view, model.skippedPayments, model.paymentPrompts) { dueCount(view, model) })
+                            model.menu && !Device.wide -> Menu(model, all, due)
                             holding != null -> HoldingPage(model, view, holding)
                             model.page == "Review" -> ReviewPage(model, view)
                             model.page == "Composition" -> CompositionPage(model, view)
@@ -95,6 +108,16 @@ private fun Root(model: AppModel, unlock: () -> Unit) {
                             model.page == "Settings" -> SettingsPage(model, all)
                             model.page == "Accounts" -> AccountsPage(model, all)
                             else -> Overview(model, view)
+                        } }
+                        // On a wide screen the menu stays at the side of the page.
+                        if (Device.wide) {
+                            Row(Modifier.fillMaxSize()) {
+                                Menu(model, all, due, sidebar = true)
+                                Box(Modifier.fillMaxHeight().width(1.dp).background(Ink.line))
+                                Box(Modifier.weight(1f).fillMaxHeight().widthIn(max = 820.dp)) { page() }
+                            }
+                        } else {
+                            page()
                         }
                     }
                     model.problem != null -> Problem(model)

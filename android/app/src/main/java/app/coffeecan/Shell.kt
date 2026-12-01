@@ -14,7 +14,10 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -36,6 +39,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+/** What kind of screen the app is on. Set by the root from the window's size. */
+object Device {
+    /** Wide enough for the menu to stay at the side of the page: a tablet, or a fold opened out. */
+    var wide by mutableStateOf(false)
+}
+
 val Pages = listOf("Overview", "Review", "Composition", "Performance", "Income", "Taxes", "Private funds", "Closed", "Settings", "Accounts")
 
 /** A page: its name in a bar that stays put, and what it holds scrolling under it. */
@@ -43,16 +52,21 @@ val Pages = listOf("Overview", "Review", "Composition", "Performance", "Income",
 fun Screen(model: AppModel, title: String, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 10.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("≡", color = Ink.muted, fontSize = 26.sp,
-                 modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { model.menu = true }.padding(horizontal = 12.dp, vertical = 2.dp))
-            Text(title, color = Ink.text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).padding(start = 2.dp))
+            if (!Device.wide) {
+                Text("≡", color = Ink.muted, fontSize = 26.sp,
+                     modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { model.menu = true }.padding(horizontal = 12.dp, vertical = 2.dp))
+            }
+            Text(title, color = Ink.text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).padding(start = if (Device.wide) 20.dp else 2.dp))
             QuietButton(if (model.working) "Updating" else "Refresh") { model.refresh(force = true) }
             Text("Add", color = Ink.background, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
                  modifier = Modifier.padding(start = 2.dp, end = 6.dp).clip(RoundedCornerShape(50)).background(Ink.text)
-                     .clickable { model.editor = "new" }.padding(horizontal = 16.dp, vertical = 8.dp))
+                     .clickable { if (License.readOnly) License.offering = true else model.editor = "new" }.padding(horizontal = 16.dp, vertical = 8.dp))
         }
         Hairline()
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 18.dp)) {
+        // On a wide screen the page keeps to a width that reads well.
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = if (Device.wide) 28.dp else 20.dp, vertical = 18.dp)
+                   .widthIn(max = 760.dp)) {
+            LicenseLine()
             model.problem?.let {
                 Text(it, color = Ink.alert, fontSize = 13.sp)
                 Spacer(Modifier.height(14.dp))
@@ -65,17 +79,20 @@ fun Screen(model: AppModel, title: String, content: @Composable ColumnScope.() -
 
 /** The pages, the owner to show, and at the foot the profiles and settings. */
 @Composable
-fun Menu(model: AppModel, view: uniffi.coffeecan.PortfolioView, due: Int) {
-    BackHandler { model.menu = false }
+fun Menu(model: AppModel, view: uniffi.coffeecan.PortfolioView, due: Int, sidebar: Boolean = false) {
+    BackHandler(enabled = !sidebar) { model.menu = false }
     val context = LocalContext.current
     var choosing by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().background(Ink.background).padding(horizontal = 14.dp, vertical = 14.dp)) {
+    Column((if (sidebar) Modifier.width(280.dp).fillMaxHeight() else Modifier.fillMaxSize()).background(Ink.background).padding(horizontal = 14.dp, vertical = 14.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             BrandMark(30.dp)
             Text("Coffee Can", color = Ink.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).padding(start = 10.dp))
-            QuietButton(if (model.hideBalances) "Show balances" else "Hide balances") { model.hideBalances = !model.hideBalances }
-            QuietButton("Close") { model.menu = false }
+            if (!sidebar) {
+                QuietButton(if (model.hideBalances) "Show balances" else "Hide balances") { model.hideBalances = !model.hideBalances }
+                QuietButton("Close") { model.menu = false }
+            }
         }
+        if (sidebar) Row(Modifier.padding(top = 4.dp)) { QuietButton(if (model.hideBalances) "Show balances" else "Hide balances") { model.hideBalances = !model.hideBalances } }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 14.dp)) {
             // Settings is reached from the foot, and Private funds has an entry once there is one.
             val funds = view.holdings.any { it.commitment != null }

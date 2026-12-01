@@ -159,6 +159,18 @@ fun SettingsPage(model: AppModel, view: PortfolioView) {
                 }
             }
         }
+        if (License.state is LicenseState.Trial || License.state == LicenseState.Expired) {
+            Part("Purchase") {
+                Words(if (License.readOnly) "Your free trial has ended. The app is read-only until it is unlocked with a one-time purchase."
+                      else "You are on the free trial. A one-time purchase unlocks the app for good, on every Android device on your Google account.")
+                Row(Modifier.offset(x = (-10).dp)) {
+                    QuietButton("Unlock Coffee Can", strong = true) { License.offering = true }
+                    QuietButton("Restore purchase") { License.restore() }
+                    QuietButton("Redeem a code") { License.redeemCode(context) }
+                }
+                License.problem?.let { if (!License.offering) Text(it, color = Ink.alert, fontSize = 12.sp) }
+            }
+        }
         Part("Help") {
             Words("Found something wrong, or missing something? The support page says where to report a bug, ask for a feature or write to us. It opens in your browser; nothing from your spreadsheet is sent.")
             Row(Modifier.offset(x = (-10).dp)) {

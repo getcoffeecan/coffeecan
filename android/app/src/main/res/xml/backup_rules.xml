@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only the day the free trial began is backed up, so that deleting the app and
+     installing it again does not start the trial over. Nothing about a portfolio. -->
+<full-backup-content>
+    <include domain="sharedpref" path="license.xml" />
+</full-backup-content>

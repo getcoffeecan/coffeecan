@@ -2,7 +2,7 @@
 # Builds the Android app and runs it in the emulator on the development sheet
 # (the CLI's token and current spreadsheet, as COFFEECAN_DEV=1 does on the Mac).
 #   scripts/run-android.sh
-# SHOW=Review|Composition|Performance|Income opens on that page; EDIT=<holding name or symbol>, or EDIT=new, opens the editor; HOLDING=<name> opens a holding's page.
+# SHOW=Review|Composition|Performance|Income opens on that page; EDIT=<holding name or symbol>, or EDIT=new, opens the editor; HOLDING=<name> opens a holding's page; LICENSE=trial|expired|purchase shows that state of the free trial.
 # BUILD=0 runs what was built last time. SHOT=path.png also saves a screenshot
 # once the app has settled (WAIT=seconds, 12 by default). AVD=name picks the
 # emulator to start when none is running.
@@ -40,7 +40,7 @@ until [ "$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 
 for NAME in token.json credentials.json current-sheet.json; do
   "$ADB" shell "run-as app.coffeecan sh -c 'cat > files/dev/$NAME'" < "$DEV/$NAME"
 done
-"$ADB" shell am start -n app.coffeecan/.MainActivity ${SHOW:+--es show "'$SHOW'"} ${EDIT:+--es edit "'$EDIT'"} ${HOLDING:+--es holding "'$HOLDING'"} >/dev/null
+"$ADB" shell am start -n app.coffeecan/.MainActivity ${SHOW:+--es show "'$SHOW'"} ${EDIT:+--es edit "'$EDIT'"} ${HOLDING:+--es holding "'$HOLDING'"} ${LICENSE:+--es license "$LICENSE"} >/dev/null
 if [ -n "${SHOT:-}" ]; then
   sleep "${WAIT:-12}"
   "$ADB" exec-out screencap -p > "$SHOT"
