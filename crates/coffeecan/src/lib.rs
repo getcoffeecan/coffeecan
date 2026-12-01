@@ -1528,6 +1528,7 @@ mod tests {
         };
         let lot = NewLot {
             planned: false,
+            fee: false,
             pieces: None,
             note: None,
             quantity: 2.0,

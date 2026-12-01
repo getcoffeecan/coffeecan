@@ -597,6 +597,7 @@ mod tests {
     fn lot(quantity: f64, cost: Option<f64>, owner: &str) -> LotView {
         LotView {
             planned: false,
+            fee: false,
             id: format!("l{quantity}{owner}"),
             quantity: Some(quantity),
             purchase_date: None,

@@ -178,6 +178,7 @@ mod tests {
     fn call(share: f64, date: Option<&str>, paid: f64) -> LotView {
         LotView {
             planned: false,
+            fee: false,
             id: format!("l{paid}"),
             quantity: Some(share),
             purchase_date: date.map(str::to_string),

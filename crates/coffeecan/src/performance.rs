@@ -363,7 +363,8 @@ fn stakes<'a>(
         };
         for lot in &holding.lots {
             let quantity = lot.quantity.unwrap_or(0.0);
-            if quantity == 0.0 {
+            // A fee holds nothing, and is still money that went in.
+            if quantity == 0.0 && !(lot.fee && holding.quantity != 0.0) {
                 continue;
             }
             let labels = lot_labels(holding, lot);
@@ -474,6 +475,10 @@ impl<'a> Prices<'a> {
     /// the last price logged on or before the day. A lot with no price that
     /// far back counts at what it cost.
     fn worth(&self, stake: &Stake, day: i64) -> f64 {
+        // A fee holds nothing: once paid, it is behind the holding.
+        if stake.quantity == 0.0 {
+            return 0.0;
+        }
         let price = self
             .series
             .get(stake.holding.id.as_str())
@@ -901,6 +906,7 @@ mod tests {
     fn lot(id: &str, quantity: f64, bought: Option<&str>, cost: Option<f64>) -> LotView {
         LotView {
             planned: false,
+            fee: false,
             id: id.into(),
             quantity: Some(quantity),
             purchase_date: bought.map(str::to_string),
@@ -997,6 +1003,32 @@ mod tests {
         assert_eq!(result.groups[0].label, "Stocks");
         assert!(result.groups[0].holdings[0].income_likely);
         assert!(close(result.covered_pct.unwrap(), 100.0));
+    }
+
+    #[test]
+    fn a_fee_on_top_of_the_price_is_money_in_that_holds_nothing() {
+        let today = day("2026-01-01");
+        let mut fee = lot("l2", 0.0, Some("2025-01-01"), Some(40_000.0));
+        fee.fee = true;
+        // A fifth of the flat is paid for, and it is worth 250,000.
+        let flat = holding(
+            "Flat",
+            "Real estate",
+            "manual",
+            1_250_000.0,
+            vec![lot("l1", 0.2, Some("2025-01-01"), Some(200_000.0)), fee],
+        );
+        let result = performance(&view(vec![flat.clone()]), None, &query(None), today);
+        assert!(close(result.total.money_in, 240_000.0));
+        assert!(close(result.total.value, 250_000.0));
+        assert!(close(result.total.gain, 10_000.0));
+        // 240,000 in, 250,000 a year later.
+        assert!((result.total.annual_pct.unwrap() - 100.0 / 24.0).abs() < 0.05);
+
+        // Over a period that starts after it was paid, the fee is behind it.
+        let later = performance(&view(vec![flat]), None, &query(Some("2025-07-01")), today);
+        assert!(close(later.total.value, 250_000.0));
+        assert!(later.total.money_in < 240_000.0 - 39_999.0);
     }
 
     #[test]

@@ -110,6 +110,9 @@ pub struct NewLot {
     /// A payment entered ahead of its date, to be confirmed when it comes.
     #[cfg_attr(feature = "ffi", uniffi(default = false))]
     pub planned: bool,
+    /// A cost on top of the price of a property under construction.
+    #[cfg_attr(feature = "ffi", uniffi(default = false))]
+    pub fee: bool,
 }
 
 /// Changes to a holding. `None` leaves a field alone. For the two optional
@@ -531,6 +534,9 @@ fn lot_row(
     }
     if lot.planned {
         writer.set("planned", Cell::Bool(true));
+    }
+    if lot.fee {
+        writer.set("fee", Cell::Bool(true));
     }
     writer.set(
         "purchase_date",
@@ -1778,6 +1784,7 @@ mod tests {
     fn lot(quantity: f64) -> NewLot {
         NewLot {
             planned: false,
+            fee: false,
             pieces: None,
             note: None,
             quantity,
@@ -1960,6 +1967,7 @@ mod tests {
         assert!(matches!(add(&plain, &[]), Err(Error::InvalidInput(m)) if m.contains("'='")));
         let dated = NewLot {
             planned: false,
+            fee: false,
             pieces: None,
             note: None,
             quantity: 1.0,
@@ -1973,6 +1981,7 @@ mod tests {
         );
         let nan = NewLot {
             planned: false,
+            fee: false,
             pieces: None,
             note: None,
             quantity: f64::NAN,

@@ -29,7 +29,7 @@ usage: coffeecan <command>
                                counts (what a fund is made of: US stocks 55%; Bonds 20%),
                                secured (the key of what secures a debt; empty clears)
   rm HOLDING-ID                delete a holding and its lots
-  add-lot HOLDING-ID QTY [YYYY-MM-DD] [COST] [ACCOUNT] [OWNER]
+  add-lot HOLDING-ID QTY [YYYY-MM-DD] [COST] [ACCOUNT] [OWNER] [fee]
   set-lot LOT-ID [quantity=Q] [date=YYYY-MM-DD] [cost=C] [account=A] [owner=O] [planned=true|false]
                                [pieces=COUNT,WEIGHT,UNIT,KARAT] [note=TEXT]
                                (an empty value clears date, cost, account or owner)
@@ -233,6 +233,7 @@ fn run(args: &[String]) -> Result<(), String> {
                         note: None,
                         // A lot dated ahead is a payment still to be made.
                         planned: ahead(parts.get(1).copied()),
+                        fee: false,
                         quantity: number(parts[0])?,
                         purchase_date: parts
                             .get(1)
@@ -326,11 +327,13 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         Some("add-lot") => {
             let usage =
-                "usage: coffeecan add-lot HOLDING-ID QTY [YYYY-MM-DD] [COST] [ACCOUNT] [OWNER]";
+                "usage: coffeecan add-lot HOLDING-ID QTY [YYYY-MM-DD] [COST] [ACCOUNT] [OWNER] [fee]";
             let lot = NewLot {
                 pieces: None,
                 note: None,
                 planned: ahead(args.get(3).map(String::as_str)),
+                // A cost on top of the price of a property under construction.
+                fee: args.get(7).is_some_and(|word| word == "fee"),
                 quantity: number(args.get(2).ok_or(usage)?)?,
                 purchase_date: args.get(3).filter(|d| !d.is_empty()).cloned(),
                 cost_basis: args

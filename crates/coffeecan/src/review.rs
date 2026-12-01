@@ -325,6 +325,7 @@ mod tests {
             secured_by: None,
             lots: vec![LotView {
                 planned: false,
+                fee: false,
                 id: format!("l_{name}"),
                 quantity: Some(quantity),
                 purchase_date: Some("2020-01-01".into()),
@@ -343,6 +344,7 @@ mod tests {
         let today = day("2026-12-01");
         let ahead = |date: &str, amount: f64| LotView {
             planned: false,
+            fee: false,
             id: format!("l_{date}"),
             quantity: Some(0.1),
             purchase_date: Some(date.into()),

@@ -999,6 +999,13 @@
          "effectiveValue": {
           "stringValue": "Planned"
          }
+        },        {
+         "userEnteredValue": {
+          "stringValue": "Fee or tax"
+         },
+         "effectiveValue": {
+          "stringValue": "Fee or tax"
+         }
         }
        ]
       },
@@ -1437,6 +1444,14 @@
          "metadataId": 990000370,
          "metadataKey": "cc.col",
          "metadataValue": "planned"
+        }
+       ]
+      },      {
+       "developerMetadata": [
+        {
+         "metadataId": 990000371,
+         "metadataKey": "cc.col",
+         "metadataValue": "fee"
         }
        ]
       }

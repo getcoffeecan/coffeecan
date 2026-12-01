@@ -177,6 +177,10 @@ pub const TABS: &[TabSpec] = &[
             // under construction, or a capital call. The app asks about it
             // once its date has come, and clears this when told.
             col("planned", "Planned"),
+            // TRUE for a cost paid on top of the price of a property under
+            // construction: a tax, a registration or closing fee. It counts
+            // as money put in, and pays off none of the price.
+            col("fee", "Fee or tax"),
         ],
     },
     TabSpec {

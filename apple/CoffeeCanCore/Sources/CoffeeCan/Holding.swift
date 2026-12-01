@@ -411,9 +411,13 @@ struct HoldingPage: View {
             var rows = [
                 Fact("Contract price", own(plan.contractPrice)),
                 Fact("Worth now, the whole of it", plan.fullValue.map(own) ?? "–"),
-                Fact("Paid", own(plan.paid)),
+                Fact("Paid toward the price", own(plan.paid)),
                 Fact("Still to pay", own(plan.unpaid)),
             ]
+            let fees = holding.lots.filter(\.fee).compactMap(\.costBasis).reduce(0, +)
+            let later = holding.scheduled.filter(\.fee).compactMap(\.costBasis).reduce(0, +)
+            if fees > 0 { rows.append(Fact("Fees and taxes paid, on top", own(fees))) }
+            if later > 0 { rows.append(Fact("Fees and taxes still to come", own(later))) }
             if let worth = plan.fullValue { rows.append(Fact("Counted at: worth less what is to pay", own(worth - plan.unpaid))) }
             rows += secured()
             return ("Under construction", rows)
@@ -474,7 +478,7 @@ struct HoldingPage: View {
                 HStack(spacing: 12) {
                     Text(lot.purchaseDate.map(Dates.show) ?? "No date").font(.ui(size: 14)).monospacedDigit().foregroundStyle(Ink.text)
                         .frame(width: 110, alignment: .leading)
-                    Text([lot.note, lot.account.isEmpty ? lot.owner : lot.account].filter { !$0.isEmpty }.joined(separator: "  ·  "))
+                    Text([lot.note, lot.fee ? "on top of the price" : "", lot.account.isEmpty ? lot.owner : lot.account].filter { !$0.isEmpty }.joined(separator: "  ·  "))
                         .font(.body13).foregroundStyle(Ink.muted).lineLimit(1)
                     Spacer(minLength: 12)
                     Text(lot.costBasis.map(own) ?? "–").font(.ui(size: 14)).monospacedDigit().foregroundStyle(Ink.text)
@@ -620,6 +624,7 @@ struct HoldingPage: View {
         if !lot.owner.isEmpty { parts.append(lot.owner) }
         if (isProperty || holding.debt), let share = lot.quantity, holding.lots.count > 1 { parts.append(percent(share * 100)) }
         if countsUnits, let each = measured?.unitCost, !Format.hidden { parts.append("at \(Format.price(each, holding.currency))") }
+        if lot.fee { parts.append("fee or tax, on top of the price") }
         if lot.planned { parts.append("planned, to be confirmed") }
         switch measured?.reason {
         case "no_date": parts.append("no purchase date, so no return")

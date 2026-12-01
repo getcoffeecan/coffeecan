@@ -152,6 +152,8 @@ enum LotStyle {
     case call
     /// An instalment on a property under construction: a share of its price, and when it is due.
     case instalment
+    /// A tax or fee paid on top of that price.
+    case fee
 }
 
 /// The symbol physical gold is priced with: gold per troy ounce.
@@ -399,6 +401,8 @@ struct HoldingEditor: View {
     /// typed, and who owns it. Its `lots` are then the payment schedule.
     @State private var contract = ""
     @State private var planOwners: [LotDraft] = [LotDraft()]
+    /// What is paid on top of the price: taxes, registration and closing fees.
+    @State private var fees: [LotDraft] = []
     /// Income received from the holding, as typed.
     @State private var payments: [PaymentDraft] = []
     // Recording a sale. The form is shown when `selling` is on.
@@ -436,7 +440,7 @@ struct HoldingEditor: View {
                       "\(debt)", principal, opened, maturity, coupon, frequency, identifier, rate, propertyDate, commitment, contract,
                       propertyPaid, income, securedBy, payYield, payDividend,
                       payMonths.sorted().map(String.init).joined(separator: ","), "\(paysNothing)", taxKind, "\(notInvestable)", countsAs]
-        let entries = (lots + (isOffPlan ? planOwners : [])).map {
+        let entries = (lots + (isOffPlan ? planOwners + fees : [])).map {
             [$0.quantity, $0.date, $0.cost, $0.account, $0.owner, $0.share, $0.note, $0.count, $0.weight, $0.unit, $0.karat]
                 .joined(separator: "\u{1F}")
         }
@@ -1019,6 +1023,16 @@ struct HoldingEditor: View {
             if isOffPlan {
                 Text(scheduleSummary).font(.body13).monospacedDigit().foregroundStyle(scheduleTooMuch ? Ink.alert : Ink.muted)
                     .fixedSize(horizontal: false, vertical: true)
+                Eyebrow("Fees and taxes").padding(.top, 10)
+                ForEach($fees) { $fee in
+                    LotEditor(lot: $fee, style: .fee, currency: costCurrency, removable: true) {
+                        fees.removeAll { $0.id == fee.id }
+                    }
+                }
+                Button("Add a fee or tax") { fees.append(LotDraft()) }
+                    .buttonStyle(QuietButtonStyle(tint: Ink.text))
+                    .padding(.leading, -10)
+                hint("What is paid on top of the price: a transfer or city tax, registration, an agent's or closing fee. It counts as money put in, so the gain and the return carry it, and it pays off none of the price. One dated ahead waits for its day like a payment.")
                 Eyebrow("Owners").padding(.top, 10)
                 ForEach($planOwners) { $owner in
                     LotEditor(lot: $owner, style: .property, currency: costCurrency, removable: planOwners.count > 1) {
@@ -1180,6 +1194,8 @@ struct HoldingEditor: View {
         var text = "The schedule adds up to \(amount(scheduleTotal)), \(percent(scheduleTotal)) of the price"
         text += "; \(amount(due)), \(percent(due)), is dated today or earlier and counts as paid"
         if price - scheduleTotal > 0.5 { text += ". \(amount(price - scheduleTotal)) is not on the schedule yet" }
+        let onTop = fees.compactMap { parseNumber($0.cost) }.reduce(0, +)
+        if onTop > 0 { text += ". Fees and taxes add \(amount(onTop)) on top" }
         return text + "."
     }
 
@@ -1214,12 +1230,16 @@ struct HoldingEditor: View {
             throw FormError("The owners' shares add up to \(plain(owned))%, not 100%. For a part you own with someone outside, enter your part of the price as the contract price.")
         }
         var rows: [NewLot] = []
-        for (index, payment) in lots.enumerated() {
+        // A fee left wholly empty is dropped.
+        let extra = fees.filter { !($0.cost + $0.date + $0.note).trimmingCharacters(in: .whitespaces).isEmpty }
+        for (index, payment) in (lots + extra).enumerated() {
+            let fee = index >= lots.count
+            let what = fee ? "Fee \(index - lots.count + 1)" : "Payment \(index + 1)"
             guard let amount = parseNumber(payment.cost), amount > 0 else {
-                throw FormError("Payment \(index + 1): enter its amount as a number.")
+                throw FormError("\(what): enter its amount as a number.")
             }
             guard let day = Dates.normal(payment.date) else {
-                throw FormError("Payment \(index + 1): write its date as \(Dates.hint("2027-06-01")).")
+                throw FormError("\(what): write its date as \(Dates.hint("2027-06-01")).")
             }
             let label = payment.note.trimmingCharacters(in: .whitespaces)
             var entry = payment
@@ -1227,10 +1247,11 @@ struct HoldingEditor: View {
             let planned = entry.staysPlanned(date: day, amount: amount)
             for owner in owners {
                 let part = (amount * owner.share / owned * 100).rounded() / 100
-                rows.append(NewLot(quantity: (part / price * 1e10).rounded() / 1e10, purchaseDate: day, costBasis: part,
+                // A fee pays off none of the price: it holds no share of it.
+                rows.append(NewLot(quantity: fee ? 0 : (part / price * 1e10).rounded() / 1e10, purchaseDate: day, costBasis: part,
                                    account: owner.account.isEmpty ? nil : owner.account,
                                    owner: owner.owner.isEmpty ? nil : owner.owner,
-                                   pieces: nil, note: label.isEmpty ? nil : label, planned: planned))
+                                   pieces: nil, note: label.isEmpty ? nil : label, planned: planned, fee: fee))
             }
         }
         guard !scheduleTooMuch else { throw FormError("The payments add up to more than the contract price.") }
@@ -1240,15 +1261,16 @@ struct HoldingEditor: View {
     /// Whether the rows in the sheet already say what the form says.
     private func sameInstalments(_ rows: [NewLot], as held: [LotView]) -> Bool {
         // The share of the price follows from the amount, so it is not compared.
-        let wanted = rows.map { "\($0.purchaseDate ?? "")|\(plain($0.costBasis ?? 0))|\($0.account ?? "")|\($0.owner ?? "")|\($0.note ?? "")|\($0.planned)" }.sorted()
-        let found = held.map { "\($0.purchaseDate ?? "")|\(plain($0.costBasis ?? 0))|\($0.account)|\($0.account.isEmpty ? $0.owner : "")|\($0.note)|\($0.planned)" }.sorted()
+        let wanted = rows.map { "\($0.purchaseDate ?? "")|\(plain($0.costBasis ?? 0))|\($0.account ?? "")|\($0.owner ?? "")|\($0.note ?? "")|\($0.planned)|\($0.fee)" }.sorted()
+        let found = held.map { "\($0.purchaseDate ?? "")|\(plain($0.costBasis ?? 0))|\($0.account)|\($0.account.isEmpty ? $0.owner : "")|\($0.note)|\($0.planned)|\($0.fee)" }.sorted()
         return wanted == found
     }
 
     /// Reads the rows of a property under construction back into a schedule
     /// and its owners.
     private func fillSchedule(from holding: HoldingView, plan: OffPlanView) {
-        let rows = (holding.lots + holding.scheduled).filter { ($0.quantity ?? 0) > 0 }
+        let everything = holding.lots + holding.scheduled
+        let rows = everything.filter { !$0.fee && ($0.quantity ?? 0) > 0 }
         let whole = rows.compactMap(\.quantity).reduce(0, +)
         // Owners, in the order they first appear, each with their part of the whole.
         var owners: [LotDraft] = []
@@ -1270,12 +1292,21 @@ struct HoldingEditor: View {
             owners[index].quantity = ""
         }
         planOwners = owners.isEmpty ? [LotDraft()] : owners
-        // Payments, by day and what they are for, each with its amount.
+        lots = drafts(of: rows, price: plan.contractPrice)
+        if lots.isEmpty { lots = [LotDraft()] }
+        fees = drafts(of: everything.filter(\.fee), price: plan.contractPrice)
+        contract = plain(plan.contractPrice)
+        value = plan.fullValue.map(plain) ?? ""
+    }
+
+    /// Rows gathered by day and what they are for, each with its amount: a
+    /// payment split between owners is one payment.
+    private func drafts(of rows: [LotView], price: Double) -> [LotDraft] {
         var payments: [LotDraft] = []
         var sums: [Double] = []
         for row in rows.sorted(by: { ($0.purchaseDate ?? "") < ($1.purchaseDate ?? "") }) {
             let day = row.purchaseDate.map(Dates.show) ?? ""
-            let amount = row.costBasis ?? (row.quantity ?? 0) * plan.contractPrice
+            let amount = row.costBasis ?? (row.quantity ?? 0) * price
             if let index = payments.firstIndex(where: { $0.date == day && $0.note == row.note }) {
                 sums[index] += amount
                 payments[index].planned = payments[index].planned || row.planned
@@ -1293,9 +1324,7 @@ struct HoldingEditor: View {
             payments[index].cost = plain(amount)
             payments[index].plannedAs = "\(Dates.normal(payments[index].date) ?? "")|\(plain(amount))"
         }
-        lots = payments.isEmpty ? [LotDraft()] : payments
-        contract = plain(plan.contractPrice)
-        value = plan.fullValue.map(plain) ?? ""
+        return payments
     }
     private let bankKinds = ["Checking", "Savings", "Business checking"]
 
@@ -2222,17 +2251,17 @@ struct LotEditor: View {
                         .padding(.bottom, 3)
                         .help("Remove this owner")
                     }
-                } else if style == .instalment {
-                    Field(label: currency.isEmpty ? "Amount" : "Amount, \(currency)", text: $lot.cost, kind: .number, prompt: "100,000")
+                } else if style == .instalment || style == .fee {
+                    Field(label: currency.isEmpty ? "Amount" : "Amount, \(currency)", text: $lot.cost, kind: .number, prompt: style == .fee ? "40,000" : "100,000")
                     Field(label: "Date", text: $lot.date, kind: .date, prompt: Dates.show("2027-06-01")).frame(width: 124)
-                    Field(label: "What for", text: $lot.note, prompt: "Deposit").frame(width: Device.phone ? 84 : 110)
+                    Field(label: "What for", text: $lot.note, prompt: style == .fee ? "Registration" : "Deposit").frame(width: Device.phone ? 84 : 110)
                     if removable {
                         Button(action: remove) {
                             Image(systemName: "minus").font(.ui(size: 11, weight: .bold)).frame(width: 8, height: 14)
                         }
                         .buttonStyle(QuietButtonStyle())
                         .padding(.bottom, 3)
-                        .help("Remove this payment")
+                        .help(style == .fee ? "Remove this fee" : "Remove this payment")
                     }
                 } else if style == .call {
                     Field(label: "Called on", text: $lot.date, kind: .date, prompt: Dates.show("2024-03-15")).frame(width: 130)
@@ -2270,7 +2299,7 @@ struct LotEditor: View {
                 }
             }
             // A payment on a schedule has no place of its own: the owners are set beside it.
-            if style != .instalment {
+            if style != .instalment && style != .fee {
             Button {
                 choosing.toggle()
                 creating = false

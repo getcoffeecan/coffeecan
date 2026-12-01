@@ -67,6 +67,10 @@ pub struct Lot {
     pub note: String,
     /// Entered ahead of its date and not yet confirmed as made.
     pub planned: bool,
+    /// Paid on top of the price of a property under construction: a tax, a
+    /// registration or closing fee. It is money in, and buys no part of the
+    /// property.
+    pub fee: bool,
 }
 
 /// Where assets are held: a brokerage account, a bank account, a pension.
@@ -681,6 +685,11 @@ fn settle_scheduled(holdings: &mut [Holding], today: i64) {
         if let Some(plan) = &holding.off_plan {
             let price = plan.contract_price;
             for lot in &mut holding.lots {
+                // A fee or tax is money in that pays off none of the price.
+                if lot.fee {
+                    lot.quantity = Some(0.0);
+                    continue;
+                }
                 // The amount is what counts, and the share follows from it. A
                 // row with only a share (0.1 of the price) gets its amount.
                 match (lot.quantity, lot.cost_basis) {
@@ -949,6 +958,7 @@ fn build_lot(
         pieces: build_pieces(reader, row, notices),
         note: reader.text(row, "note").trim().to_string(),
         planned: truthy(&reader.cell(row, "planned").computed),
+        fee: truthy(&reader.cell(row, "fee").computed),
     }
 }
 
@@ -1600,6 +1610,46 @@ mod tests {
         assert!((later[0].quantity() - 0.5).abs() < 1e-12);
         let value = later[0].quantity() * later[0].price.unwrap();
         assert!((value - 550_000.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_fee_on_a_property_under_construction_pays_off_none_of_the_price() {
+        let today = dates::parse_iso("2026-12-01").unwrap();
+        let fee = |amount: f64, date: &str| Lot {
+            fee: true,
+            ..bond_lot(0.0, Some(date), Some(amount))
+        };
+        let mut holdings = vec![Holding {
+            key: "Tower flat".into(),
+            price: Some(1_050_000.0),
+            price_source: Some(PriceSource::Manual),
+            off_plan: Some(OffPlan {
+                contract_price: 1_000_000.0,
+                full_value: None,
+            }),
+            lots: vec![
+                bond_lot(0.0, Some("2026-01-15"), Some(200_000.0)),
+                // A registration fee, and a closing fee still to come. One
+                // has a share typed beside it, which is not believed.
+                Lot {
+                    quantity: Some(0.04),
+                    ..fee(40_000.0, "2026-01-15")
+                },
+                fee(15_000.0, "2028-03-01"),
+            ],
+            ..built_from(|_| {}).book.holdings[0].clone()
+        }];
+        settle_scheduled(&mut holdings, today);
+        let flat = &holdings[0];
+        // Still a fifth paid, and 800,000 to pay: worth 250,000.
+        assert!((flat.quantity() - 0.2).abs() < 1e-12);
+        let value = flat.quantity() * flat.price.unwrap();
+        assert!((value - 250_000.0).abs() < 1e-6);
+        // What went in is the instalment and the fee paid so far.
+        let paid: f64 = flat.lots.iter().filter_map(|l| l.cost_basis).sum();
+        assert_eq!(paid, 240_000.0);
+        assert_eq!(flat.scheduled.len(), 1);
+        assert!(flat.scheduled[0].fee);
     }
 
     #[test]

@@ -1029,6 +1029,7 @@ mod tests {
                     bond: None,
                     lots: vec![Lot {
                         planned: false,
+                        fee: false,
                         pieces: None,
                         note: String::new(),
                         account: String::new(),
@@ -1174,6 +1175,7 @@ mod tests {
         let mut b = book();
         let in_account = |quantity: f64, cost: f64, account: &str, owner: &str, tax: &str| Lot {
             planned: false,
+            fee: false,
             pieces: None,
             note: String::new(),
             id: "l_x".into(),
