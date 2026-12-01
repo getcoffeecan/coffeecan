@@ -74,12 +74,12 @@ final class AppModel: ObservableObject {
     func duePayments(in view: PortfolioView) -> [ExpectedPayment] {
         guard paymentPrompts else { return [] }
         return expectedPayments(view: view, since: promptsSince)
-            .filter { !skippedPayments.contains("\($0.holdingId)|\($0.month)") }
+            .filter { !skippedPayments.contains($0.key) && !skippedPayments.contains("\($0.holdingId)|\($0.month)") }
     }
 
     /// The user says this one was not paid: it is not asked about again.
     func skipPayment(_ payment: ExpectedPayment) {
-        skippedPayments.insert("\(payment.holdingId)|\(payment.month)")
+        skippedPayments.insert(payment.key)
         if ProcessInfo.processInfo.environment["COFFEECAN_DEV"] != "1" {
             UserDefaults.standard.set(Array(skippedPayments), forKey: "skippedPayments")
         }

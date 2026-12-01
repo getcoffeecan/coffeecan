@@ -7,8 +7,9 @@ import CoffeeCanCore
 import SwiftUI
 
 extension ExpectedPayment {
-    /// What tells one payment from another: the holding and the month.
-    var key: String { "\(holdingId)|\(month)" }
+    /// What tells one payment from another: the holding, the month, and the
+    /// account where the holding sits in more than one.
+    var key: String { account.isEmpty ? "\(holdingId)|\(month)" : "\(holdingId)|\(month)|\(account)" }
 }
 
 struct ReviewView: View {
@@ -352,7 +353,9 @@ struct ReviewView: View {
             Image(systemName: "arrow.down.circle").font(.ui(size: 15)).foregroundStyle(Ink.muted).frame(width: 22)
             VStack(alignment: .leading, spacing: 3) {
                 Text(payment.name).font(.ui(size: 14, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
-                Text("\(what) due in \(month). How much arrived?").font(.ui(size: 12)).foregroundStyle(Ink.muted).lineLimit(Device.phone ? 2 : 1)
+                // A holding in several accounts has a line for each, to enter as each statement shows it.
+                Text(payment.account.isEmpty ? "\(what) due in \(month). How much arrived?" : "\(what) due in \(month)  ·  \(payment.account)")
+                    .font(.ui(size: 12)).foregroundStyle(Ink.muted).lineLimit(Device.phone ? 2 : 1)
             }
             if Device.phone {
                 // Beside the name: the line of fields below has no room for it.
@@ -375,6 +378,8 @@ struct ReviewView: View {
             Button(working ? "Saving" : "Record") { record(payment) }
                 .buttonStyle(QuietButtonStyle(tint: Ink.text)).disabled(working)
             if !Device.phone { dismiss(payment, month: month, working: working) }
+            Button("Open") { edit(payment.holdingId) }.buttonStyle(QuietButtonStyle())
+                .help("Open \(payment.name) to see or change its payments")
         }
         .padding(.horizontal, Device.rowEdge).padding(.vertical, Device.phone ? 12 : 8)
     }
@@ -382,10 +387,15 @@ struct ReviewView: View {
     private func dismiss(_ payment: ExpectedPayment, month: String, working: Bool) -> some View {
         Button("Dismiss") {
             model.skipPayment(payment)
-            done.append(Finished(id: payment.key, name: payment.name, what: "dismissed for \(month)"))
+            done.append(Finished(id: payment.key, name: label(payment), what: "dismissed for \(month)"))
         }
         .buttonStyle(QuietButtonStyle()).disabled(working)
         .help("Not paid, or already recorded: stop asking about \(month)")
+    }
+
+    /// The holding's name, with the account where there is one line for each.
+    private func label(_ payment: ExpectedPayment) -> String {
+        payment.account.isEmpty ? payment.name : "\(payment.name), \(payment.account)"
     }
 
     /// Adds the payment to what the holding is recorded as having paid.
@@ -400,14 +410,15 @@ struct ReviewView: View {
             return
         }
         settled.insert(payment.key)
-        done.append(Finished(id: payment.key, name: payment.name, what: "recorded \(Format.money(amount)) \(payment.currency)"))
+        done.append(Finished(id: payment.key, name: label(payment), what: "recorded \(Format.money(amount)) \(payment.currency)"))
         problem = nil
         Task {
             do {
                 // Read again when its turn comes: an earlier payment for the
                 // same holding may have been saved in the meantime.
                 let current = model.view?.holdings.first { $0.id == holding.id }?.distributions ?? holding.distributions
-                let all = current + [Distribution(date: date, amount: amount, kind: payment.kind, note: "")]
+                // Its account goes in the note: that is how the next look knows this part is done.
+                let all = current + [Distribution(date: date, amount: amount, kind: payment.kind, note: payment.account)]
                 try await model.saveDistributions(holdingId: holding.id, payments: all)
                 paidAmount[payment.key] = nil
                 paidDate[payment.key] = nil

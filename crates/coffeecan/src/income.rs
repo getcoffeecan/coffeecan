@@ -20,7 +20,7 @@
 
 use crate::dates;
 use crate::performance::{self, Cut, HiddenLabel};
-use crate::valuation::{HoldingView, LotView, PortfolioView};
+use crate::valuation::{Distribution, HoldingView, LotView, PortfolioView};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -323,6 +323,11 @@ fn pays(
 pub struct ExpectedPayment {
     pub holding_id: String,
     pub name: String,
+    /// The account this part of the holding sits in, when the holding is in
+    /// more than one: each is asked about by itself, and its payment is
+    /// recorded with this as its note. Empty for a holding in one place.
+    #[serde(default)]
+    pub account: String,
     /// The month it falls in, `YYYY-MM`.
     pub month: String,
     /// What is expected, for the whole holding, in `currency`.
@@ -390,33 +395,78 @@ pub fn expected_payments(view: &PortfolioView, since: &str, today: i64) -> Vec<E
     let now = month_of(today);
     let first = parse_month(since).unwrap_or(now).clamp(now - 3, now);
     let mut expected = Vec::new();
-    // What a holding is expected to pay in a month by how it is set up, in its own currency.
-    let scheduled = |holding: &HoldingView, month: i64| -> Option<(f64, &'static str)> {
+    // What each part of a holding is expected to pay in a month by how it is
+    // set up, in its own currency, with what to call it.
+    let scheduled = |holding: &HoldingView, month: i64| -> Option<(Vec<f64>, &'static str)> {
         let method = method(holding, today, false)?;
         if matches!(method, Method::Bond { coupon: None, .. }) {
             return None;
         }
         let rate = holding.currency_rate.filter(|r| *r > 0.0)?;
         // In the view currency, lot by lot, then back into its own.
-        let amount: f64 = holding
-            .lots
+        let amounts = parts(holding)
             .iter()
-            .filter(|lot| lot.quantity.unwrap_or(0.0) != 0.0)
-            .map(|lot| {
-                let value = holding
-                    .value
-                    .filter(|_| holding.quantity != 0.0)
-                    .map(|v| v * lot.quantity.unwrap_or(0.0) / holding.quantity);
-                pays(holding, lot, &method, month, value, rate).0
+            .map(|(_, lots)| {
+                lots.iter()
+                    .map(|lot| {
+                        let value = holding
+                            .value
+                            .filter(|_| holding.quantity != 0.0)
+                            .map(|v| v * lot.quantity.unwrap_or(0.0) / holding.quantity);
+                        pays(holding, lot, &method, month, value, rate).0
+                    })
+                    .sum::<f64>()
+                    / rate
             })
-            .sum::<f64>()
-            / rate;
+            .collect();
         let kind = match source(holding, &method) {
             "rent" => "rent",
             "interest" | "coupon" => "interest",
             _ => "dividend",
         };
-        Some((amount, kind))
+        Some((amounts, kind))
+    };
+    // One entry for each part of the holding still to be recorded for the month.
+    let mut ask = |holding: &HoldingView, month: i64, date: i64, last: Option<&Distribution>| {
+        let parts = parts(holding);
+        let planned =
+            scheduled(holding, month).filter(|(amounts, _)| amounts.iter().sum::<f64>() >= 0.005);
+        let held: f64 = holding.lots.iter().filter_map(|l| l.quantity).sum();
+        let said = last
+            .map(|paid| paid.kind.trim().to_lowercase())
+            .unwrap_or_default();
+        let kind = match (&planned, said.as_str()) {
+            (Some((_, kind)), _) => kind.to_string(),
+            (None, "rent" | "interest") => said,
+            _ => "dividend".to_string(),
+        };
+        for (index, (account, lots)) in parts.iter().enumerate() {
+            if recorded(holding, month, account, &parts) {
+                continue;
+            }
+            // Without a figure from how it is set up, its share of what was paid last time.
+            let amount = match (&planned, last) {
+                (Some((amounts, _)), _) => amounts[index],
+                (None, Some(paid)) if held != 0.0 => {
+                    paid.amount * lots.iter().filter_map(|l| l.quantity).sum::<f64>() / held
+                }
+                (None, Some(paid)) => paid.amount / parts.len() as f64,
+                (None, None) => continue,
+            };
+            if amount < 0.005 {
+                continue;
+            }
+            expected.push(ExpectedPayment {
+                holding_id: holding.id.clone(),
+                name: performance::display_name(holding),
+                account: account.clone(),
+                month: month_name(month),
+                amount: (amount * 100.0).round() / 100.0,
+                currency: holding.currency.clone(),
+                kind: kind.clone(),
+                date: dates::iso(date),
+            });
+        }
     };
     // By the rhythm of what was paid before.
     let mut by_rhythm = std::collections::HashSet::new();
@@ -431,35 +481,11 @@ pub fn expected_payments(view: &PortfolioView, since: &str, today: i64) -> Vec<E
             .rfind(|paid| dates::parse_iso(&paid.date) == Some(last));
         for step in 1..=3 {
             let due = months_on(last, months * step, by_day);
-            let month = month_of(due);
             // Asked about the day after it was due, and not before.
-            if due >= today || month < first {
+            if due >= today || month_of(due) < first {
                 continue;
             }
-            if received(holding, month) != 0.0 {
-                continue;
-            }
-            let planned = scheduled(holding, month).filter(|(amount, _)| *amount >= 0.005);
-            // Without a figure from how it is set up, what it paid last time.
-            let Some(amount) = planned.map(|p| p.0).or(latest.map(|paid| paid.amount)) else {
-                continue;
-            };
-            let said = latest
-                .map(|paid| paid.kind.trim().to_lowercase())
-                .unwrap_or_default();
-            expected.push(ExpectedPayment {
-                holding_id: holding.id.clone(),
-                name: performance::display_name(holding),
-                month: month_name(month),
-                amount: (amount * 100.0).round() / 100.0,
-                currency: holding.currency.clone(),
-                kind: match (planned, said.as_str()) {
-                    (Some((_, kind)), _) => kind.to_string(),
-                    (None, "rent" | "interest") => said,
-                    _ => "dividend".to_string(),
-                },
-                date: dates::iso(due),
-            });
+            ask(holding, month_of(due), due, latest);
         }
     }
     for month in first..now {
@@ -468,31 +494,78 @@ pub fn expected_payments(view: &PortfolioView, since: &str, today: i64) -> Vec<E
             .iter()
             .filter(|h| !h.debt && !by_rhythm.contains(h.id.as_str()))
         {
-            if received(holding, month) != 0.0 {
-                continue;
-            }
-            let Some((amount, kind)) = scheduled(holding, month).filter(|p| p.0 >= 0.005) else {
-                continue;
-            };
             // The day before the first of the next month.
             let last_day = months_on(
                 dates::serial_from_ymd(month.div_euclid(12), month.rem_euclid(12) + 1, 1),
                 0,
                 31,
             );
-            expected.push(ExpectedPayment {
-                holding_id: holding.id.clone(),
-                name: performance::display_name(holding),
-                month: month_name(month),
-                amount: (amount * 100.0).round() / 100.0,
-                currency: holding.currency.clone(),
-                kind: kind.to_string(),
-                date: dates::iso(last_day),
-            });
+            ask(holding, month, last_day, None);
         }
     }
-    expected.sort_by(|a, b| a.date.cmp(&b.date).then(a.name.cmp(&b.name)));
+    expected.sort_by(|a, b| {
+        a.date
+            .cmp(&b.date)
+            .then(a.name.cmp(&b.name))
+            .then(a.account.cmp(&b.account))
+    });
     expected
+}
+
+/// What a payment recorded for the part of a holding outside any account is noted as.
+pub const NO_ACCOUNT: &str = "Not in an account";
+
+/// A holding in the parts it is asked about: one for each account it sits in,
+/// so each account's payment can be recorded as its statement shows it. A
+/// holding in one place is one part with no name.
+fn parts(holding: &HoldingView) -> Vec<(String, Vec<&LotView>)> {
+    let mut found: Vec<(String, Vec<&LotView>)> = Vec::new();
+    for lot in holding
+        .lots
+        .iter()
+        .filter(|lot| lot.quantity.unwrap_or(0.0) != 0.0)
+    {
+        let name = lot.account.trim();
+        match found.iter_mut().find(|(account, _)| account == name) {
+            Some((_, lots)) => lots.push(lot),
+            None => found.push((name.to_string(), vec![lot])),
+        }
+    }
+    if found.len() < 2 {
+        return vec![(
+            String::new(),
+            found.into_iter().flat_map(|(_, lots)| lots).collect(),
+        )];
+    }
+    for (account, _) in &mut found {
+        if account.is_empty() {
+            *account = NO_ACCOUNT.to_string();
+        }
+    }
+    found
+}
+
+/// Whether a part's payment for the month is already recorded. A payment
+/// noted with an account's name is that account's; one noted with anything
+/// else, or nothing, is taken as the whole holding's.
+fn recorded(
+    holding: &HoldingView,
+    month: i64,
+    account: &str,
+    parts: &[(String, Vec<&LotView>)],
+) -> bool {
+    holding
+        .distributions
+        .iter()
+        .filter(|paid| paid.amount != 0.0)
+        .filter(|paid| dates::parse_iso(&paid.date).is_some_and(|day| month_of(day) == month))
+        .any(|paid| {
+            let note = paid.note.trim();
+            let named = parts
+                .iter()
+                .any(|(name, _)| !name.is_empty() && name.eq_ignore_ascii_case(note));
+            !named || note.eq_ignore_ascii_case(account)
+        })
 }
 
 #[derive(Default)]
@@ -1170,6 +1243,63 @@ mod tests {
                 "dividend".to_string()
             )
         );
+    }
+
+    #[test]
+    fn a_holding_in_two_accounts_is_asked_about_account_by_account() {
+        // A money market fund paying 4.8% a year: 12,000 at one broker, 6,000 at another.
+        let mut fund = holding(
+            "Fund",
+            "Cash",
+            "manual",
+            1.0,
+            vec![
+                LotView {
+                    account: "Schwab".into(),
+                    ..lot(12_000.0, None, "")
+                },
+                LotView {
+                    account: "Fidelity".into(),
+                    ..lot(6_000.0, None, "")
+                },
+            ],
+        );
+        fund.yield_pct = Some(4.8);
+        let on_december_first = |fund: &HoldingView| -> Vec<(String, f64)> {
+            let view = PortfolioView {
+                view_currency: "USD".into(),
+                holdings: vec![fund.clone()],
+                ..Default::default()
+            };
+            expected_payments(&view, "2026-11", dates::parse_iso("2026-12-01").unwrap())
+                .into_iter()
+                .map(|p| (p.account, p.amount))
+                .collect()
+        };
+        assert_eq!(
+            on_december_first(&fund),
+            vec![("Fidelity".to_string(), 24.0), ("Schwab".to_string(), 48.0)]
+        );
+        let paid = |note: &str| crate::valuation::Distribution {
+            date: "2026-11-30".into(),
+            amount: 48.0,
+            kind: "interest".into(),
+            note: note.into(),
+        };
+        // One account's recorded: the other is still asked about.
+        fund.distributions = vec![paid("schwab")];
+        assert_eq!(
+            on_december_first(&fund),
+            vec![("Fidelity".to_string(), 24.0)]
+        );
+        // A payment with no account against it is the whole holding's.
+        fund.distributions = vec![paid("")];
+        assert!(on_december_first(&fund).is_empty());
+        // In one account there is one entry, with no account named.
+        let mut single = fund.clone();
+        single.distributions.clear();
+        single.lots.truncate(1);
+        assert_eq!(on_december_first(&single), vec![(String::new(), 48.0)]);
     }
 
     #[test]
