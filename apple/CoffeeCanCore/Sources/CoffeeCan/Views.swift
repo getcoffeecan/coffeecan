@@ -933,16 +933,10 @@ struct ProfileMenu: View {
             Hairline()
             Button("Manage profiles", action: manage)
                 .buttonStyle(QuietButtonStyle()).padding(.leading, -10)
-            Hairline()
-            Eyebrow("Help")
-            // Both open in the browser; nothing from the spreadsheet goes with them.
-            VStack(alignment: .leading, spacing: 2) {
-                Button("Report a bug or give feedback") { visit("https://coffeecan.userjot.com/") }
-                    .buttonStyle(QuietButtonStyle(tint: Ink.text))
-                Button("Support") { visit("https://getcoffeecan.com/support") }
-                    .buttonStyle(QuietButtonStyle())
-            }
-            .padding(.leading, -10)
+            // Opens the support page in the browser, which says where bugs and
+            // requests go; nothing from the spreadsheet goes with it.
+            Button("Help and support") { visit("https://getcoffeecan.com/support") }
+                .buttonStyle(QuietButtonStyle()).padding(.leading, -10)
         }
         .padding(16)
         .frame(width: 286, alignment: .leading)
@@ -1106,13 +1100,12 @@ struct SettingsView: View {
                         .buttonStyle(QuietButtonStyle()).padding(.leading, -10)
                 }
             }
-            part("Help and feedback") {
-                Text("Found something wrong, or missing something? The feedback board is where to report a bug or ask for a feature. It opens in your browser and is a separate site: nothing from your spreadsheet is sent there.")
+            part("Help") {
+                Text("Found something wrong, or missing something? The support page says where to report a bug, ask for a feature or write to us. It opens in your browser; nothing from your spreadsheet is sent.")
                     .font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                 Flow(spacing: 2) {
-                    Button("Report a bug or give feedback") { open("https://coffeecan.userjot.com/") }
+                    Button("Help and support") { open("https://getcoffeecan.com/support") }
                         .buttonStyle(QuietButtonStyle(tint: Ink.text))
-                    Button("Support") { open("https://getcoffeecan.com/support") }.buttonStyle(QuietButtonStyle())
                     Button("Privacy policy") { open("https://getcoffeecan.com/privacy") }.buttonStyle(QuietButtonStyle())
                     Button("Terms") { open("https://getcoffeecan.com/terms") }.buttonStyle(QuietButtonStyle())
                 }
