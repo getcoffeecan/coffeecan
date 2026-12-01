@@ -31,6 +31,13 @@ export SIMCTL_CHILD_COFFEECAN_DEV_DIR="${COFFEECAN_DEV_DIR:-$HOME/.config/coffee
 xcrun simctl launch "$SIM" app.coffeecan >/dev/null
 if [ -n "${SHOT:-}" ]; then
   sleep "${WAIT:-8}"
-  xcrun simctl io "$SIM" screenshot "$SHOT" >/dev/null 2>&1
+  # A phone that folds has two screens, and the simulator will not pick one:
+  # take the first that is lit.
+  if ! xcrun simctl io "$SIM" screenshot "$SHOT" >/dev/null 2>&1; then
+    for N in $(xcrun simctl io "$SIM" screenshot "$SHOT" 2>&1 | sed -n 's/.*--display=\([0-9]*\).*/\1/p'); do
+      xcrun simctl io "$SIM" screenshot --display="$N" "$SHOT" >/dev/null 2>&1 || continue
+      python3 -c "import sys; from PIL import Image; sys.exit(0 if max(Image.open(sys.argv[1]).convert('L').resize((40, 40)).getdata()) > 40 else 1)" "$SHOT" && break
+    done
+  fi
   echo "saved $SHOT"
 fi

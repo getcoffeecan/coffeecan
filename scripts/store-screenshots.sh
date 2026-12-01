@@ -4,6 +4,7 @@
 #   media/store/iphone-6.3/*.png   1206x2622, the 6.1 and 6.3-inch iPhone size
 #   media/store/iphone-6.9/*.png   1320x2868, the 6.9-inch iPhone size
 #   media/store/ipad-13/*.png      2064x2752, the 13-inch iPad size
+#   media/store/iphone-duo/*.png   the iPhone Duo's size (needs the iOS 27.1 simulator runtime)
 # Run scripts/build-apple.sh first. What the sheet holds is what is shown, so
 # look at each picture before uploading it.
 #   scripts/store-screenshots.sh [mac|iphone]
@@ -17,7 +18,8 @@ OUT=media/store
 # simulator|folder, one a line.
 IPHONES=${IPHONES:-"iPhone 17|iphone-6.3
 iPhone 18 Pro Max|iphone-6.9
-iPad Pro 13-inch (M5)|ipad-13"}
+iPad Pro 13-inch (M5)|ipad-13
+iPhone Duo|iphone-duo"}
 # name|show|extra environment (NAME=value;NAME=value)
 SHOTS="1-overview||
 2-holding|holding|COFFEECAN_HOLDING=Total
