@@ -46,8 +46,16 @@ struct HoldingPage: View {
 
     @EnvironmentObject private var model: AppModel
     @AppStorage("incomeReinvest") private var reinvest = true
-    /// Development only: COFFEECAN_CHART=Income starts on another chart.
-    @State private var chart = HoldingChart(rawValue: ProcessInfo.processInfo.environment["COFFEECAN_CHART"] ?? "") ?? .value
+    /// The chart picked on the page, once one has been.
+    @State private var picked: HoldingChart?
+
+    /// The chart to show: the one picked, or else the one that goes with the
+    /// page it was opened from. Development only: COFFEECAN_CHART=Income
+    /// starts on another.
+    private var chart: HoldingChart {
+        picked ?? HoldingChart(rawValue: ProcessInfo.processInfo.environment["COFFEECAN_CHART"] ?? "")
+            ?? (from == HoldingChart.income.rawValue ? .income : .value)
+    }
     @State private var range = ChartRange.all
     @State private var showingAllPayments = false
 
@@ -100,7 +108,7 @@ struct HoldingPage: View {
                     let layout = Device.phone ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout())
                     layout {
                         if charts.count > 1 {
-                            Tabs(options: charts.map { ($0, $0.rawValue) }, selection: Binding(get: { shown }, set: { chart = $0 }))
+                            Tabs(options: charts.map { ($0, $0.rawValue) }, selection: Binding(get: { shown }, set: { picked = $0 }))
                                 .padding(.leading, -11)
                         } else {
                             Eyebrow(shown.rawValue)

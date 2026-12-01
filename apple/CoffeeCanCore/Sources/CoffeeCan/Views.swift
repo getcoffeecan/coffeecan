@@ -398,6 +398,8 @@ struct PortfolioScreen: View {
             case "holding":
                 // Development only: COFFEECAN_HOLDING=name picks which; a stock otherwise.
                 let wanted = ProcessInfo.processInfo.environment["COFFEECAN_HOLDING"]?.lowercased()
+                // COFFEECAN_FROM=Income opens it as if from that view.
+                if let from = ProcessInfo.processInfo.environment["COFFEECAN_FROM"].flatMap(AppSection.init(rawValue:)) { section = from }
                 detail = model.view?.holdings.first { holding in
                     wanted.map { holding.name.lowercased().contains($0) || holding.key.lowercased().contains($0) }
                         ?? (holding.priceSource == "ticker" && holding.assetType == "Stocks")
