@@ -68,8 +68,11 @@ if [ "$WHICH" != mac ]; then
   xcrun simctl status_bar "$SIM" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3
   FIRST=1
   echo "$SHOTS" | while IFS='|' read -r NAME SHOW EXTRA; do
+    # A read alone can return quotes as they stood at the sheet's last
+    # recalculation; this makes it work them out again first.
+    ./target/debug/coffeecan show ${SHEET:-} --refresh >/dev/null 2>&1 || true
     ( extra "$EXTRA"
-      env COFFEECAN_PROFILE=Household COFFEECAN_APPEARANCE=light SIM="$SIM" BUILD=$FIRST WAIT=10 SHOT="$PWD/$OUT/iphone/$NAME.png" ./scripts/run-ios.sh $SHOW >/dev/null )
+      env COFFEECAN_PROFILE=Household COFFEECAN_APPEARANCE=light SIM="$SIM" BUILD=$FIRST WAIT=${WAIT:-20} SHOT="$PWD/$OUT/iphone/$NAME.png" ./scripts/run-ios.sh $SHOW >/dev/null )
     FIRST=0
     echo "$OUT/iphone/$NAME.png"
   done
