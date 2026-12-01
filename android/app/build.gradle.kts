@@ -67,7 +67,7 @@ dependencies {
     implementation("com.google.android.gms:play-services-auth:21.2.0")
 
     // The generated bindings reach the core through JNA.
-    implementation("net.java.dev.jna:jna:5.14.0@aar")
+    implementation("net.java.dev.jna:jna:5.17.0@aar")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

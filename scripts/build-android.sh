@@ -24,6 +24,9 @@ cargo run -q -p uniffi-bindgen -- generate --library target/release/libcoffeecan
 python3 scripts/fix-kotlin-bindings.py "$GEN/bindings/uniffi/coffeecan/coffeecan.kt"
 
 # A phone (arm64-v8a) and the emulator on a Mac with Apple silicon runs arm64 too; x86_64 for other emulators.
-cargo ndk -t arm64-v8a -t x86_64 -o "$GEN/jniLibs" build -p coffeecan --features ffi --release
+# Phones with 16 KB memory pages (Android 15 on) want every part of the library laid out on 16 KB lines.
+PAGES="-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384"
+CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="$PAGES" CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS="$PAGES" \
+  cargo ndk -t arm64-v8a -t x86_64 -o "$GEN/jniLibs" build -p coffeecan --features ffi --release
 
 echo "built $GEN (arm64-v8a, x86_64)"
