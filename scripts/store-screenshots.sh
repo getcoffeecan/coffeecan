@@ -1,7 +1,8 @@
 #!/bin/sh
 # Takes the App Store screenshots from the development sheet:
 #   media/store/mac/*.png      2880x1800, the Mac listing's size
-#   media/store/iphone/*.png   1320x2868, the 6.9-inch iPhone size
+#   media/store/iphone-6.3/*.png   1206x2622, the 6.1 and 6.3-inch iPhone size
+#   media/store/iphone-6.9/*.png   1320x2868, the 6.9-inch iPhone size
 # Run scripts/build-apple.sh first. What the sheet holds is what is shown, so
 # look at each picture before uploading it.
 #   scripts/store-screenshots.sh [mac|iphone]
@@ -12,7 +13,9 @@ set -eu
 cd "$(dirname "$0")/.."
 WHICH=${1:-both}
 OUT=media/store
-SIM=${SIM:-iPhone 18 Pro Max}
+# simulator|folder, one a line: the 6.3-inch size (1206x2622) and the 6.9-inch one (1320x2868).
+IPHONES=${IPHONES:-"iPhone 17|iphone-6.3
+iPhone 18 Pro Max|iphone-6.9"}
 # name|show|extra environment (NAME=value;NAME=value)
 SHOTS="1-overview||
 2-holding|holding|COFFEECAN_HOLDING=Total
@@ -62,21 +65,24 @@ SWIFT
 fi
 
 if [ "$WHICH" != mac ]; then
-  mkdir -p "$OUT/iphone"
-  xcrun simctl boot "$SIM" 2>/dev/null || true
-  xcrun simctl bootstatus "$SIM" >/dev/null
-  xcrun simctl status_bar "$SIM" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3
-  FIRST=1
-  echo "$SHOTS" | while IFS='|' read -r NAME SHOW EXTRA; do
-    # A read alone can return quotes as they stood at the sheet's last
-    # recalculation; this makes it work them out again first.
-    ./target/debug/coffeecan show ${SHEET:-} --refresh >/dev/null 2>&1 || true
-    ( extra "$EXTRA"
-      env COFFEECAN_PROFILE=Household COFFEECAN_APPEARANCE=light SIM="$SIM" BUILD=$FIRST WAIT=${WAIT:-20} SHOT="$PWD/$OUT/iphone/$NAME.png" ./scripts/run-ios.sh $SHOW >/dev/null )
-    FIRST=0
-    echo "$OUT/iphone/$NAME.png"
+  # One set for each size App Store Connect has a place for.
+  echo "$IPHONES" | while IFS='|' read -r SIM SET; do
+    mkdir -p "$OUT/$SET"
+    xcrun simctl boot "$SIM" 2>/dev/null || true
+    xcrun simctl bootstatus "$SIM" >/dev/null
+    xcrun simctl status_bar "$SIM" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3
+    FIRST=1
+    echo "$SHOTS" | while IFS='|' read -r NAME SHOW EXTRA; do
+      # A read alone can return quotes as they stood at the sheet's last
+      # recalculation; this makes it work them out again first.
+      ./target/debug/coffeecan show ${SHEET:-} --refresh >/dev/null 2>&1 || true
+      ( extra "$EXTRA"
+        env COFFEECAN_PROFILE=Household COFFEECAN_APPEARANCE=light SIM="$SIM" BUILD=$FIRST WAIT=${WAIT:-20} SHOT="$PWD/$OUT/$SET/$NAME.png" ./scripts/run-ios.sh $SHOW >/dev/null </dev/null )
+      FIRST=0
+      echo "$OUT/$SET/$NAME.png"
+    done
+    xcrun simctl status_bar "$SIM" clear
   done
-  xcrun simctl status_bar "$SIM" clear
 fi
 
 # Every picture flattened, and the trial banner on the first of each set.

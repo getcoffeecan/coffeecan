@@ -2,7 +2,7 @@
 """Adds the trial and price banner to the first App Store screenshot of each set.
 
 Apple wants a free trial and what follows it stated where a buyer sees it, and
-asks for it on the first screenshot. For media/store/mac and media/store/iphone
+asks for it on the first screenshot. For each set in media/store
 this writes 1-overview-banner.png beside 1-overview.png: the same picture, a
 little smaller, under a band that says it. Upload the banner one in its place.
 It also flattens every picture: a window capture, and a simulator's screen,
@@ -79,7 +79,5 @@ def banner(source: pathlib.Path) -> pathlib.Path:
 for picture in sorted(STORE.glob("*/*.png")):
     flatten(picture)
 
-for kind in ("mac", "iphone"):
-    first = STORE / kind / "1-overview.png"
-    if first.exists():
-        print(banner(first).relative_to(ROOT))
+for first in sorted(STORE.glob("*/1-overview.png")):
+    print(banner(first).relative_to(ROOT))
