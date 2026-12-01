@@ -36,6 +36,15 @@ struct CoffeeCanApp: App {
             NSApplication.shared.setActivationPolicy(.regular)
             NSApplication.shared.activate(ignoringOtherApps: true)
         }
+        // Development only: COFFEECAN_SIZE=1440x900 gives the window that size
+        // in points, for screenshots of a set size.
+        if let size = ProcessInfo.processInfo.environment["COFFEECAN_SIZE"]?.split(separator: "x").compactMap({ Double($0) }), size.count == 2 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                guard let window = NSApplication.shared.windows.first, let screen = window.screen ?? NSScreen.main else { return }
+                let top = screen.visibleFrame.maxY
+                window.setFrame(NSRect(x: screen.visibleFrame.minX + 20, y: top - size[1], width: size[0], height: size[1]), display: true)
+            }
+        }
     }
 
     var body: some Scene {
