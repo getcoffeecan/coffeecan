@@ -330,77 +330,169 @@ pub struct ExpectedPayment {
     pub currency: String,
     /// What to call it when it is recorded: `dividend`, `interest` or `rent`.
     pub kind: String,
-    /// A day to offer for it, `YYYY-MM-DD`: the last day of its month.
+    /// A day to offer for it, `YYYY-MM-DD`: the day it was expected by the
+    /// rhythm of earlier payments, or else the last day of its month.
     pub date: String,
 }
 
-/// The payments expected from `since` (a month, `YYYY-MM`) up to the month
-/// before the one `today` is in, for holdings that pay on a schedule, left
-/// out where a payment is already recorded in that month. A month is asked
-/// about only once it is over: December's dividend comes up on the first of
-/// January, which leaves the month itself for recording it unprompted and
-/// keeps the list short. A bill or a deposit, which pays only when it
-/// matures, is not asked about. At most three months back, oldest first.
+/// The rhythm of the payments recorded for a holding, when they have one:
+/// how many months apart they come, and the day of the month they have all
+/// arrived by. It takes three payments, and the gaps between the latest of
+/// them all of one length, give or take a few days; anything less regular
+/// is no rhythm, and the holding is asked about by the month instead.
+fn rhythm(holding: &HoldingView) -> Option<(i64, i64, i64)> {
+    let mut days: Vec<i64> = holding
+        .distributions
+        .iter()
+        .filter(|paid| paid.amount > 0.0)
+        .filter_map(|paid| dates::parse_iso(&paid.date))
+        .collect();
+    days.sort_unstable();
+    days.dedup();
+    if days.len() < 3 {
+        return None;
+    }
+    // The latest payments say most about the next one.
+    let recent = &days[days.len().saturating_sub(5)..];
+    let gaps: Vec<i64> = recent.windows(2).map(|pair| pair[1] - pair[0]).collect();
+    let months = [(1, 24, 38), (3, 80, 102), (6, 168, 198), (12, 350, 381)]
+        .into_iter()
+        .find(|(_, least, most)| gaps.iter().all(|gap| (least..=most).contains(&gap)))?
+        .0;
+    // The latest in the month any of them came: the next is not late before then.
+    let by_day = recent.iter().map(|day| dates::ymd(*day).2).max()?;
+    Some((*days.last()?, months, by_day))
+}
+
+/// The day `months` after the month of `from`, on `day` of that month or its last day.
+fn months_on(from: i64, months: i64, day: i64) -> i64 {
+    let month = month_of(from) + months;
+    let (year, number) = (month.div_euclid(12), month.rem_euclid(12) + 1);
+    let next = month + 1;
+    let last = dates::serial_from_ymd(next.div_euclid(12), next.rem_euclid(12) + 1, 1) - 1;
+    dates::serial_from_ymd(year, number, day).min(last)
+}
+
+/// The payments to ask about, for holdings that pay, left out where a
+/// payment is already recorded in the month. The aim is a short list of
+/// things that can be acted on, so nothing is asked about early:
+///
+/// - Where the payments recorded so far have a rhythm (`rhythm`), the next
+///   one is asked about the day after it was due by that rhythm.
+/// - Otherwise a month is asked about once it is over: December's dividend
+///   comes up on the first of January, which leaves the month itself for
+///   recording it unprompted.
+///
+/// A bill or a deposit, which pays only when it matures, is not asked about.
+/// Nothing before `since` (a month, `YYYY-MM`), and at most three months
+/// back. Oldest first.
 pub fn expected_payments(view: &PortfolioView, since: &str, today: i64) -> Vec<ExpectedPayment> {
     let now = month_of(today);
     let first = parse_month(since).unwrap_or(now).clamp(now - 3, now);
     let mut expected = Vec::new();
-    for month in first..now {
-        for holding in view.holdings.iter().filter(|h| !h.debt) {
-            let Some(method) = method(holding, today, false) else {
-                continue;
-            };
-            if matches!(method, Method::Bond { coupon: None, .. }) {
+    // What a holding is expected to pay in a month by how it is set up, in its own currency.
+    let scheduled = |holding: &HoldingView, month: i64| -> Option<(f64, &'static str)> {
+        let method = method(holding, today, false)?;
+        if matches!(method, Method::Bond { coupon: None, .. }) {
+            return None;
+        }
+        let rate = holding.currency_rate.filter(|r| *r > 0.0)?;
+        // In the view currency, lot by lot, then back into its own.
+        let amount: f64 = holding
+            .lots
+            .iter()
+            .filter(|lot| lot.quantity.unwrap_or(0.0) != 0.0)
+            .map(|lot| {
+                let value = holding
+                    .value
+                    .filter(|_| holding.quantity != 0.0)
+                    .map(|v| v * lot.quantity.unwrap_or(0.0) / holding.quantity);
+                pays(holding, lot, &method, month, value, rate).0
+            })
+            .sum::<f64>()
+            / rate;
+        let kind = match source(holding, &method) {
+            "rent" => "rent",
+            "interest" | "coupon" => "interest",
+            _ => "dividend",
+        };
+        Some((amount, kind))
+    };
+    // By the rhythm of what was paid before.
+    let mut by_rhythm = std::collections::HashSet::new();
+    for holding in view.holdings.iter().filter(|h| !h.debt) {
+        let Some((last, months, by_day)) = rhythm(holding) else {
+            continue;
+        };
+        by_rhythm.insert(holding.id.as_str());
+        let latest = holding
+            .distributions
+            .iter()
+            .filter(|paid| dates::parse_iso(&paid.date) == Some(last))
+            .next_back();
+        for step in 1..=3 {
+            let due = months_on(last, months * step, by_day);
+            let month = month_of(due);
+            // Asked about the day after it was due, and not before.
+            if due >= today || month < first {
                 continue;
             }
-            let Some(rate) = holding.currency_rate.filter(|r| *r > 0.0) else {
-                continue;
-            };
             if received(holding, month) != 0.0 {
                 continue;
             }
-            // In the view currency, lot by lot, then back into its own.
-            let amount: f64 = holding
-                .lots
-                .iter()
-                .filter(|lot| lot.quantity.unwrap_or(0.0) != 0.0)
-                .map(|lot| {
-                    let value = holding
-                        .value
-                        .filter(|_| holding.quantity != 0.0)
-                        .map(|v| v * lot.quantity.unwrap_or(0.0) / holding.quantity);
-                    pays(holding, lot, &method, month, value, rate).0
-                })
-                .sum::<f64>()
-                / rate;
-            if amount < 0.005 {
+            let planned = scheduled(holding, month).filter(|(amount, _)| *amount >= 0.005);
+            // Without a figure from how it is set up, what it paid last time.
+            let Some(amount) = planned.map(|p| p.0).or(latest.map(|paid| paid.amount)) else {
                 continue;
-            }
-            let (year, number) = (month.div_euclid(12), month.rem_euclid(12) + 1);
+            };
+            let said = latest
+                .map(|paid| paid.kind.trim().to_lowercase())
+                .unwrap_or_default();
             expected.push(ExpectedPayment {
                 holding_id: holding.id.clone(),
                 name: performance::display_name(holding),
                 month: month_name(month),
                 amount: (amount * 100.0).round() / 100.0,
                 currency: holding.currency.clone(),
-                kind: match source(holding, &method) {
-                    "rent" => "rent",
-                    "interest" | "coupon" => "interest",
-                    _ => "dividend",
-                }
-                .to_string(),
-                date: {
-                    // The day before the first of the next month.
-                    let next = if number == 12 {
-                        dates::serial_from_ymd(year + 1, 1, 1)
-                    } else {
-                        dates::serial_from_ymd(year, number + 1, 1)
-                    };
-                    dates::iso(next - 1)
+                kind: match (planned, said.as_str()) {
+                    (Some((_, kind)), _) => kind.to_string(),
+                    (None, "rent" | "interest") => said,
+                    _ => "dividend".to_string(),
                 },
+                date: dates::iso(due),
             });
         }
     }
+    for month in first..now {
+        for holding in view
+            .holdings
+            .iter()
+            .filter(|h| !h.debt && !by_rhythm.contains(h.id.as_str()))
+        {
+            if received(holding, month) != 0.0 {
+                continue;
+            }
+            let Some((amount, kind)) = scheduled(holding, month).filter(|p| p.0 >= 0.005) else {
+                continue;
+            };
+            // The day before the first of the next month.
+            let last_day = months_on(
+                dates::serial_from_ymd(month.div_euclid(12), month.rem_euclid(12) + 1, 1),
+                0,
+                31,
+            );
+            expected.push(ExpectedPayment {
+                holding_id: holding.id.clone(),
+                name: performance::display_name(holding),
+                month: month_name(month),
+                amount: (amount * 100.0).round() / 100.0,
+                currency: holding.currency.clone(),
+                kind: kind.to_string(),
+                date: dates::iso(last_day),
+            });
+        }
+    }
+    expected.sort_by(|a, b| a.date.cmp(&b.date).then(a.name.cmp(&b.name)));
     expected
 }
 
@@ -988,6 +1080,97 @@ mod tests {
             ("AAA", "2026-08-31")
         );
         assert!(found.iter().all(|p| p.name != "Bill"));
+    }
+
+    #[test]
+    fn a_holding_with_a_rhythm_is_asked_about_the_day_after_its_payment_was_due() {
+        let paid = |date: &str, amount: f64| crate::valuation::Distribution {
+            date: date.into(),
+            amount,
+            kind: "dividend".into(),
+            note: String::new(),
+        };
+        // Quarterly, between the 19th and the 24th of the month.
+        let mut fund = holding(
+            "Fund",
+            "Stocks",
+            "ticker",
+            100.0,
+            vec![lot(100.0, Some(9000.0), "")],
+        );
+        fund.distributions = vec![
+            paid("2026-03-24", 40.0),
+            paid("2026-06-19", 41.0),
+            paid("2026-09-22", 42.0),
+        ];
+        // Monthly rent, by the 5th, with nothing entered about how it pays.
+        let mut flat = holding(
+            "Flat",
+            "Real estate",
+            "manual",
+            300_000.0,
+            vec![lot(1.0, Some(250_000.0), "")],
+        );
+        flat.distributions = vec![
+            crate::valuation::Distribution {
+                kind: "rent".into(),
+                ..paid("2026-09-03", 1500.0)
+            },
+            crate::valuation::Distribution {
+                kind: "rent".into(),
+                ..paid("2026-10-05", 1500.0)
+            },
+            crate::valuation::Distribution {
+                kind: "rent".into(),
+                ..paid("2026-11-04", 1500.0)
+            },
+        ];
+        // Two payments are not a rhythm, and nothing says how this one pays.
+        let mut odd = holding(
+            "Odd",
+            "Stocks",
+            "ticker",
+            10.0,
+            vec![lot(10.0, Some(90.0), "")],
+        );
+        odd.distributions = vec![paid("2026-02-01", 5.0), paid("2026-11-01", 5.0)];
+        let view = PortfolioView {
+            view_currency: "USD".into(),
+            holdings: vec![fund, flat, odd],
+            ..Default::default()
+        };
+        let on = |day: &str| -> Vec<(String, String, f64, String)> {
+            expected_payments(&view, "2026-09", dates::parse_iso(day).unwrap())
+                .into_iter()
+                .map(|p| (p.name, p.date, p.amount, p.kind))
+                .collect()
+        };
+        // Early in December neither is late yet: the rent has come by the 5th
+        // before, the dividend by the 24th.
+        assert!(on("2026-12-05").is_empty(), "{:?}", on("2026-12-05"));
+        // The day after the 5th, the rent is asked about, at what it paid last.
+        assert_eq!(
+            on("2026-12-06"),
+            vec![(
+                "Flat".to_string(),
+                "2026-12-05".to_string(),
+                1500.0,
+                "rent".to_string()
+            )]
+        );
+        // The dividend is not asked about on the day it is due, only after.
+        assert_eq!(on("2026-12-24").len(), 1);
+        let late = on("2026-12-25");
+        assert_eq!(late.len(), 2);
+        assert_eq!(
+            late[1],
+            (
+                "Fund".to_string(),
+                "2026-12-24".to_string(),
+                42.0,
+                "dividend".to_string()
+            )
+        );
     }
 
     #[test]

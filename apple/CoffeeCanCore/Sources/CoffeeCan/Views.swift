@@ -1189,12 +1189,12 @@ struct SettingsView: View {
             }
             part("Review") {
                 VStack(alignment: .leading, spacing: 8) {
-                    label("Ask me to record payments once their month is over")
+                    label("Ask me about payments I have not recorded")
                     HStack(spacing: 5) {
                         Chip(title: "On", selected: model.paymentPrompts) { model.paymentPrompts = true }
                         Chip(title: "Off", selected: !model.paymentPrompts) { model.paymentPrompts = false }
                     }
-                    Text("Once a month is over, the Review page asks what arrived of the dividends, interest and rent that were due in it by how each holding pays. The rest of the Review page is not affected.")
+                    Text("The Review page asks what arrived of the dividends, interest and rent that were due. Where a holding's earlier payments come at a regular pace, it asks the day after the next one was due; otherwise once the month is over. The rest of the Review page is not affected.")
                         .font(.ui(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                 }
             }
