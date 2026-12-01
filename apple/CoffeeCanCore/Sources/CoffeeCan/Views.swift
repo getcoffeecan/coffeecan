@@ -1089,12 +1089,28 @@ struct SettingsView: View {
                         .buttonStyle(QuietButtonStyle()).padding(.leading, -10)
                 }
             }
+            part("Help and feedback") {
+                Text("Found something wrong, or missing something? The feedback board is where to report a bug or ask for a feature. It opens in your browser and is a separate site: nothing from your spreadsheet is sent there.")
+                    .font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                Flow(spacing: 2) {
+                    Button("Report a bug or give feedback") { open("https://coffeecan.userjot.com/") }
+                        .buttonStyle(QuietButtonStyle(tint: Ink.text))
+                    Button("Support") { open("https://getcoffeecan.com/support") }.buttonStyle(QuietButtonStyle())
+                    Button("Privacy policy") { open("https://getcoffeecan.com/privacy") }.buttonStyle(QuietButtonStyle())
+                    Button("Terms") { open("https://getcoffeecan.com/terms") }.buttonStyle(QuietButtonStyle())
+                }
+                .padding(.leading, -10)
+            }
         }
         .frame(maxWidth: 640, alignment: .leading)
     }
 
     private func label(_ text: String) -> some View {
         Text(text).font(.body13).foregroundStyle(Ink.text)
+    }
+
+    private func open(_ address: String) {
+        if let url = URL(string: address) { openInBrowser(url) }
     }
 
     /// One part of the page: its name, a rule, and what is in it.
