@@ -441,6 +441,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     suspend fun setTaxInputs(inputs: uniffi.coffeecan.TaxInputs) = took(call { core, sheet -> core.setTaxInputs(sheet, inputs) }, history = false)
 
+    suspend fun savePlans(plans: List<uniffi.coffeecan.TargetPlan>) = took(call { core, sheet -> core.savePlans(sheet, plans) }, history = false)
+
     suspend fun deleteAccount(id: String) = took(call { core, sheet -> core.deleteAccount(sheet, id) })
 
     /** Payments the user said were not paid or are already in, as ExpectedPayment keys. Kept on this device. */

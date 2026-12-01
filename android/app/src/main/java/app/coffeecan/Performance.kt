@@ -76,8 +76,10 @@ fun PerformancePage(model: AppModel, view: PortfolioView) {
     var by by remember { mutableStateOf(model.remembered("performance_by", "Holding")) }
     var open by remember { mutableStateOf(setOf<String>()) }
     val history = model.shownHistory
-    val result = remember(view, history, period, by) {
-        performance(view, history, PerformanceQuery(start(period), Cuts.first { it.first == by }.second, emptyList()))
+    var facets by remember { mutableStateOf(Facets()) }
+    val labels = remember(view) { Atom.labels(Atom.assets(view)) }
+    val result = remember(view, history, period, by, facets) {
+        performance(view, history, PerformanceQuery(start(period), Cuts.first { it.first == by }.second, facets.hidden(labels)))
     }
     val total = result.total
 
@@ -124,6 +126,7 @@ fun PerformancePage(model: AppModel, view: PortfolioView) {
             Text("By", color = Ink.faint, fontSize = 14.sp, modifier = Modifier.padding(end = 6.dp))
             for ((name, _) in Cuts) Pill(name, name == by) { by = name; open = setOf(); model.remember("performance_by", name) }
         }
+        FacetFilter(labels, facets) { facets = it }
         Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             Eyebrow(by)

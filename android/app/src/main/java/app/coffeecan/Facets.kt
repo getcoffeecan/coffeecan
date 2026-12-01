@@ -1,0 +1,132 @@
+// Narrowing a view to some of what it shows: by asset type, theme, account,
+// owner or tax treatment. Nothing picked means everything; picking a label
+// shows only that one, picking more adds them.
+
+package app.coffeecan
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import uniffi.coffeecan.Cut
+import uniffi.coffeecan.HoldingView
+import uniffi.coffeecan.PortfolioView
+import uniffi.coffeecan.Position
+
+/** A way a portfolio can be cut. */
+enum class Dimension(val title: String, val cut: Cut, val unlabelled: String) {
+    Type("Asset type", Cut.ASSET_TYPE, "No asset type"),
+    Subtype("Subtype", Cut.SUBTYPE, "No subtype"),
+    Theme("Theme", Cut.THEME, "No theme"),
+    Account("Account", Cut.ACCOUNT, "Not in an account"),
+    Owner("Owner", Cut.OWNER, "No owner set"),
+    Tax("Tax", Cut.TAX, "Not in an account"),
+    Holding("Holding", Cut.HOLDING, "Unnamed");
+
+    companion object {
+        /** The ones offered as the first cut. A holding is only a second cut. */
+        val primary = listOf(Type, Subtype, Theme, Account, Owner, Tax)
+        /** The ones that can be filtered on. */
+        val filters = listOf(Type, Theme, Account, Owner, Tax)
+    }
+}
+
+/** One piece of a holding: what one owner has of it in one account. */
+class Atom(holding: HoldingView, position: Position?, val value: Double) {
+    val holdingId = holding.id
+    private val labels: Map<Dimension, String> = mapOf(
+        Dimension.Type to holding.assetType, Dimension.Subtype to holding.subtype, Dimension.Theme to holding.theme,
+        Dimension.Holding to holding.name.ifEmpty { holding.key }, Dimension.Account to (position?.account ?: ""),
+        Dimension.Owner to (position?.owner ?: ""), Dimension.Tax to (position?.taxTreatment ?: ""),
+    ).mapValues { (dimension, label) -> label.trim().ifEmpty { dimension.unlabelled } }
+
+    fun label(dimension: Dimension) = labels[dimension] ?: dimension.unlabelled
+
+    companion object {
+        /** Every asset in the view, in pieces. Debts are left out: a tile cannot be smaller than nothing. */
+        fun assets(view: PortfolioView): List<Atom> = view.holdings.filter { !it.debt }.flatMap { holding ->
+            val parts = view.positions.filter { it.holdingId == holding.id }
+            if (parts.isEmpty()) listOfNotNull(holding.value?.takeIf { it > 0 }?.let { Atom(holding, null, it) })
+            else parts.mapNotNull { part -> part.value?.takeIf { it > 0 }?.let { Atom(holding, part, it) } }
+        }
+
+        /** The labels each filter dimension has among these, sorted. */
+        fun labels(atoms: List<Atom>): Map<Dimension, List<String>> =
+            Dimension.filters.associateWith { dimension -> atoms.map { it.label(dimension) }.distinct().sorted() }
+    }
+}
+
+/** What a view is narrowed to: for each dimension, the labels picked. A dimension with none picked is not narrowed. */
+data class Facets(val picked: Map<Dimension, Set<String>> = emptyMap()) {
+    val isEmpty get() = picked.values.all { it.isEmpty() }
+    fun picked(dimension: Dimension) = picked[dimension] ?: emptySet()
+
+    /** Whether something with these labels is shown. */
+    fun shows(atom: Atom) = picked.all { (dimension, labels) -> labels.isEmpty() || atom.label(dimension) in labels }
+
+    /** Picks a label, or lets go of it. A pick of every label narrows nothing, so it is forgotten. */
+    fun toggle(dimension: Dimension, label: String, known: List<String>): Facets {
+        val labels = picked(dimension).let { if (label in it) it - label else it + label }.intersect(known.toSet())
+        return Facets(picked + (dimension to if (labels.size == known.size) emptySet() else labels))
+    }
+
+    fun clear(dimension: Dimension) = Facets(picked + (dimension to emptySet()))
+
+    /** The labels left out, for a calculation that is told what to hide. */
+    fun hidden(labels: Map<Dimension, List<String>>): List<uniffi.coffeecan.HiddenLabel> =
+        picked.filter { it.value.isNotEmpty() }.flatMap { (dimension, chosen) ->
+            ((labels[dimension] ?: emptyList()) - chosen).map { uniffi.coffeecan.HiddenLabel(dimension.cut, if (it == dimension.unlabelled) "" else it) }
+        }
+}
+
+/** The filter of a view: one quiet line saying what it is narrowed to, which opens to a row of labels for each dimension. */
+@Composable
+fun FacetFilter(labels: Map<Dimension, List<String>>, facets: Facets, change: (Facets) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    // Only a dimension with more than one label is worth narrowing.
+    val dimensions = Dimension.filters.filter { (labels[it]?.size ?: 0) > 1 }
+    if (dimensions.isEmpty()) return
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.offset(x = (-10).dp)) {
+            Chips {
+                QuietButton((if (facets.isEmpty) "Filter" else "Filtered") + if (open) "  ⌃" else "  ⌄", strong = !facets.isEmpty) { open = !open }
+                // What it is narrowed to stays in sight when the rows are closed.
+                for (dimension in dimensions.filter { facets.picked(it).isNotEmpty() }) {
+                    Text("${if (dimension == Dimension.Tax) "Tax treatment" else dimension.title}: ${facets.picked(dimension).sorted().joinToString(", ")}  ×",
+                         color = Ink.text, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1,
+                         modifier = Modifier.padding(top = 4.dp).clip(RoundedCornerShape(50)).background(Ink.surface).clickable { change(facets.clear(dimension)) }
+                             .padding(horizontal = 10.dp, vertical = 6.dp))
+                }
+                if (!facets.isEmpty) QuietButton("Show everything") { change(Facets()) }
+            }
+        }
+        if (open) {
+            for (dimension in dimensions) {
+                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Eyebrow(if (dimension == Dimension.Tax) "Tax treatment" else dimension.title)
+                    Chips {
+                        // Filled while the dimension is not narrowed.
+                        Chip("All", facets.picked(dimension).isEmpty()) { change(facets.clear(dimension)) }
+                        for (label in labels[dimension] ?: emptyList()) {
+                            Chip(label, label in facets.picked(dimension)) { change(facets.toggle(dimension, label, labels[dimension] ?: emptyList())) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
