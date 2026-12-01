@@ -21,7 +21,7 @@ enum Dimension: String, CaseIterable, Identifiable {
     /// The ones offered as the first cut. A holding is only a second cut.
     static let primary: [Dimension] = [.type, .subtype, .theme, .account, .owner, .tax]
     /// The ones that can be filtered on.
-    static let filters: [Dimension] = [.type, .account, .owner, .tax]
+    static let filters: [Dimension] = [.type, .theme, .account, .owner, .tax]
 
     var title: String { self == .tax ? "Tax treatment" : rawValue }
 

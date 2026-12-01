@@ -1,4 +1,4 @@
-// Narrowing a view to some of what it shows: by asset type, account, owner
+// Narrowing a view to some of what it shows: by asset type, theme, account, owner
 // or tax treatment. Nothing picked means everything; picking a label shows
 // only that one, picking more adds them.
 
