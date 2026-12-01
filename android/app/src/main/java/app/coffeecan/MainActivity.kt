@@ -32,6 +32,7 @@ class MainActivity : FragmentActivity() {
             intent.getStringExtra("show")?.let { asked -> Pages.firstOrNull { it.equals(asked, ignoreCase = true) }?.let(model::show) }
             // EDIT=<a holding's name or symbol>, or EDIT=new, opens the editor once the portfolio is read.
             model.editing = intent.getStringExtra("edit")
+            model.opening = intent.getStringExtra("holding")
         }
         setContent { Root(model) { Lock.unlock(this) } }
     }

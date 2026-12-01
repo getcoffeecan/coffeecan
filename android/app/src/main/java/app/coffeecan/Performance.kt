@@ -41,10 +41,10 @@ import uniffi.coffeecan.PerformanceQuery
 import uniffi.coffeecan.PortfolioView
 import uniffi.coffeecan.performance
 
-private val Periods = listOf("1M", "3M", "This year", "1Y", "3Y", "All")
+val Periods = listOf("1M", "3M", "This year", "1Y", "3Y", "All")
 
 /** The day a period starts, or none for all of it. */
-private fun start(period: String): String? {
+fun periodStart(period: String): String? {
     val today = LocalDate.now()
     return when (period) {
         "1M" -> today.minusMonths(1)
@@ -57,7 +57,7 @@ private fun start(period: String): String? {
 }
 
 /** A yearly rate is only shown once there is a year to speak of. */
-private val Measure.yearly: Double? get() = if (days >= 365u) annualPct else null
+val Measure.yearly: Double? get() = if (days >= 365u) annualPct else null
 
 private fun since(measure: Measure): String {
     val from = measure.since?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: return ""
@@ -79,7 +79,7 @@ fun PerformancePage(model: AppModel, view: PortfolioView) {
     var facets by remember { mutableStateOf(Facets()) }
     val labels = remember(view) { Atom.labels(Atom.assets(view)) }
     val result = remember(view, history, period, by, facets) {
-        performance(view, history, PerformanceQuery(start(period), Cuts.first { it.first == by }.second, facets.hidden(labels)))
+        performance(view, history, PerformanceQuery(periodStart(period), Cuts.first { it.first == by }.second, facets.hidden(labels)))
     }
     val total = result.total
 
@@ -171,7 +171,7 @@ fun PerformancePage(model: AppModel, view: PortfolioView) {
 
 /** Value against the money put in, and with the income counted so far where there is any. */
 @Composable
-private fun ValueChart(chart: PerformanceChart) {
+fun ValueChart(chart: PerformanceChart) {
     val count = chart.dates.size
     var touched by remember(count) { mutableStateOf<Int?>(null) }
     val at = (touched ?: (count - 1)).coerceIn(0, count - 1)

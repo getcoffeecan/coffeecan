@@ -391,11 +391,16 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     /** Development only: a holding to open the editor on once the portfolio is read, by name or symbol; "new" for the add form. */
     var editing: String? = null
 
+    /** Development only: a holding whose page to open once the portfolio is read. */
+    var opening: String? = null
+
     private fun openAsked() {
-        val asked = editing ?: return
         val holdings = view?.holdings ?: return
-        editor = if (asked == "new") "new" else holdings.firstOrNull { it.name.equals(asked, true) || it.key.equals(asked, true) }?.id
+        val named = { asked: String -> holdings.firstOrNull { it.name.equals(asked, true) || it.key.equals(asked, true) }?.id }
+        editing?.let { editor = if (it == "new") "new" else named(it) }
+        opening?.let { holding = named(it) }
         editing = null
+        opening = null
     }
 
     /** The holding editor: "new", a holding's id, or none when it is closed. */

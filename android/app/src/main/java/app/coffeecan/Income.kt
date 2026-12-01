@@ -38,7 +38,7 @@ import uniffi.coffeecan.PortfolioView
 import uniffi.coffeecan.income
 
 /** "2027-01" as "Jan 2027". */
-private fun monthName(month: String, year: Boolean = true): String =
+fun monthName(month: String, year: Boolean = true): String =
     runCatching { YearMonth.parse(month) }.getOrNull()?.let {
         it.month.getDisplayName(TextStyle.SHORT, Locale.getDefault()) + if (year) " ${it.year}" else ""
     } ?: month
@@ -125,10 +125,11 @@ fun IncomePage(model: AppModel, view: PortfolioView) {
     }
 }
 
-/** A bar a month; a tap picks one. */
+/** A bar a month; a tap picks one. Months from `ahead` on are still to come and are drawn fainter than what was received. */
 @Composable
-private fun Bars(amounts: List<Double>, picked: Int?, pick: (Int) -> Unit) {
+fun Bars(amounts: List<Double>, picked: Int?, ahead: Int = 0, pick: (Int) -> Unit) {
     val ink = Ink.text
+    val muted = Ink.muted
     val faint = Ink.faint
     val line = Ink.line
     Canvas(Modifier.fillMaxWidth().height(140.dp).pointerInput(amounts.size) {
@@ -139,9 +140,14 @@ private fun Bars(amounts: List<Double>, picked: Int?, pick: (Int) -> Unit) {
         val width = slot * 0.56f
         drawLine(line, Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = 1.dp.toPx())
         amounts.forEachIndexed { i, amount ->
-            val tall = (size.height * (amount / high)).toFloat().coerceAtLeast(if (amount > 0) 2.dp.toPx() else 0f)
-            drawRoundRect(if (picked == null || picked == i) ink else faint, Offset(i * slot + (slot - width) / 2, size.height - tall),
-                          Size(width, tall), CornerRadius(3.dp.toPx()))
+            val tall = (size.height * (amount.coerceAtLeast(0.0) / high)).toFloat().coerceAtLeast(if (amount > 0) 2.dp.toPx() else 0f)
+            val color = when {
+                picked != null -> if (picked == i) ink else faint
+                ahead > 0 && i >= ahead -> faint
+                ahead > 0 -> ink
+                else -> ink
+            }
+            drawRoundRect(color, Offset(i * slot + (slot - width) / 2, size.height - tall), Size(width, tall), CornerRadius(3.dp.toPx()))
         }
     }
 }
