@@ -812,7 +812,8 @@ private struct PriceChart: View {
 
 // MARK: Income by month
 
-/// A bar a month: what was recorded behind us, fainter, and what is expected ahead.
+/// A bar a month: what was recorded behind us, and what is expected ahead,
+/// fainter, as estimates are elsewhere in the app.
 private struct MonthBars: View {
     /// `YYYY-MM`, oldest first.
     let months: [String]
@@ -861,7 +862,7 @@ private struct MonthBars: View {
                 ForEach(0..<count, id: \.self) { index in
                     BarMark(x: .value("Month", months[index]), y: .value("Income", amounts[index]), width: .ratio(0.62))
                         .clipShape(UnevenRoundedRectangle(topLeadingRadius: 3, topTrailingRadius: 3))
-                        .foregroundStyle(hover == months[index] ? Ink.text : index < firstAhead ? Ink.faint : Ink.text.opacity(0.82))
+                        .foregroundStyle(hover == months[index] ? Ink.text : index < firstAhead ? Ink.text.opacity(0.82) : Ink.faint)
                 }
             }
             .chartXScale(domain: Array(months.prefix(count)))
