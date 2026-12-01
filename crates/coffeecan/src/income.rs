@@ -330,21 +330,22 @@ pub struct ExpectedPayment {
     pub currency: String,
     /// What to call it when it is recorded: `dividend`, `interest` or `rent`.
     pub kind: String,
-    /// A day to offer for it, `YYYY-MM-DD`: today for the month in progress,
-    /// the last day of the month for one that is over.
+    /// A day to offer for it, `YYYY-MM-DD`: the last day of its month.
     pub date: String,
 }
 
-/// The payments expected from `since` (a month, `YYYY-MM`) to the month
-/// `today` is in, for holdings that pay on a schedule, left out where a
-/// payment is already recorded in that month. A bill or a deposit, which
-/// pays only when it matures, is not asked about. At most three months
-/// back, oldest first.
+/// The payments expected from `since` (a month, `YYYY-MM`) up to the month
+/// before the one `today` is in, for holdings that pay on a schedule, left
+/// out where a payment is already recorded in that month. A month is asked
+/// about only once it is over: December's dividend comes up on the first of
+/// January, which leaves the month itself for recording it unprompted and
+/// keeps the list short. A bill or a deposit, which pays only when it
+/// matures, is not asked about. At most three months back, oldest first.
 pub fn expected_payments(view: &PortfolioView, since: &str, today: i64) -> Vec<ExpectedPayment> {
     let now = month_of(today);
     let first = parse_month(since).unwrap_or(now).clamp(now - 3, now);
     let mut expected = Vec::new();
-    for month in first..=now {
+    for month in first..now {
         for holding in view.holdings.iter().filter(|h| !h.debt) {
             let Some(method) = method(holding, today, false) else {
                 continue;
@@ -388,9 +389,7 @@ pub fn expected_payments(view: &PortfolioView, since: &str, today: i64) -> Vec<E
                     _ => "dividend",
                 }
                 .to_string(),
-                date: if month == now {
-                    dates::iso(today)
-                } else {
+                date: {
                     // The day before the first of the next month.
                     let next = if number == 12 {
                         dates::serial_from_ymd(year + 1, 1, 1)
@@ -955,7 +954,12 @@ mod tests {
             holdings: vec![stock, house, bill],
             ..Default::default()
         };
-        let found = expected_payments(&view, "2026-10", dates::parse_iso("2026-11-18").unwrap());
+        // In the middle of November nothing of November's is asked about yet,
+        // and October's rent is recorded; the stock pays nothing in October.
+        let early = expected_payments(&view, "2026-10", dates::parse_iso("2026-11-18").unwrap());
+        assert!(early.is_empty(), "{early:?}");
+        // On the first of December, November's are.
+        let found = expected_payments(&view, "2026-10", dates::parse_iso("2026-12-01").unwrap());
         let list: Vec<(&str, &str, f64, &str, &str)> = found
             .iter()
             .map(|p| {
@@ -968,12 +972,11 @@ mod tests {
                 )
             })
             .collect();
-        // October's rent is recorded; the stock pays nothing in October.
         assert_eq!(
             list,
             vec![
-                ("AAA", "2026-11", 50.0, "dividend", "2026-11-18"),
-                ("House", "2026-11", 2000.0, "rent", "2026-11-18"),
+                ("AAA", "2026-11", 50.0, "dividend", "2026-11-30"),
+                ("House", "2026-11", 2000.0, "rent", "2026-11-30"),
             ]
         );
         // Looking further back offers the last day of a month that is over,
