@@ -114,7 +114,7 @@ pictures = []
 for look, master in (("light", "mark-on-light.png"), ("dark", "mark-on-dark.png")):
     for scale in (2, 3):
         name = f"launch-{look}@{scale}x.png"
-        fitted(mark(master), 150 * scale).save(launch / name, optimize=True)
+        fitted(mark(master), 200 * scale).save(launch / name, optimize=True)
         entry = {"filename": name, "idiom": "universal", "scale": f"{scale}x"}
         if look == "dark":
             entry["appearances"] = [{"appearance": "luminosity", "value": "dark"}]

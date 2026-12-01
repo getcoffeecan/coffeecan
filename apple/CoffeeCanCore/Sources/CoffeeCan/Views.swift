@@ -34,7 +34,8 @@ struct RootView: View {
             case .signedOut, .signingIn:
                 SignInView()
             case .finding:
-                Centered { Loading(text: "Looking for your spreadsheet") }
+                if Device.touch { Loading(text: "Looking for your spreadsheet") }
+                else { Centered { Loading(text: "Looking for your spreadsheet") } }
             case .needsSpreadsheet:
                 CreateSpreadsheetView()
             case .choosing(let sheets):
@@ -77,14 +78,23 @@ struct Centered<Content: View>: View {
 }
 
 /// What is shown while the app waits for the spreadsheet. On an iPhone and an
-/// iPad the mark stands over the words, as it does on the launch screen
-/// before this, so the two run into one another.
+/// iPad it is the launch screen carried on: the mark in the very middle of
+/// the screen, at the same size, with the words under it, so one runs into
+/// the other without a jump.
 struct Loading: View {
     let text: String
+    /// The mark's size on the launch screen (scripts/make-brand.py).
+    static let mark: CGFloat = 200
 
     var body: some View {
-        VStack(spacing: 20) {
-            if Device.touch { BrandMark(size: 120) }
+        if Device.touch {
+            ZStack {
+                Ink.background
+                BrandMark(size: Self.mark)
+                Text(text).font(.body14).foregroundStyle(Ink.muted).offset(y: Self.mark / 2 + 26)
+            }
+            .ignoresSafeArea()
+        } else {
             Text(text).font(.body14).foregroundStyle(Ink.muted)
         }
     }
@@ -335,6 +345,13 @@ struct PortfolioScreen: View {
     var body: some View {
         Group {
             if Device.phone { phone } else { desk }
+        }
+        // On a touch screen the first read of the spreadsheet is waited out
+        // under the mark, over the whole screen, as the launch screen was.
+        .overlay {
+            if Device.touch, model.view == nil, model.problem == nil {
+                Loading(text: "Reading your spreadsheet")
+            }
         }
         .modifier(Shared(screen: self))
     }
