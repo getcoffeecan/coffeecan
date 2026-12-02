@@ -61,6 +61,24 @@ impl Default for UreqTransport {
     }
 }
 
+/// The most that is read of one answer. A spreadsheet with years of history
+/// answers with tens of megabytes; ureq's own `into_string` stops at ten.
+const LARGEST_ANSWER: u64 = 1 << 30;
+
+/// The whole body as text.
+fn text(resp: ureq::Response) -> std::result::Result<String, String> {
+    use std::io::Read;
+    let mut body = String::new();
+    resp.into_reader()
+        .take(LARGEST_ANSWER)
+        .read_to_string(&mut body)
+        .map_err(|e| e.to_string())?;
+    if body.len() as u64 >= LARGEST_ANSWER {
+        return Err("the answer was too large to read".into());
+    }
+    Ok(body)
+}
+
 impl Transport for UreqTransport {
     fn send(&self, request: &Request) -> std::result::Result<Response, String> {
         let req = self
@@ -76,12 +94,12 @@ impl Transport for UreqTransport {
         match result {
             Ok(resp) => {
                 let status = resp.status();
-                let body = resp.into_string().map_err(|e| e.to_string())?;
+                let body = text(resp)?;
                 Ok(Response { status, body })
             }
             Err(ureq::Error::Status(status, resp)) => Ok(Response {
                 status,
-                body: resp.into_string().unwrap_or_default(),
+                body: text(resp).unwrap_or_default(),
             }),
             Err(ureq::Error::Transport(t)) => Err(t.to_string()),
         }
