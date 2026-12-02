@@ -35,6 +35,12 @@ for shot, name in (("3-holding", "mac-holding"), ("4-performance", "mac-performa
                    ("6-composition", "mac-composition"), ("8-review", "mac-review")):
     cut(mac / f"{shot}.png", name, 1600)
 
+# The rebalancing picture is not a store shot: media/store/site/mac-rebalance.png is two captures of the demonstration
+# profile's Targets page while rebalancing (COFFEECAN_SHOW=rebalance with a COFFEECAN_PICK, the top and, with
+# COFFEECAN_BOTTOM=1, the end), put together by hand because the page is longer than the screen. Cut only when it is there.
+if (STORE / "site" / "mac-rebalance.png").exists():
+    cut(STORE / "site" / "mac-rebalance.png", "mac-rebalance", 1600)
+
 iphone = STORE / "iphone-6.3" / "raw"
 for shot, name in (("1-overview", "iphone-overview"), ("3-holding", "iphone-holding"), ("6-composition", "iphone-allocation"),
                    ("7-rental", "iphone-rental")):
