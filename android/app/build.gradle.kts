@@ -10,7 +10,8 @@ android {
 
     defaultConfig {
         // The same identity as the iPhone and Mac apps' bundle id.
-        applicationId = "app.coffeecan"
+        // The name on Google Play, where app.coffeecan was taken. The code keeps the namespace app.coffeecan.
+        applicationId = "com.getcoffeecan.app"
         minSdk = 26
         targetSdk = 34
         versionCode = 1
