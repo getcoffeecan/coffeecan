@@ -226,9 +226,9 @@ struct TargetsView: View {
                         .frame(width: Device.phone ? nil : Column.value, alignment: .trailing)
                     if !Device.phone {
                         Text(outcome).font(.ui(size: 13)).monospacedDigit().foregroundStyle(over ? Ink.alert : Ink.muted)
-                            .lineLimit(1).frame(width: Column.actual + Column.drift, alignment: .trailing)
+                            .lineLimit(1).frame(width: Column.target + Column.actual + Column.drift, alignment: .trailing)
                         // The field lies over this.
-                        Color.clear.frame(width: Column.proposed + Column.after, height: 1)
+                        Color.clear.frame(width: Column.proposed, height: 1)
                     }
                 }
                 .padding(.horizontal, Device.rowEdge).padding(.vertical, 8)
@@ -236,7 +236,7 @@ struct TargetsView: View {
             }
             .buttonStyle(.plain)
             .overlay(alignment: .trailing) {
-                if !Device.phone { field.padding(.trailing, Device.rowEdge + Column.after) }
+                if !Device.phone { field.padding(.trailing, Device.rowEdge) }
             }
             if Device.phone {
                 field.padding(.leading, Device.rowEdge + 26).padding(.bottom, 8)
@@ -287,10 +287,9 @@ struct TargetsView: View {
         static let drift: CGFloat = 132
         static let value: CGFloat = 110
         static let rebalance: CGFloat = 120
-        /// While rebalancing: the field, the column it stands in (with room for "Fill"), and where it leads.
+        /// While rebalancing: the field, and the column it stands in (with room for "Fill"), in place of To rebalance.
         static let field: CGFloat = 118
         static let proposed: CGFloat = 176
-        static let after: CGFloat = 86
     }
 
     private func table(_ result: Allocation) -> some View {
@@ -302,16 +301,13 @@ struct TargetsView: View {
                     Eyebrow("Value · Drift")
                 } else {
                     Eyebrow("Value").frame(width: Column.value, alignment: .trailing)
+                    Eyebrow("Target").frame(width: Column.target, alignment: .trailing)
+                    Eyebrow("Actual").frame(width: Column.actual, alignment: .trailing)
+                    Eyebrow("Drift").frame(width: Column.drift, alignment: .trailing)
                     if proposed != nil {
-                        // The target moves under the name and the amount to target into the empty fields, to make room.
-                        Eyebrow("Actual").frame(width: Column.actual, alignment: .trailing)
-                        Eyebrow("Drift").frame(width: Column.drift, alignment: .trailing)
+                        // Actual and Drift are then as they would be with the amounts typed; the amount to target is an empty field's grey text.
                         Eyebrow("Proposed").frame(width: Column.proposed, alignment: .trailing)
-                        Eyebrow("After").frame(width: Column.after, alignment: .trailing)
                     } else {
-                        Eyebrow("Target").frame(width: Column.target, alignment: .trailing)
-                        Eyebrow("Actual").frame(width: Column.actual, alignment: .trailing)
-                        Eyebrow("Drift").frame(width: Column.drift, alignment: .trailing)
                         Eyebrow("To rebalance").frame(width: Column.rebalance, alignment: .trailing)
                     }
                 }
@@ -353,7 +349,7 @@ struct TargetsView: View {
                     .frame(width: Column.value, alignment: .trailing)
                 if proposed != nil {
                     placing(left).font(.ui(size: 14))
-                        .frame(width: Column.actual + Column.drift + Column.proposed + Column.after, alignment: .trailing)
+                        .frame(width: Column.target + Column.actual + Column.drift + Column.proposed, alignment: .trailing)
                 } else {
                 Text(share(result.targetTotalPct)).font(.ui(size: 14, weight: .medium)).monospacedDigit()
                     .foregroundStyle(whole ? Ink.text : Ink.alert)
@@ -429,8 +425,22 @@ struct TargetsView: View {
     private func line(_ row: AllocationRow, label: String, total: Double, after: AllocationAfter?, left: Double,
                       positions: [SalePosition], sold: SalePlan) -> some View {
         let isOpen = expanded.contains(label)
-        TargetLine(row: row, label: label, isOpen: isOpen, proposing: proposed != nil, after: after,
-                   least: proposed == nil ? 0 : leastMove(row: row, total: total)) {
+        // While rebalancing the share and the drift are as they would be with the amounts typed,
+        // and so is what the group still needs to be inside its band.
+        let shown = after.map { then -> AllocationRow in
+            var with = row
+            with.actualPct = then.actualPct
+            with.driftPct = then.driftPct
+            with.outside = then.outside
+            return with
+        } ?? row
+        let still = after.map { then -> Double in
+            var with = shown
+            with.rebalance = row.rebalance - (then.value - row.value)
+            with.value = then.value
+            return leastMove(row: with, total: total)
+        } ?? 0
+        TargetLine(row: shown, label: label, isOpen: isOpen, proposing: proposed != nil, hasField: after != nil, least: still) {
             expanded.formSymmetricDifference([label])
         }
         // The field is not part of the row's button: it lies over the room the row leaves for it.
@@ -438,14 +448,12 @@ struct TargetsView: View {
             if after != nil, !Device.phone {
                 proposedCell(row, left: left, positions: positions)
                     .frame(width: Column.proposed, alignment: .trailing)
-                    .padding(.trailing, Device.rowEdge + Column.after)
+                    .padding(.trailing, Device.rowEdge)
             }
         }
-        if let after, Device.phone {
+        if after != nil, Device.phone {
             HStack(spacing: 8) {
                 proposedCell(row, left: left, positions: positions)
-                Text("then \(share(after.actualPct))").font(.ui(size: 12)).monospacedDigit()
-                    .foregroundStyle(after.outside ? Ink.down : Ink.muted)
                 Spacer(minLength: 0)
             }
             .padding(.leading, Device.rowEdge + 26).padding(.trailing, Device.rowEdge).padding(.bottom, 10)
@@ -482,7 +490,7 @@ struct TargetsView: View {
     private func notes(_ result: Allocation) -> some View {
         var lines: [String] = []
         if proposed != nil {
-            lines.append("A calculation only: nothing is saved or traded. Groups beyond their band are brought back just inside it, none past its target, and nothing is bought that the sales do not pay for. Groups inside their band are left alone. Which positions to sell is yours to choose: open a group and enter amounts there. Under a group's name, “needs” is the least that brings it inside its band; its empty field shows, in grey, what would bring it to target.")
+            lines.append("A calculation only: nothing is saved or traded. Groups beyond their band are brought back just inside it, none past its target, and nothing is bought that the sales do not pay for. Groups inside their band are left alone. Which positions to sell is yours to choose: open a group and enter amounts there. Actual and Drift are as they would be with the amounts typed. An empty field of a group shows, in grey, what would bring it to target.")
         }
         if abs(result.targetTotalPct - 100) >= 0.05 {
             lines.append("The targets add up to \(share(result.targetTotalPct)), not 100%. Edit the plan to fix that.")
@@ -715,10 +723,10 @@ private struct TargetLine: View {
     let row: AllocationRow
     let label: String
     let isOpen: Bool
-    /// While rebalancing the columns are others: see the table's heading.
+    /// While rebalancing the last column is the field for the change: see the table's heading.
     var proposing = false
-    /// Where the group would stand after the proposed change; nil for what has no field.
-    var after: AllocationAfter?
+    /// Whether the row has such a field, which lies over the room left for it.
+    var hasField = false
     /// While rebalancing, the least it has to be bought or sold to be inside its band again; zero when it is.
     var least: Double = 0
     let action: () -> Void
@@ -752,23 +760,19 @@ private struct TargetLine: View {
                 } else {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(label).font(.ui(size: 15, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
-                    Text(proposing && row.targetPct > 0
-                         ? "target \(share(row.targetPct))" + (least >= 1 ? " · needs \(row.rebalance > 0 ? "+" : "−")\(Format.money(least))" : "")
+                    Text(least >= 1 ? "needs \(row.driftPct ?? 0 < 0 ? "+" : "−")\(Format.money(least)) to be in its band"
                          : "\(row.holdings.count) holding\(row.holdings.count == 1 ? "" : "s")")
                         .font(.ui(size: 12)).foregroundStyle(Ink.muted)
                 }
                 Spacer(minLength: 12)
                 figure(Format.money(row.value), Ink.text, 110)
-                if proposing {
-                    figure(share(row.actualPct), Ink.text, 70)
-                    drift.frame(width: 132, alignment: .trailing)
-                    // The field lies over this.
-                    Color.clear.frame(width: 176, height: 1)
-                    figure(after.map { share($0.actualPct) } ?? "", after?.outside == true ? Ink.down : Ink.text, 86)
-                } else {
                 figure(row.targetPct > 0 ? share(row.targetPct) : "–", Ink.muted, 70)
                 figure(share(row.actualPct), Ink.text, 70)
                 drift.frame(width: 132, alignment: .trailing)
+                if proposing {
+                    // The field lies over this.
+                    Color.clear.frame(width: 176, height: 1)
+                } else {
                 figure(abs(row.rebalance) < 0.5 ? "–" : Format.signedMoney(row.rebalance), row.outside ? Ink.text : Ink.muted, 120)
                 }
                 }
