@@ -43,8 +43,9 @@ struct TargetsView: View {
     /// While rebalancing: what is typed as the change to each group, by the
     /// group's name. Nil when not. A calculation only: nothing is saved.
     @State private var proposed: [String: String]?
-    /// Whether an amount has been typed over since the changes were last worked out.
-    @State private var proposalEdited = false
+    /// While rebalancing: how much to sell of each position, as typed, by `pickKey`.
+    /// A group with any such amount sells their sum, whatever is typed for the group.
+    @State private var picked: [String: String] = [:]
     /// The rate the gain on what is sold is taxed at, as typed: an estimate for planning. Kept between launches.
     @AppStorage("rebalanceTaxRate") private var taxRate = ""
     // The plan being edited: nil when none is.
@@ -82,12 +83,8 @@ struct TargetsView: View {
             }
         }
         // The amounts are for one plan, and cannot be shown as dots.
-        .onChange(of: chosen) { proposed = nil }
-        .onChange(of: model.hideBalances) { proposed = nil }
-        // A new rate changes what has to be sold: work it out again, unless amounts have been typed over.
-        .onChange(of: taxRate) {
-            if proposed != nil, !proposalEdited, let plan { propose(allocation(view: view, plan: plan)) }
-        }
+        .onChange(of: chosen) { proposed = nil; picked = [:] }
+        .onChange(of: model.hideBalances) { proposed = nil; picked = [:] }
         .onAppear {
             // Development only: COFFEECAN_SHOW=rebalance opens with the proposal.
             if ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] == "rebalance", let plan {
@@ -95,7 +92,17 @@ struct TargetsView: View {
                 // COFFEECAN_PROPOSE="Real estate=-100000;Cash=+40000" types those amounts over it.
                 for pair in (ProcessInfo.processInfo.environment["COFFEECAN_PROPOSE"] ?? "").split(separator: ";") {
                     let parts = pair.split(separator: "=", maxSplits: 1).map(String.init)
-                    if parts.count == 2 { proposed?[parts[0]] = parts[1]; proposalEdited = true }
+                    if parts.count == 2 { proposed?[parts[0]] = parts[1] }
+                }
+                // COFFEECAN_PICK="Apple Inc|Schwab ..123=5000" types that amount to sell on the position.
+                let all = salePositions(view: view, result: allocation(view: view, plan: plan))
+                for pair in (ProcessInfo.processInfo.environment["COFFEECAN_PICK"] ?? "").split(separator: ";") {
+                    let parts = pair.split(separator: "=", maxSplits: 1).map(String.init)
+                    let named = parts.first?.split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false).map(String.init) ?? []
+                    if parts.count == 2, named.count == 2, let position = all.first(where: { $0.name == named[0] && $0.account == named[1] }) {
+                        picked[Self.pickKey(position)] = parts[1]
+                        expanded.insert(position.group)
+                    }
                 }
             }
             if ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] == "targetsedit" {
@@ -108,19 +115,13 @@ struct TargetsView: View {
 
     // MARK: Proposed changes
 
-    /// Fills in the changes that bring the plan back inside its bands.
+    /// Fills in the changes that bring the plan back inside its bands, and
+    /// opens the groups to sell from: which positions is the user's choice.
     private func propose(_ result: Allocation) {
-        let amounts = proposeRebalance(view: view, result: result, taxRatePct: rate)
+        let amounts = proposeRebalance(result: result)
         proposed = Dictionary(uniqueKeysWithValues: zip(result.rows.map(\.group), amounts).map { ($0, Self.typed($1)) })
-        proposalEdited = false
-    }
-
-    /// The tax rate typed, as a percent; nothing typed is no tax.
-    private var rate: Double { max(0, percent(taxRate) ?? 0) }
-
-    /// The lots the proposed sales would sell, and the tax on them.
-    private func sale(_ result: Allocation) -> SalePlan {
-        rebalanceSale(view: view, result: result, amounts: result.rows.map { change($0.group) }, taxRatePct: rate)
+        picked = [:]
+        expanded.formUnion(zip(result.rows, amounts).filter { $0.1 < 0 }.map(\.0.group))
     }
 
     /// An amount as the field shows it: signed, grouped, empty for none.
@@ -128,34 +129,118 @@ struct TargetsView: View {
         abs(amount) < 0.5 ? "" : (amount > 0 ? "+" : "") + plain(amount.rounded())
     }
 
-    /// What is typed for a group, as an amount: nothing, or what cannot be read, is no change.
-    private func change(_ group: String) -> Double {
-        parseNumber((proposed?[group] ?? "").replacingOccurrences(of: "−", with: "-")) ?? 0
+    private static func number(_ text: String) -> Double? {
+        parseNumber(text.replacingOccurrences(of: "−", with: "-"))
+    }
+
+    private static func pickKey(_ position: SalePosition) -> String {
+        [position.group, position.holdingId, position.account].joined(separator: "\u{1F}")
+    }
+
+    /// How much of a position is to be sold: what is typed, without its sign.
+    private func selling(_ position: SalePosition) -> Double {
+        abs(Self.number(picked[Self.pickKey(position)] ?? "") ?? 0)
+    }
+
+    /// Whether amounts are typed on positions of this group: it then sells their sum.
+    private func hasPicks(_ group: String, _ positions: [SalePosition]) -> Bool {
+        positions.contains { $0.group == group && selling($0) > 0 }
+    }
+
+    /// The change to a group: the sum of what is sold of its positions when
+    /// any is, and otherwise what is typed for the group. Nothing, or what
+    /// cannot be read, is no change.
+    private func change(_ group: String, _ positions: [SalePosition]) -> Double {
+        let sold = positions.filter { $0.group == group }.map(selling).reduce(0, +)
+        return sold > 0 ? -sold : Self.number(proposed?[group] ?? "") ?? 0
+    }
+
+    /// The tax rate typed, as a percent; nothing typed is no tax.
+    private var rate: Double { max(0, percent(taxRate) ?? 0) }
+
+    /// The lots the sales chosen position by position would sell, and the tax on them.
+    private func sale(_ result: Allocation, _ positions: [SalePosition]) -> SalePlan {
+        let picks = positions.filter { selling($0) > 0 }.map {
+            SalePick(group: $0.group, holdingId: $0.holdingId, account: $0.account, amount: selling($0))
+        }
+        return rebalanceSale(view: view, result: result, picks: picks, taxRatePct: rate)
     }
 
     /// What the sales leave, after the tax on them, that the purchases have
     /// not used (positive), or what the purchases ask for beyond it (negative).
-    private func leftToPlace(_ result: Allocation) -> Double {
-        -result.rows.map { change($0.group) }.reduce(0, +) - sale(result).tax
+    private func leftToPlace(_ result: Allocation, _ positions: [SalePosition], _ sold: SalePlan) -> Double {
+        -result.rows.map { change($0.group, positions) }.reduce(0, +) - sold.tax
     }
 
-    /// The field for a group's change, with the button that puts what is left to place into it.
-    private func proposedCell(_ row: AllocationRow, left: Double) -> some View {
-        let text = Binding(get: { proposed?[row.group] ?? "" }, set: { typed in
-            if typed != proposed?[row.group] { proposalEdited = true }
-            proposed?[row.group] = typed
-        })
-        return HStack(spacing: 2) {
-            if abs(left) >= 1 {
-                Button("Fill") {
-                    proposed?[row.group] = Self.typed(change(row.group) + left)
-                    proposalEdited = true
+    /// The field for a group's change, with the button that puts what is left
+    /// to place into it. A group that sells what is typed on its positions
+    /// shows their sum, which is changed there.
+    @ViewBuilder
+    private func proposedCell(_ row: AllocationRow, left: Double, positions: [SalePosition]) -> some View {
+        if hasPicks(row.group, positions) {
+            Text(Self.typed(change(row.group, positions))).font(.ui(size: 14)).monospacedDigit().foregroundStyle(Ink.text)
+                .frame(width: Column.field - 22, alignment: .leading)
+                .padding(.horizontal, 11).padding(.vertical, 9)
+                .help("The sum of what is sold of its positions")
+        } else {
+            let text = Binding(get: { proposed?[row.group] ?? "" }, set: { proposed?[row.group] = $0 })
+            HStack(spacing: 2) {
+                if abs(left) >= 1 {
+                    Button("Fill") { proposed?[row.group] = Self.typed(change(row.group, positions) + left) }
+                        .buttonStyle(QuietButtonStyle())
+                        .help("Put what is left to place here")
                 }
-                    .buttonStyle(QuietButtonStyle())
-                    .help("Put what is left to place here")
+                Field(label: "", text: text, kind: .number, prompt: abs(row.rebalance) < 0.5 ? "0" : Self.typed(row.rebalance))
+                    .frame(width: Column.field)
             }
-            Field(label: "", text: text, kind: .number, prompt: abs(row.rebalance) < 0.5 ? "0" : Self.typed(row.rebalance))
-                .frame(width: Column.field)
+        }
+    }
+
+    /// A position of a group while rebalancing: what it is worth, and how much of it to sell.
+    private func positionLine(_ position: SalePosition, _ sold: SalePlan) -> some View {
+        let key = Self.pickKey(position)
+        let text = Binding(get: { picked[key] ?? "" }, set: { picked[key] = $0 })
+        let lots = sold.lots.filter { $0.group == position.group && $0.holdingId == position.holdingId && $0.account == position.account }
+        var about = [position.account.isEmpty ? "No account" : position.account]
+        if !position.taxed { about.append("not taxed") }
+        // What selling that much of it comes to: said beside the amount.
+        let gain = lots.map(\.gain).reduce(0, +)
+        let over = selling(position) > position.value + 0.5
+        let outcome = over ? "more than it holds"
+            : lots.isEmpty ? ""
+            : lots.contains { $0.cost == nil } ? "cost not recorded"
+            : "\(gain < 0 ? "loss" : "gain") \(Format.money(abs(gain)))"
+        if Device.phone, !outcome.isEmpty { about.append(outcome) }
+        let field = Field(label: "", text: text, kind: .number, prompt: "Sell").frame(width: Column.field)
+        return VStack(alignment: .leading, spacing: 0) {
+            Button { edit(position.holdingId) } label: {
+                HStack(spacing: 0) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(position.name).font(.ui(size: 14)).foregroundStyle(Ink.text).lineLimit(1)
+                        Text(about.joined(separator: " · ")).font(.ui(size: 12)).foregroundStyle(Ink.muted)
+                            .lineLimit(Device.phone ? 2 : 1).multilineTextAlignment(.leading)
+                    }
+                    .padding(.leading, 26)
+                    Spacer(minLength: 12)
+                    Text(Format.money(position.value)).font(.ui(size: 14)).monospacedDigit().foregroundStyle(Ink.text)
+                        .frame(width: Device.phone ? nil : Column.value, alignment: .trailing)
+                    if !Device.phone {
+                        Text(outcome).font(.ui(size: 13)).monospacedDigit().foregroundStyle(over ? Ink.alert : Ink.muted)
+                            .lineLimit(1).frame(width: Column.actual + Column.drift, alignment: .trailing)
+                        // The field lies over this.
+                        Color.clear.frame(width: Column.proposed + Column.after, height: 1)
+                    }
+                }
+                .padding(.horizontal, Device.rowEdge).padding(.vertical, 8)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .overlay(alignment: .trailing) {
+                if !Device.phone { field.padding(.trailing, Device.rowEdge + Column.after) }
+            }
+            if Device.phone {
+                field.padding(.leading, Device.rowEdge + 26).padding(.bottom, 8)
+            }
         }
     }
 
@@ -168,7 +253,7 @@ struct TargetsView: View {
         let buttons = Group {
             if proposed != nil {
                 Button("Start again") { propose(result) }.buttonStyle(QuietButtonStyle())
-                Button("Done") { proposed = nil }.buttonStyle(QuietButtonStyle(tint: Ink.text))
+                Button("Done") { proposed = nil; picked = [:] }.buttonStyle(QuietButtonStyle(tint: Ink.text))
             } else if !model.hideBalances, result.total > 0 {
                 Button("Rebalance") { propose(result) }.buttonStyle(QuietButtonStyle(tint: Ink.text))
             }
@@ -234,14 +319,17 @@ struct TargetsView: View {
             .padding(.horizontal, Device.rowEdge)
             .padding(.bottom, 8)
             Hairline()
-            let left = leftToPlace(result)
-            let afters = proposed == nil ? [] : allocationAfter(result: result, amounts: result.rows.map { change($0.group) })
+            let positions = proposed == nil ? [] : salePositions(view: view, result: result)
+            let sold = sale(result, positions)
+            let left = leftToPlace(result, positions, sold)
+            let afters = proposed == nil ? [] : allocationAfter(result: result, amounts: result.rows.map { change($0.group, positions) })
             ForEach(Array(result.rows.enumerated()), id: \.element.group) { index, row in
-                line(row, label: row.group, total: result.total, after: afters.indices.contains(index) ? afters[index] : nil, left: left)
+                line(row, label: row.group, total: result.total, after: afters.indices.contains(index) ? afters[index] : nil, left: left,
+                     positions: positions, sold: sold)
                 Hairline()
             }
             if result.unassigned.value > 0 {
-                line(result.unassigned, label: "In no group", total: result.total, after: nil, left: 0)
+                line(result.unassigned, label: "In no group", total: result.total, after: nil, left: 0, positions: [], sold: sold)
                 Hairline()
             }
             HStack(spacing: 0) {
@@ -291,23 +379,31 @@ struct TargetsView: View {
             : Text("Left to place  \(Format.signedMoney(left))").foregroundStyle(Ink.alert).monospacedDigit()
     }
 
-    /// What the proposed sales sell, the gain on it and the tax, with the rate to type.
+    /// What is sold, the gain on it and the tax, with the rate to type.
     private func saleSection(_ result: Allocation) -> some View {
-        let sold = sale(result)
-        let bought = result.rows.map { max(0, change($0.group)) }.reduce(0, +)
-        let unknown = sold.lots.contains { $0.cost == nil && $0.taxed }
-        func line(_ label: String, _ value: String, muted: Bool = false) -> some View {
+        let positions = salePositions(view: view, result: result)
+        let sold = sale(result, positions)
+        let changes = result.rows.map { change($0.group, positions) }
+        let selling = -changes.filter { $0 < 0 }.reduce(0, +)
+        let bought = changes.filter { $0 > 0 }.reduce(0, +)
+        // Sales typed for a group, with no position chosen: what they would gain is not known.
+        let unchosen = max(0, selling - sold.proceeds - sold.short)
+        func line(_ label: String, _ value: String) -> some View {
             HStack(spacing: 0) {
                 Text(label).font(.ui(size: 14)).foregroundStyle(Ink.text)
                 Spacer(minLength: 12)
-                Text(value).font(.ui(size: 14)).monospacedDigit().foregroundStyle(muted ? Ink.muted : Ink.text)
+                Text(value).font(.ui(size: 14)).monospacedDigit().foregroundStyle(Ink.text)
             }
             .padding(.horizontal, Device.rowEdge).padding(.vertical, 8)
+        }
+        func remark(_ text: String, _ color: Color) -> some View {
+            Text(text).font(.body13).foregroundStyle(color).fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, Device.rowEdge).padding(.top, 8)
         }
         return VStack(alignment: .leading, spacing: 0) {
             Eyebrow("Sales and tax").padding(.horizontal, Device.rowEdge).padding(.bottom, 8)
             Hairline()
-            line("Sold", Format.money(sold.proceeds))
+            line("Sold", Format.money(selling))
             line(sold.gain < 0 ? "Loss on what is sold" : "Gain on what is sold", Format.money(abs(sold.gain)))
             HStack(spacing: 8) {
                 Text("Your tax rate on gains, %").font(.ui(size: 14)).foregroundStyle(Ink.text)
@@ -316,78 +412,50 @@ struct TargetsView: View {
             }
             .padding(.horizontal, Device.rowEdge).padding(.vertical, 4)
             line("Estimated tax", Format.money(sold.tax))
-            line("Left for purchases", Format.money(sold.proceeds - sold.tax))
+            line("Left for purchases", Format.money(selling - sold.tax))
             line("Bought", Format.money(bought))
             Hairline()
+            if unchosen >= 1 {
+                remark("\(Format.money(unchosen)) of the sales has no position chosen: no gain is counted for it. Open the group and enter how much to sell of each position.", Ink.alert)
+            }
             if sold.short >= 1 {
-                Text("\(Format.money(sold.short)) of the sales is more than those groups hold.")
-                    .font(.body13).foregroundStyle(Ink.alert).padding(.horizontal, Device.rowEdge).padding(.top, 8)
+                remark("\(Format.money(sold.short)) is more than the positions it is typed on hold.", Ink.alert)
             }
-            if !sold.lots.isEmpty {
-                Eyebrow("What to sell").padding(.horizontal, Device.rowEdge).padding(.top, 22).padding(.bottom, 8)
-                Hairline()
-                ForEach(Array(sold.lots.enumerated()), id: \.offset) { _, lot in
-                    Button { edit(lot.holdingId) } label: {
-                        HStack(spacing: 0) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(lot.name).font(.ui(size: 14)).foregroundStyle(Ink.text).lineLimit(1)
-                                Text(Self.about(lot)).font(.ui(size: 12)).foregroundStyle(Ink.muted).lineLimit(Device.phone ? 2 : 1)
-                                    .multilineTextAlignment(.leading)
-                            }
-                            Spacer(minLength: 12)
-                            VStack(alignment: .trailing, spacing: 2) {
-                                Text(Format.money(lot.proceeds)).font(.ui(size: 14)).monospacedDigit().foregroundStyle(Ink.text)
-                                Text(lot.cost == nil ? "no cost recorded" : "\(lot.gain < 0 ? "loss" : "gain") \(Format.money(abs(lot.gain)))")
-                                    .font(.ui(size: 12)).monospacedDigit().foregroundStyle(Ink.muted)
-                            }
-                        }
-                        .padding(.horizontal, Device.rowEdge).padding(.vertical, 8)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-                Hairline()
-            }
-            Text("An estimate for planning: one rate on the whole gain, and the lots that cost the least tax sold first (those at a loss, those in accounts where a sale is not taxed, then the highest cost for their value)."
-                 + (unknown ? " A lot with no cost recorded counts as all gain." : ""))
-                .font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, Device.rowEdge).padding(.top, 10)
+            remark("An estimate for planning: one rate on the whole gain. Of a position you choose, the lots that cost the most for what they are worth are sold first. A lot with no cost recorded counts as all gain.", Ink.muted)
         }
     }
 
-    /// A lot to sell, in a line: how much of it, where it is, when it was bought.
-    private static func about(_ lot: SoldLot) -> String {
-        var parts = [lot.part > 0.9995 ? "the whole lot" : "\((lot.part * 100).formatted(.number.precision(.fractionLength(0...1))))% of the lot"]
-        if let bought = lot.purchaseDate { parts.append("bought \(Dates.show(bought))") }
-        if !lot.account.isEmpty { parts.append(lot.account) }
-        if !lot.taxed { parts.append("not taxed") }
-        return parts.joined(separator: " · ")
-    }
-
     @ViewBuilder
-    private func line(_ row: AllocationRow, label: String, total: Double, after: AllocationAfter?, left: Double) -> some View {
+    private func line(_ row: AllocationRow, label: String, total: Double, after: AllocationAfter?, left: Double,
+                      positions: [SalePosition], sold: SalePlan) -> some View {
         let isOpen = expanded.contains(label)
-        TargetLine(row: row, label: label, isOpen: isOpen, proposing: proposed != nil, after: after) {
+        TargetLine(row: row, label: label, isOpen: isOpen, proposing: proposed != nil, after: after,
+                   least: proposed == nil ? 0 : leastMove(row: row, total: total)) {
             expanded.formSymmetricDifference([label])
         }
         // The field is not part of the row's button: it lies over the room the row leaves for it.
         .overlay(alignment: .trailing) {
             if after != nil, !Device.phone {
-                proposedCell(row, left: left)
+                proposedCell(row, left: left, positions: positions)
                     .frame(width: Column.proposed, alignment: .trailing)
                     .padding(.trailing, Device.rowEdge + Column.after)
             }
         }
         if let after, Device.phone {
             HStack(spacing: 8) {
-                proposedCell(row, left: left)
+                proposedCell(row, left: left, positions: positions)
                 Text("then \(share(after.actualPct))").font(.ui(size: 12)).monospacedDigit()
                     .foregroundStyle(after.outside ? Ink.down : Ink.muted)
                 Spacer(minLength: 0)
             }
             .padding(.leading, Device.rowEdge + 26).padding(.trailing, Device.rowEdge).padding(.bottom, 10)
         }
-        if isOpen {
+        if isOpen, after != nil {
+            // While rebalancing a group opens to its positions, account by account: what to sell is chosen there.
+            ForEach(positions.filter { $0.group == row.group }, id: \.self) { position in
+                positionLine(position, sold)
+            }
+        } else if isOpen {
             ForEach(row.holdings, id: \.holdingId) { holding in
                 // What no group names can be left out of the plans from here.
                 HeldLine(holding: holding, share: total > 0 ? holding.value / total * 100 : 0,
@@ -414,7 +482,7 @@ struct TargetsView: View {
     private func notes(_ result: Allocation) -> some View {
         var lines: [String] = []
         if proposed != nil {
-            lines.append("A calculation only: nothing is saved or traded. Groups beyond their band are brought back just inside it, none past its target, and nothing is bought that the sales do not pay for after tax. Groups inside their band are left alone. An empty field shows, in grey, what would bring that group to target.")
+            lines.append("A calculation only: nothing is saved or traded. Groups beyond their band are brought back just inside it, none past its target, and nothing is bought that the sales do not pay for. Groups inside their band are left alone. Which positions to sell is yours to choose: open a group and enter amounts there. Under a group's name, “needs” is the least that brings it inside its band; its empty field shows, in grey, what would bring it to target.")
         }
         if abs(result.targetTotalPct - 100) >= 0.05 {
             lines.append("The targets add up to \(share(result.targetTotalPct)), not 100%. Edit the plan to fix that.")
@@ -651,6 +719,8 @@ private struct TargetLine: View {
     var proposing = false
     /// Where the group would stand after the proposed change; nil for what has no field.
     var after: AllocationAfter?
+    /// While rebalancing, the least it has to be bought or sold to be inside its band again; zero when it is.
+    var least: Double = 0
     let action: () -> Void
     @State private var hovering = false
 
@@ -682,7 +752,8 @@ private struct TargetLine: View {
                 } else {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(label).font(.ui(size: 15, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
-                    Text(proposing && row.targetPct > 0 ? "target \(share(row.targetPct))"
+                    Text(proposing && row.targetPct > 0
+                         ? "target \(share(row.targetPct))" + (least >= 1 ? " · needs \(row.rebalance > 0 ? "+" : "−")\(Format.money(least))" : "")
                          : "\(row.holdings.count) holding\(row.holdings.count == 1 ? "" : "s")")
                         .font(.ui(size: 12)).foregroundStyle(Ink.muted)
                 }

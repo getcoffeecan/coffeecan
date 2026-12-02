@@ -190,7 +190,7 @@ fun Targets(model: AppModel, view: PortfolioView) {
     val typed = { amount: Double -> if (abs(amount) < 0.5) "" else (if (amount > 0) "+" else "") + plain(Math.rint(amount)) }
     // Nothing typed, or what cannot be read, is no change.
     val change = { group: String -> parseNumber((proposed?.get(group) ?: "").replace("−", "-")) ?: 0.0 }
-    val propose = { proposed = result.rows.map { it.group }.zip(proposeRebalance(view, result, 0.0)).associate { it.first to typed(it.second) } }
+    val propose = { proposed = result.rows.map { it.group }.zip(proposeRebalance(result)).associate { it.first to typed(it.second) } }
     // What the changes still have to add up to before they come to zero: left to buy (positive) or to sell (negative).
     val left = -result.rows.sumOf { change(it.group) }
     val afters = if (proposed == null) emptyList() else allocationAfter(result, result.rows.map { change(it.group) })

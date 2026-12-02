@@ -442,24 +442,35 @@ pub fn closed_report(
 /// Changes that bring a plan back inside its bands, one amount for each of
 /// its rows: see [`crate::allocation::propose`]. Pure.
 #[uniffi::export]
-pub fn propose_rebalance(
-    view: PortfolioView,
-    result: crate::allocation::Allocation,
-    tax_rate_pct: f64,
-) -> Vec<f64> {
-    crate::allocation::propose(&view, &result, tax_rate_pct)
+pub fn propose_rebalance(result: crate::allocation::Allocation) -> Vec<f64> {
+    crate::allocation::propose(&result)
 }
 
-/// The lots the sales among `amounts` would sell, and the tax on them: see
+/// The least a group beyond its band has to move to be inside it again.
+#[uniffi::export]
+pub fn least_move(row: crate::allocation::AllocationRow, total: f64) -> f64 {
+    crate::allocation::least_move(&row, total)
+}
+
+/// The positions a sale can be chosen from, group by group. Pure.
+#[uniffi::export]
+pub fn sale_positions(
+    view: PortfolioView,
+    result: crate::allocation::Allocation,
+) -> Vec<crate::allocation::SalePosition> {
+    crate::allocation::sale_positions(&view, &result)
+}
+
+/// The lots the chosen sales would sell, and the tax on them: see
 /// [`crate::allocation::sale`]. Pure.
 #[uniffi::export]
 pub fn rebalance_sale(
     view: PortfolioView,
     result: crate::allocation::Allocation,
-    amounts: Vec<f64>,
+    picks: Vec<crate::allocation::SalePick>,
     tax_rate_pct: f64,
 ) -> crate::allocation::SalePlan {
-    crate::allocation::sale(&view, &result, &amounts, tax_rate_pct)
+    crate::allocation::sale(&view, &result, &picks, tax_rate_pct)
 }
 
 /// Each row of a plan after the changes in `amounts`. Pure.
