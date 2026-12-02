@@ -38,6 +38,10 @@ class MainActivity : FragmentActivity() {
         if (savedInstanceState == null && model.development) {
             intent.getStringExtra("show")?.let { asked -> Pages.firstOrNull { it.equals(asked, ignoreCase = true) }?.let(model::show) }
             // EDIT=<a holding's name or symbol>, or EDIT=new, opens the editor once the portfolio is read.
+            // "range=All;income_by=Owner"
+            model.preset = intent.getStringExtra("preset").orEmpty().split(";").mapNotNull { pair ->
+                pair.split("=", limit = 2).takeIf { it.size == 2 }?.let { it[0] to it[1] }
+            }.toMap()
             model.editing = intent.getStringExtra("edit")
             model.opening = intent.getStringExtra("holding")
         }

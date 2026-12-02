@@ -270,7 +270,7 @@ struct CompositionView: View {
                     .font(.body14).foregroundStyle(Ink.muted)
                     .frame(maxWidth: .infinity, minHeight: 240)
             } else {
-                readout(slices, total: total).padding(.top, 26)
+                readout(slices, total: total, name: secured <= 0.5 ? "Assets" : (loose <= 0.5 && atoms.count == everything.count ? "Net worth" : "Assets less debt on them")).padding(.top, 26)
                 TreemapView(slices: slices, hover: $hover)
                     .frame(height: 380)
                     .padding(.top, 10)
@@ -334,7 +334,9 @@ struct CompositionView: View {
     }
 
     /// One line above the tiles: the total, or the tile under the pointer.
-    private func readout(_ slices: [Slice], total: Double) -> some View {
+    /// `name` says what the total is: with debt taken off what it is secured by,
+    /// and no other debt, it is the net worth.
+    private func readout(_ slices: [Slice], total: Double, name: String) -> some View {
         let all = slices.flatMap { [$0] + $0.children }
         let found = hover.flatMap { id in all.first { $0.id == id } }
         return HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -345,7 +347,7 @@ struct CompositionView: View {
                     .lineLimit(1).fixedSize()
                 Text(Format.share(found.share)).font(.figure).foregroundStyle(Ink.muted).lineLimit(1).fixedSize()
             } else {
-                Text("Assets").font(.ui(size: 14, weight: .medium)).foregroundStyle(Ink.text)
+                Text(name).font(.ui(size: 14, weight: .medium)).foregroundStyle(Ink.text)
                 Text("\(Format.money(total)) \(view.viewCurrency)").font(.figure).foregroundStyle(Ink.text)
             }
             Spacer()

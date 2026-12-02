@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""Sets each store screenshot under a caption, as a card on the brand's ground.
+
+  scripts/caption-screenshots.py RAW_DIR OUT_DIR WIDTHxHEIGHT
+
+RAW_DIR holds the plain captures, named as in CAPTIONS below; OUT_DIR gets one picture
+of the size given for each. The capture is cut at a clean line (a band of empty ground
+between rows) so that nothing ends mid-row, and above the system's home bar.
+Needs the logo masters (media/brand) for the ground's colour, and Pillow.
+"""
+import pathlib
+import sys
+
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+GROUND = Image.open(ROOT / "media" / "brand" / "app-icon.png").convert("RGB").getpixel((5, 5))
+INK = (34, 24, 20)
+
+# In the order they are shown in the stores.
+CAPTIONS = {
+    "1-overview": "Everything you own,\nin one private total",
+    "2-privacy": "Your data stays in your own\nGoogle account. We never see it.",
+    "3-holding": "See what you put in\nand what it grew to",
+    "4-performance": "Real returns, not just balances",
+    "5-income": "Know what income\nis coming",
+    "6-composition": "See how it's all split",
+    "7-rental": "Property and\nprivate assets too",
+    "8-review": "A gentle reminder when\nsomething needs updating",
+}
+
+
+def face(size: int) -> ImageFont.FreeTypeFont:
+    font = ImageFont.truetype("/System/Library/Fonts/SFNS.ttf", size)
+    try:
+        font.set_variation_by_name("Bold")
+    except OSError:
+        pass
+    return font
+
+
+def clean_cut(shot: Image.Image, most: int) -> int:
+    """Where to end the capture, at or above `most`: in the tallest band of empty ground near the foot, so
+    that it ends between two sections and not mid-row."""
+    most = min(most, shot.height)
+    # A wide capture has a sidebar at the left with rows of its own: there the page alone is judged.
+    left = int(shot.width * 0.42) if shot.width > shot.height * 0.9 else int(shot.width * 0.04)
+    strip = shot.crop((left, 0, shot.width - int(shot.width * 0.04), most)).convert("L")
+    width = strip.width
+    data = strip.tobytes()
+
+    def empty(y: int) -> bool:
+        row = data[y * width:(y + 1) * width]
+        return max(row) - min(row) < 5
+
+    least = max(10, shot.width // 100)
+    decent = shot.width // 45
+    bands = []
+    y = most - 1
+    while y > most * 0.74:
+        if empty(y):
+            top = y
+            while top > 0 and empty(top - 1):
+                top -= 1
+            # The foot of the capture itself is no band: what was cut there is unknown.
+            if y - top + 1 >= least and y < most - 1:
+                bands.append((y - top + 1, top, y))
+            y = top - 1
+        else:
+            y -= 1
+    if not bands:
+        return most
+    # The lowest band of a decent height, to show as much as fits; failing that the tallest.
+    tall, top, bottom = next((band for band in bands if band[0] >= decent), max(bands))
+    return min(bottom, top + max(least, min(tall, shot.width // 28)))
+
+
+def close_up(shot: Image.Image) -> Image.Image:
+    """A screen with its content in the middle (the sign-in screen) has a tall empty stretch under the status
+    bar. Most of that is taken out, so that the content is not pushed off the card."""
+    grey = shot.convert("L")
+    width = grey.width
+    data = grey.tobytes()
+
+    def empty(y: int) -> bool:
+        row = data[y * width:(y + 1) * width]
+        return max(row) - min(row) < 5
+
+    start = int(shot.height * 0.06)
+    end = start
+    while end < shot.height and empty(end):
+        end += 1
+    keep = int(shot.height * 0.07)
+    if end - start <= keep * 2:
+        return shot
+    result = Image.new("RGB", (shot.width, shot.height - (end - start - keep)))
+    result.paste(shot.crop((0, 0, shot.width, start)), (0, 0))
+    result.paste(shot.crop((0, end - keep, shot.width, shot.height)), (0, start))
+    return result
+
+
+def caption(raw: pathlib.Path, out: pathlib.Path, width: int, height: int, text: str) -> None:
+    canvas = Image.new("RGB", (width, height), GROUND)
+    draw = ImageDraw.Draw(canvas)
+    upright = height >= width
+    size = round(width * 0.062) if upright else round(height * 0.052)
+    lines = text.split("\n") if upright else [text.replace("\n", " ")]
+    # A long line is set smaller, to keep a margin at each side.
+    while max(draw.textlength(line, font=face(size)) for line in lines) > width * 0.86:
+        size -= 2
+    font = face(size)
+    y = round(height * 0.05) if upright else round(height * 0.055)
+    for line in lines:
+        draw.text(((width - draw.textlength(line, font=font)) / 2, y), line, font=font, fill=INK)
+        y += round(size * 1.22)
+    top = y + round(size * 0.75)
+    foot = round(height * 0.035)
+
+    shot = close_up(Image.open(raw).convert("RGB"))
+    card_width = round(width * (0.86 if upright else 0.84))
+    scale = card_width / shot.width
+    cut = clean_cut(shot, int((height - top - foot) / scale))
+    shot = shot.crop((0, 0, shot.width, cut))
+    if shot.width > shot.height * 0.9:
+        # A wide capture's sidebar is cut wherever the page is: what is left of a row there is painted over.
+        side = shot.crop((0, 0, int(shot.width * 0.27), cut)).convert("L")
+        rows = side.tobytes()
+        y = cut - 1
+        while y > 0 and max(rows[y * side.width:(y + 1) * side.width]) - min(rows[y * side.width:(y + 1) * side.width]) >= 5:
+            y -= 1
+        if y < cut - 1:
+            ImageDraw.Draw(shot).rectangle((0, y, side.width, cut), fill=shot.getpixel((4, y)))
+    shot = shot.resize((card_width, round(cut * scale)), Image.LANCZOS)
+    radius = round(card_width * (0.055 if upright else 0.02))
+    x = (width - card_width) // 2
+    mask = Image.new("L", shot.size, 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, shot.width - 1, shot.height - 1), radius=radius, fill=255)
+    shadow = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    drop = round(width * 0.012)
+    ImageDraw.Draw(shadow).rounded_rectangle((x, top + drop, x + shot.width, top + shot.height + drop), radius=radius, fill=(70, 45, 20, 60))
+    shadow = shadow.filter(ImageFilter.GaussianBlur(round(width * 0.02)))
+    canvas.paste(shadow, (0, 0), shadow)
+    canvas.paste(shot, (x, top), mask)
+    ImageDraw.Draw(canvas).rounded_rectangle((x, top, x + shot.width - 1, top + shot.height - 1), radius=radius, outline=(226, 214, 192), width=max(1, width // 600))
+    canvas.save(out, optimize=True)
+
+
+def main() -> None:
+    raw, out, size = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3]
+    width, height = (int(part) for part in size.split("x"))
+    out.mkdir(parents=True, exist_ok=True)
+    for name, text in CAPTIONS.items():
+        source = raw / f"{name}.png"
+        if source.exists():
+            caption(source, out / f"{name}.png", width, height, text)
+            print("wrote", out / f"{name}.png")
+
+
+main()

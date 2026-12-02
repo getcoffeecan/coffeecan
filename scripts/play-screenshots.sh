@@ -1,6 +1,6 @@
 #!/bin/sh
-# Takes the Google Play phone screenshots from the emulator into media/store/play:
-# 1080x1920 (Play wants 9:16), with a plain status bar.
+# Takes the Google Play phone screenshots from the emulator into media/store/play: the plain captures into raw/,
+# and each under its caption (scripts/caption-screenshots.py) at 1080x1920 (Play wants 9:16).
 #   SHEET=<spreadsheet id> scripts/play-screenshots.sh
 # SHEET takes them from another sheet the CLI can open (the demonstration sheet),
 # without changing the CLI's current one. The holdings named below are that sheet's.
@@ -13,7 +13,8 @@ cd "$(dirname "$0")/.."
 SDK=${ANDROID_HOME:-$(sed -n 's/^sdk.dir=//p' android/local.properties 2>/dev/null)}
 ADB="$SDK/platform-tools/adb"
 OUT=${OUT:-media/store/play}
-SIZE=${SIZE:-1080x1920}
+SIZE=${SIZE:-1080x2400}
+[ "$SIZE" != 1080x2400 ] || FINAL=${FINAL:-1080x1920}
 CROP=${CROP:-0}
 export PROFILE=${PROFILE:-Household}
 mkdir -p "$OUT"
@@ -53,21 +54,27 @@ demo -e command battery -e level 100 -e plugged false
 demo -e command network -e wifi show -e level 4 -e fully true
 demo -e command network -e mobile show -e datatype none -e level 4 -e fully true
 
-# name|page|holding
-SHOTS="1-overview||
-2-holding||VTI
-3-performance|Performance|
-4-income|Income|
-5-composition|Composition|
-6-rental||Rental duplex
-7-review|Review|"
-echo "$SHOTS" | while IFS='|' read -r NAME PAGE HOLDING; do
+# name|page|holding|choices to start from|how far to scroll first, in dp|1 for the sign-in screen
+SHOTS="1-overview|||range=All||
+2-privacy|||||1
+3-holding||VTI|||
+4-performance|Performance|||58|
+5-income|Income|||325|
+6-composition|Composition||||
+7-rental||Rental duplex|||
+8-review|Review||||"
+DPI=$("$ADB" -s "$EMU" shell wm density | sed -n 's/.*: //p' | tail -1 | tr -d '\r')
+mkdir -p "$OUT/raw"
+echo "$SHOTS" | while IFS='|' read -r NAME PAGE HOLDING PRESET SCROLL SIGNIN; do
   case " ${ONLY:-$NAME} " in *" $NAME "*) ;; *) continue ;; esac
-  BUILD=0 WAIT=${WAIT:-10} SHOW="$PAGE" HOLDING="$HOLDING" SHOT="$OUT/$NAME.png" ./scripts/run-android.sh </dev/null
+  BUILD=0 WAIT=${WAIT:-10} SHOW="$PAGE" HOLDING="$HOLDING" PRESET="$PRESET" SIGNIN="$SIGNIN" SCROLL="${SCROLL:+$(( SCROLL * DPI / 160 ))}" \
+    SHOT="$OUT/raw/$NAME.png" ./scripts/run-android.sh </dev/null
   [ "$CROP" = 0 ] || python3 -c "
 import sys
 from PIL import Image
 image = Image.open(sys.argv[1])
-image.crop((0, 0, image.width, image.height - int(sys.argv[2]))).save(sys.argv[1], optimize=True)" "$OUT/$NAME.png" "$CROP"
+image.crop((0, 0, image.width, image.height - int(sys.argv[2]))).save(sys.argv[1], optimize=True)" "$OUT/raw/$NAME.png" "$CROP"
 done
+# Each under its caption, at the size the store takes.
+python3 scripts/caption-screenshots.py "$OUT/raw" "$OUT" "${FINAL:-$SIZE}"
 echo "was $was; wrote $OUT"

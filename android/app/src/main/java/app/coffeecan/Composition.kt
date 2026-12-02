@@ -97,7 +97,10 @@ private fun Breakdown(model: AppModel, view: PortfolioView) {
     var then by remember { mutableStateOf(Dimension.entries.firstOrNull { it.title == model.remembered("composition_then", "") }) }
     var facets by remember { mutableStateOf(Facets()) }
     var open by remember { mutableStateOf(setOf<String>()) }
-    val everything = remember(view) { Atom.assets(view) }
+    // Everything is counted at what is owned of it: a property less the mortgage on it.
+    val everything = remember(view) { Atom.assets(uniffi.coffeecan.atEquity(view)) }
+    val loose = remember(view) { uniffi.coffeecan.unsecuredDebts(view) }
+    val secured = view.debts - loose
     val labels = remember(everything) { Atom.labels(everything) }
     val shown = remember(everything, facets) { everything.filter(facets::shows) }
     val second = then?.takeIf { it != by }
@@ -118,7 +121,9 @@ private fun Breakdown(model: AppModel, view: PortfolioView) {
     FacetFilter(labels, facets) { facets = it }
     Spacer(Modifier.height(16.dp))
     Row(verticalAlignment = Alignment.Bottom) {
-        Text("Assets", color = Ink.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+        // With debt taken off what it is secured by, and no other debt, the whole is the net worth.
+        Text(if (secured <= 0.5) "Assets" else if (loose <= 0.5 && facets.isEmpty) "Net worth" else "Assets less debt on them",
+             color = Ink.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
         Text("${Format.money(total)} ${view.viewCurrency}", color = Ink.text, fontSize = 16.sp, modifier = Modifier.padding(start = 12.dp))
     }
     Spacer(Modifier.height(10.dp))
@@ -188,5 +193,6 @@ private fun Breakdown(model: AppModel, view: PortfolioView) {
         Hairline()
     }
     if (second != null) Note("Tap a line to see what it is made of.")
-    if (view.debts != 0.0) Note("Debts of ${Format.money(view.debts)} are not shown here.")
+    if (secured > 0.5) Note("A property counts at what you own of it: debt of ${Format.money(secured)} ${view.viewCurrency} secured by property is taken off its value.")
+    if (loose > 0.5) Note("Other debts of ${Format.money(loose)} ${view.viewCurrency} are not in this picture.")
 }

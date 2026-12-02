@@ -544,8 +544,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** A choice the app remembers between launches (a development run starts from the defaults). */
+    /** Development only: choices to start from in place of the defaults, by the names `remembered` is asked for. */
+    var preset: Map<String, String> = emptyMap()
+
     fun remembered(key: String, fallback: String): String =
-        if (development) fallback else settings.getString("choice_$key", fallback) ?: fallback
+        if (development) preset[key] ?: fallback else settings.getString("choice_$key", fallback) ?: fallback
 
     fun remember(key: String, value: String) {
         if (!development) settings.edit().putString("choice_$key", value).apply()

@@ -1328,7 +1328,7 @@ struct Hero: View {
                     .font(.ui(size: 18, weight: .medium))
                     .foregroundStyle(Ink.faint)
             }
-            let today = stat(view.total.dayChangePartial ? "Today, in part" : "Today",
+            let today = stat(view.total.dayChangePartial ? "Today, priced holdings" : "Today",
                              Format.signedMoney(view.total.dayChange), Format.percent(view.total.dayChangePct),
                              Ink.change(view.total.dayChange))
             let gain = stat("Total gain", Format.signedMoney(view.total.gain), Format.percent(view.total.gainPct),

@@ -147,7 +147,7 @@ fun Overview(model: AppModel, view: PortfolioView) {
             }
             Spacer(Modifier.height(14.dp))
             Halves(
-                { Stat(if (view.total.dayChangePartial) "Today, in part" else "Today", Format.signedMoney(view.total.dayChange),
+                { Stat(if (view.total.dayChangePartial) "Today, priced holdings" else "Today", Format.signedMoney(view.total.dayChange),
                        Format.percent(view.total.dayChangePct), tone(view.total.dayChange), it) },
                 { Stat("Total gain", Format.signedMoney(view.total.gain), Format.percent(view.total.gainPct), tone(view.total.gain), it) },
             )
