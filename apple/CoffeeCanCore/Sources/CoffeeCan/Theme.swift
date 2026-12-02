@@ -366,12 +366,55 @@ struct Field: View {
                     if let limit, cleaned.count > limit { cleaned = String(cleaned.prefix(limit)) }
                     if cleaned != text { text = cleaned }
                 }
-                .padding(.horizontal, 11)
+                .padding(.leading, 11)
+                .padding(.trailing, kind == .date ? 34 : 11)
                 .padding(.vertical, 9)
+                .overlay(alignment: .trailing) { if kind == .date { DatePick(text: $text) } }
                 .background(RoundedRectangle(cornerRadius: 8).fill(focused ? Ink.background : Ink.surface))
                 // What cannot be read is outlined in red, focused or not.
                 .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(
                     kind.refuses(text) ? Ink.alert : (focused ? Ink.text : .clear), lineWidth: kind.refuses(text) ? 1.5 : 1))
+        }
+    }
+}
+
+/// The calendar at the end of a date field: picks a day in place of typing it.
+/// The field stays a text field, so a date can still be typed or pasted.
+private struct DatePick: View {
+    @Binding var text: String
+    @State private var open = false
+    @State private var day = Date()
+
+    var body: some View {
+        Button {
+            day = Dates.parse(text) ?? Date()
+            open = true
+        } label: {
+            Image(systemName: "calendar").font(.ui(size: 13)).foregroundStyle(Ink.muted)
+                .frame(width: 34, height: 30).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Pick a date")
+        .popover(isPresented: $open) {
+            VStack(alignment: .trailing, spacing: 6) {
+                DatePicker("", selection: $day, displayedComponents: .date)
+                    .datePickerStyle(.graphical).labelsHidden().tint(Ink.text)
+                #if os(iOS)
+                Button("Done") { open = false }.font(.ui(size: 15, weight: .semibold)).foregroundStyle(Ink.text).buttonStyle(.plain)
+                    .padding(.horizontal, 8).padding(.bottom, 4)
+                #endif
+            }
+            .padding(12)
+            #if os(iOS)
+            .frame(minWidth: 320)
+            .presentationCompactAdaptation(.popover)
+            #endif
+            .onChange(of: day) {
+                text = Dates.show(Dates.iso(day))
+                #if os(macOS)
+                open = false
+                #endif
+            }
         }
     }
 }

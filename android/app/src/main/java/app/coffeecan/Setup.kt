@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,6 +28,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -106,7 +109,8 @@ fun Field(label: String, text: String, prompt: String = "", modifier: Modifier =
           focused: ((Boolean) -> Unit)? = null, change: (String) -> Unit) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (label.isNotEmpty()) Eyebrow(label, maxLines = 1)
-        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Ink.surface).padding(horizontal = 12.dp, vertical = 12.dp)) {
+        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Ink.surface)
+                .padding(start = 12.dp, end = if (typing == Typing.Date) 40.dp else 12.dp, top = 12.dp, bottom = 12.dp)) {
             if (text.isEmpty()) Text(prompt, color = Ink.faint, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             BasicTextField(
                 value = text, onValueChange = change, singleLine = true,
@@ -127,6 +131,46 @@ fun Field(label: String, text: String, prompt: String = "", modifier: Modifier =
                 ),
                 modifier = Modifier.fillMaxWidth().then(if (focused != null) Modifier.onFocusChanged { focused(it.isFocused) } else Modifier),
             )
+            if (typing == Typing.Date) DatePick(text, Modifier.align(Alignment.CenterEnd), change)
+        }
+    }
+}
+
+/** The calendar at the end of a date field: picks a day in place of typing it. The field still takes typing and pasting. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun DatePick(text: String, modifier: Modifier, change: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    // Takes a line's height in the box and spills into its padding, so the field stays as tall as the others.
+    androidx.compose.material3.Icon(
+        androidx.compose.material.icons.Icons.Filled.DateRange, "Pick a date", tint = Ink.muted,
+        modifier = modifier.offset(x = 30.dp).size(20.dp).wrapContentSize(unbounded = true).clip(RoundedCornerShape(8.dp)).clickable { open = true }.padding(8.dp).size(18.dp),
+    )
+    if (!open) return
+    val ink = Ink
+    val dark = isSystemInDarkTheme()
+    val base = if (dark) androidx.compose.material3.darkColorScheme() else androidx.compose.material3.lightColorScheme()
+    val scheme = base.copy(
+        primary = ink.text, onPrimary = ink.background, surface = ink.background, onSurface = ink.text, onSurfaceVariant = ink.muted,
+        surfaceContainerHigh = ink.background, surfaceTint = ink.background, outline = ink.line, outlineVariant = ink.line,
+        secondaryContainer = ink.surface, onSecondaryContainer = ink.text,
+    )
+    androidx.compose.material3.MaterialTheme(colorScheme = scheme) {
+        val start = (Dates.parse(text) ?: java.time.LocalDate.now()).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
+        val state = androidx.compose.material3.rememberDatePickerState(initialSelectedDateMillis = start)
+        androidx.compose.material3.DatePickerDialog(
+            onDismissRequest = { open = false },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    state.selectedDateMillis?.let {
+                        change(Dates.show(java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneOffset.UTC).toLocalDate().toString()))
+                    }
+                    open = false
+                }) { Text("Done") }
+            },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { open = false }) { Text("Cancel") } },
+        ) {
+            androidx.compose.material3.DatePicker(state = state, showModeToggle = false, title = null, headline = null)
         }
     }
 }
