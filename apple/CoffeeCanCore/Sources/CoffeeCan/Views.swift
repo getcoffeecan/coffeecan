@@ -1153,11 +1153,24 @@ struct SettingsView: View {
     @EnvironmentObject private var lock: AppLock
     let manageAccounts: () -> Void
     @State private var confirmingSignOut = false
+    @State private var appearance = Appearance.saved
 
     var body: some View {
         VStack(alignment: .leading, spacing: 34) {
             Eyebrow("Settings")
             part("Display") {
+                VStack(alignment: .leading, spacing: 8) {
+                    label("Appearance")
+                    HStack(spacing: 5) {
+                        ForEach(Appearance.allCases, id: \.self) { choice in
+                            Chip(title: choice.title, selected: appearance == choice) {
+                                appearance = choice
+                                UserDefaults.standard.set(choice.rawValue, forKey: Appearance.key)
+                                Appearance.apply(choice)
+                            }
+                        }
+                    }
+                }
                 VStack(alignment: .leading, spacing: 8) {
                     label("Show amounts in")
                     Flow(spacing: 5) {

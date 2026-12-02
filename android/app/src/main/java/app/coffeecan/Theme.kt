@@ -40,8 +40,38 @@ private val Dark = Palette(
     faint = Color(0xFF55555A), line = Color(0xFF2A2A2D), up = Color(0xFF4ADE80), down = Color(0xFFFB923C), alert = Color(0xFFF87171),
 )
 
+/** Light, dark, or as the device is set (Settings > Display). Everything that differs between the two asks `dark`. */
+object Appearance {
+    val choices = listOf("light" to "Light", "dark" to "Dark", "auto" to "Auto")
+    var choice by androidx.compose.runtime.mutableStateOf("auto")
+        private set
+
+    private fun settings(context: android.content.Context) = context.getSharedPreferences("display", android.content.Context.MODE_PRIVATE)
+
+    fun start(context: android.content.Context) {
+        choice = settings(context).getString("appearance", null)?.takeIf { saved -> choices.any { it.first == saved } } ?: "auto"
+    }
+
+    fun set(wanted: String, context: android.content.Context) {
+        choice = wanted
+        settings(context).edit().putString("appearance", wanted).apply()
+    }
+
+    /** Development only: shown this way for the run, and not saved. */
+    fun show(wanted: String) {
+        if (choices.any { it.first == wanted }) choice = wanted
+    }
+
+    val dark: Boolean
+        @Composable @ReadOnlyComposable get() = when (choice) {
+            "light" -> false
+            "dark" -> true
+            else -> isSystemInDarkTheme()
+        }
+}
+
 val Ink: Palette
-    @Composable @ReadOnlyComposable get() = if (isSystemInDarkTheme()) Dark else Light
+    @Composable @ReadOnlyComposable get() = if (Appearance.dark) Dark else Light
 
 object Format {
     /** While set, amounts and quantities are written as dots; percentages stay. */

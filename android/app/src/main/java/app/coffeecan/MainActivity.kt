@@ -6,7 +6,9 @@ import android.os.Bundle
 import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.ui.graphics.toArgb
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
@@ -30,7 +32,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        Appearance.start(this)
         Lock.start(this)
         // Development only, and read before anything is opened: "range=All;income_by=Owner".
         model.preset = intent.getStringExtra("preset").orEmpty().split(";").mapNotNull { pair ->
@@ -43,10 +45,22 @@ class MainActivity : FragmentActivity() {
             intent.getStringExtra("show")?.let { asked -> Pages.firstOrNull { it.equals(asked, ignoreCase = true) }?.let(model::show) }
             // EDIT=<a holding's name or symbol>, or EDIT=new, opens the editor once the portfolio is read.
             if (model.preset["dates"] == "us") model.setDates(true)
+            model.preset["appearance"]?.let(Appearance::show)
             model.editing = intent.getStringExtra("edit")
             model.opening = intent.getStringExtra("holding")
         }
-        setContent { Root(model, this) { Lock.unlock(this) } }
+        setContent {
+            // The system's bars and the ground behind the app follow the appearance chosen in Settings.
+            val dark = Appearance.dark
+            val ground = Ink.background.toArgb()
+            LaunchedEffect(dark) {
+                val clear = android.graphics.Color.TRANSPARENT
+                val bars = if (dark) SystemBarStyle.dark(clear) else SystemBarStyle.light(clear, clear)
+                enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
+                window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(ground))
+            }
+            Root(model, this) { Lock.unlock(this) }
+        }
     }
 
     override fun onStop() {

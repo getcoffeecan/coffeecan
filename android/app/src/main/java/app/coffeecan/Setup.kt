@@ -6,7 +6,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -53,7 +52,7 @@ import uniffi.coffeecan.SpreadsheetRef
 @Composable
 fun BrandMark(size: Dp) {
     Image(
-        painterResource(if (isSystemInDarkTheme()) R.drawable.mark_dark else R.drawable.mark_light),
+        painterResource(if (Appearance.dark) R.drawable.mark_dark else R.drawable.mark_light),
         contentDescription = "Coffee Can",
         modifier = Modifier.size(size),
     )
@@ -161,7 +160,7 @@ private fun DatePick(text: String, modifier: Modifier, change: (String) -> Unit)
     )
     if (!open) return
     val ink = Ink
-    val dark = isSystemInDarkTheme()
+    val dark = Appearance.dark
     val base = if (dark) androidx.compose.material3.darkColorScheme() else androidx.compose.material3.lightColorScheme()
     val scheme = base.copy(
         primary = ink.text, onPrimary = ink.background, surface = ink.background, onSurface = ink.text, onSurfaceVariant = ink.muted,

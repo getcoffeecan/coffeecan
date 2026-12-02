@@ -76,6 +76,8 @@ fun SettingsPage(model: AppModel, view: PortfolioView) {
 
     Screen(model, "Settings") {
         Part("Display") {
+            Label("Appearance")
+            Chips { for ((key, title) in Appearance.choices) Chip(title, key == Appearance.choice) { Appearance.set(key, context) } }
             Label("Show amounts in")
             Chips { for (code in CommonCurrencies) Chip(code, code == view.viewCurrency) { model.setViewCurrency(code) } }
             Label("Dates in the app")

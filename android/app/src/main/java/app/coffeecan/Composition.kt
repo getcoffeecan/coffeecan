@@ -7,7 +7,6 @@ package app.coffeecan
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -106,7 +105,7 @@ private fun Breakdown(model: AppModel, view: PortfolioView) {
     val second = then?.takeIf { it != by }
     val found = remember(shown, by, second) { slices(shown, by, second) }
     val total = found.sumOf { it.value }
-    val wash = if (isSystemInDarkTheme()) 1.3f else 1f
+    val wash = if (Appearance.dark) 1.3f else 1f
 
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
         Text("By", color = Ink.faint, fontSize = 14.sp, modifier = Modifier.width(44.dp))

@@ -3,18 +3,10 @@ import SwiftUI
 #if os(iOS)
 @main
 struct CoffeeCanApp: App {
-    /// Development only: force an appearance to check both themes.
-    private var forced: ColorScheme? {
-        switch ProcessInfo.processInfo.environment["COFFEECAN_APPEARANCE"] {
-        case "dark": .dark
-        case "light": .light
-        default: nil
-        }
-    }
-
     var body: some Scene {
         WindowGroup {
-            RootView().preferredColorScheme(forced)
+            // The window is there by now: light, dark or as the device is set.
+            RootView().onAppear { Appearance.apply(Appearance.saved) }
         }
     }
 }
@@ -39,12 +31,7 @@ struct CoffeeCanApp: App {
     init() {
         // When run from the command line during development there is no app
         // bundle, so ask to be a regular app with a Dock icon and a key window.
-        // Development only: force an appearance to check both themes.
-        switch ProcessInfo.processInfo.environment["COFFEECAN_APPEARANCE"] {
-        case "dark": NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
-        case "light": NSApplication.shared.appearance = NSAppearance(named: .aqua)
-        default: break
-        }
+        Appearance.apply(Appearance.saved)
         if Bundle.main.bundleIdentifier == nil {
             NSApplication.shared.setActivationPolicy(.regular)
             NSApplication.shared.activate(ignoringOtherApps: true)

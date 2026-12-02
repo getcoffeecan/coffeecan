@@ -108,8 +108,47 @@ func openInBrowser(_ url: URL) {
     #endif
 }
 
+/// Light, dark, or as the device is set (Settings > Display). The colours
+/// follow the appearance of the app, which this sets.
+enum Appearance: String, CaseIterable {
+    case light, dark, auto
+
+    static let key = "appearance"
+
+    var title: String {
+        switch self {
+        case .light: "Light"
+        case .dark: "Dark"
+        case .auto: "Auto"
+        }
+    }
+
+    /// What was chosen; as the device is set until something is.
+    /// Development only: COFFEECAN_APPEARANCE=dark|light comes first.
+    static var saved: Appearance {
+        if let forced = ProcessInfo.processInfo.environment["COFFEECAN_APPEARANCE"].flatMap(Appearance.init(rawValue:)) { return forced }
+        return UserDefaults.standard.string(forKey: key).flatMap(Appearance.init(rawValue:)) ?? .auto
+    }
+
+    @MainActor
+    static func apply(_ choice: Appearance) {
+        #if os(macOS)
+        switch choice {
+        case .light: NSApplication.shared.appearance = NSAppearance(named: .aqua)
+        case .dark: NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
+        case .auto: NSApplication.shared.appearance = nil
+        }
+        #else
+        let style: UIUserInterfaceStyle = choice == .light ? .light : choice == .dark ? .dark : .unspecified
+        for scene in UIApplication.shared.connectedScenes {
+            for window in (scene as? UIWindowScene)?.windows ?? [] { window.overrideUserInterfaceStyle = style }
+        }
+        #endif
+    }
+}
+
 extension Color {
-    /// A colour that follows the system appearance.
+    /// A colour that follows the app's appearance.
     init(light: UInt32, dark: UInt32) {
         #if os(macOS)
         func make(_ hex: UInt32) -> NSColor {
