@@ -102,6 +102,8 @@ final class AppModel: ObservableObject {
 
     /// Running on the CLI's token (`COFFEECAN_DEV=1`): nothing is remembered.
     private var development = false
+    /// Whether this run is on the development sheet, with the CLI's sign-in.
+    var isDevelopment: Bool { development }
     /// Development only: the portfolio on screen is the one read earlier, and is not read again.
     private var frozen = false
 
@@ -340,6 +342,26 @@ final class AppModel: ObservableObject {
         view = core?.cachedView(spreadsheetId: sheet.id)
         refresh()
     }
+
+    // MARK: For an assistant (Assistant.swift)
+
+    #if os(macOS)
+    /// The profiles an assistant may read, each with what the app has of it:
+    /// the open one as it is on screen, the others as they were last read.
+    /// A profile with no level is left out, so the assistant cannot tell it exists.
+    func assistantProfiles(levels: [String: String]) -> [McpProfile] {
+        profiles.compactMap { profile in
+            guard let level = levels[profile.id] else { return nil }
+            let open = profile.id == spreadsheet?.id
+            return McpProfile(
+                id: profile.id,
+                name: profile.name.isEmpty ? "Untitled" : profile.name,
+                level: level == "full" ? .full : .percentages,
+                view: open ? view : core?.cachedView(spreadsheetId: profile.id),
+                history: open ? history : nil)
+        }
+    }
+    #endif
 
     // MARK: The portfolio
 

@@ -21,7 +21,20 @@ struct CoffeeCanApp: App {
 #else
 import AppKit
 
+/// Started by an assistant with --mcp and its key, the executable is a relay
+/// to the running app and opens no window (Assistant.swift). Otherwise it is
+/// the app.
 @main
+enum Launch {
+    static func main() {
+        let arguments = CommandLine.arguments
+        if let flag = arguments.firstIndex(of: "--mcp") {
+            Relay.run(secret: arguments.indices.contains(flag + 1) ? arguments[flag + 1] : "")
+        }
+        CoffeeCanApp.main()
+    }
+}
+
 struct CoffeeCanApp: App {
     init() {
         // When run from the command line during development there is no app

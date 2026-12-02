@@ -59,6 +59,13 @@ struct RootView: View {
         .animation(.snappy(duration: 0.18), value: license.offering)
         .environmentObject(model)
         .environmentObject(lock)
+        #if os(macOS)
+        // An assistant's questions are answered from what these two hold (Assistant.swift).
+        .onAppear {
+            AssistantLink.shared.model = model
+            AssistantLink.shared.lock = lock
+        }
+        #endif
         .frame(minWidth: Device.touch ? nil : 1000, minHeight: Device.touch ? nil : 620)
         .preferredColorScheme(nil)
         .onAppear { model.start() }
@@ -1186,6 +1193,9 @@ struct SettingsView: View {
                     }
                 }
             }
+            #if os(macOS)
+            part("Connect an AI assistant") { AssistantSettings() }
+            #endif
             part("Review") {
                 VStack(alignment: .leading, spacing: 8) {
                     label("Ask me about payments I have not recorded")

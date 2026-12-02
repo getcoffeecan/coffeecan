@@ -57,6 +57,9 @@ pub enum McpState {
     SignedOut,
     /// The free trial is over and the app has not been unlocked.
     Unpaid,
+    /// The app is not running: said by the relay the assistant starts, which
+    /// has no one to pass the question to.
+    Closed,
 }
 
 const VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -175,6 +178,7 @@ fn call(
         McpState::Locked => return Err("Coffee Can is locked. Ask the user to unlock it.".into()),
         McpState::SignedOut => return Err("Coffee Can is signed out. Ask the user to open it and sign in.".into()),
         McpState::Unpaid => return Err("The free trial of Coffee Can is over. Sharing with assistants works again once the app is unlocked.".into()),
+        McpState::Closed => return Err("Coffee Can is not open. Ask the user to open the Coffee Can app, then try again.".into()),
     }
     if profiles.is_empty() {
         return Err("No profile is shared with assistants. The user can choose which in Coffee Can: Settings, Connect an AI assistant.".into());
