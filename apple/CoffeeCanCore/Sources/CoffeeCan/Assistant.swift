@@ -329,7 +329,14 @@ struct AssistantSettings: View {
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Paste this into the assistant's settings, once").font(.body13).foregroundStyle(Ink.text)
+                    Text("Setting it up in Claude, once").font(.body13).foregroundStyle(Ink.text)
+                    VStack(alignment: .leading, spacing: 5) {
+                        step(1, "Choose above what each profile gives. Every profile starts at Nothing.")
+                        step(2, "Copy the lines below.")
+                        step(3, "In the Claude app, open Settings, then Desktop app, Extensions, Manage, Local MCP servers, Edit config. In the file that opens, put the \"coffee-can\" entry inside \"mcpServers\", beside any that are already there.")
+                        step(4, "Quit Claude and open it again. It reads these settings only when it starts, so nothing changes until you do.")
+                        step(5, "Keep Coffee Can open and unlocked. The assistant gets no answer while it is closed or locked.")
+                    }
                     Text(link.setupLines)
                         .font(.ui(size: 11, design: .monospaced)).foregroundStyle(Ink.text).textSelection(.enabled)
                         .padding(12).frame(maxWidth: .infinity, alignment: .leading)
@@ -350,10 +357,17 @@ struct AssistantSettings: View {
                             .help("Shuts out every assistant set up with the lines above until it is given the new ones")
                     }
                     .padding(.leading, -10)
-                    Text("In the Claude app: Settings, Desktop app, Extensions, Manage, Local MCP servers, Edit config. Put the \"coffee-can\" entry inside \"mcpServers\", beside any that are there, then quit Claude and open it again. Coffee Can has to be open, and unlocked, for the assistant to get an answer.")
+                    Text("After making a new key, copy the lines into Claude again and restart it.")
                         .font(.ui(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                 }
             }
+        }
+    }
+
+    private func step(_ number: Int, _ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text("\(number)").font(.ui(size: 12, weight: .medium)).monospacedDigit().foregroundStyle(Ink.faint).frame(width: 12, alignment: .trailing)
+            Text(text).font(.ui(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
         }
     }
 
