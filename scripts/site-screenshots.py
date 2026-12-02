@@ -36,7 +36,7 @@ for shot, name in (("3-holding", "mac-holding"), ("4-performance", "mac-performa
     cut(mac / f"{shot}.png", name, 1600)
 
 iphone = STORE / "iphone-6.3" / "raw"
-for shot, name in (("1-overview", "iphone-overview"), ("3-holding", "iphone-holding"), ("5-income", "iphone-income"),
+for shot, name in (("1-overview", "iphone-overview"), ("3-holding", "iphone-holding"), ("6-composition", "iphone-allocation"),
                    ("7-rental", "iphone-rental")):
     cut(iphone / f"{shot}.png", name, 660)
 

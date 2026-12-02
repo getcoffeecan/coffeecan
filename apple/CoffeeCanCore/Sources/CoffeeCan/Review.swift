@@ -366,8 +366,9 @@ struct ReviewView: View {
             .help(payment.account.isEmpty ? "\(payment.name): \(what.lowercased()) due in \(month)"
                   : "\(payment.name) in \(payment.account): \(what.lowercased()) due in \(month)")
             if Device.phone {
-                // Beside the name: the line of fields below has no room for it.
+                // Beside the name: the line of fields below has no room for them.
                 Spacer(minLength: 4)
+                Button("Open") { edit(payment.holdingId) }.buttonStyle(QuietButtonStyle())
                 dismiss(payment, month: month, working: working)
             }
         } controls: {
@@ -385,9 +386,11 @@ struct ReviewView: View {
             if Device.phone { Spacer(minLength: 0) }
             Button(working ? "Saving" : "Record") { record(payment) }
                 .buttonStyle(QuietButtonStyle(tint: Ink.text)).disabled(working)
-            if !Device.phone { dismiss(payment, month: month, working: working) }
-            Button("Open") { edit(payment.holdingId) }.buttonStyle(QuietButtonStyle())
-                .help("Open \(payment.name) to see or change its payments")
+            if !Device.phone {
+                dismiss(payment, month: month, working: working)
+                Button("Open") { edit(payment.holdingId) }.buttonStyle(QuietButtonStyle())
+                    .help("Open \(payment.name) to see or change its payments")
+            }
         }
         .padding(.horizontal, Device.rowEdge).padding(.vertical, Device.phone ? 12 : 8)
     }
