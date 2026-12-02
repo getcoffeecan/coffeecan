@@ -468,6 +468,25 @@ pub fn at_equity(view: PortfolioView) -> PortfolioView {
     crate::allocation::at_equity(&view)
 }
 
+/// Answers one message from an AI assistant on the user's own computer
+/// (`crate::mcp`). Read-only: it is given views and can reach nothing else.
+/// `None` when the message takes no answer.
+#[uniffi::export]
+pub fn mcp_respond(
+    message: String,
+    state: crate::mcp::McpState,
+    profiles: Vec<crate::mcp::McpProfile>,
+    current: Option<String>,
+) -> Option<String> {
+    crate::mcp::respond(
+        &message,
+        state,
+        &profiles,
+        current.as_deref(),
+        crate::dates::today_utc(),
+    )
+}
+
 /// Debts in the view that are secured by nothing in it.
 #[uniffi::export]
 pub fn unsecured_debts(view: PortfolioView) -> f64 {

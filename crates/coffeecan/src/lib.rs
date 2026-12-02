@@ -19,6 +19,7 @@ pub mod google;
 pub mod history;
 pub mod income;
 pub mod layout;
+pub mod mcp;
 pub mod model;
 pub mod performance;
 pub mod private;

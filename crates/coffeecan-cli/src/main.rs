@@ -53,6 +53,7 @@ usage: coffeecan <command>
       [spouse-foreign=true|false] [short=N] [long=N] [deduction=N]
                                save the figures given, then print the tax estimate
   history                      log today's snapshot if needed and print the history
+  mcp [percentages]            serve the current sheet to an AI assistant over stdin and stdout (development)
   show [spreadsheet-id] [--refresh]
                                sync and print the portfolio; --refresh forces fresh quotes
 ";
@@ -765,6 +766,45 @@ fn run(args: &[String]) -> Result<(), String> {
         Some("history") => {
             let update = engine().update_history(&current_or(None)?).map_err(fail)?;
             print_history(&update);
+            Ok(())
+        }
+        // For trying the MCP tools without the app: serves the current sheet over standard input and output, as
+        // an assistant expects of a local server. `mcp percentages` serves it at that level.
+        Some("mcp") => {
+            use std::io::{BufRead, Write};
+            let id = current_or(None)?;
+            let update = engine().update_history(&id).map_err(fail)?;
+            let level = if args.get(1).map(String::as_str) == Some("percentages") {
+                coffeecan::mcp::McpLevel::Percentages
+            } else {
+                coffeecan::mcp::McpLevel::Full
+            };
+            let profiles = [coffeecan::mcp::McpProfile {
+                id: id.clone(),
+                name: "Development".into(),
+                level,
+                view: Some(update.view),
+                history: Some(update.history),
+            }];
+            let mut out = std::io::stdout();
+            for line in std::io::stdin().lock().lines() {
+                let line = line.map_err(|e| e.to_string())?;
+                if line.trim().is_empty() {
+                    continue;
+                }
+                let answer = coffeecan::mcp::respond(
+                    &line,
+                    coffeecan::mcp::McpState::Ready,
+                    &profiles,
+                    Some(&id),
+                    coffeecan::dates::today_utc(),
+                );
+                if let Some(answer) = answer {
+                    writeln!(out, "{answer}")
+                        .and_then(|_| out.flush())
+                        .map_err(|e| e.to_string())?;
+                }
+            }
             Ok(())
         }
         Some("show") => {
