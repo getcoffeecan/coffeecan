@@ -53,7 +53,7 @@ object Device {
     var wide by mutableStateOf(false)
 }
 
-val Pages = listOf("Overview", "Review", "Composition", "Performance", "Income", "Taxes", "Private funds", "Closed", "Settings", "Accounts")
+val Pages = listOf("Overview", "Review", "Allocation", "Performance", "Income", "Taxes", "Private funds", "Closed", "Settings", "Accounts")
 
 /** A page: its name in a bar that stays put, and what it holds scrolling under it. */
 @Composable

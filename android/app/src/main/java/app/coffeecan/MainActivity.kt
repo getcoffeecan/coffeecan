@@ -103,7 +103,7 @@ private fun Root(model: AppModel, activity: android.app.Activity, unlock: () -> 
                             model.menu && !Device.wide -> Menu(model, all, due)
                             holding != null -> HoldingPage(model, view, holding)
                             model.page == "Review" -> ReviewPage(model, view)
-                            model.page == "Composition" -> CompositionPage(model, view)
+                            model.page == "Allocation" -> CompositionPage(model, view)
                             model.page == "Performance" -> PerformancePage(model, view)
                             model.page == "Income" -> IncomePage(model, view)
                             model.page == "Taxes" -> TaxesPage(model, view)

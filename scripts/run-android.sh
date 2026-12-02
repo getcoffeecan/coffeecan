@@ -2,7 +2,7 @@
 # Builds the Android app and runs it in the emulator on the development sheet
 # (the CLI's token and current spreadsheet, as COFFEECAN_DEV=1 does on the Mac).
 #   scripts/run-android.sh
-# SHOW=Review|Composition|Performance|Income opens on that page; EDIT=<holding name or symbol>, or EDIT=new, opens the editor; HOLDING=<name> opens a holding's page; LICENSE=trial|expired|purchase shows that state of the free trial; PRESET="range=All" starts from those choices; SIGNIN=1 shows the sign-in screen in place of the dev sheet.
+# SHOW=Review|Allocation|Performance|Income opens on that page; EDIT=<holding name or symbol>, or EDIT=new, opens the editor; HOLDING=<name> opens a holding's page; LICENSE=trial|expired|purchase shows that state of the free trial; PRESET="range=All" starts from those choices; SIGNIN=1 shows the sign-in screen in place of the dev sheet.
 # BUILD=0 runs what was built last time. SHOT=path.png also saves a screenshot
 # once the app has settled (WAIT=seconds, 12 by default). AVD=name picks the
 # emulator to start when none is running.

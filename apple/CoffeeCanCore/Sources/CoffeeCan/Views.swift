@@ -504,7 +504,7 @@ struct PortfolioScreen: View {
             case "owner": owner = model.view?.owners.first
             case "byaccount": grouping = .account
             case "byholding": grouping = .holding
-            case "composition", "nested", "targets", "targetsedit": section = .composition
+            case "composition", "allocation", "nested", "targets", "targetsedit": section = .composition
             case "performance", "performanceopen", "performancelots": section = .performance
             case "income": section = .income
             case "taxes": section = .taxes
@@ -916,7 +916,7 @@ struct TopBar: View {
 enum AppSection: String, CaseIterable, Identifiable {
     case overview = "Overview"
     case review = "Review"
-    case composition = "Composition"
+    case composition = "Allocation"
     case performance = "Performance"
     case income = "Income"
     case taxes = "Taxes"

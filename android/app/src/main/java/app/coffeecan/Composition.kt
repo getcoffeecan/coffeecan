@@ -82,7 +82,7 @@ private fun share(part: Double) = String.format("%.1f%%", part * 100)
 @Composable
 fun CompositionPage(model: AppModel, view: PortfolioView) {
     var tab by remember { mutableStateOf(model.remembered("composition_tab", "Breakdown")) }
-    Screen(model, "Composition") {
+    Screen(model, "Allocation") {
         Row(Modifier.offset(x = (-11).dp)) {
             for (name in listOf("Breakdown", "Targets")) Pill(name, tab == name) { tab = name; model.remember("composition_tab", name) }
         }

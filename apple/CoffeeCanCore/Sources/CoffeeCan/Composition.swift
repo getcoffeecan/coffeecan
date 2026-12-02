@@ -256,7 +256,7 @@ struct CompositionView: View {
 
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Eyebrow("Composition")
+                Eyebrow("Allocation")
                 Spacer()
                 Tabs(options: [(false, "Breakdown"), (true, "Targets")], selection: $showingTargets)
             }

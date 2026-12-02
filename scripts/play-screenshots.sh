@@ -60,7 +60,7 @@ SHOTS="1-overview|||range=All||
 3-holding||VTI|||
 4-performance|Performance|||58|
 5-income|Income|||325|
-6-composition|Composition||||
+6-composition|Allocation||||
 7-rental||Rental duplex|||
 8-review|Review||||"
 DPI=$("$ADB" -s "$EMU" shell wm density | sed -n 's/.*: //p' | tail -1 | tr -d '\r')
