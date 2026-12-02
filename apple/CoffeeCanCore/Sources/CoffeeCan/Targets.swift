@@ -43,6 +43,10 @@ struct TargetsView: View {
     /// While rebalancing: what is typed as the change to each group, by the
     /// group's name. Nil when not. A calculation only: nothing is saved.
     @State private var proposed: [String: String]?
+    /// Whether an amount has been typed over since the changes were last worked out.
+    @State private var proposalEdited = false
+    /// The rate the gain on what is sold is taxed at, as typed: an estimate for planning. Kept between launches.
+    @AppStorage("rebalanceTaxRate") private var taxRate = ""
     // The plan being edited: nil when none is.
     @State private var groups: [GroupDraft]?
     @State private var name = ""
@@ -63,6 +67,7 @@ struct TargetsView: View {
                 let result = allocation(view: view, plan: plan)
                 picker(plan, result)
                 table(result).padding(.top, 22).id(model.hideBalances)
+                if proposed != nil { saleSection(result).padding(.top, 26) }
                 reconciliation(result).padding(.top, 26).id(model.hideBalances)
                 notes(result).padding(.top, 18).id(model.hideBalances)
             } else {
@@ -79,10 +84,19 @@ struct TargetsView: View {
         // The amounts are for one plan, and cannot be shown as dots.
         .onChange(of: chosen) { proposed = nil }
         .onChange(of: model.hideBalances) { proposed = nil }
+        // A new rate changes what has to be sold: work it out again, unless amounts have been typed over.
+        .onChange(of: taxRate) {
+            if proposed != nil, !proposalEdited, let plan { propose(allocation(view: view, plan: plan)) }
+        }
         .onAppear {
             // Development only: COFFEECAN_SHOW=rebalance opens with the proposal.
             if ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] == "rebalance", let plan {
                 propose(allocation(view: view, plan: plan))
+                // COFFEECAN_PROPOSE="Real estate=-100000;Cash=+40000" types those amounts over it.
+                for pair in (ProcessInfo.processInfo.environment["COFFEECAN_PROPOSE"] ?? "").split(separator: ";") {
+                    let parts = pair.split(separator: "=", maxSplits: 1).map(String.init)
+                    if parts.count == 2 { proposed?[parts[0]] = parts[1]; proposalEdited = true }
+                }
             }
             if ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] == "targetsedit" {
                 if let plan { begin(plan, new: false) } else { begin(starterPlan(view: view, name: "By asset type"), new: true) }
@@ -96,8 +110,17 @@ struct TargetsView: View {
 
     /// Fills in the changes that bring the plan back inside its bands.
     private func propose(_ result: Allocation) {
-        let amounts = proposeRebalance(result: result)
+        let amounts = proposeRebalance(view: view, result: result, taxRatePct: rate)
         proposed = Dictionary(uniqueKeysWithValues: zip(result.rows.map(\.group), amounts).map { ($0, Self.typed($1)) })
+        proposalEdited = false
+    }
+
+    /// The tax rate typed, as a percent; nothing typed is no tax.
+    private var rate: Double { max(0, percent(taxRate) ?? 0) }
+
+    /// The lots the proposed sales would sell, and the tax on them.
+    private func sale(_ result: Allocation) -> SalePlan {
+        rebalanceSale(view: view, result: result, amounts: result.rows.map { change($0.group) }, taxRatePct: rate)
     }
 
     /// An amount as the field shows it: signed, grouped, empty for none.
@@ -110,18 +133,24 @@ struct TargetsView: View {
         parseNumber((proposed?[group] ?? "").replacingOccurrences(of: "−", with: "-")) ?? 0
     }
 
-    /// What the changes still have to add up to before they come to zero:
-    /// what is left to buy (positive) or to sell (negative).
+    /// What the sales leave, after the tax on them, that the purchases have
+    /// not used (positive), or what the purchases ask for beyond it (negative).
     private func leftToPlace(_ result: Allocation) -> Double {
-        -result.rows.map { change($0.group) }.reduce(0, +)
+        -result.rows.map { change($0.group) }.reduce(0, +) - sale(result).tax
     }
 
     /// The field for a group's change, with the button that puts what is left to place into it.
     private func proposedCell(_ row: AllocationRow, left: Double) -> some View {
-        let text = Binding(get: { proposed?[row.group] ?? "" }, set: { proposed?[row.group] = $0 })
+        let text = Binding(get: { proposed?[row.group] ?? "" }, set: { typed in
+            if typed != proposed?[row.group] { proposalEdited = true }
+            proposed?[row.group] = typed
+        })
         return HStack(spacing: 2) {
-            if abs(left) >= 0.5 {
-                Button("Fill") { proposed?[row.group] = Self.typed(change(row.group) + left) }
+            if abs(left) >= 1 {
+                Button("Fill") {
+                    proposed?[row.group] = Self.typed(change(row.group) + left)
+                    proposalEdited = true
+                }
                     .buttonStyle(QuietButtonStyle())
                     .help("Put what is left to place here")
             }
@@ -257,9 +286,82 @@ struct TargetsView: View {
 
     /// Whether the proposed changes add up to zero, and what is left if not.
     private func placing(_ left: Double) -> Text {
-        abs(left) < 0.5
-            ? Text("The changes add up to zero").foregroundStyle(Ink.muted)
+        abs(left) < 1
+            ? Text(rate > 0 ? "The sales pay for the purchases and the tax" : "The changes add up to zero").foregroundStyle(Ink.muted)
             : Text("Left to place  \(Format.signedMoney(left))").foregroundStyle(Ink.alert).monospacedDigit()
+    }
+
+    /// What the proposed sales sell, the gain on it and the tax, with the rate to type.
+    private func saleSection(_ result: Allocation) -> some View {
+        let sold = sale(result)
+        let bought = result.rows.map { max(0, change($0.group)) }.reduce(0, +)
+        let unknown = sold.lots.contains { $0.cost == nil && $0.taxed }
+        func line(_ label: String, _ value: String, muted: Bool = false) -> some View {
+            HStack(spacing: 0) {
+                Text(label).font(.ui(size: 14)).foregroundStyle(Ink.text)
+                Spacer(minLength: 12)
+                Text(value).font(.ui(size: 14)).monospacedDigit().foregroundStyle(muted ? Ink.muted : Ink.text)
+            }
+            .padding(.horizontal, Device.rowEdge).padding(.vertical, 8)
+        }
+        return VStack(alignment: .leading, spacing: 0) {
+            Eyebrow("Sales and tax").padding(.horizontal, Device.rowEdge).padding(.bottom, 8)
+            Hairline()
+            line("Sold", Format.money(sold.proceeds))
+            line(sold.gain < 0 ? "Loss on what is sold" : "Gain on what is sold", Format.money(abs(sold.gain)))
+            HStack(spacing: 8) {
+                Text("Your tax rate on gains, %").font(.ui(size: 14)).foregroundStyle(Ink.text)
+                Spacer(minLength: 12)
+                Field(label: "", text: $taxRate, kind: .percent, prompt: "0").frame(width: 80)
+            }
+            .padding(.horizontal, Device.rowEdge).padding(.vertical, 4)
+            line("Estimated tax", Format.money(sold.tax))
+            line("Left for purchases", Format.money(sold.proceeds - sold.tax))
+            line("Bought", Format.money(bought))
+            Hairline()
+            if sold.short >= 1 {
+                Text("\(Format.money(sold.short)) of the sales is more than those groups hold.")
+                    .font(.body13).foregroundStyle(Ink.alert).padding(.horizontal, Device.rowEdge).padding(.top, 8)
+            }
+            if !sold.lots.isEmpty {
+                Eyebrow("What to sell").padding(.horizontal, Device.rowEdge).padding(.top, 22).padding(.bottom, 8)
+                Hairline()
+                ForEach(Array(sold.lots.enumerated()), id: \.offset) { _, lot in
+                    Button { edit(lot.holdingId) } label: {
+                        HStack(spacing: 0) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(lot.name).font(.ui(size: 14)).foregroundStyle(Ink.text).lineLimit(1)
+                                Text(Self.about(lot)).font(.ui(size: 12)).foregroundStyle(Ink.muted).lineLimit(Device.phone ? 2 : 1)
+                                    .multilineTextAlignment(.leading)
+                            }
+                            Spacer(minLength: 12)
+                            VStack(alignment: .trailing, spacing: 2) {
+                                Text(Format.money(lot.proceeds)).font(.ui(size: 14)).monospacedDigit().foregroundStyle(Ink.text)
+                                Text(lot.cost == nil ? "no cost recorded" : "\(lot.gain < 0 ? "loss" : "gain") \(Format.money(abs(lot.gain)))")
+                                    .font(.ui(size: 12)).monospacedDigit().foregroundStyle(Ink.muted)
+                            }
+                        }
+                        .padding(.horizontal, Device.rowEdge).padding(.vertical, 8)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                Hairline()
+            }
+            Text("An estimate for planning: one rate on the whole gain, and the lots that cost the least tax sold first (those at a loss, those in accounts where a sale is not taxed, then the highest cost for their value)."
+                 + (unknown ? " A lot with no cost recorded counts as all gain." : ""))
+                .font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, Device.rowEdge).padding(.top, 10)
+        }
+    }
+
+    /// A lot to sell, in a line: how much of it, where it is, when it was bought.
+    private static func about(_ lot: SoldLot) -> String {
+        var parts = [lot.part > 0.9995 ? "the whole lot" : "\((lot.part * 100).formatted(.number.precision(.fractionLength(0...1))))% of the lot"]
+        if let bought = lot.purchaseDate { parts.append("bought \(Dates.show(bought))") }
+        if !lot.account.isEmpty { parts.append(lot.account) }
+        if !lot.taxed { parts.append("not taxed") }
+        return parts.joined(separator: " · ")
     }
 
     @ViewBuilder
@@ -312,7 +414,7 @@ struct TargetsView: View {
     private func notes(_ result: Allocation) -> some View {
         var lines: [String] = []
         if proposed != nil {
-            lines.append("A calculation only: nothing is saved or traded. Groups beyond their band are brought back just inside it, the sales paying for the purchases, and none is taken past its target. Groups inside their band are left alone. An empty field shows, in grey, what would bring that group to target.")
+            lines.append("A calculation only: nothing is saved or traded. Groups beyond their band are brought back just inside it, none past its target, and nothing is bought that the sales do not pay for after tax. Groups inside their band are left alone. An empty field shows, in grey, what would bring that group to target.")
         }
         if abs(result.targetTotalPct - 100) >= 0.05 {
             lines.append("The targets add up to \(share(result.targetTotalPct)), not 100%. Edit the plan to fix that.")

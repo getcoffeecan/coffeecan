@@ -442,8 +442,24 @@ pub fn closed_report(
 /// Changes that bring a plan back inside its bands, one amount for each of
 /// its rows: see [`crate::allocation::propose`]. Pure.
 #[uniffi::export]
-pub fn propose_rebalance(result: crate::allocation::Allocation) -> Vec<f64> {
-    crate::allocation::propose(&result)
+pub fn propose_rebalance(
+    view: PortfolioView,
+    result: crate::allocation::Allocation,
+    tax_rate_pct: f64,
+) -> Vec<f64> {
+    crate::allocation::propose(&view, &result, tax_rate_pct)
+}
+
+/// The lots the sales among `amounts` would sell, and the tax on them: see
+/// [`crate::allocation::sale`]. Pure.
+#[uniffi::export]
+pub fn rebalance_sale(
+    view: PortfolioView,
+    result: crate::allocation::Allocation,
+    amounts: Vec<f64>,
+    tax_rate_pct: f64,
+) -> crate::allocation::SalePlan {
+    crate::allocation::sale(&view, &result, &amounts, tax_rate_pct)
 }
 
 /// Each row of a plan after the changes in `amounts`. Pure.

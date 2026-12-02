@@ -425,6 +425,149 @@ pub struct AllocationAfter {
     pub outside: bool,
 }
 
+/// A lot, or a part of one, that a proposed sale would sell.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct SoldLot {
+    pub group: String,
+    pub holding_id: String,
+    pub name: String,
+    /// The account the lot is in; empty for none.
+    pub account: String,
+    pub purchase_date: Option<String>,
+    /// What is sold of it, in the view currency.
+    pub proceeds: f64,
+    /// The share of the lot that is sold, from 0 to 1.
+    pub part: f64,
+    /// What was paid for the part sold, in the view currency. `None` when
+    /// the lot has no cost recorded: the whole of it then counts as gain.
+    pub cost: Option<f64>,
+    /// The proceeds less the cost. Negative for a loss.
+    pub gain: f64,
+    /// Whether the gain is taxed: not in a tax-deferred or tax-free account.
+    pub taxed: bool,
+}
+
+/// What the sales among some proposed changes would sell, and the tax on it.
+/// An estimate for planning: one rate on the whole gain, nothing about
+/// holding periods, other income or what was realised earlier in the year.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct SalePlan {
+    /// In the order they are sold.
+    pub lots: Vec<SoldLot>,
+    pub proceeds: f64,
+    /// The gains less the losses of what is taxed. May be negative.
+    pub gain: f64,
+    /// The rate on that gain; nothing on a loss.
+    pub tax: f64,
+    /// What was to be sold beyond what the groups hold.
+    pub short: f64,
+}
+
+/// Whether a sale in an account with this tax treatment is taxed.
+fn taxed(treatment: &str) -> bool {
+    treatment.is_empty() || treatment.eq_ignore_ascii_case("Taxable")
+}
+
+/// The lots to sell for the sales among `amounts` (one amount for each of
+/// `result.rows`; the negative ones are sales), and the tax at `rate_pct`.
+///
+/// Within a group the lots that cost the least tax go first: those at a
+/// loss, then those in accounts where a sale is not taxed, then the others
+/// from the highest cost for their value down.
+pub fn sale(view: &PortfolioView, result: &Allocation, amounts: &[f64], rate_pct: f64) -> SalePlan {
+    struct Candidate {
+        lot: SoldLot,
+        /// What can be sold of it in this group, in the view currency.
+        room: f64,
+        /// Cost and gain for each unit of proceeds.
+        cost_rate: Option<f64>,
+        /// What counts towards the tax for each unit of proceeds.
+        tax_rate: f64,
+    }
+    let mut sold = SalePlan::default();
+    for (row, amount) in result.rows.iter().zip(amounts) {
+        let mut wanted = -amount;
+        if wanted < 0.5 {
+            continue;
+        }
+        let mut candidates = Vec::new();
+        for held in &row.holdings {
+            let Some(holding) = view.holdings.iter().find(|h| h.id == held.holding_id) else {
+                continue;
+            };
+            let Some(value) = holding.value.filter(|v| *v > 0.0) else {
+                continue;
+            };
+            let lots: Vec<_> = holding
+                .lots
+                .iter()
+                .filter(|l| !l.planned && !l.fee && l.quantity.is_some_and(|q| q > 0.0))
+                .collect();
+            let units: f64 = lots.iter().filter_map(|l| l.quantity).sum();
+            if units <= 0.0 {
+                continue;
+            }
+            // What of the holding counts in this group: less than all of it
+            // for a fund split between groups, or a property with a loan.
+            let counted = (held.value / value).clamp(0.0, 1.0);
+            let rate = holding.currency_rate.unwrap_or(1.0);
+            for lot in lots {
+                let worth = value * lot.quantity.unwrap_or(0.0) / units;
+                let cost_rate = lot.cost_basis.map(|cost| cost * rate / worth);
+                let gain_rate = 1.0 - cost_rate.unwrap_or(0.0);
+                let is_taxed = taxed(&lot.tax_treatment);
+                candidates.push(Candidate {
+                    room: worth * counted,
+                    cost_rate,
+                    tax_rate: if is_taxed { gain_rate } else { 0.0 },
+                    lot: SoldLot {
+                        group: row.group.clone(),
+                        holding_id: holding.id.clone(),
+                        name: display_name(holding),
+                        account: lot.account.clone(),
+                        purchase_date: lot.purchase_date.clone(),
+                        taxed: is_taxed,
+                        ..SoldLot::default()
+                    },
+                });
+            }
+        }
+        candidates.sort_by(|a, b| {
+            a.tax_rate
+                .total_cmp(&b.tax_rate)
+                .then(b.room.total_cmp(&a.room))
+        });
+        for candidate in candidates {
+            if wanted < 0.005 {
+                break;
+            }
+            let proceeds = wanted.min(candidate.room);
+            if proceeds <= 0.0 {
+                continue;
+            }
+            wanted -= proceeds;
+            let cost = candidate.cost_rate.map(|rate| rate * proceeds);
+            let gain = proceeds - cost.unwrap_or(0.0);
+            sold.proceeds += proceeds;
+            if candidate.lot.taxed {
+                sold.gain += gain;
+            }
+            sold.lots.push(SoldLot {
+                proceeds,
+                part: proceeds / candidate.room,
+                cost,
+                gain,
+                ..candidate.lot
+            });
+        }
+        sold.short += wanted.max(0.0);
+    }
+    sold.tax = sold.gain.max(0.0) * rate_pct.max(0.0) / 100.0;
+    sold
+}
+
 /// The least change that brings the plan back inside its bands: what to
 /// buy (positive) or sell (negative) of each group, one amount for each of
 /// `result.rows` in order, in whole units.
@@ -435,86 +578,106 @@ pub struct AllocationAfter {
 ///   Selling it would be a sale (and a tax bill) the plan did not ask for.
 /// - A group beyond its band has to move at least to the edge of the band,
 ///   and may move as far as its target, no further.
-/// - The sales pay for the purchases. Each side moves as much as it takes
-///   to bring every group of both sides inside its band, as far as the
-///   other side's room to its targets allows.
-/// - Where one side cannot take all of it (nothing is beyond its band on
-///   the other side, or not by enough), each group is still brought inside
-///   its band and the amounts do not add up to zero: the rest is for the
-///   user to place, with new money or from a group of their choosing.
+/// - The sales pay for the purchases and for the tax on what they realise
+///   (see [`sale`]; `rate_pct` may be zero). Enough is sold to bring every
+///   group of both sides inside its band, as far as the sellers' room to
+///   their targets allows.
+/// - Nothing is bought that the sales do not pay for. Where they fall
+///   short, the groups under their bands share what there is and stay short
+///   of them; where nothing is beyond its band on the selling side, nothing
+///   is proposed, and what to sell is for the user to say.
+/// - What the sales leave beyond what the buyers can take without passing
+///   their targets is left to place.
 ///
 /// Holdings in no group are not proposed for: the plan does not say what
 /// they are.
-pub fn propose(result: &Allocation) -> Vec<f64> {
+pub fn propose(view: &PortfolioView, result: &Allocation, rate_pct: f64) -> Vec<f64> {
     let rows = &result.rows;
     // For each group beyond its band: the least it has to move to be inside
     // it again (with a unit to spare, so that rounding does not leave it on
-    // the wrong side), and the most, which takes it to target. Signed like
-    // `rebalance`.
-    let reach = |row: &AllocationRow| -> Option<(f64, f64)> {
-        if !row.outside || row.target_pct <= 0.0 || result.total <= 0.0 {
-            return None;
-        }
-        let most = row.rebalance;
-        let side = most.signum();
-        // Over target, it is sold down to the upper edge; under, bought up to the lower one.
-        let edge = row.target_pct * (1.0 - side * row.band_pct / 100.0) / 100.0 * result.total;
-        let least = ((edge - row.value).abs().ceil() + 1.0).min(most.abs());
-        Some((least * side, most))
-    };
-    let reaches: Vec<Option<(f64, f64)>> = rows.iter().map(reach).collect();
-    let side = |sign: f64| -> (f64, f64) {
-        reaches
-            .iter()
-            .flatten()
-            .filter(|(_, most)| most * sign > 0.0)
-            .fold((0.0, 0.0), |sum, (least, most)| {
-                (sum.0 + least.abs(), sum.1 + most.abs())
-            })
-    };
-    let (buy_least, buy_most) = side(1.0);
-    let (sell_least, sell_most) = side(-1.0);
-    // What both sides would move if each could follow the other.
-    let wanted = buy_least.max(sell_least);
-    let moved = |least: f64, most: f64| wanted.min(most).max(least);
-    let (bought, sold) = (moved(buy_least, buy_most), moved(sell_least, sell_most));
-
-    let mut amounts: Vec<f64> = reaches
+    // the wrong side), and the most, which takes it to target. Both as
+    // amounts without a sign; `buying` says which way.
+    struct Reach {
+        index: usize,
+        buying: bool,
+        least: f64,
+        most: f64,
+    }
+    let reaches: Vec<Reach> = rows
         .iter()
-        .map(|reach| {
-            let Some((least, most)) = reach else {
-                return 0.0;
-            };
-            let (total, side_least, side_most) = if *most > 0.0 {
-                (bought, buy_least, buy_most)
-            } else {
-                (sold, sell_least, sell_most)
-            };
-            // Every group its least, and of what its side moves beyond that,
-            // a part in proportion to its room up to target.
-            let room = side_most - side_least;
-            let extra = if room > 0.0 {
-                (total - side_least) / room
-            } else {
-                0.0
-            };
-            least + (most - least) * extra
+        .enumerate()
+        .filter(|(_, row)| row.outside && row.target_pct > 0.0 && result.total > 0.0)
+        .map(|(index, row)| {
+            let side = row.rebalance.signum();
+            let most = row.rebalance.abs();
+            // Over target, it is sold down to the upper edge; under, bought up to the lower one.
+            let edge = row.target_pct * (1.0 - side * row.band_pct / 100.0) / 100.0 * result.total;
+            Reach {
+                index,
+                buying: side > 0.0,
+                least: ((edge - row.value).abs().ceil() + 1.0).min(most),
+                most,
+            }
         })
         .collect();
-    // Whole units, and still zero in all when it was: the largest amount
-    // carries what the rounding leaves.
-    let exact: f64 = amounts.iter().sum();
+    let sums = |buying: bool| -> (f64, f64) {
+        reaches
+            .iter()
+            .filter(|r| r.buying == buying)
+            .fold((0.0, 0.0), |sum, r| (sum.0 + r.least, sum.1 + r.most))
+    };
+    // A side's total spread over its groups: every group its least, and of
+    // what moves beyond that a part in proportion to its room up to target;
+    // or, when there is not enough for that, in proportion to its least.
+    let spread = |buying: bool, total: f64| -> Vec<f64> {
+        let (least, most) = sums(buying);
+        let mut amounts = vec![0.0; rows.len()];
+        for reach in reaches.iter().filter(|r| r.buying == buying) {
+            let amount = if total < least {
+                reach.least * total / least
+            } else if most > least {
+                reach.least
+                    + (reach.most - reach.least) * ((total - least) / (most - least)).min(1.0)
+            } else {
+                reach.least
+            };
+            amounts[reach.index] = if buying { amount } else { -amount };
+        }
+        amounts
+    };
+    let (buy_least, buy_most) = sums(true);
+    let (sell_least, sell_most) = sums(false);
+    let tax = |sales: &[f64]| sale(view, result, sales, rate_pct).tax;
+
+    // Enough is sold to pay for the least the buyers need and the tax on the
+    // sale itself, which depends on what is sold: a few rounds settle it.
+    let mut selling = buy_least.max(sell_least).min(sell_most);
+    for _ in 0..12 {
+        let due = tax(&spread(false, selling));
+        // With a tax to pay, a unit more: whole amounts must not leave the buyers one short.
+        let spare = if due > 0.0 { 1.0 } else { 0.0 };
+        selling = (buy_least + due + spare).max(sell_least).min(sell_most);
+    }
+    // Whole units, rounded towards selling more for the same reason.
+    let mut amounts = spread(false, selling);
     for amount in amounts.iter_mut() {
+        *amount = amount.floor();
+    }
+    let sold: f64 = -amounts.iter().sum::<f64>();
+    let free = (sold - tax(&amounts)).max(0.0);
+    // Whole units, and no more than the sale leaves.
+    let mut bought = spread(true, free.min(buy_most));
+    for amount in bought.iter_mut() {
         *amount = amount.round();
     }
-    if exact.abs() < 0.5 {
-        let off: f64 = amounts.iter().sum();
-        if let Some(largest) = amounts
-            .iter_mut()
-            .max_by(|a, b| a.abs().total_cmp(&b.abs()))
-        {
-            *largest -= off;
+    let over = bought.iter().sum::<f64>() - free.min(buy_most).floor();
+    if over > 0.0 {
+        if let Some(largest) = bought.iter_mut().max_by(|a, b| a.total_cmp(b)) {
+            *largest -= over;
         }
+    }
+    for (amount, buy) in amounts.iter_mut().zip(bought) {
+        *amount += buy;
     }
     amounts
 }
@@ -744,39 +907,66 @@ mod tests {
         assert!(result.unassigned.outside);
     }
 
-    /// A result with these groups, each (target %, band %, value).
-    fn standing(groups: &[(f64, f64, f64)], unassigned: f64) -> Allocation {
-        let total: f64 = groups.iter().map(|g| g.2).sum::<f64>() + unassigned;
-        let rows = groups
+    fn lot(
+        quantity: f64,
+        cost: Option<f64>,
+        account: &str,
+        treatment: &str,
+    ) -> crate::valuation::LotView {
+        crate::valuation::LotView {
+            id: format!("l{quantity}{account}"),
+            quantity: Some(quantity),
+            purchase_date: None,
+            cost_basis: cost,
+            account: account.into(),
+            owner: String::new(),
+            tax_treatment: treatment.into(),
+            pieces: None,
+            note: String::new(),
+            planned: false,
+            fee: false,
+        }
+    }
+
+    /// A plan of single holdings, each (name, target %, band %, value, lots as (share of it, cost, tax treatment)).
+    #[allow(clippy::type_complexity)]
+    fn held(
+        groups: &[(&str, f64, f64, f64, &[(f64, Option<f64>, &str)])],
+    ) -> (PortfolioView, Allocation) {
+        let holdings = groups
             .iter()
-            .enumerate()
-            .map(|(index, (target, band, value))| {
-                let actual = value / total * 100.0;
-                let drift = (actual / target - 1.0) * 100.0;
-                AllocationRow {
-                    group: format!("G{index}"),
-                    target_pct: *target,
-                    band_pct: *band,
-                    value: *value,
-                    actual_pct: actual,
-                    drift_pct: Some(drift),
-                    outside: drift.abs() > *band,
-                    rebalance: target / 100.0 * total - value,
-                    holdings: Vec::new(),
+            .map(|(name, _, _, value, lots)| {
+                let mut holding = holding(name, name, "", *value);
+                holding.lots = lots
+                    .iter()
+                    .enumerate()
+                    .map(|(index, (share, cost, treatment))| {
+                        lot(*share, *cost, &format!("A{index}"), treatment)
+                    })
+                    .collect();
+                if holding.lots.is_empty() {
+                    holding.lots = vec![lot(1.0, Some(*value), "", "")];
                 }
+                holding.quantity = holding.lots.iter().filter_map(|l| l.quantity).sum();
+                holding
             })
             .collect();
-        Allocation {
-            total,
-            target_total_pct: groups.iter().map(|g| g.0).sum(),
-            rows,
-            unassigned: AllocationRow {
-                value: unassigned,
-                outside: unassigned > 0.0,
-                ..AllocationRow::default()
-            },
-            ..Allocation::default()
-        }
+        let view = PortfolioView {
+            view_currency: "USD".into(),
+            holdings,
+            ..Default::default()
+        };
+        let plan = TargetPlan {
+            name: "P".into(),
+            groups: groups
+                .iter()
+                .map(|(name, target, band, _, _)| {
+                    group(name, *target, *band, &[&format!("type:{name}")])
+                })
+                .collect(),
+        };
+        let result = allocation(&view, &plan);
+        (view, result)
     }
 
     #[test]
@@ -784,88 +974,82 @@ mod tests {
         // Isaac's case, of 1,000,000. Stocks 8% over a target of 50, inside its
         // band of 20. Gold at 0.8 against 10 (92% under). Cash at 17 against 10
         // (70% over). The rest, 28.2 against 30, is inside its band.
-        let result = standing(
-            &[
-                (50.0, 20.0, 540_000.0),
-                (10.0, 20.0, 8_000.0),
-                (10.0, 20.0, 170_000.0),
-                (30.0, 20.0, 282_000.0),
-            ],
-            0.0,
-        );
+        let (view, result) = held(&[
+            ("Stocks", 50.0, 20.0, 540_000.0, &[]),
+            ("Gold", 10.0, 20.0, 8_000.0, &[]),
+            ("Cash", 10.0, 20.0, 170_000.0, &[]),
+            ("Rest", 30.0, 20.0, 282_000.0, &[]),
+        ]);
         assert!(!result.rows[0].outside && !result.rows[3].outside);
         assert!(result.rows[1].outside && result.rows[2].outside);
-        let amounts = propose(&result);
+        let amounts = propose(&view, &result, 0.0);
         // Stocks are not sold, and nothing inside its band is touched.
         assert_eq!((amounts[0], amounts[3]), (0.0, 0.0));
         // Gold needs 72,000 to reach its band (80,000); cash has only 70,000
-        // to its target, and gives that. Gold is still brought inside its
-        // band, and the 2,001 that cash could not pay is left to place.
+        // to its target, and gives that. Gold gets what was sold, no more,
+        // and stays a little short of its band.
         assert_eq!(amounts[2], -70_000.0);
-        assert_eq!(amounts[1], 72_001.0);
+        assert_eq!(amounts[1], 70_000.0);
         let then = after(&result, &amounts);
-        assert!(!then[1].outside && !then[2].outside);
-        // Neither is taken past its target.
-        assert!(then[1].actual_pct < 10.0 && then[2].actual_pct >= 10.0);
+        assert!(!then[2].outside);
+        assert!(close(then[2].actual_pct, 10.0));
+        assert!(then[1].outside);
     }
 
     #[test]
     fn a_proposal_moves_no_more_than_the_bands_ask_for() {
         // Of 1,000,000: the first is 30% over 30 (band 20), the second 30%
         // under 30 (band 20), the third on its target of 40.
-        let result = standing(
-            &[
-                (30.0, 20.0, 390_000.0),
-                (30.0, 20.0, 210_000.0),
-                (40.0, 20.0, 400_000.0),
-            ],
-            0.0,
-        );
-        let amounts = propose(&result);
+        let (view, result) = held(&[
+            ("A", 30.0, 20.0, 390_000.0, &[]),
+            ("B", 30.0, 20.0, 210_000.0, &[]),
+            ("C", 40.0, 20.0, 400_000.0, &[]),
+        ]);
+        let amounts = propose(&view, &result, 0.0);
         // Each is 30,000 beyond its band and 90,000 from target: 30,001 moves, not 90,000.
         assert_eq!(amounts, vec![-30_001.0, 30_001.0, 0.0]);
-        let then = after(&result, &amounts);
-        assert!(then.iter().all(|a| !a.outside));
+        assert!(after(&result, &amounts).iter().all(|a| !a.outside));
 
         // One needs more than the other: the larger need is what moves, and
         // the other goes further inside its band, towards its target.
-        let result = standing(
-            &[
-                (30.0, 20.0, 420_000.0),
-                (30.0, 20.0, 230_000.0),
-                (40.0, 20.0, 350_000.0),
-            ],
-            0.0,
-        );
-        let amounts = propose(&result);
+        let (view, result) = held(&[
+            ("A", 30.0, 20.0, 420_000.0, &[]),
+            ("B", 30.0, 20.0, 230_000.0, &[]),
+            ("C", 40.0, 20.0, 350_000.0, &[]),
+        ]);
+        let amounts = propose(&view, &result, 0.0);
         assert_eq!(amounts, vec![-60_001.0, 60_001.0, 0.0]);
         assert!(after(&result, &amounts).iter().all(|a| !a.outside));
 
         // Nothing beyond its band: nothing is proposed, however uneven.
-        let result = standing(&[(50.0, 20.0, 540_000.0), (50.0, 20.0, 460_000.0)], 0.0);
-        assert_eq!(propose(&result), vec![0.0, 0.0]);
+        let (view, result) = held(&[
+            ("A", 50.0, 20.0, 540_000.0, &[]),
+            ("B", 50.0, 20.0, 460_000.0, &[]),
+        ]);
+        assert_eq!(propose(&view, &result, 0.0), vec![0.0, 0.0]);
     }
 
     #[test]
-    fn a_proposal_with_one_side_only_leaves_the_rest_to_place() {
-        // Only the first is beyond its band (over); the others are under and inside theirs.
-        let result = standing(
-            &[
-                (40.0, 20.0, 500_000.0),
-                (30.0, 25.0, 240_000.0),
-                (30.0, 25.0, 260_000.0),
-            ],
-            0.0,
-        );
-        let amounts = propose(&result);
-        // It is sold down to its band (48%): 20,001. What to buy with that is not proposed.
+    fn a_proposal_with_one_side_only_buys_nothing_it_cannot_pay_for() {
+        // Only the first is beyond its band, over; the others are under and inside theirs.
+        let (view, result) = held(&[
+            ("A", 40.0, 20.0, 500_000.0, &[]),
+            ("B", 30.0, 25.0, 240_000.0, &[]),
+            ("C", 30.0, 25.0, 260_000.0, &[]),
+        ]);
+        let amounts = propose(&view, &result, 0.0);
+        // It is sold down to its band (48%): 20,001. What to buy with that is left to place.
         assert_eq!(amounts, vec![-20_001.0, 0.0, 0.0]);
-        let then = after(&result, &amounts);
-        assert!(!then[0].outside);
-        // Whole units, always.
-        assert!(amounts.iter().all(|a| a.fract() == 0.0));
-        // Changes that do not add up yet are still measured against the plan as it is.
-        assert!(close(then[1].actual_pct, result.rows[1].actual_pct));
+        assert!(!after(&result, &amounts)[0].outside);
+
+        // Only the first is beyond its band, under: nothing is sold to pay for it, so nothing is proposed.
+        let (view, result) = held(&[
+            ("A", 40.0, 20.0, 300_000.0, &[]),
+            ("B", 30.0, 25.0, 340_000.0, &[]),
+            ("C", 30.0, 25.0, 360_000.0, &[]),
+        ]);
+        assert!(result.rows[0].outside && !result.rows[1].outside);
+        assert_eq!(propose(&view, &result, 0.0), vec![0.0, 0.0, 0.0]);
         // No change given: where it stands now.
         let now = after(&result, &[]);
         assert!(now[0].outside);
@@ -873,16 +1057,92 @@ mod tests {
     }
 
     #[test]
-    fn what_is_in_no_group_is_not_proposed_for() {
-        // 100,000 in no group: the first group is under its band, the second inside its own.
-        let result = standing(
-            &[(60.0, 5.0, 500_000.0), (40.0, 50.0, 400_000.0)],
-            100_000.0,
+    fn a_sale_takes_the_lots_that_cost_the_least_tax_and_the_tax_comes_off_what_is_bought() {
+        // Of 1,000,000: A is 30% over a target of 30, B 30% under. A is held in
+        // four equal lots of 97,500: one at a loss, one in a retirement
+        // account, one that has doubled and one that has gained a quarter.
+        let lots: &[(f64, Option<f64>, &str)] = &[
+            (1.0, Some(48_750.0), ""),
+            (1.0, Some(78_000.0), "Taxable"),
+            (1.0, Some(110_000.0), ""),
+            (1.0, Some(10_000.0), "Tax-deferred"),
+        ];
+        let (view, result) = held(&[
+            ("A", 30.0, 20.0, 390_000.0, lots),
+            ("B", 30.0, 20.0, 210_000.0, &[]),
+            ("C", 40.0, 20.0, 400_000.0, &[]),
+        ]);
+
+        // Selling 250,000: the loss first, then the retirement account, then the smaller gain.
+        let sold = sale(&view, &result, &[-250_000.0, 0.0, 0.0], 20.0);
+        let order: Vec<(Option<f64>, bool)> = sold
+            .lots
+            .iter()
+            .map(|l| (l.cost.map(f64::round), l.taxed))
+            .collect();
+        assert_eq!(
+            order,
+            vec![
+                (Some(110_000.0), true),
+                (Some(10_000.0), false),
+                // 55,000 of a lot of 97,500 that cost 78,000.
+                (Some(44_000.0), true),
+            ]
         );
-        let amounts = propose(&result);
+        assert!(close(sold.proceeds, 250_000.0));
+        assert!(close(sold.lots[2].part, 55_000.0 / 97_500.0));
+        // The loss of 12,500 comes off the gain of 11,000; the retirement account does not count.
+        assert!(close(sold.gain, -1_500.0));
+        assert!(close(sold.tax, 0.0));
+        assert!(close(sold.short, 0.0));
+        // More than the group holds: the rest is reported.
+        assert!(close(
+            sale(&view, &result, &[-400_000.0], 20.0).short,
+            10_000.0
+        ));
+
+        // The proposal sells enough for the purchase and the tax on the sale.
+        // Without tax 30,001 moves. Here the loss lot goes first and costs nothing.
+        assert_eq!(
+            propose(&view, &result, 20.0),
+            vec![-30_001.0, 30_001.0, 0.0]
+        );
+
+        // One lot with a gain of three quarters, taxed at 20%: 15% of what is sold goes to tax.
+        let (view, result) = held(&[
+            ("A", 30.0, 20.0, 390_000.0, &[(1.0, Some(97_500.0), "")]),
+            ("B", 30.0, 20.0, 210_000.0, &[]),
+            ("C", 40.0, 20.0, 400_000.0, &[]),
+        ]);
+        let amounts = propose(&view, &result, 20.0);
+        let sold = sale(&view, &result, &amounts, 20.0);
+        // B needs 30,001: 35,295 is sold, 5,294 of it for the tax.
+        assert!((30_001.0..=30_003.0).contains(&amounts[1]));
+        assert!((-amounts[0] - 35_296.0).abs() <= 2.0);
+        assert!((sold.tax - 5_294.0).abs() <= 1.0);
+        // What is bought is never more than the sale leaves.
+        assert!(amounts[1] <= -amounts[0] - sold.tax + 1e-6);
+        assert!(after(&result, &amounts).iter().all(|a| !a.outside));
+    }
+
+    #[test]
+    fn what_is_in_no_group_is_not_proposed_for() {
+        let mut view = portfolio();
+        view.holdings.retain(|h| !h.debt && !h.not_investable);
+        // Stocks far over its target, crypto far under, and the rest named by no group.
+        let plan = TargetPlan {
+            name: "P".into(),
+            groups: vec![
+                group("Stocks", 30.0, 10.0, &["type:Stocks"]),
+                group("Crypto", 30.0, 10.0, &["type:Crypto"]),
+            ],
+        };
+        let result = allocation(&view, &plan);
+        assert!(result.unassigned.value > 0.0);
+        let amounts = propose(&view, &result, 0.0);
         assert_eq!(amounts.len(), 2);
-        // Bought up to its band (57%): 70,001, with nothing proposed to pay for it.
-        assert_eq!(amounts, vec![70_001.0, 0.0]);
+        assert!(amounts[0] < 0.0 && amounts[1] > 0.0);
+        assert!(close(amounts.iter().sum(), 0.0));
     }
 
     #[test]
