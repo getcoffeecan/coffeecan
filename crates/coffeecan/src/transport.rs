@@ -52,7 +52,7 @@ impl UreqTransport {
         let agent = ureq::AgentBuilder::new()
             .user_agent("coffee-can (gzip)")
             .timeout_connect(std::time::Duration::from_secs(10))
-            .timeout(std::time::Duration::from_secs(60))
+            .timeout(std::time::Duration::from_secs(120))
             .build();
         Self { agent }
     }

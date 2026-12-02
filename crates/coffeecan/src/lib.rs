@@ -112,6 +112,9 @@ struct KeptLog {
     fx_end: String,
 }
 
+/// How many rows of a history tab one request asks for.
+const LOG_ROWS_AT_A_TIME: usize = 20_000;
+
 /// What the cache file holds. It is disposable: deleting it loses nothing.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Cached {
@@ -300,42 +303,24 @@ impl Engine {
     /// The values of the two history tabs, header first.
     ///
     /// The log only grows at its end, so the rows read before are kept on
-    /// the device and only the rows after them are asked for. The read
+    /// the device and only the rows after them are asked for. Each request
     /// starts on the last row kept: if that row is no longer what it was
     /// (rows deleted, sorted or changed by hand, or a tab made again), the
-    /// whole log is read. A change by hand to an earlier row is not seen
-    /// until then.
+    /// whole log is read again. A change by hand to an earlier row is not
+    /// seen until then.
+    ///
+    /// The rows come a set number at a time and are kept as they arrive, so
+    /// a long log is never one slow answer, and a read that is cut short
+    /// goes on from where it stopped the next time.
     fn read_log(
         &self,
         spreadsheet_id: &str,
         snapshots_id: i64,
         fx_id: i64,
     ) -> Result<(serde_json::Value, serde_json::Value)> {
-        let rows = |values: &serde_json::Value, sheet_id: i64| -> Vec<serde_json::Value> {
-            values["valueRanges"]
-                .as_array()
-                .and_then(|ranges| {
-                    ranges
-                        .iter()
-                        .find(|r| r["dataFilters"][0]["gridRange"]["sheetId"] == sheet_id)
-                })
-                .and_then(|r| r["valueRange"]["values"].as_array().cloned())
-                .unwrap_or_default()
-        };
-        let end = |rows: &[serde_json::Value]| rows.last().map(|r| r.to_string());
         let path = self
             .cache_path(spreadsheet_id)
             .map(|p| p.with_extension("history.json"));
-        let kept: Option<KeptLog> = path
-            .as_ref()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .and_then(|text| serde_json::from_str(&text).ok());
-        let usable = kept.filter(|k| {
-            k.snapshots_id == snapshots_id
-                && k.fx_id == fx_id
-                && !k.snapshots.is_empty()
-                && !k.fx.is_empty()
-        });
         let keep = |log: &KeptLog| {
             let Some(path) = &path else { return };
             if let Some(dir) = path.parent() {
@@ -345,46 +330,95 @@ impl Engine {
                 let _ = std::fs::write(path, text);
             }
         };
-
-        if let Some(mut log) = usable {
-            let from = [
-                (snapshots_id, log.snapshots.len() - 1),
-                (fx_id, log.fx.len() - 1),
-            ];
-            let values = self.google.values_of_sheets_from(spreadsheet_id, &from)?;
-            let (snapshots, fx) = (rows(&values, snapshots_id), rows(&values, fx_id));
-            let same = snapshots.first().map(|r| r.to_string()).as_ref()
-                == Some(&log.snapshots_end)
-                && fx.first().map(|r| r.to_string()).as_ref() == Some(&log.fx_end);
-            if same {
-                if snapshots.len() > 1 || fx.len() > 1 {
-                    log.snapshots_end = end(&snapshots).unwrap_or_default();
-                    log.fx_end = end(&fx).unwrap_or_default();
-                    log.snapshots.extend(snapshots.into_iter().skip(1));
-                    log.fx.extend(fx.into_iter().skip(1));
-                    keep(&log);
-                }
-                return Ok((log.snapshots.into(), log.fx.into()));
-            }
-        }
-
-        let values = self
-            .google
-            .values_of_sheets(spreadsheet_id, &[snapshots_id, fx_id])?;
-        let log = KeptLog {
+        let empty = || KeptLog {
             snapshots_id,
             fx_id,
-            snapshots: rows(&values, snapshots_id),
-            fx: rows(&values, fx_id),
+            snapshots: Vec::new(),
+            fx: Vec::new(),
             snapshots_end: String::new(),
             fx_end: String::new(),
         };
-        let log = KeptLog {
-            snapshots_end: end(&log.snapshots).unwrap_or_default(),
-            fx_end: end(&log.fx).unwrap_or_default(),
-            ..log
-        };
-        keep(&log);
+        let mut log = path
+            .as_ref()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|text| serde_json::from_str::<KeptLog>(&text).ok())
+            .filter(|k| k.snapshots_id == snapshots_id && k.fx_id == fx_id)
+            .unwrap_or_else(empty);
+
+        // Adds what one answer holds of a tab to the rows kept. `Ok(true)`
+        // when the tab has more; `Err` when the row the request started on
+        // is not the last one kept.
+        fn take(
+            values: &serde_json::Value,
+            sheet_id: i64,
+            kept: &mut Vec<serde_json::Value>,
+            end: &mut String,
+        ) -> std::result::Result<bool, ()> {
+            let rows = values["valueRanges"]
+                .as_array()
+                .and_then(|ranges| {
+                    ranges
+                        .iter()
+                        .find(|r| r["dataFilters"][0]["gridRange"]["sheetId"] == sheet_id)
+                })
+                .and_then(|r| r["valueRange"]["values"].as_array().cloned())
+                .unwrap_or_default();
+            let full = rows.len() >= LOG_ROWS_AT_A_TIME;
+            let overlap = usize::from(!kept.is_empty());
+            if overlap == 1 && rows.first().map(|r| r.to_string()).as_ref() != Some(&*end) {
+                return Err(());
+            }
+            if let Some(last) = rows.last() {
+                *end = last.to_string();
+            }
+            kept.extend(rows.into_iter().skip(overlap));
+            Ok(full)
+        }
+
+        let (mut more_snapshots, mut more_fx) = (true, true);
+        let mut restarts = 0;
+        while more_snapshots || more_fx {
+            let mut from = Vec::new();
+            if more_snapshots {
+                from.push((snapshots_id, log.snapshots.len().saturating_sub(1)));
+            }
+            if more_fx {
+                from.push((fx_id, log.fx.len().saturating_sub(1)));
+            }
+            let values =
+                self.google
+                    .values_of_sheets_from(spreadsheet_id, &from, LOG_ROWS_AT_A_TIME)?;
+            let before = (log.snapshots.len(), log.fx.len());
+            let taken = (|| {
+                if more_snapshots {
+                    more_snapshots = take(
+                        &values,
+                        snapshots_id,
+                        &mut log.snapshots,
+                        &mut log.snapshots_end,
+                    )?;
+                }
+                if more_fx {
+                    more_fx = take(&values, fx_id, &mut log.fx, &mut log.fx_end)?;
+                }
+                Ok::<(), ()>(())
+            })();
+            if taken.is_err() {
+                // What was kept no longer matches the sheet: read it all again.
+                restarts += 1;
+                if restarts > 2 {
+                    return Err(Error::Unexpected(
+                        "the history tabs kept changing while they were read".into(),
+                    ));
+                }
+                log = empty();
+                (more_snapshots, more_fx) = (true, true);
+                continue;
+            }
+            if (log.snapshots.len(), log.fx.len()) != before {
+                keep(&log);
+            }
+        }
         Ok((log.snapshots.into(), log.fx.into()))
     }
 
@@ -1938,7 +1972,7 @@ mod tests {
         fake.push(200, &layout_response(HISTORY_TABS));
         fake.push(200, &whole.to_string());
         let first = engine(&fake).update_history("s1").unwrap();
-        assert!(from(&fake.sent()[2]).is_null());
+        assert_eq!(from(&fake.sent()[2]), json!(0));
 
         // Then only from the last row kept, which comes back unchanged.
         let fake = Arc::new(FakeTransport::default());
@@ -1961,8 +1995,70 @@ mod tests {
         let third = engine(&fake).update_history("s1").unwrap();
         let sent = fake.sent();
         assert_eq!(sent.len(), 4);
-        assert!(from(&sent[3]).is_null());
+        assert_eq!(from(&sent[3]), json!(0));
         assert_eq!(third.history.net_worth, first.history.net_worth);
+        let _ = std::fs::remove_dir_all(&cache);
+    }
+
+    #[test]
+    fn a_long_log_is_read_a_part_at_a_time_and_goes_on_from_where_it_stopped() {
+        let cache = temp_cache("log-parts");
+        let engine =
+            |fake: &Arc<FakeTransport>| Engine::with_google(client(fake)).with_cache_dir(&cache);
+        let row = |n: usize| json!([n, format!("h{n}")]);
+        let answer = |snapshots: Vec<serde_json::Value>, fx: Option<Vec<serde_json::Value>>| {
+            let mut ranges = vec![
+                json!({"valueRange": {"values": snapshots}, "dataFilters": [{"gridRange": {"sheetId": 5}}]}),
+            ];
+            if let Some(fx) = fx {
+                ranges.push(json!({"valueRange": {"values": fx}, "dataFilters": [{"gridRange": {"sheetId": 6}}]}));
+            }
+            json!({"valueRanges": ranges}).to_string()
+        };
+        let filters = |sent: &transport::Request| -> serde_json::Value {
+            let body: serde_json::Value =
+                serde_json::from_str(sent.body.as_deref().unwrap()).unwrap();
+            body["dataFilters"].clone()
+        };
+        let first: Vec<_> = (0..LOG_ROWS_AT_A_TIME).map(row).collect();
+        let last = LOG_ROWS_AT_A_TIME - 1;
+
+        // The first part arrives, the second request fails.
+        let fake = Arc::new(FakeTransport::default());
+        fake.push(
+            200,
+            &answer(first, Some(vec![json!(["Date", "Currency", "To USD"])])),
+        );
+        fake.push(404, "{}");
+        assert!(engine(&fake).read_log("s1", 5, 6).is_err());
+        let sent = fake.sent();
+        assert_eq!(filters(&sent[0]).as_array().unwrap().len(), 2);
+        // Only the tab that has more is asked again, from the last row kept.
+        let again = filters(&sent[1]);
+        assert_eq!(again.as_array().unwrap().len(), 1);
+        assert_eq!(again[0]["gridRange"]["sheetId"], 5);
+        assert_eq!(again[0]["gridRange"]["startRowIndex"], last);
+
+        // The next read goes on from there, and does not start over.
+        let fake = Arc::new(FakeTransport::default());
+        fake.push(
+            200,
+            &answer(
+                (last..last + 6).map(row).collect(),
+                Some(vec![json!(["Date", "Currency", "To USD"])]),
+            ),
+        );
+        let (snapshots, fx) = engine(&fake).read_log("s1", 5, 6).unwrap();
+        assert_eq!(fake.sent().len(), 1);
+        assert_eq!(
+            filters(&fake.sent()[0])[0]["gridRange"]["startRowIndex"],
+            last
+        );
+        let snapshots = snapshots.as_array().unwrap();
+        assert_eq!(snapshots.len(), LOG_ROWS_AT_A_TIME + 5);
+        assert_eq!(snapshots[last], row(last));
+        assert_eq!(snapshots[last + 5], row(last + 5));
+        assert_eq!(fx.as_array().unwrap().len(), 1);
         let _ = std::fs::remove_dir_all(&cache);
     }
 
