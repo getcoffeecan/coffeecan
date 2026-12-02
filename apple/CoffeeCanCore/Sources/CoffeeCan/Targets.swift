@@ -746,7 +746,13 @@ private struct TargetLine: View {
                         Text(label).font(.ui(size: 15, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
                         Text("\(share(row.actualPct))\(row.targetPct > 0 ? " of a target \(share(row.targetPct))" : ", no target")")
                             .font(.ui(size: 12)).monospacedDigit().foregroundStyle(Ink.muted).lineLimit(1)
-                        if abs(row.rebalance) >= 0.5 {
+                        if proposing {
+                            // The amount to target is the field's grey text; here, what the amounts typed still leave.
+                            if least >= 1 {
+                                Text("needs \(row.driftPct ?? 0 < 0 ? "+" : "−")\(Format.money(least)) to be in its band")
+                                    .font(.ui(size: 12)).monospacedDigit().foregroundStyle(Ink.text).lineLimit(1)
+                            }
+                        } else if abs(row.rebalance) >= 0.5 {
                             Text("\(row.rebalance > 0 ? "Buy" : "Sell") \(Format.money(abs(row.rebalance))) to rebalance")
                                 .font(.ui(size: 12)).monospacedDigit().foregroundStyle(row.outside ? Ink.text : Ink.muted).lineLimit(1)
                         }

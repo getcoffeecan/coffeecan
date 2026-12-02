@@ -32,8 +32,13 @@ import uniffi.coffeecan.PortfolioView
 import uniffi.coffeecan.TargetGroup
 import uniffi.coffeecan.TargetPlan
 import uniffi.coffeecan.allocation
+import uniffi.coffeecan.SalePick
+import uniffi.coffeecan.SalePosition
 import uniffi.coffeecan.allocationAfter
+import uniffi.coffeecan.leastMove
 import uniffi.coffeecan.proposeRebalance
+import uniffi.coffeecan.rebalanceSale
+import uniffi.coffeecan.salePositions
 import uniffi.coffeecan.starterPlan
 
 private var groupSerial = 0L
@@ -187,17 +192,40 @@ fun Targets(model: AppModel, view: PortfolioView) {
     val result = remember(view, plan) { allocation(view, plan) }
     // While rebalancing: what is typed as the change to each group, by the group's name. A calculation only: nothing is saved.
     var proposed by remember(plan.name, Format.hidden) { mutableStateOf<Map<String, String>?>(null) }
+    // And how much to sell of each position (a holding in an account), as typed. A group with any such amount sells their sum.
+    var picked by remember(plan.name, Format.hidden) { mutableStateOf(mapOf<String, String>()) }
+    // The rate the gain on what is sold is taxed at, as typed: an estimate for planning. Kept between launches.
+    var taxRate by remember { mutableStateOf(model.remembered("rebalance_tax_rate", "")) }
+    val rate = (parseNumber(taxRate.replace("%", "")) ?: 0.0).coerceAtLeast(0.0)
     val typed = { amount: Double -> if (abs(amount) < 0.5) "" else (if (amount > 0) "+" else "") + plain(Math.rint(amount)) }
-    // Nothing typed, or what cannot be read, is no change.
-    val change = { group: String -> parseNumber((proposed?.get(group) ?: "").replace("−", "-")) ?: 0.0 }
-    val propose = { proposed = result.rows.map { it.group }.zip(proposeRebalance(result)).associate { it.first to typed(it.second) } }
-    // What the changes still have to add up to before they come to zero: left to buy (positive) or to sell (negative).
-    val left = -result.rows.sumOf { change(it.group) }
+    val number = { text: String -> parseNumber(text.replace("−", "-")) }
+    val positions = remember(view, result, proposed != null) { if (proposed == null) emptyList() else salePositions(view, result) }
+    val key = { position: SalePosition -> listOf(position.group, position.holdingId, position.account).joinToString("\u001F") }
+    // What is typed on a position, without its sign.
+    val selling = { position: SalePosition -> abs(number(picked[key(position)] ?: "") ?: 0.0) }
+    val hasPicks = { group: String -> positions.any { it.group == group && selling(it) > 0 } }
+    // The change to a group: the sum of what is sold of its positions when any is, and otherwise what is typed for the group.
+    val change = { group: String ->
+        val sold = positions.filter { it.group == group }.sumOf { selling(it) }
+        if (sold > 0) -sold else number(proposed?.get(group) ?: "") ?: 0.0
+    }
+    val propose = {
+        val amounts = proposeRebalance(result)
+        proposed = result.rows.map { it.group }.zip(amounts).associate { it.first to typed(it.second) }
+        picked = emptyMap()
+        // The groups to sell from open: which positions is the user's choice.
+        open = open + result.rows.zip(amounts).filter { it.second < 0 }.map { it.first.group }
+    }
+    val sold = remember(view, result, picked, rate, positions) {
+        rebalanceSale(view, result, positions.filter { selling(it) > 0 }.map { SalePick(it.group, it.holdingId, it.account, selling(it)) }, rate)
+    }
+    // What the sales leave, after the tax on them, that the purchases have not used (positive), or what they ask for beyond it.
+    val left = -result.rows.sumOf { change(it.group) } - sold.tax
     val afters = if (proposed == null) emptyList() else allocationAfter(result, result.rows.map { change(it.group) })
     if (view.plans.size > 1) Chips { for (other in view.plans) Chip(other.name, other.name == plan.name) { chosen = other.name; model.remember("target_plan", other.name) } }
     Row(Modifier.offset(x = (-10).dp)) {
         if (proposed != null) {
-            QuietButton("Done", strong = true) { proposed = null }
+            QuietButton("Done", strong = true) { proposed = null; picked = emptyMap() }
             QuietButton("Start again") { propose() }
         } else if (!Format.hidden && result.total > 0) {
             QuietButton("Rebalance", strong = true) { propose() }
@@ -213,29 +241,61 @@ fun Targets(model: AppModel, view: PortfolioView) {
     Hairline()
     @Composable fun line(row: AllocationRow, label: String) {
         val shown = label in open
-        val drift = row.driftPct
+        // While rebalancing the share and the drift are as they would be with the amounts typed.
+        val after = afters.getOrNull(result.rows.indexOf(row)).takeIf { row.group.isNotEmpty() }
+        val actual = after?.actualPct ?: row.actualPct
+        val drift = if (after != null) after.driftPct else row.driftPct
+        val outside = after?.outside ?: row.outside
+        // And what the group still needs to be inside its band.
+        val still = if (after == null) 0.0 else leastMove(row.copy(value = after.value, rebalance = row.rebalance - (after.value - row.value),
+                                                                  actualPct = actual, driftPct = drift, outside = outside), result.total)
+        val third = when {
+            proposed != null -> if (still >= 1) "\nneeds ${if ((drift ?: 0.0) < 0) "+" else "−"}${Format.money(still)} to be in its band" else ""
+            abs(row.rebalance) >= 0.5 -> "\n${if (row.rebalance > 0) "Buy" else "Sell"} ${Format.money(abs(row.rebalance))} to rebalance"
+            else -> ""
+        }
         Entry((if (shown) "⌄  " else "›  ") + label,
-              "${pct(row.actualPct)}${if (row.targetPct > 0) " of a target ${pct(row.targetPct)}" else ", no target"}" +
-                  if (abs(row.rebalance) >= 0.5) "\n${if (row.rebalance > 0) "Buy" else "Sell"} ${Format.money(abs(row.rebalance))} to rebalance" else "",
+              "${pct(actual)}${if (row.targetPct > 0) " of a target ${pct(row.targetPct)}" else ", no target"}" + third,
               Format.money(row.value),
               when {
                   drift != null -> "${if (drift >= 0) "+" else "−"}${Format.open(abs(drift), 1)}%"
                   row.value > 0.5 -> "no target"
                   else -> "–"
               },
-              if (drift != null && row.outside) (if (drift >= 0) Ink.up else Ink.alert) else Ink.muted, strong = true) { open = if (shown) open - label else open + label }
-        val after = afters.getOrNull(result.rows.indexOf(row))
-        if (after != null && row.group.isNotEmpty()) {
+              if (drift != null && outside) (if (drift >= 0) Ink.up else Ink.alert) else Ink.muted, strong = true) { open = if (shown) open - label else open + label }
+        if (after != null) {
             Row(Modifier.fillMaxWidth().padding(start = 22.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Field("", proposed?.get(row.group) ?: "", if (abs(row.rebalance) < 0.5) "0" else typed(row.rebalance), Modifier.width(170.dp), Typing.Number) {
-                    proposed = proposed.orEmpty() + (row.group to it)
+                if (hasPicks(row.group)) {
+                    // It sells what is typed on its positions: their sum, which is changed there.
+                    Text(typed(change(row.group)), color = Ink.text, fontSize = 16.sp, modifier = Modifier.padding(start = 12.dp, top = 12.dp, bottom = 12.dp))
+                } else {
+                    Field("", proposed?.get(row.group) ?: "", if (abs(row.rebalance) < 0.5) "0" else typed(row.rebalance), Modifier.width(170.dp), Typing.Number) {
+                        proposed = proposed.orEmpty() + (row.group to it)
+                    }
+                    // Puts what is left to place into this group.
+                    if (abs(left) >= 1) QuietButton("Fill") { proposed = proposed.orEmpty() + (row.group to typed(change(row.group) + left)) }
                 }
-                Text("then ${pct(after.actualPct)}", color = if (after.outside) Ink.alert else Ink.muted, fontSize = 13.sp)
-                // Puts what is left to place into this group.
-                if (abs(left) >= 0.5) QuietButton("Fill") { proposed = proposed.orEmpty() + (row.group to typed(change(row.group) + left)) }
             }
         }
-        if (shown) for (holding in row.holdings) {
+        if (shown && after != null) {
+            // While rebalancing a group opens to its positions, account by account: what to sell is chosen there.
+            for (position in positions.filter { it.group == row.group }) {
+                val lots = sold.lots.filter { it.group == position.group && it.holdingId == position.holdingId && it.account == position.account }
+                val gain = lots.sumOf { it.gain }
+                val over = selling(position) > position.value + 0.5
+                val outcome = when {
+                    over -> "more than it holds"
+                    lots.isEmpty() -> ""
+                    lots.any { it.cost == null } -> "cost not recorded"
+                    else -> "${if (gain < 0) "loss" else "gain"} ${Format.money(abs(gain))}"
+                }
+                Entry(position.name, position.account.ifEmpty { "No account" } + if (position.taxed) "" else " · not taxed", Format.money(position.value),
+                      outcome, if (over) Ink.alert else Ink.muted, inset = true) { model.holding = position.holdingId }
+                Row(Modifier.padding(start = 22.dp, bottom = 8.dp)) {
+                    Field("", picked[key(position)] ?: "", "Sell", Modifier.width(170.dp), Typing.Number) { picked = picked + (key(position) to it) }
+                }
+            }
+        } else if (shown) for (holding in row.holdings) {
             Entry(holding.name, if (holding.partPct < 99.95) "${pct(holding.partPct)} of it counts here" else "", Format.money(holding.value),
                   if (result.total > 0) pct(holding.value / result.total * 100) else "", inset = true) { model.holding = holding.holdingId }
             // What no group names can be left out of the plans from here.
@@ -247,12 +307,40 @@ fun Targets(model: AppModel, view: PortfolioView) {
     if (result.unassigned.value > 0.5 || result.unassigned.holdings.isNotEmpty()) line(result.unassigned, "In no group")
     Entry("Total", "Targets add up to ${pct(result.targetTotalPct)}", Format.money(result.total), strong = true)
     if (proposed != null) {
-        if (abs(left) < 0.5) Text("The changes add up to zero", color = Ink.muted, fontSize = 13.sp, modifier = Modifier.padding(bottom = 10.dp))
+        if (abs(left) < 1) Text(if (rate > 0) "The sales pay for the purchases and the tax" else "The changes add up to zero", color = Ink.muted, fontSize = 13.sp, modifier = Modifier.padding(bottom = 10.dp))
         else Text("Left to place  ${Format.signedMoney(left)}", color = Ink.alert, fontSize = 13.sp, modifier = Modifier.padding(bottom = 10.dp))
     }
     Hairline()
+    if (proposed != null) {
+        val changes = result.rows.map { change(it.group) }
+        val sales = -changes.filter { it < 0 }.sum()
+        val bought = changes.filter { it > 0 }.sum()
+        // Sales typed for a group, with no position chosen: what they would gain is not known.
+        val unchosen = (sales - sold.proceeds - sold.short).coerceAtLeast(0.0)
+        @Composable fun amount(label: String, value: String) {
+            Row(Modifier.fillMaxWidth().padding(vertical = 9.dp)) {
+                Text(label, color = Ink.text, fontSize = 14.sp, modifier = Modifier.weight(1f).padding(end = 12.dp))
+                Text(value, color = Ink.text, fontSize = 14.sp)
+            }
+        }
+        Section("Sales and tax")
+        amount("Sold", Format.money(sales))
+        amount(if (sold.gain < 0) "Loss on what is sold" else "Gain on what is sold", Format.money(abs(sold.gain)))
+        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Your tax rate on gains, %", color = Ink.text, fontSize = 14.sp, modifier = Modifier.weight(1f).padding(end = 12.dp))
+            Field("", taxRate, "0", Modifier.width(90.dp), Typing.Number) { taxRate = it; model.remember("rebalance_tax_rate", it) }
+        }
+        amount("Estimated tax", Format.money(sold.tax))
+        amount("Left for purchases", Format.money(sales - sold.tax))
+        amount("Bought", Format.money(bought))
+        Hairline()
+        Spacer(Modifier.height(8.dp))
+        if (unchosen >= 1) Text("${Format.money(unchosen)} of the sales has no position chosen: no gain is counted for it. Open the group and enter how much to sell of each position.", color = Ink.alert, fontSize = 13.sp, lineHeight = 18.sp)
+        if (sold.short >= 1) Text("${Format.money(sold.short)} is more than the positions it is typed on hold.", color = Ink.alert, fontSize = 13.sp, lineHeight = 18.sp)
+        Note("An estimate for planning: one rate on the whole gain. Of a position you choose, the lots that cost the most for what they are worth are sold first. A lot with no cost recorded counts as all gain.")
+    }
     Spacer(Modifier.height(8.dp))
-    if (proposed != null) Note("A calculation only: nothing is saved or traded. Groups beyond their band are brought back just inside it, the sales paying for the purchases, and none is taken past its target. Groups inside their band are left alone. An empty field shows, in grey, what would bring that group to target.")
+    if (proposed != null) Note("A calculation only: nothing is saved or traded. Groups beyond their band are brought back just inside it, none past its target, and nothing is bought that the sales do not pay for. Groups inside their band are left alone. Which positions to sell is yours to choose: open a group and enter amounts there. The share and the drift are as they would be with the amounts typed. An empty field of a group shows, in grey, what would bring it to target.")
     if (abs(result.targetTotalPct - 100) > 0.05) Note("The targets add up to ${pct(result.targetTotalPct)}, not 100%. Edit the plan to fix that.")
     fault?.let { Text(it, color = Ink.alert, fontSize = 13.sp) }
     if (result.unassigned.holdings.isNotEmpty()) Note("Some holdings are in no group. Edit the plan to give them one, or open “In no group” to leave them out of target plans.")
