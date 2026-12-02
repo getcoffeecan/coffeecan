@@ -22,9 +22,9 @@ CAPTIONS = {
     "1-overview": "Everything you own,\nin one private total",
     "2-privacy": "Your data stays in your own\nGoogle account. We never see it.",
     "3-holding": "See what you put in\nand what it grew to",
-    "4-performance": "Real returns, not just balances",
+    "4-performance": "Real returns,\nnot just balances",
     "5-income": "Know what income\nis coming",
-    "6-composition": "See your allocation,\nand what to rebalance",
+    "6-composition": "See how it's all split",
     "7-rental": "Property and\nprivate assets too",
     "8-review": "A gentle reminder when\nsomething needs updating",
 }
@@ -109,16 +109,21 @@ def caption(raw: pathlib.Path, out: pathlib.Path, width: int, height: int, text:
     canvas = Image.new("RGB", (width, height), GROUND)
     draw = ImageDraw.Draw(canvas)
     upright = height >= width
+    # One size of type and one height of caption for the whole set, so that every card starts at the same place:
+    # the size at which the longest line of any caption keeps its margins, and room for two lines when upright.
     size = round(width * 0.062) if upright else round(height * 0.052)
-    lines = text.split("\n") if upright else [text.replace("\n", " ")]
-    # A long line is set smaller, to keep a margin at each side.
-    while max(draw.textlength(line, font=face(size)) for line in lines) > width * 0.86:
-        size -= 2
+    every = [line for words in CAPTIONS.values() for line in (words.split("\n") if upright else [words.replace("\n", " ")])]
+    while max(draw.textlength(line, font=face(size)) for line in every) > width * 0.88:
+        size -= 1
     font = face(size)
+    lines = text.split("\n") if upright else [text.replace("\n", " ")]
     y = round(height * 0.05) if upright else round(height * 0.055)
-    for line in lines:
-        draw.text(((width - draw.textlength(line, font=font)) / 2, y), line, font=font, fill=INK)
-        y += round(size * 1.22)
+    rows = 2 if upright else 1
+    # A caption of one line sits in the middle of the two lines' height.
+    offset = round(size * 1.22) * (rows - len(lines)) // 2
+    for index, line in enumerate(lines):
+        draw.text(((width - draw.textlength(line, font=font)) / 2, y + offset + index * round(size * 1.22)), line, font=font, fill=INK)
+    y += rows * round(size * 1.22)
     top = y + round(size * 0.75)
     foot = round(height * 0.035)
 

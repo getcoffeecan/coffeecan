@@ -85,10 +85,13 @@ fun IncomePage(model: AppModel, view: PortfolioView) {
         }
 
         Spacer(Modifier.height(22.dp))
-        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(picked?.let { monthName(result.months[it]) } ?: "12 months", color = Ink.muted, fontSize = 13.sp)
-            Text(Format.money(amount(result.amounts, result.total)), color = Ink.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-            if (picked != null) Text("Tap it again for the year", color = Ink.faint, fontSize = 12.sp)
+        // The month picked on the chart. With none picked the line is empty: the year's total is the headline.
+        Row(Modifier.height(20.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            picked?.let {
+                Text(monthName(result.months[it]), color = Ink.muted, fontSize = 13.sp)
+                Text(Format.money(result.amounts.getOrNull(it)), color = Ink.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Text("Tap it again for the year", color = Ink.faint, fontSize = 12.sp)
+            }
         }
         Spacer(Modifier.height(10.dp))
         Bars(result.amounts, picked, if (shift < 0) minOf(12, -shift) else 0) { picked = if (picked == it) null else it }
