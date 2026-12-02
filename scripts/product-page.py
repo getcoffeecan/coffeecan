@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Draws the App Store product page banners from the logo and a screenshot.
+"""Draws the App Store product page banners and the Play feature graphic from the logo and a screenshot.
 
   media/store/product-page-3840x1646.png          the top of the product page
   media/store/product-page-search-3840x2560.png   search results, simpler so it reads small
+  media/store/play/feature-1024x500.png           Google Play's feature graphic
 
 Needs the logo masters (media/brand), the Mac overview screenshot
 (scripts/store-screenshots.sh) and Pillow.
@@ -76,4 +77,16 @@ width = 2500
 height = round(figures.height * width / figures.width)
 card(search, figures, width, ((3840 - width) // 2, 1300), radius=48)
 search.save(STORE / "product-page-search-3840x2560.png", optimize=True)
-print("wrote", STORE / "product-page-3840x1646.png", "and product-page-search-3840x2560.png")
+
+# Google Play's feature graphic, 1024x500: the mark beside the name and the claim. Drawn at twice the size and
+# reduced. Play can lay a play button over the middle and crops the edges, so nothing that matters is there.
+play = Image.new("RGB", (2048, 1000), GROUND)
+mark = the_mark(620)
+play.paste(mark, (470 - mark.width // 2, 190), mark)
+draw = ImageDraw.Draw(play)
+draw.text((860, 300), "Coffee Can", font=face(156, True), fill=INK)
+draw.text((866, 500), "A private net worth tracker", font=face(72), fill=SOFT)
+draw.text((866, 610), "Your data lives in your own Google Sheet.", font=face(50), fill=SOFTER)
+(STORE / "play").mkdir(exist_ok=True)
+play.resize((1024, 500), Image.LANCZOS).save(STORE / "play" / "feature-1024x500.png", optimize=True)
+print("wrote", STORE / "product-page-3840x1646.png", "product-page-search-3840x2560.png and play/feature-1024x500.png")
