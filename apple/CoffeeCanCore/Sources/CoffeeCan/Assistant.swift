@@ -339,13 +339,18 @@ struct AssistantSettings: View {
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.setString(link.setupLines, forType: .string)
                             copied = true
+                            // The word is an answer to the click, not a state: it goes back after a moment.
+                            Task {
+                                try? await Task.sleep(for: .seconds(2))
+                                copied = false
+                            }
                         }
                         .buttonStyle(QuietButtonStyle(tint: Ink.text))
                         Button("Make a new key") { link.renewSecret(); copied = false }.buttonStyle(QuietButtonStyle())
                             .help("Shuts out every assistant set up with the lines above until it is given the new ones")
                     }
                     .padding(.leading, -10)
-                    Text("In Claude: Settings, Developer, Edit Config. Coffee Can has to be open, and unlocked, for the assistant to get an answer.")
+                    Text("In the Claude app: Settings, Desktop app, Extensions, Manage, Local MCP servers, Edit config. Put the \"coffee-can\" entry inside \"mcpServers\", beside any that are there, then quit Claude and open it again. Coffee Can has to be open, and unlocked, for the assistant to get an answer.")
                         .font(.ui(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                 }
             }
