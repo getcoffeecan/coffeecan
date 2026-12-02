@@ -61,12 +61,12 @@ fun Targets(model: AppModel, view: PortfolioView) {
     var showingLeftOut by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val plan = view.plans.firstOrNull { it.name == chosen } ?: view.plans.firstOrNull()
-    // Why a holding could not be left out of, or put back into, the plans.
+    // Why a holding could not be left out of the plans. Putting one back is done from the holding itself.
     var fault by remember { mutableStateOf<String?>(null) }
-    val leave = { id: String, title: String, out: Boolean ->
+    val leaveOut = { id: String, title: String ->
         fault = null
         scope.launch {
-            runCatching { model.saveHolding(id, uniffi.coffeecan.HoldingChanges(notInvestable = out), emptyList(), emptyList(), emptyList()) }
+            runCatching { model.saveHolding(id, uniffi.coffeecan.HoldingChanges(notInvestable = true), emptyList(), emptyList(), emptyList()) }
                 .onFailure { fault = "$title was not changed: ${it.message}" }
         }
         Unit
@@ -210,7 +210,7 @@ fun Targets(model: AppModel, view: PortfolioView) {
             Entry(holding.name, if (holding.partPct < 99.95) "${pct(holding.partPct)} of it counts here" else "", Format.money(holding.value),
                   if (result.total > 0) pct(holding.value / result.total * 100) else "", inset = true) { model.holding = holding.holdingId }
             // What no group names can be left out of the plans from here.
-            if (row.group.isEmpty()) Row(Modifier.padding(start = 12.dp)) { QuietButton("Leave out of target plans") { leave(holding.holdingId, holding.name, true) } }
+            if (row.group.isEmpty()) Row(Modifier.padding(start = 12.dp)) { QuietButton("Leave out of target plans") { leaveOut(holding.holdingId, holding.name) } }
         }
         Hairline()
     }
@@ -237,10 +237,7 @@ fun Targets(model: AppModel, view: PortfolioView) {
     sum("In this plan", result.total, signed = false)
     if (abs(result.leftOut) > 0.5 || result.leftOutHoldings.isNotEmpty()) {
         Entry((if (showingLeftOut) "⌄  " else "›  ") + "Left out of target plans", figure = Format.signedMoney(result.leftOut)) { showingLeftOut = !showingLeftOut }
-        if (showingLeftOut) for (holding in result.leftOutHoldings) {
-            Entry(holding.name, figure = Format.money(holding.value), inset = true) { model.holding = holding.holdingId }
-            Row(Modifier.padding(start = 12.dp)) { QuietButton("Put back into target plans") { leave(holding.holdingId, holding.name, false) } }
-        }
+        if (showingLeftOut) for (holding in result.leftOutHoldings) Entry(holding.name, figure = Format.money(holding.value), inset = true) { model.holding = holding.holdingId }
     }
     if (result.debtsNotCounted > 0.5) sum("Debts not secured by anything", -result.debtsNotCounted)
     if (result.owedBeyondValue > 0.5) sum("Owed on property beyond what it is worth", -result.owedBeyondValue)

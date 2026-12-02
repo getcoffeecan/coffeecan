@@ -38,7 +38,7 @@ struct TargetsView: View {
     @State private var expanded: Set<String> = Set([ProcessInfo.processInfo.environment["COFFEECAN_EXPAND"]].compactMap { $0 })
     /// Whether the holdings left out of target plans are listed.
     @State private var showingLeftOut = false
-    /// Why a holding could not be left out of, or put back into, the plans.
+    /// Why a holding could not be left out of the plans.
     @State private var fault: String?
     // The plan being edited: nil when none is.
     @State private var groups: [GroupDraft]?
@@ -189,18 +189,19 @@ struct TargetsView: View {
             ForEach(row.holdings, id: \.holdingId) { holding in
                 // What no group names can be left out of the plans from here.
                 HeldLine(holding: holding, share: total > 0 ? holding.value / total * 100 : 0,
-                         aside: row.group.isEmpty ? ("Leave out of target plans", { leave(holding, out: true) }) : nil) { edit(holding.holdingId) }
+                         aside: row.group.isEmpty ? ("Leave out of target plans", { leaveOut(holding) }) : nil) { edit(holding.holdingId) }
             }
         }
     }
 
-    /// Marks a holding as left out of target plans, or puts it back.
-    private func leave(_ holding: AllocationHolding, out: Bool) {
+    /// Marks a holding as left out of target plans. Putting it back is done
+    /// from the holding itself, which is rarer and should be meant.
+    private func leaveOut(_ holding: AllocationHolding) {
         fault = nil
         Task {
             do {
                 var changes = HoldingChanges()
-                changes.notInvestable = out
+                changes.notInvestable = true
                 try await model.saveHolding(id: holding.holdingId, changes: changes, lotEdits: [], newLots: [], deleted: [])
             } catch {
                 fault = "\(holding.name) was not changed: \(error.localizedDescription)"
@@ -258,7 +259,7 @@ struct TargetsView: View {
                 .buttonStyle(.plain)
                 if showingLeftOut {
                     ForEach(result.leftOutHoldings, id: \.holdingId) { holding in
-                        HeldLine(holding: holding, share: nil, aside: ("Put back into target plans", { leave(holding, out: false) })) { edit(holding.holdingId) }
+                        HeldLine(holding: holding, share: nil) { edit(holding.holdingId) }
                     }
                 }
             }
