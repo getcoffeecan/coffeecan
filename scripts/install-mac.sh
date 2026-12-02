@@ -55,8 +55,18 @@ if ! defaults read "$ID" >/dev/null 2>&1 && defaults read CoffeeCan >/dev/null 2
   echo "took over the settings of the development run"
 fi
 
+# The app itself, not the relays an assistant has started from the same executable (Assistant.swift).
+running() { pgrep -f "^$DEST/Contents/MacOS/CoffeeCan\$" >/dev/null; }
 osascript -e "tell application id \"$ID\" to quit" >/dev/null 2>&1 || true
+# Quitting takes a moment: replacing or opening the app before it is gone fails (error -600).
+for _ in 1 2 3 4 5 6 7 8 9 10; do running || break; sleep 1; done
 rm -rf "$DEST"
 ditto "$STAGE" "$DEST"
 echo "installed $DEST ($VERSION, build $BUILD, signed by ${SIGNER:-nobody: ad hoc})"
-[ "${OPEN:-1}" = 1 ] && open "$DEST"
+if [ "${OPEN:-1}" = 1 ]; then
+  for _ in 1 2 3 4 5; do
+    open "$DEST" 2>/dev/null && sleep 2 && running && break
+    sleep 2
+  done
+  running || echo "could not open it: open $DEST by hand"
+fi
