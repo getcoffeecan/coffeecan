@@ -113,7 +113,7 @@ struct KeptLog {
 }
 
 /// How many rows of a history tab one request asks for.
-const LOG_ROWS_AT_A_TIME: usize = 20_000;
+const LOG_ROWS_AT_A_TIME: usize = 5_000;
 
 /// What the cache file holds. It is disposable: deleting it loses nothing.
 #[derive(serde::Serialize, serde::Deserialize)]

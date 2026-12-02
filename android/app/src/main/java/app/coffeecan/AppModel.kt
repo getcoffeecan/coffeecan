@@ -46,6 +46,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     /** The history could not be read this time: the page goes without its chart. */
     var historyMissing by mutableStateOf(false)
         private set
+    /** Why, in the core's own words, for the line that says so. */
+    var historyProblem by mutableStateOf("")
+        private set
     /** The page showing, one of Pages. */
     var page by mutableStateOf("Overview")
         private set
@@ -249,7 +252,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 scopeHistory()
                 if (!(frozen && view != null)) view = it.view
                 openAsked()
-            }.onFailure { historyMissing = history == null }
+            }.onFailure {
+                historyMissing = history == null
+                historyProblem = it.message.orEmpty()
+            }
         }
     }
 

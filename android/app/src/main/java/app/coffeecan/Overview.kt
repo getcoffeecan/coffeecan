@@ -159,7 +159,9 @@ fun Overview(model: AppModel, view: PortfolioView) {
             Spacer(Modifier.height(26.dp))
             val history = model.shownHistory
             if (history == null) {
-                Text(if (model.historyMissing) "The history could not be read just now." else "Reading the history", color = Ink.muted, fontSize = 13.sp, modifier = Modifier.padding(vertical = 40.dp))
+                Text(if (!model.historyMissing) "Reading the history"
+                     else if (model.historyProblem.isEmpty()) "The history could not be read just now."
+                     else "The history could not be read just now: ${model.historyProblem}", color = Ink.muted, fontSize = 13.sp, modifier = Modifier.padding(vertical = 40.dp))
             } else {
                 // The line ends at the figure in the headline: today's logged value is from the first look of the day.
                 val today = java.time.LocalDate.now().toString()
