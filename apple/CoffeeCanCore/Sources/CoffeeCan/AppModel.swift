@@ -344,12 +344,17 @@ final class AppModel: ObservableObject {
     // MARK: The portfolio
 
     func refresh(force: Bool = false) {
-        guard let core, let sheet = spreadsheet, !working else { return }
+        guard let core, let sheet = spreadsheet else { return }
+        // Something is still being read, perhaps for the profile just left: this read waits for it.
+        guard !working else { refreshWanted = true; return }
         if frozen, view != nil { return loadHistory() }
         let started = viewNumber
         run("Updating") {
             try core.sync(spreadsheetId: sheet.id, forceRefresh: force)
         } then: { synced in
+            // The profile was changed while this was reading: what came back belongs to the one that was left,
+            // and must not be put on screen under the new one's name.
+            guard sheet.id == self.spreadsheet?.id else { self.refreshWanted = true; return }
             // An edit that landed while this was reading is newer than it.
             if started == self.viewNumber {
                 self.viewNumber += 1
@@ -365,6 +370,8 @@ final class AppModel: ObservableObject {
     /// the view it brings back was read when it started: if an edit has
     /// landed since, that view is out of date and must not replace it.
     private var viewNumber = 0
+    /// A read was asked for while another was under way; it is made when that one ends.
+    private var refreshWanted = false
     /// The last edit sent, so that the next one waits for it.
     private var lastEdit: Task<Void, Never>?
 
@@ -374,6 +381,7 @@ final class AppModel: ObservableObject {
         run("Updating history") {
             try core.updateHistory(spreadsheetId: sheet.id)
         } then: { update in
+            guard sheet.id == self.spreadsheet?.id else { self.refreshWanted = true; return }
             if started == self.viewNumber, !(self.frozen && self.view != nil) { self.view = update.view }
             self.history = update.history
             if let problem = update.problem {
@@ -530,6 +538,10 @@ final class AppModel: ObservableObject {
                 // `finish` may have started the next piece of work.
                 if !self.working, let code = self.pendingCurrency {
                     self.setViewCurrency(code)
+                }
+                if !self.working, self.refreshWanted {
+                    self.refreshWanted = false
+                    self.refresh()
                 }
             }
         }

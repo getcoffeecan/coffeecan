@@ -228,6 +228,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         // Development only: PRESET="frozen=1" keeps what was read last time, so that a set of screenshots agrees to the dollar.
         if (frozen && view != null) return updateHistory()
         run({ core.sync(sheet.id, force).view }) {
+            // The profile was changed while this was reading: what came back belongs to the one that was left,
+            // and must not be put on screen under the new one's name.
+            if (spreadsheet?.id != sheet.id) return@run
             view = it
             openAsked()
             updateHistory()
