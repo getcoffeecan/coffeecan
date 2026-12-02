@@ -4,12 +4,18 @@
 #   SHEET=<spreadsheet id> scripts/play-screenshots.sh
 # SHEET takes them from another sheet the CLI can open (the demonstration sheet),
 # without changing the CLI's current one. The holdings named below are that sheet's.
+# SIZE=1840x1840 DENSITY=380 OUT=media/store/play/fold-square takes another screen's set (a foldable, a tablet);
+# ONLY="1-overview 5-composition" takes just those. CROP=150 takes that many pixels more in height and cuts them
+# off the foot: a large screen shows the launcher's taskbar there.
 # The CLI's sign-in must be valid (coffeecan auth). Look at each picture before uploading it.
 set -eu
 cd "$(dirname "$0")/.."
 SDK=${ANDROID_HOME:-$(sed -n 's/^sdk.dir=//p' android/local.properties 2>/dev/null)}
 ADB="$SDK/platform-tools/adb"
-OUT=media/store/play
+OUT=${OUT:-media/store/play}
+SIZE=${SIZE:-1080x1920}
+CROP=${CROP:-0}
+export PROFILE=${PROFILE:-Household}
 mkdir -p "$OUT"
 
 DEV="$HOME/.config/coffee-can"
@@ -29,10 +35,14 @@ EMU=$("$ADB" devices | awk '/^emulator-.*device$/ { print $1; exit }')
 was=$("$ADB" -s "$EMU" shell wm size | sed -n 's/^Physical size: //p' | tr -d '\r')
 restore() {
   "$ADB" -s "$EMU" shell wm size reset
+  "$ADB" -s "$EMU" shell wm density reset
   "$ADB" -s "$EMU" shell am broadcast -a com.android.systemui.demo -e command exit >/dev/null
 }
 trap restore EXIT
-"$ADB" -s "$EMU" shell wm size 1080x1920
+"$ADB" -s "$EMU" shell wm size "${SIZE%x*}x$(( ${SIZE#*x} + CROP ))"
+[ -z "${DENSITY:-}" ] || "$ADB" -s "$EMU" shell wm density "$DENSITY"
+# A change of size or density restarts the status bar, which would drop what is set next.
+sleep 8
 # A plain status bar: 9:41, full signal and battery, no notifications.
 "$ADB" -s "$EMU" shell settings put global sysui_demo_allowed 1
 demo() { "$ADB" -s "$EMU" shell am broadcast -a com.android.systemui.demo "$@" >/dev/null; }
@@ -52,6 +62,12 @@ SHOTS="1-overview||
 6-rental||Rental duplex
 7-review|Review|"
 echo "$SHOTS" | while IFS='|' read -r NAME PAGE HOLDING; do
+  case " ${ONLY:-$NAME} " in *" $NAME "*) ;; *) continue ;; esac
   BUILD=0 WAIT=${WAIT:-10} SHOW="$PAGE" HOLDING="$HOLDING" SHOT="$OUT/$NAME.png" ./scripts/run-android.sh </dev/null
+  [ "$CROP" = 0 ] || python3 -c "
+import sys
+from PIL import Image
+image = Image.open(sys.argv[1])
+image.crop((0, 0, image.width, image.height - int(sys.argv[2]))).save(sys.argv[1], optimize=True)" "$OUT/$NAME.png" "$CROP"
 done
 echo "was $was; wrote $OUT"

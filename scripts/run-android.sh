@@ -40,6 +40,8 @@ until [ "$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 
 for NAME in token.json credentials.json current-sheet.json; do
   "$ADB" shell "run-as com.getcoffeecan.app sh -c 'cat > files/dev/$NAME'" < "$DEV/$NAME"
 done
+# PROFILE=name names the profile in place of "Coffee Can (dev)".
+printf '%s' "${PROFILE:-}" | "$ADB" shell "run-as com.getcoffeecan.app sh -c 'cat > files/dev/profile.txt'"
 "$ADB" shell am start -n com.getcoffeecan.app/app.coffeecan.MainActivity ${SHOW:+--es show "'$SHOW'"} ${EDIT:+--es edit "'$EDIT'"} ${HOLDING:+--es holding "'$HOLDING'"} ${LICENSE:+--es license "$LICENSE"} >/dev/null
 if [ -n "${SHOT:-}" ]; then
   sleep "${WAIT:-12}"

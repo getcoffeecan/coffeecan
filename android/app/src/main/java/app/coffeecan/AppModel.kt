@@ -94,7 +94,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         if (dev.present && sheet != null) {
             development = true
             adopt(dev)
-            open(SpreadsheetRef(sheet, "Coffee Can (dev)", "https://docs.google.com/spreadsheets/d/$sheet/edit"), remember = false)
+            // A name for the profile, for screenshots (run-android.sh PROFILE=).
+            val name = File(context.filesDir, "dev/profile.txt").takeIf { it.exists() }?.readText()?.trim()?.ifEmpty { null } ?: "Coffee Can (dev)"
+            open(SpreadsheetRef(sheet, name, "https://docs.google.com/spreadsheets/d/$sheet/edit"), remember = false)
             return
         }
         // Signed in before: go straight on. Otherwise wait to be asked.
