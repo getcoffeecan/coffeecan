@@ -6,7 +6,15 @@ package app.coffeecan
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -56,8 +64,14 @@ fun Screen(model: AppModel, title: String, content: @Composable ColumnScope.() -
                 Text("≡", color = Ink.muted, fontSize = 26.sp,
                      modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { model.menu = true }.padding(horizontal = 12.dp, vertical = 2.dp))
             }
-            Text(title, color = Ink.text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).padding(start = if (Device.wide) 20.dp else 2.dp))
-            QuietButton(if (model.working) "Updating" else "Refresh") { model.refresh(force = true) }
+            Text(title, color = Ink.text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                 modifier = Modifier.weight(1f).padding(start = if (Device.wide) 20.dp else 2.dp))
+            // Fresh prices: faint, and not to be pressed again, while they are being read.
+            androidx.compose.material3.Icon(
+                Icons.Filled.Refresh, "Get fresh prices", tint = if (model.working) Ink.faint else Ink.muted,
+                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = !model.working) { model.refresh(force = true) }
+                    .padding(horizontal = 9.dp, vertical = 8.dp).size(22.dp))
+            Eye(model.hideBalances) { model.hideBalances = !model.hideBalances }
             Text("Add", color = Ink.background, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
                  modifier = Modifier.padding(start = 2.dp, end = 6.dp).clip(RoundedCornerShape(50)).background(Ink.text)
                      .clickable { if (License.readOnly) License.offering = true else model.editor = "new" }.padding(horizontal = 16.dp, vertical = 8.dp))
@@ -74,6 +88,27 @@ fun Screen(model: AppModel, title: String, content: @Composable ColumnScope.() -
             content()
             Spacer(Modifier.height(30.dp))
         }
+    }
+}
+
+/** Hides the balances, or shows them again: an eye, struck through while they are hidden. */
+@Composable
+private fun Eye(hidden: Boolean, action: () -> Unit) {
+    val ink = if (hidden) Ink.text else Ink.muted
+    Canvas(Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = if (hidden) "Show balances" else "Hide balances", onClick = action)
+               .padding(horizontal = 9.dp, vertical = 8.dp).size(22.dp)) {
+        val stroke = Stroke(1.6.dp.toPx(), cap = StrokeCap.Round)
+        val w = size.width
+        val h = size.height
+        val lid = Path().apply {
+            moveTo(w * 0.04f, h * 0.5f)
+            quadraticBezierTo(w * 0.5f, h * -0.02f, w * 0.96f, h * 0.5f)
+            quadraticBezierTo(w * 0.5f, h * 1.02f, w * 0.04f, h * 0.5f)
+            close()
+        }
+        drawPath(lid, ink, style = stroke)
+        drawCircle(ink, radius = w * 0.14f, center = Offset(w * 0.5f, h * 0.5f), style = stroke)
+        if (hidden) drawLine(ink, Offset(w * 0.14f, h * 0.9f), Offset(w * 0.86f, h * 0.1f), strokeWidth = 1.6.dp.toPx(), cap = StrokeCap.Round)
     }
 }
 

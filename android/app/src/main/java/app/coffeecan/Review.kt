@@ -122,7 +122,7 @@ private fun PaymentLine(model: AppModel, payment: ExpectedPayment) {
     Entry(payment.name, if (payment.account.isEmpty()) "$what. How much arrived?" else "${payment.account}  ·  $what", payment.currency)
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(Modifier.width(110.dp)) { Field("", amount, Format.plain(payment.amount), typing = Typing.Number) { amount = it } }
-        Box(Modifier.width(132.dp)) { Field("", date, Dates.show(payment.date), typing = Typing.Date) { date = it } }
+        Box(Modifier.width(164.dp)) { Field("", date, Dates.show(payment.date), typing = Typing.Date) { date = it } }
     }
     Row(Modifier.padding(top = 2.dp, bottom = 6.dp).offset(x = (-10).dp)) {
         QuietButton(if (working) "Saving" else "Record", strong = paid != null && on != null) {
@@ -166,7 +166,7 @@ private fun ConfirmLine(model: AppModel, payment: uniffi.coffeecan.UpcomingPayme
     Entry(payment.name, "${if (payment.kind == "call") "Capital call" else "Instalment"} planned for ${Dates.show(payment.date)}. What was paid, and when?", payment.currency)
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (!model.hideBalances) Box(Modifier.width(130.dp)) { Field("", amount, payment.amount?.let(::plain) ?: "", typing = Typing.Number) { amount = it } }
-        Box(Modifier.width(140.dp)) { Field("", date, Dates.show(payment.date), typing = Typing.Date) { date = it } }
+        Box(Modifier.width(164.dp)) { Field("", date, Dates.show(payment.date), typing = Typing.Date) { date = it } }
     }
     Row(Modifier.padding(top = 2.dp, bottom = 6.dp).offset(x = (-10).dp)) {
         QuietButton(if (working) "Saving" else "Confirm", strong = paid != null && on != null) { if (!working && paid != null && on != null) model.confirmPayment(payment, paid, on) }
