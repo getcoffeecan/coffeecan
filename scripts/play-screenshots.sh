@@ -31,9 +31,12 @@ export COFFEECAN_DEV_DIR="$DEV"
 
 # The first run builds, starts the emulator and reads the sheet. The shots after it all use that one reading
 # (PRESET frozen=1), so that their figures agree to the dollar.
-WAIT=25 SHOT="$OUT/warm.png" ./scripts/run-android.sh
+[ -n "${KEEP:-}" ] || WAIT=25 SHOT="$OUT/warm.png" ./scripts/run-android.sh
 rm -f "$OUT/warm.png"
 EMU=$("$ADB" devices | awk '/^emulator-.*device$/ { print $1; exit }')
+# That reading is kept aside and put back before each shot. KEEP=1 uses the reading already kept, so that
+# another set, or one shot taken again, agrees with the rest.
+[ -n "${KEEP:-}" ] || "$ADB" -s "$EMU" shell "run-as com.getcoffeecan.app sh -c 'rm -rf files/frozen-cache && cp -r cache/core-dev files/frozen-cache'"
 was=$("$ADB" -s "$EMU" shell wm size | sed -n 's/^Physical size: //p' | tr -d '\r')
 restore() {
   "$ADB" -s "$EMU" shell wm size reset
@@ -59,16 +62,16 @@ demo -e command network -e mobile show -e datatype none -e level 4 -e fully true
 SHOTS="1-overview|||range=All||
 2-privacy|||||1
 3-holding||VTI|||
-4-performance|Performance|||58|
-5-income|Income|||312|
-6-composition|Allocation||||
+4-performance|Performance||||
+5-income|Income||||
+6-composition|Allocation|||62|
 7-rental||Rental duplex|||
 8-review|Review||dates=us||"
 DPI=$("$ADB" -s "$EMU" shell wm density | sed -n 's/.*: //p' | tail -1 | tr -d '\r')
 mkdir -p "$OUT/raw"
 echo "$SHOTS" | while IFS='|' read -r NAME PAGE HOLDING PRESET SCROLL SIGNIN; do
   case " ${ONLY:-$NAME} " in *" $NAME "*) ;; *) continue ;; esac
-  BUILD=0 WAIT=${WAIT:-10} SHOW="$PAGE" HOLDING="$HOLDING" PRESET="frozen=1${PRESET:+;$PRESET}" SIGNIN="$SIGNIN" SCROLL="${SCROLL:+$(( SCROLL * DPI / 160 ))}" \
+  FROZEN=1 BUILD=0 WAIT=${WAIT:-10} SHOW="$PAGE" HOLDING="$HOLDING" PRESET="frozen=1${PRESET:+;$PRESET}" SIGNIN="$SIGNIN" SCROLL="${SCROLL:+$(( SCROLL * DPI / 160 ))}" \
     SHOT="$OUT/raw/$NAME.png" ./scripts/run-android.sh </dev/null
   [ "$CROP" = 0 ] || python3 -c "
 import sys

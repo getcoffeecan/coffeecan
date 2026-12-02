@@ -37,6 +37,8 @@ until [ "$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 
 # A read by the CLI first renews its token when that has run out.
 [ -x target/debug/coffeecan ] && [ "$DEV" = "$HOME/.config/coffee-can" ] && ./target/debug/coffeecan find >/dev/null 2>&1 || true
 "$ADB" shell run-as com.getcoffeecan.app rm -rf files/dev
+# FROZEN=1 puts back the reading kept by play-screenshots.sh, so that every shot of a set shows the same figures.
+[ -z "${FROZEN:-}" ] || "$ADB" shell "run-as com.getcoffeecan.app sh -c 'rm -rf cache/core-dev && cp -r files/frozen-cache cache/core-dev'"
 if [ -z "${SIGNIN:-}" ]; then
 "$ADB" shell run-as com.getcoffeecan.app mkdir -p files/dev
 for NAME in token.json credentials.json current-sheet.json; do

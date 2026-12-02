@@ -93,7 +93,8 @@ def close_up(shot: Image.Image, most: int) -> Image.Image:
     if end - start <= shot.height * 0.14 or end >= shot.height:
         return shot
     # What is in the middle is set in the middle of as much as the card shows.
-    foot = shot.height - 1
+    # From above the system's home bar.
+    foot = int(shot.height * 0.96)
     while foot > end and empty(foot):
         foot -= 1
     most = min(most, shot.height)
@@ -131,7 +132,7 @@ def caption(raw: pathlib.Path, out: pathlib.Path, width: int, height: int, text:
     shot = shot.crop((0, 0, shot.width, cut))
     if shot.width > shot.height * 0.9:
         # A wide capture's sidebar is cut wherever the page is: what is left of a row there is painted over.
-        side = shot.crop((0, 0, int(shot.width * 0.27), cut)).convert("L")
+        side = shot.crop((0, 0, int(shot.width * 0.298), cut)).convert("L")
         rows = side.tobytes()
         y = cut - 1
         while y > 0 and max(rows[y * side.width:(y + 1) * side.width]) - min(rows[y * side.width:(y + 1) * side.width]) >= 5:
