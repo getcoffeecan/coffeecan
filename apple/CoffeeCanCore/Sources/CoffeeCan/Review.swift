@@ -361,7 +361,7 @@ struct ReviewView: View {
                 // A holding in several accounts has a line for each, to enter as each statement shows it.
                 // The account comes first, so a long name loses its end and not the whole of it.
                 Text(payment.account.isEmpty ? "\(what) due in \(month). How much arrived?" : "\(payment.account)  ·  \(what) due in \(month)")
-                    .font(.ui(size: 12)).foregroundStyle(Ink.muted).lineLimit(2)
+                    .font(.ui(size: 12)).foregroundStyle(Ink.muted).lineLimit(Device.phone ? 3 : 2)
             }
             .help(payment.account.isEmpty ? "\(payment.name): \(what.lowercased()) due in \(month)"
                   : "\(payment.name) in \(payment.account): \(what.lowercased()) due in \(month)")
