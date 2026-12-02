@@ -490,13 +490,15 @@ struct HoldingEditor: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 30) {
-                    // Development only: COFFEECAN_ONLY_LOTS shows the last section alone.
-                    if ProcessInfo.processInfo.environment["COFFEECAN_ONLY_LOTS"] == nil {
+                    // Development only: COFFEECAN_ONLY_LOTS shows the lots alone.
+                    let whole = ProcessInfo.processInfo.environment["COFFEECAN_ONLY_LOTS"] == nil
+                    if whole {
                         priceSection
                         groupingSection
-                        if paysIncome { incomeSection }
                     }
+                    // Lots come before income: they are what is always filled in, and what an edit is usually for.
                     lotsSection
+                    if whole, paysIncome { incomeSection }
                     if existing != nil, !debt, !isDebt { paymentsSection }
                     if let holding = existing, !holding.debt, !holding.lots.isEmpty { saleSection(holding) }
                 }
