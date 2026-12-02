@@ -254,9 +254,22 @@ private fun ManualFields(s: EditorState) {
             named("Family home, 12 Elm Street rental")
             number("Property value", s.value, "650,000") { s.value = it }
             Currency(s)
-            if (!s.paysNothing) number("Net monthly income", s.income, "Optional, for rentals") { s.income = it }
-            Chips { Chip("Pays no income", s.paysNothing) { s.paysNothing = !s.paysNothing } }
-            Hint("The value of the whole property today, which you keep up to date yourself. Who owns it, and how much of it, is set under Details. The income is for the part you own, after costs; for land, a flip or a home you live in, pick “Pays no income” and the Income view will not ask about it. A mortgage on it is added separately as a debt.")
+            Chips {
+                Chip("Investment or rental", !s.livedIn) { s.setLivedIn(false) }
+                Chip("Home you live in", s.livedIn) { s.setLivedIn(true) }
+            }
+            if (!s.livedIn) {
+                if (!s.paysNothing) number("Net monthly income", s.income, "Optional, for rentals") { s.income = it }
+                Chips { Chip("Pays no income", s.paysNothing) { s.paysNothing = !s.paysNothing } }
+            }
+            Hint(if (s.livedIn) "The value of the whole property today, which you keep up to date yourself. Who owns it, and how much of it, is set under Details. A home you live in counts in your net worth and is left out of target plans. A mortgage on it is added separately as a debt."
+                 else "The value of the whole property today, which you keep up to date yourself. Who owns it, and how much of it, is set under Details. The income is for the part you own, after costs; for land or a flip, pick “Pays no income” and the Income view will not ask about it. A mortgage on it is added separately as a debt.")
+        }
+        Preset.Personal -> {
+            named("Watch, car, jewellery, art")
+            number("Value", s.value, "12,000") { s.value = it }
+            Currency(s)
+            Hint("What it would sell for today, which you keep up to date yourself. It counts in your net worth and is left out of target plans.")
         }
         Preset.Debt, Preset.Mortgage -> {
             val mortgage = s.preset == Preset.Mortgage
@@ -474,7 +487,7 @@ private fun LotsSection(model: AppModel, s: EditorState) {
         }
         Hint(when {
             s.isOffPlan -> "One entry for each payment: the amount, and the day it was paid or is due. A payment dated ahead waits for its day; the Review page brings it up as it nears, and afterwards asks what was actually paid and when. Until you answer it counts as paid as planned. You can also change an amount or a date here at any time. Each owner's share is a percent of the whole property; an empty share is all of it."
-            s.simpleProperty -> "When it was bought and what was paid for the part you own, which gives the gain and draws its past on the chart. Each owner's share is a percent of the whole property; an empty share is all of it."
+            s.simpleProperty -> "When it was bought and what was paid for the part you own, which gives the gain and draws its past on the chart. Each owner's share is a percent of the whole${if (s.isPersonal) "" else " property"}; an empty share is all of it."
             s.simpleDeposit -> "Optional: the account it is held in, or whose it is."
             s.simpleBank -> "Optional: whose account it is. For a business account, the business can be the owner."
             s.simpleDebt -> "Optional: when the debt started and how much it was for, which draws its past on the chart. Pick who owes it. For a debt shared between owners, each one's share is a percent of the whole; an empty share is all of it."

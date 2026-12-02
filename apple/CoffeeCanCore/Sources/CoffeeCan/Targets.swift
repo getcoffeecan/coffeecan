@@ -34,9 +34,12 @@ struct TargetsView: View {
 
     @EnvironmentObject private var model: AppModel
     @AppStorage("targetPlan") private var chosen = ""
-    @State private var expanded: Set<String> = []
+    /// Development only: COFFEECAN_EXPAND="In no group" starts with that row open.
+    @State private var expanded: Set<String> = Set([ProcessInfo.processInfo.environment["COFFEECAN_EXPAND"]].compactMap { $0 })
     /// Whether the holdings left out of target plans are listed.
     @State private var showingLeftOut = false
+    /// Why a holding could not be left out of, or put back into, the plans.
+    @State private var fault: String?
     // The plan being edited: nil when none is.
     @State private var groups: [GroupDraft]?
     @State private var name = ""
@@ -184,7 +187,23 @@ struct TargetsView: View {
         }
         if isOpen {
             ForEach(row.holdings, id: \.holdingId) { holding in
-                HeldLine(holding: holding, share: total > 0 ? holding.value / total * 100 : 0) { edit(holding.holdingId) }
+                // What no group names can be left out of the plans from here.
+                HeldLine(holding: holding, share: total > 0 ? holding.value / total * 100 : 0,
+                         aside: row.group.isEmpty ? ("Leave out of target plans", { leave(holding, out: true) }) : nil) { edit(holding.holdingId) }
+            }
+        }
+    }
+
+    /// Marks a holding as left out of target plans, or puts it back.
+    private func leave(_ holding: AllocationHolding, out: Bool) {
+        fault = nil
+        Task {
+            do {
+                var changes = HoldingChanges()
+                changes.notInvestable = out
+                try await model.saveHolding(id: holding.holdingId, changes: changes, lotEdits: [], newLots: [], deleted: [])
+            } catch {
+                fault = "\(holding.name) was not changed: \(error.localizedDescription)"
             }
         }
     }
@@ -195,7 +214,7 @@ struct TargetsView: View {
             lines.append("The targets add up to \(share(result.targetTotalPct)), not 100%. Edit the plan to fix that.")
         }
         if result.unassigned.value > 0 {
-            lines.append("Some holdings are in no group. Edit the plan to give them one, or leave them out of target plans from their own page.")
+            lines.append("Some holdings are in no group. Edit the plan to give them one, or open “In no group” to leave them out of target plans.")
         }
         lines.append("Drift is how far the actual share is from the target, as a percent of the target. Beyond the group's band it is coloured: green when over the target, red when under. To rebalance is what to buy (+) or sell (−) to be back on target.")
         lines.append("A property counts at what you own of it, its value less the mortgage on it.")
@@ -203,6 +222,9 @@ struct TargetsView: View {
             lines.append("No value today, so counted nowhere: \(result.unvalued.joined(separator: ", ")).")
         }
         return VStack(alignment: .leading, spacing: 4) {
+            if let fault {
+                Text(fault).font(.body13).foregroundStyle(Ink.alert).fixedSize(horizontal: false, vertical: true)
+            }
             ForEach(lines, id: \.self) { line in
                 Text(line).font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
             }
@@ -236,7 +258,7 @@ struct TargetsView: View {
                 .buttonStyle(.plain)
                 if showingLeftOut {
                     ForEach(result.leftOutHoldings, id: \.holdingId) { holding in
-                        HeldLine(holding: holding, share: nil) { edit(holding.holdingId) }
+                        HeldLine(holding: holding, share: nil, aside: ("Put back into target plans", { leave(holding, out: false) })) { edit(holding.holdingId) }
                     }
                 }
             }
@@ -510,10 +532,32 @@ private struct HeldLine: View {
     let holding: AllocationHolding
     /// Its share of the plan; nil for a holding that is not in it.
     let share: Double?
+    /// A second thing to do with it, beside opening it: its title and what it does.
+    var aside: (String, () -> Void)? = nil
     let action: () -> Void
     @State private var hovering = false
 
     var body: some View {
+        // Where the columns leave the end of the row empty the button goes there; otherwise under the name.
+        let beside = !Device.phone && share != nil
+        return VStack(alignment: .leading, spacing: 0) {
+            row.overlay(alignment: .trailing) {
+                if let aside, beside {
+                    Button(aside.0, action: aside.1)
+                        .buttonStyle(QuietButtonStyle())
+                        .padding(.trailing, Device.rowEdge - 10)
+                }
+            }
+            if let aside, !beside {
+                Button(aside.0, action: aside.1)
+                    .buttonStyle(QuietButtonStyle())
+                    .padding(.leading, Device.rowEdge + 16)
+                    .padding(.bottom, 4)
+            }
+        }
+    }
+
+    private var row: some View {
         Button(action: action) {
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 2) {

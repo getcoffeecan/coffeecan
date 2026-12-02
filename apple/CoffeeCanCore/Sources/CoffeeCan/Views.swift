@@ -487,7 +487,7 @@ struct PortfolioScreen: View {
             // Development only: COFFEECAN_OWNER=name narrows the app to one owner.
             if let name = ProcessInfo.processInfo.environment["COFFEECAN_OWNER"] { owner = name }
             switch ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] {
-            case "add", "bank", "deposit", "fund", "construction": editing = .new
+            case "add", "bank", "deposit", "fund", "construction", "personal", "home": editing = .new
             case "holding":
                 // Development only: COFFEECAN_HOLDING=name picks which; a stock otherwise.
                 let wanted = ProcessInfo.processInfo.environment["COFFEECAN_HOLDING"]?.lowercased()

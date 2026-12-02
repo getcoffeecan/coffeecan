@@ -94,7 +94,10 @@ enum class PriceKind(val title: String) { Market("Market price"), Manual("My own
 /** What an own-value holding is, which decides what the form asks for. */
 enum class Preset(val title: String) {
     Plain("Plain value"), Bank("Bank account"), Deposit("Deposit or CD"), Fund("Money market fund"), Bond("Bond or bill"),
-    Property("Real estate"), OffPlan("Property under construction"), PrivateFund("Private fund"), Mortgage("Mortgage"), Debt("Debt"),
+    Property("Real estate"), OffPlan("Property under construction"),
+    /** Something used and not invested in: a watch, a car, jewellery, art. Entered like a property, and left out of target plans. */
+    Personal("Personal item"),
+    PrivateFund("Private fund"), Mortgage("Mortgage"), Debt("Debt"),
 }
 
 /** What a lot's fields mean for the holding it belongs to. */
@@ -328,7 +331,22 @@ class EditorState(private val model: AppModel, target: HoldingView?) {
     val isDeposit get() = manual(Preset.Deposit)
     val isDebt get() = manual(Preset.Debt, Preset.Mortgage)
     val isMortgage get() = manual(Preset.Mortgage)
-    val isProperty get() = manual(Preset.Property)
+    /** A property, or a personal item, which is entered and saved the same way. */
+    val isProperty get() = manual(Preset.Property, Preset.Personal)
+    val isPersonal get() = manual(Preset.Personal)
+    /** A property that is a home lived in: left out of target plans, and it pays nothing. */
+    val livedIn get() = preset == Preset.Property && notInvestable && paysNothing
+
+    fun setLivedIn(home: Boolean) {
+        notInvestable = home
+        paysNothing = home
+        if (home) {
+            income = ""
+            if (subtype.isEmpty()) subtype = "Primary home"
+        } else if (subtype == "Primary home") {
+            subtype = ""
+        }
+    }
     val isBank get() = manual(Preset.Bank)
     val isFund get() = manual(Preset.Fund)
     val isPrivate get() = manual(Preset.PrivateFund)
@@ -461,6 +479,16 @@ class EditorState(private val model: AppModel, target: HoldingView?) {
             if (subtype == "Mortgage") subtype = ""
         }
         if (before == Preset.Property && next != Preset.Property && next != Preset.OffPlan && assetType == "Real estate") assetType = ""
+        if (before == Preset.Property && next != Preset.Property && subtype == "Primary home") {
+            subtype = ""
+            notInvestable = false
+            paysNothing = false
+        }
+        if (before == Preset.Personal && next != Preset.Personal) {
+            if (assetType == "Personal") assetType = ""
+            notInvestable = false
+            paysNothing = false
+        }
         if (before == Preset.OffPlan && next != Preset.OffPlan) {
             if (assetType == "Real estate" && next != Preset.Property) assetType = ""
             if (subtype == "Under construction") subtype = ""
@@ -493,6 +521,11 @@ class EditorState(private val model: AppModel, target: HoldingView?) {
                 if (next == Preset.Mortgage && subtype.isEmpty()) subtype = "Mortgage"
             }
             Preset.Property -> if (assetType.isEmpty()) assetType = "Real estate"
+            Preset.Personal -> {
+                if (assetType.isEmpty()) assetType = "Personal"
+                notInvestable = true
+                paysNothing = true
+            }
             Preset.PrivateFund -> {
                 if (assetType.isEmpty()) assetType = "Private equity"
                 if (subtype.isEmpty()) subtype = "Funds"
@@ -587,6 +620,11 @@ class EditorState(private val model: AppModel, target: HoldingView?) {
             income = if (paysNothing) "" else holding.incomeMonthly?.let(::plain) ?: ""
             propertyDate = first?.purchaseDate?.let(Dates::show) ?: ""
             propertyPaid = paidInAll
+        } else if (source == "manual" && !holding.debt && holding.assetType.equals("Personal", ignoreCase = true)) {
+            preset = Preset.Personal
+            paysNothing = true
+            propertyDate = first?.purchaseDate?.let(Dates::show) ?: ""
+            propertyPaid = paidInAll
         }
         currency = holding.currency
         assetType = holding.assetType
@@ -608,7 +646,7 @@ class EditorState(private val model: AppModel, target: HoldingView?) {
         lots.clear()
         lots += (holding.lots + holding.scheduled).map { LotDraft(it) }
         holding.offPlan?.let { if (preset == Preset.OffPlan) fillSchedule(holding, it) }
-        if (preset == Preset.Property || preset == Preset.Debt || preset == Preset.Mortgage) {
+        if (preset == Preset.Property || preset == Preset.Personal || preset == Preset.Debt || preset == Preset.Mortgage) {
             // Each entry is an owner; its quantity is the share owned.
             val alone = holding.lots.size == 1 && first?.quantity == 1.0
             if (!alone) holding.lots.forEachIndexed { index, lot ->

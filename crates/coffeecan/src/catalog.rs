@@ -78,6 +78,11 @@ pub const ASSET_TYPES: &[AssetType] = &[
         subtypes: &[],
     },
     AssetType {
+        name: "Personal",
+        debt: false,
+        subtypes: &["Vehicles", "Watches and jewellery", "Art"],
+    },
+    AssetType {
         name: "Other",
         debt: false,
         subtypes: &["Vehicles", "Collectibles"],

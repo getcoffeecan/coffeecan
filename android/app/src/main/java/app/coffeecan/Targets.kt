@@ -61,6 +61,16 @@ fun Targets(model: AppModel, view: PortfolioView) {
     var showingLeftOut by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val plan = view.plans.firstOrNull { it.name == chosen } ?: view.plans.firstOrNull()
+    // Why a holding could not be left out of, or put back into, the plans.
+    var fault by remember { mutableStateOf<String?>(null) }
+    val leave = { id: String, title: String, out: Boolean ->
+        fault = null
+        scope.launch {
+            runCatching { model.saveHolding(id, uniffi.coffeecan.HoldingChanges(notInvestable = out), emptyList(), emptyList(), emptyList()) }
+                .onFailure { fault = "$title was not changed: ${it.message}" }
+        }
+        Unit
+    }
 
     val begin = { from: TargetPlan, new: Boolean ->
         groups.clear()
@@ -199,6 +209,8 @@ fun Targets(model: AppModel, view: PortfolioView) {
         if (shown) for (holding in row.holdings) {
             Entry(holding.name, if (holding.partPct < 99.95) "${pct(holding.partPct)} of it counts here" else "", Format.money(holding.value),
                   if (result.total > 0) pct(holding.value / result.total * 100) else "", inset = true) { model.holding = holding.holdingId }
+            // What no group names can be left out of the plans from here.
+            if (row.group.isEmpty()) Row(Modifier.padding(start = 12.dp)) { QuietButton("Leave out of target plans") { leave(holding.holdingId, holding.name, true) } }
         }
         Hairline()
     }
@@ -208,7 +220,8 @@ fun Targets(model: AppModel, view: PortfolioView) {
     Hairline()
     Spacer(Modifier.height(8.dp))
     if (abs(result.targetTotalPct - 100) > 0.05) Note("The targets add up to ${pct(result.targetTotalPct)}, not 100%. Edit the plan to fix that.")
-    if (result.unassigned.holdings.isNotEmpty()) Note("Some holdings are in no group. Edit the plan to give them one, or leave them out of target plans from their own page.")
+    fault?.let { Text(it, color = Ink.alert, fontSize = 13.sp) }
+    if (result.unassigned.holdings.isNotEmpty()) Note("Some holdings are in no group. Edit the plan to give them one, or open “In no group” to leave them out of target plans.")
     Note("Drift is how far the actual share is from the target, as a percent of the target. Beyond the group's band it is coloured: green when over the target, red when under. To rebalance is what to buy or sell to be back on target.")
     Note("A property counts at what you own of it, its value less the mortgage on it.")
     if (result.unvalued.isNotEmpty()) Note("No value today, so counted nowhere: ${result.unvalued.joinToString(", ")}.")
@@ -224,7 +237,10 @@ fun Targets(model: AppModel, view: PortfolioView) {
     sum("In this plan", result.total, signed = false)
     if (abs(result.leftOut) > 0.5 || result.leftOutHoldings.isNotEmpty()) {
         Entry((if (showingLeftOut) "⌄  " else "›  ") + "Left out of target plans", figure = Format.signedMoney(result.leftOut)) { showingLeftOut = !showingLeftOut }
-        if (showingLeftOut) for (holding in result.leftOutHoldings) Entry(holding.name, figure = Format.money(holding.value), inset = true) { model.holding = holding.holdingId }
+        if (showingLeftOut) for (holding in result.leftOutHoldings) {
+            Entry(holding.name, figure = Format.money(holding.value), inset = true) { model.holding = holding.holdingId }
+            Row(Modifier.padding(start = 12.dp)) { QuietButton("Put back into target plans") { leave(holding.holdingId, holding.name, false) } }
+        }
     }
     if (result.debtsNotCounted > 0.5) sum("Debts not secured by anything", -result.debtsNotCounted)
     if (result.owedBeyondValue > 0.5) sum("Owed on property beyond what it is worth", -result.owedBeyondValue)

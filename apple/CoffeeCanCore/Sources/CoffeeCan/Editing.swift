@@ -122,6 +122,9 @@ enum ValuePreset {
     case mortgage
     /// A property owned outright or in part.
     case property
+    /// Something used and not invested in: a watch, a car, jewellery, art.
+    /// Entered like a property, and left out of target plans.
+    case personal
     /// A bank account: a balance, and perhaps an interest rate.
     case bank
     /// A CD or term deposit: an amount locked up at a rate until a date.
@@ -593,6 +596,7 @@ struct HoldingEditor: View {
                     Chip(title: "Bond or bill", selected: preset == .bond) { choose(.bond) }
                     Chip(title: "Real estate", selected: preset == .property) { choose(.property) }
                     Chip(title: "Property under construction", selected: preset == .offPlan) { choose(.offPlan) }
+                    Chip(title: "Personal item", selected: preset == .personal) { choose(.personal) }
                     Chip(title: "Private fund", selected: preset == .privateFund) { choose(.privateFund) }
                     Chip(title: "Mortgage", selected: preset == .mortgage) { choose(.mortgage) }
                     Chip(title: "Debt", selected: preset == .debt) { choose(.debt) }
@@ -665,11 +669,28 @@ struct HoldingEditor: View {
                         currencyField
                     }
                     currencyChoices
-                    if !paysNothing {
-                        Field(label: "Net monthly income", text: $income, kind: .number, prompt: "Optional, for rentals")
+                    HStack(spacing: 5) {
+                        Chip(title: "Investment or rental", selected: !livedIn) { setLivedIn(false) }
+                        Chip(title: "Home you live in", selected: livedIn) { setLivedIn(true) }
                     }
-                    Chip(title: "Pays no income", selected: paysNothing) { paysNothing.toggle() }
-                    hint("The value of the whole property today, which you keep up to date yourself. Who owns it, and how much of it, is set under Details. The income is for the part you own, after costs; for land, a flip or a home you live in, pick “Pays no income” and the Income view will not ask about it. A mortgage on it is added separately as a debt.")
+                    if !livedIn {
+                        if !paysNothing {
+                            Field(label: "Net monthly income", text: $income, kind: .number, prompt: "Optional, for rentals")
+                        }
+                        Chip(title: "Pays no income", selected: paysNothing) { paysNothing.toggle() }
+                    }
+                    hint(livedIn
+                        ? "The value of the whole property today, which you keep up to date yourself. Who owns it, and how much of it, is set under Details. A home you live in counts in your net worth and is left out of target plans. A mortgage on it is added separately as a debt."
+                        : "The value of the whole property today, which you keep up to date yourself. Who owns it, and how much of it, is set under Details. The income is for the part you own, after costs; for land or a flip, pick “Pays no income” and the Income view will not ask about it. A mortgage on it is added separately as a debt.")
+                } else if preset == .personal {
+                    Field(label: "Name", text: $name, prompt: "Watch, car, jewellery, art")
+                    alreadyHeld(matching: name)
+                    HStack(spacing: 10) {
+                        Field(label: "Value", text: $value, kind: .number, prompt: "12,000")
+                        currencyField
+                    }
+                    currencyChoices
+                    hint("What it would sell for today, which you keep up to date yourself. It counts in your net worth and is left out of target plans.")
                 } else if preset == .debt || preset == .mortgage {
                     Field(label: "Name", text: $name, prompt: preset == .mortgage ? "Mortgage on 12 Elm Street" : "Pledged asset line, car loan, credit card")
                     alreadyHeld(matching: name)
@@ -1057,7 +1078,7 @@ struct HoldingEditor: View {
             hint(isOffPlan
                 ? "One entry for each payment: the amount, and the day it was paid or is due. A payment dated ahead waits for its day; the Review page brings it up as it nears, and afterwards asks what was actually paid and when. Until you answer it counts as paid as planned. You can also change an amount or a date here at any time. Each owner's share is a percent of the whole property; an empty share is all of it."
                 : simpleProperty
-                ? "When it was bought and what was paid for the part you own, which gives the gain and draws its past on the chart. Each owner's share is a percent of the whole property; an empty share is all of it."
+                ? "When it was bought and what was paid for the part you own, which gives the gain and draws its past on the chart. Each owner's share is a percent of the whole\(isPersonal ? "" : " property"); an empty share is all of it."
                 : simpleDeposit
                 ? "Optional: the account it is held in, or whose it is."
                 : simpleBank
@@ -1167,7 +1188,22 @@ struct HoldingEditor: View {
         }
     }
 
-    private var isProperty: Bool { kind == .manual && preset == .property }
+    /// A property, or a personal item, which is entered and saved the same way.
+    private var isProperty: Bool { kind == .manual && (preset == .property || preset == .personal) }
+    private var isPersonal: Bool { kind == .manual && preset == .personal }
+    /// A property that is a home lived in: left out of target plans, and it pays nothing.
+    private var livedIn: Bool { preset == .property && notInvestable && paysNothing }
+
+    private func setLivedIn(_ home: Bool) {
+        notInvestable = home
+        paysNothing = home
+        if home {
+            income = ""
+            if subtype.isEmpty { subtype = "Primary home" }
+        } else if subtype == "Primary home" {
+            subtype = ""
+        }
+    }
     private var isBank: Bool { kind == .manual && preset == .bank }
     private var isFund: Bool { kind == .manual && preset == .fund }
     private var isPrivate: Bool { kind == .manual && preset == .privateFund }
@@ -1371,6 +1407,16 @@ struct HoldingEditor: View {
             if subtype == "Mortgage" { subtype = "" }
         }
         if before == .property, next != .property, next != .offPlan, assetType == "Real estate" { assetType = "" }
+        if before == .property, next != .property, subtype == "Primary home" {
+            subtype = ""
+            notInvestable = false
+            paysNothing = false
+        }
+        if before == .personal, next != .personal {
+            if assetType == "Personal" { assetType = "" }
+            notInvestable = false
+            paysNothing = false
+        }
         if before == .offPlan, next != .offPlan {
             if assetType == "Real estate", next != .property { assetType = "" }
             if subtype == "Under construction" { subtype = "" }
@@ -1402,6 +1448,10 @@ struct HoldingEditor: View {
             if next == .mortgage, subtype.isEmpty { subtype = "Mortgage" }
         case .property:
             if assetType.isEmpty { assetType = "Real estate" }
+        case .personal:
+            if assetType.isEmpty { assetType = "Personal" }
+            notInvestable = true
+            paysNothing = true
         case .privateFund:
             if assetType.isEmpty { assetType = "Private equity" }
             if subtype.isEmpty { subtype = "Funds" }
@@ -1583,6 +1633,15 @@ struct HoldingEditor: View {
                 kind = .manual
                 choose(.fund)
             }
+            if ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] == "personal" {
+                kind = .manual
+                choose(.personal)
+            }
+            if ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] == "home" {
+                kind = .manual
+                choose(.property)
+                setLivedIn(true)
+            }
             if ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] == "construction" {
                 kind = .manual
                 choose(.offPlan)
@@ -1654,6 +1713,12 @@ struct HoldingEditor: View {
             propertyDate = holding.lots.first?.purchaseDate.map(Dates.show) ?? ""
             let costs = holding.lots.compactMap(\.costBasis)
             propertyPaid = !costs.isEmpty && costs.count == holding.lots.count ? plain(costs.reduce(0, +)) : ""
+        } else if holding.priceSource == "manual", !holding.debt, holding.assetType.caseInsensitiveCompare("Personal") == .orderedSame {
+            preset = .personal
+            paysNothing = true
+            propertyDate = holding.lots.first?.purchaseDate.map(Dates.show) ?? ""
+            let costs = holding.lots.compactMap(\.costBasis)
+            propertyPaid = !costs.isEmpty && costs.count == holding.lots.count ? plain(costs.reduce(0, +)) : ""
         } else {
             preset = .plain
         }
@@ -1675,7 +1740,7 @@ struct HoldingEditor: View {
         // With them, for a private fund, the calls entered ahead of their date.
         lots = (holding.lots + holding.scheduled).map(LotDraft.init)
         if let plan = holding.offPlan, preset == .offPlan { fillSchedule(from: holding, plan: plan) }
-        if preset == .property || preset == .debt || preset == .mortgage {
+        if preset == .property || preset == .personal || preset == .debt || preset == .mortgage {
             // Each entry is an owner; its quantity is the share owned.
             let alone = holding.lots.count == 1 && holding.lots[0].quantity == 1
             for index in lots.indices where !alone {
