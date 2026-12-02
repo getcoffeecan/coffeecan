@@ -176,7 +176,7 @@ struct ReviewView: View {
                 }
                 .frame(width: Device.phone ? nil : 260, height: 4)
             }
-            Text(total == 0 || !introSeen
+            Text(total == 0 || !(introSeen || Device.development)
                  ? "Prices from the market look after themselves. What you type by hand, a balance, a property's value, a private fund, comes back here when it has not been updated for a while: balances after about a month, other values after about three. Type the new figure, or say there is no change."
                  : "Update what you entered by hand, or mark it unchanged.")
                 .font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
@@ -291,7 +291,7 @@ struct ReviewView: View {
             }
             Field(label: "", text: Binding(get: { paidDate[key] ?? Dates.show(payment.date) }, set: { paidDate[key] = $0 }),
                   kind: .date, prompt: Dates.show(payment.date))
-                .frame(width: Device.phone ? 124 : 112)
+                .frame(width: Device.phone ? 148 : 136)  // room for the calendar beside a whole date
             if Device.phone { Spacer(minLength: 0) }
             Button(working ? "Saving" : "Confirm") { confirm(payment) }
                 .buttonStyle(QuietButtonStyle(tint: Ink.text)).disabled(working)
@@ -381,7 +381,7 @@ struct ReviewView: View {
             }
             Field(label: "", text: Binding(get: { paidDate[payment.key] ?? Dates.show(payment.date) }, set: { paidDate[payment.key] = $0 }),
                   kind: .date, prompt: Dates.show(payment.date))
-                .frame(width: Device.phone ? 124 : 112)
+                .frame(width: Device.phone ? 148 : 136)  // room for the calendar beside a whole date
             if Device.phone { Spacer(minLength: 0) }
             Button(working ? "Saving" : "Record") { record(payment) }
                 .buttonStyle(QuietButtonStyle(tint: Ink.text)).disabled(working)

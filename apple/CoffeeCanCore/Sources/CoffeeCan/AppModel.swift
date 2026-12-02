@@ -102,6 +102,8 @@ final class AppModel: ObservableObject {
 
     /// Running on the CLI's token (`COFFEECAN_DEV=1`): nothing is remembered.
     private var development = false
+    /// Development only: the portfolio on screen is the one read earlier, and is not read again.
+    private var frozen = false
 
     private let defaults = UserDefaults.standard
     private let spreadsheetKey = "spreadsheet"
@@ -214,6 +216,15 @@ final class AppModel: ObservableObject {
         guard environment["COFFEECAN_DEV"] == "1" else { return false }
         let tokens = DevTokens()
         guard let id = tokens.currentSpreadsheetID() else { return false }
+        // COFFEECAN_FROZEN=<folder> starts from the reading kept in that folder and keeps to it, so that a set of
+        // screenshots, on any platform, agrees to the dollar (scripts/store-screenshots.sh).
+        if let kept = environment["COFFEECAN_FROZEN"], FileManager.default.fileExists(atPath: kept) {
+            let own = cacheDirectory + "-dev"
+            try? FileManager.default.removeItem(atPath: own)
+            try? FileManager.default.createDirectory(atPath: (own as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            try? FileManager.default.copyItem(atPath: kept, toPath: own)
+            frozen = true
+        }
         core = CoffeeCan(cacheDir: cacheDirectory + "-dev", tokens: tokens)
         account = "development"
         development = true
@@ -334,6 +345,7 @@ final class AppModel: ObservableObject {
 
     func refresh(force: Bool = false) {
         guard let core, let sheet = spreadsheet, !working else { return }
+        if frozen, view != nil { return loadHistory() }
         let started = viewNumber
         run("Updating") {
             try core.sync(spreadsheetId: sheet.id, forceRefresh: force)
@@ -362,7 +374,7 @@ final class AppModel: ObservableObject {
         run("Updating history") {
             try core.updateHistory(spreadsheetId: sheet.id)
         } then: { update in
-            if started == self.viewNumber { self.view = update.view }
+            if started == self.viewNumber, !(self.frozen && self.view != nil) { self.view = update.view }
             self.history = update.history
             if let problem = update.problem {
                 self.status = "History is incomplete: \(problem)"

@@ -345,7 +345,8 @@ struct PortfolioScreen: View {
     @State private var editing: EditorTarget?
     @State private var showingAccount = false
     @State private var showingNotices = false
-    @State private var range = ChartRange.year
+    /// Development only: COFFEECAN_RANGE=All starts the chart on that range.
+    @State private var range = ChartRange(rawValue: ProcessInfo.processInfo.environment["COFFEECAN_RANGE"] ?? "") ?? .year
     /// The owner the whole screen is narrowed to, or nil for everyone.
     @State private var owner: String?
     @State private var showingAccounts = false

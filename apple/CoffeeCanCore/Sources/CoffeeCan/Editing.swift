@@ -999,12 +999,12 @@ struct HoldingEditor: View {
             Eyebrow(simpleEntry ? "Details" : isGold ? "Items" : isFund ? "Details" : isPrivate ? "Capital calls" : isOffPlan ? "Payment schedule" : "Lots")
             if simpleProperty {
                 HStack(spacing: 8) {
-                    Field(label: "Purchased", text: $propertyDate, kind: .date, prompt: Dates.show("2019-06-01")).frame(width: 130)
+                    Field(label: "Purchased", text: $propertyDate, kind: .date, prompt: Dates.show("2019-06-01")).frame(width: 154)
                     Field(label: costCurrency.isEmpty ? "What you paid" : "What you paid, \(costCurrency)", text: $propertyPaid, kind: .number, prompt: "In total, for the part you own")
                 }
             } else if simpleDebt {
                 HStack(spacing: 8) {
-                    Field(label: "Started", text: $propertyDate, kind: .date, prompt: Dates.show("2021-06-01")).frame(width: 130)
+                    Field(label: "Started", text: $propertyDate, kind: .date, prompt: Dates.show("2021-06-01")).frame(width: 154)
                     Field(label: costCurrency.isEmpty ? "Original amount" : "Original amount, \(costCurrency)", text: $propertyPaid, kind: .number, prompt: "Optional")
                 }
             }
@@ -1970,7 +1970,7 @@ struct HoldingEditor: View {
                 .buttonStyle(QuietButtonStyle()).padding(.leading, -10)
             } else {
                 HStack(spacing: 10) {
-                    Field(label: "Sale date", text: $saleDate, kind: .date, prompt: Dates.show("2026-11-20")).frame(width: 130)
+                    Field(label: "Sale date", text: $saleDate, kind: .date, prompt: Dates.show("2026-11-20")).frame(width: 154)
                     if sellsByUnit {
                         Field(label: costCurrency.isEmpty ? "Price per unit" : "Price per unit, \(costCurrency)", text: $salePrice, kind: .number, prompt: "Or the total")
                     }
@@ -2197,7 +2197,7 @@ struct LotEditor: View {
             Field(label: "Troy ounces of pure gold", text: $lot.quantity, kind: .number, prompt: "1")
         }
         HStack(alignment: .bottom, spacing: 8) {
-            Field(label: "Bought", text: $lot.date, kind: .date, prompt: Dates.show("2024-03-15")).frame(width: 120)
+            Field(label: "Bought", text: $lot.date, kind: .date, prompt: Dates.show("2024-03-15")).frame(width: 144)
             Field(label: currency.isEmpty ? "Total cost" : "Total cost, \(currency)", text: $lot.cost, kind: .number, prompt: "Optional")
         }
         if weighed, let ounces = goldDraft.fineOunces {
@@ -2242,7 +2242,7 @@ struct LotEditor: View {
                 if style == .bank || style == .gold {
                     EmptyView()
                 } else if style == .debt {
-                    Field(label: "Started", text: $lot.date, kind: .date, prompt: Dates.show("2021-06-01")).frame(width: 130)
+                    Field(label: "Started", text: $lot.date, kind: .date, prompt: Dates.show("2021-06-01")).frame(width: 154)
                     Field(label: currency.isEmpty ? "Original amount" : "Original amount, \(currency)", text: $lot.cost, kind: .number, prompt: "Optional")
                 } else if style == .property {
                     Field(label: "Share %", text: $lot.share, kind: .percent, prompt: "100").frame(width: 96)
@@ -2257,7 +2257,7 @@ struct LotEditor: View {
                     }
                 } else if style == .instalment || style == .fee {
                     Field(label: currency.isEmpty ? "Amount" : "Amount, \(currency)", text: $lot.cost, kind: .number, prompt: style == .fee ? "40,000" : "100,000")
-                    Field(label: "Date", text: $lot.date, kind: .date, prompt: Dates.show("2027-06-01")).frame(width: 124)
+                    Field(label: "Date", text: $lot.date, kind: .date, prompt: Dates.show("2027-06-01")).frame(width: 148)
                     Field(label: "What for", text: $lot.note, prompt: style == .fee ? "Registration" : "Deposit").frame(width: Device.phone ? 84 : 110)
                     if removable {
                         Button(action: remove) {
@@ -2268,7 +2268,7 @@ struct LotEditor: View {
                         .help(style == .fee ? "Remove this fee" : "Remove this payment")
                     }
                 } else if style == .call {
-                    Field(label: "Called on", text: $lot.date, kind: .date, prompt: Dates.show("2024-03-15")).frame(width: 130)
+                    Field(label: "Called on", text: $lot.date, kind: .date, prompt: Dates.show("2024-03-15")).frame(width: 154)
                     Field(label: currency.isEmpty ? "Amount paid" : "Amount paid, \(currency)", text: $lot.cost, kind: .number, prompt: "100,000")
                     if removable {
                         Button(action: remove) {
@@ -2280,7 +2280,7 @@ struct LotEditor: View {
                     }
                 } else if style == .fund {
                     Field(label: "Shares", text: $lot.quantity, kind: .number, prompt: "12,000")
-                    Field(label: "Held since", text: $lot.date, kind: .date, prompt: "Optional").frame(width: 130)
+                    Field(label: "Held since", text: $lot.date, kind: .date, prompt: "Optional").frame(width: 154)
                     if removable {
                         Button(action: remove) {
                             Image(systemName: "minus").font(.ui(size: 11, weight: .bold)).frame(width: 8, height: 14)
@@ -2292,7 +2292,7 @@ struct LotEditor: View {
                 } else {
                     Field(label: style == .face ? "Face amount" : "Quantity", text: $lot.quantity, kind: .number,
                           prompt: style == .face ? "10,000" : "1").frame(width: 96)
-                    Field(label: "Bought", text: $lot.date, kind: .date, prompt: Dates.show("2024-03-15")).frame(width: 120)
+                    Field(label: "Bought", text: $lot.date, kind: .date, prompt: Dates.show("2024-03-15")).frame(width: 144)
                     Field(label: currency.isEmpty ? "Total cost" : "Total cost, \(currency)", text: $lot.cost, kind: .number, prompt: "Optional")
                     Button(action: remove) {
                         Image(systemName: "minus").font(.ui(size: 11, weight: .bold)).frame(width: 8, height: 14)

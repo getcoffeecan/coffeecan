@@ -39,22 +39,49 @@ def face(size: int) -> ImageFont.FreeTypeFont:
     return font
 
 
+def flat(raw: pathlib.Path) -> Image.Image:
+    """The capture with nothing see-through: a Mac window comes with clear corners."""
+    image = Image.open(raw).convert("RGBA")
+    ground = Image.new("RGBA", image.size, image.getpixel((image.width // 2, 6)))
+    return Image.alpha_composite(ground, image).convert("RGB")
+
+
+def sidebar(shot: Image.Image) -> int:
+    """Where a sidebar ends, in pixels from the left, or 0 when the capture has none: the first upright line
+    that runs unbroken down the middle of the capture, a little way in from the left."""
+    grey = shot.convert("L")
+    top, foot = int(shot.height * 0.25), int(shot.height * 0.75)
+    for x in range(int(shot.width * 0.12), int(shot.width * 0.36)):
+        column = grey.crop((x, top, x + 1, foot)).tobytes()
+        before = grey.crop((x - 3, top, x - 2, foot)).tobytes()
+        if max(column) - min(column) < 4 and abs(column[0] - before[0]) >= 4 and max(before) - min(before) < 60:
+            return x + 2
+    return 0
+
+
 def clean_cut(shot: Image.Image, most: int) -> int:
-    """Where to end the capture, at or above `most`: in the tallest band of empty ground near the foot, so
-    that it ends between two sections and not mid-row."""
+    """Where to end the capture, at or above `most`: in a band of empty ground near the foot, so that it ends
+    between two sections and not mid-row."""
     most = min(most, shot.height)
-    # A wide capture has a sidebar at the left with rows of its own: there the page alone is judged.
-    left = int(shot.width * 0.42) if shot.width > shot.height * 0.9 else int(shot.width * 0.04)
+    # A sidebar has rows of its own: the page alone is judged.
+    left = sidebar(shot) or int(shot.width * 0.04)
     strip = shot.crop((left, 0, shot.width - int(shot.width * 0.04), most)).convert("L")
     width = strip.width
     data = strip.tobytes()
 
-    def empty(y: int) -> bool:
+    def spread(y: int) -> int:
         row = data[y * width:(y + 1) * width]
-        return max(row) - min(row) < 5
+        return max(row) - min(row)
+
+    # A row with nothing on it, or the faint rule between two rows of a list: a line a pixel or two tall with
+    # empty ground just above and just below it.
+    def empty(y: int) -> bool:
+        if spread(y) < 5:
+            return True
+        return spread(y) < 40 and 4 <= y < most - 4 and spread(y - 4) < 5 and spread(y + 4) < 5
 
     least = max(10, shot.width // 100)
-    decent = shot.width // 45
+    decent = min(shot.width // 45, 32)
     bands = []
     y = most - 1
     while y > most * 0.74:
@@ -127,7 +154,7 @@ def caption(raw: pathlib.Path, out: pathlib.Path, width: int, height: int, text:
     top = y + round(size * 0.75)
     foot = round(height * 0.035)
 
-    shot = Image.open(raw).convert("RGB")
+    shot = flat(raw)
     card_width = round(width * (0.86 if upright else 0.84))
     scale = card_width / shot.width
     most = int((height - top - foot) / scale)
@@ -135,9 +162,10 @@ def caption(raw: pathlib.Path, out: pathlib.Path, width: int, height: int, text:
     cut = centred.height if centred is not shot else clean_cut(shot, most)
     shot = centred
     shot = shot.crop((0, 0, shot.width, cut))
-    if shot.width > shot.height * 0.9:
-        # A wide capture's sidebar is cut wherever the page is: what is left of a row there is painted over.
-        side = shot.crop((0, 0, int(shot.width * 0.298), cut)).convert("L")
+    edge = sidebar(shot)
+    if edge:
+        # The sidebar is cut wherever the page is: what is left of a row there is painted over.
+        side = shot.crop((0, 0, edge - 4, cut)).convert("L")
         rows = side.tobytes()
         y = cut - 1
         while y > 0 and max(rows[y * side.width:(y + 1) * side.width]) - min(rows[y * side.width:(y + 1) * side.width]) >= 5:
