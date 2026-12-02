@@ -312,7 +312,7 @@ struct TargetsView: View {
     private func notes(_ result: Allocation) -> some View {
         var lines: [String] = []
         if proposed != nil {
-            lines.append("A calculation only: nothing is saved or traded. Groups beyond their band go back to target, and what that leaves over goes to as few of the others as it takes. An empty field shows, in grey, what would bring that group to target.")
+            lines.append("A calculation only: nothing is saved or traded. Groups beyond their band are brought back just inside it, the sales paying for the purchases, and none is taken past its target. Groups inside their band are left alone. An empty field shows, in grey, what would bring that group to target.")
         }
         if abs(result.targetTotalPct - 100) >= 0.05 {
             lines.append("The targets add up to \(share(result.targetTotalPct)), not 100%. Edit the plan to fix that.")

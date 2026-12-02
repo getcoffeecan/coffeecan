@@ -252,7 +252,7 @@ fun Targets(model: AppModel, view: PortfolioView) {
     }
     Hairline()
     Spacer(Modifier.height(8.dp))
-    if (proposed != null) Note("A calculation only: nothing is saved or traded. Groups beyond their band go back to target, and what that leaves over goes to as few of the others as it takes. An empty field shows, in grey, what would bring that group to target.")
+    if (proposed != null) Note("A calculation only: nothing is saved or traded. Groups beyond their band are brought back just inside it, the sales paying for the purchases, and none is taken past its target. Groups inside their band are left alone. An empty field shows, in grey, what would bring that group to target.")
     if (abs(result.targetTotalPct - 100) > 0.05) Note("The targets add up to ${pct(result.targetTotalPct)}, not 100%. Edit the plan to fix that.")
     fault?.let { Text(it, color = Ink.alert, fontSize = 13.sp) }
     if (result.unassigned.holdings.isNotEmpty()) Note("Some holdings are in no group. Edit the plan to give them one, or open “In no group” to leave them out of target plans.")

@@ -425,43 +425,82 @@ pub struct AllocationAfter {
     pub outside: bool,
 }
 
-/// Changes that bring the plan back inside its bands with as few groups
-/// touched as possible: what to buy (positive) or sell (negative) of each
-/// group, one amount for each of `result.rows` in order, in whole units.
+/// The least change that brings the plan back inside its bands: what to
+/// buy (positive) or sell (negative) of each group, one amount for each of
+/// `result.rows` in order, in whole units.
 ///
-/// A group beyond its band goes back to its target. What that leaves over
-/// (the purchases and the sales seldom match) goes to the groups inside
-/// their bands that are furthest from target on the other side, the largest
-/// gap first and none past its own target, so that the amounts add up to
-/// zero. Where they cannot (holdings in no group, or targets that do not
-/// add up to 100%), the rest is left for the user to place. Holdings in no
-/// group are not proposed for: the plan does not say what they are.
+/// Living inside the bands is the norm, so nothing aims at the targets:
+///
+/// - A group inside its band is never touched, however far from target.
+///   Selling it would be a sale (and a tax bill) the plan did not ask for.
+/// - A group beyond its band has to move at least to the edge of the band,
+///   and may move as far as its target, no further.
+/// - The sales pay for the purchases. Each side moves as much as it takes
+///   to bring every group of both sides inside its band, as far as the
+///   other side's room to its targets allows.
+/// - Where one side cannot take all of it (nothing is beyond its band on
+///   the other side, or not by enough), each group is still brought inside
+///   its band and the amounts do not add up to zero: the rest is for the
+///   user to place, with new money or from a group of their choosing.
+///
+/// Holdings in no group are not proposed for: the plan does not say what
+/// they are.
 pub fn propose(result: &Allocation) -> Vec<f64> {
     let rows = &result.rows;
-    let mut amounts: Vec<f64> = rows
-        .iter()
-        .map(|r| if r.outside { r.rebalance } else { 0.0 })
-        .collect();
-    // What the groups inside their bands have to take: the opposite of what
-    // the others add up to.
-    let mut left = -amounts.iter().sum::<f64>();
-    let mut inside: Vec<usize> = (0..rows.len())
-        .filter(|i| !rows[*i].outside && rows[*i].rebalance * left > 0.0)
-        .collect();
-    inside.sort_by(|a, b| {
-        rows[*b]
-            .rebalance
-            .abs()
-            .total_cmp(&rows[*a].rebalance.abs())
-    });
-    for index in inside {
-        if left.abs() < 0.5 {
-            break;
+    // For each group beyond its band: the least it has to move to be inside
+    // it again (with a unit to spare, so that rounding does not leave it on
+    // the wrong side), and the most, which takes it to target. Signed like
+    // `rebalance`.
+    let reach = |row: &AllocationRow| -> Option<(f64, f64)> {
+        if !row.outside || row.target_pct <= 0.0 || result.total <= 0.0 {
+            return None;
         }
-        let take = left.abs().min(rows[index].rebalance.abs()) * left.signum();
-        amounts[index] = take;
-        left -= take;
-    }
+        let most = row.rebalance;
+        let side = most.signum();
+        // Over target, it is sold down to the upper edge; under, bought up to the lower one.
+        let edge = row.target_pct * (1.0 - side * row.band_pct / 100.0) / 100.0 * result.total;
+        let least = ((edge - row.value).abs().ceil() + 1.0).min(most.abs());
+        Some((least * side, most))
+    };
+    let reaches: Vec<Option<(f64, f64)>> = rows.iter().map(reach).collect();
+    let side = |sign: f64| -> (f64, f64) {
+        reaches
+            .iter()
+            .flatten()
+            .filter(|(_, most)| most * sign > 0.0)
+            .fold((0.0, 0.0), |sum, (least, most)| {
+                (sum.0 + least.abs(), sum.1 + most.abs())
+            })
+    };
+    let (buy_least, buy_most) = side(1.0);
+    let (sell_least, sell_most) = side(-1.0);
+    // What both sides would move if each could follow the other.
+    let wanted = buy_least.max(sell_least);
+    let moved = |least: f64, most: f64| wanted.min(most).max(least);
+    let (bought, sold) = (moved(buy_least, buy_most), moved(sell_least, sell_most));
+
+    let mut amounts: Vec<f64> = reaches
+        .iter()
+        .map(|reach| {
+            let Some((least, most)) = reach else {
+                return 0.0;
+            };
+            let (total, side_least, side_most) = if *most > 0.0 {
+                (bought, buy_least, buy_most)
+            } else {
+                (sold, sell_least, sell_most)
+            };
+            // Every group its least, and of what its side moves beyond that,
+            // a part in proportion to its room up to target.
+            let room = side_most - side_least;
+            let extra = if room > 0.0 {
+                (total - side_least) / room
+            } else {
+                0.0
+            };
+            least + (most - least) * extra
+        })
+        .collect();
     // Whole units, and still zero in all when it was: the largest amount
     // carries what the rounding leaves.
     let exact: f64 = amounts.iter().sum();
@@ -741,37 +780,66 @@ mod tests {
     }
 
     #[test]
-    fn a_proposal_moves_what_is_beyond_its_band_and_as_little_else_as_it_can() {
-        // Of 1,000,000: the first is 100,000 over (50% against 40%, band 20%),
-        // the others are under and inside their bands by 60,000, 30,000 and 10,000.
+    fn a_proposal_brings_groups_inside_their_bands_and_leaves_the_rest_alone() {
+        // Isaac's case, of 1,000,000. Stocks 8% over a target of 50, inside its
+        // band of 20. Gold at 0.8 against 10 (92% under). Cash at 17 against 10
+        // (70% over). The rest, 28.2 against 30, is inside its band.
         let result = standing(
             &[
-                (40.0, 20.0, 500_000.0),
-                (30.0, 25.0, 240_000.0),
-                (20.0, 20.0, 170_000.0),
-                (10.0, 20.0, 90_000.0),
+                (50.0, 20.0, 540_000.0),
+                (10.0, 20.0, 8_000.0),
+                (10.0, 20.0, 170_000.0),
+                (30.0, 20.0, 282_000.0),
             ],
             0.0,
         );
-        assert!(result.rows[0].outside);
-        assert!(result.rows[1..].iter().all(|r| !r.outside));
+        assert!(!result.rows[0].outside && !result.rows[3].outside);
+        assert!(result.rows[1].outside && result.rows[2].outside);
         let amounts = propose(&result);
-        // The one beyond its band goes to target; the two largest gaps take
-        // it, the largest in full, and the smallest is left alone.
-        assert_eq!(amounts, vec![-100_000.0, 60_000.0, 30_000.0, 10_000.0]);
-        assert!(close(amounts.iter().sum(), 0.0));
+        // Stocks are not sold, and nothing inside its band is touched.
+        assert_eq!((amounts[0], amounts[3]), (0.0, 0.0));
+        // Gold needs 72,000 to reach its band (80,000); cash has only 70,000
+        // to its target, and gives that. Gold is still brought inside its
+        // band, and the 2,001 that cash could not pay is left to place.
+        assert_eq!(amounts[2], -70_000.0);
+        assert_eq!(amounts[1], 72_001.0);
+        let then = after(&result, &amounts);
+        assert!(!then[1].outside && !then[2].outside);
+        // Neither is taken past its target.
+        assert!(then[1].actual_pct < 10.0 && then[2].actual_pct >= 10.0);
+    }
 
-        // With less to place, fewer groups are touched.
+    #[test]
+    fn a_proposal_moves_no_more_than_the_bands_ask_for() {
+        // Of 1,000,000: the first is 30% over 30 (band 20), the second 30%
+        // under 30 (band 20), the third on its target of 40.
         let result = standing(
             &[
-                (40.0, 5.0, 440_000.0),
-                (30.0, 25.0, 260_000.0),
-                (20.0, 20.0, 200_000.0),
-                (10.0, 20.0, 100_000.0),
+                (30.0, 20.0, 390_000.0),
+                (30.0, 20.0, 210_000.0),
+                (40.0, 20.0, 400_000.0),
             ],
             0.0,
         );
-        assert_eq!(propose(&result), vec![-40_000.0, 40_000.0, 0.0, 0.0]);
+        let amounts = propose(&result);
+        // Each is 30,000 beyond its band and 90,000 from target: 30,001 moves, not 90,000.
+        assert_eq!(amounts, vec![-30_001.0, 30_001.0, 0.0]);
+        let then = after(&result, &amounts);
+        assert!(then.iter().all(|a| !a.outside));
+
+        // One needs more than the other: the larger need is what moves, and
+        // the other goes further inside its band, towards its target.
+        let result = standing(
+            &[
+                (30.0, 20.0, 420_000.0),
+                (30.0, 20.0, 230_000.0),
+                (40.0, 20.0, 350_000.0),
+            ],
+            0.0,
+        );
+        let amounts = propose(&result);
+        assert_eq!(amounts, vec![-60_001.0, 60_001.0, 0.0]);
+        assert!(after(&result, &amounts).iter().all(|a| !a.outside));
 
         // Nothing beyond its band: nothing is proposed, however uneven.
         let result = standing(&[(50.0, 20.0, 540_000.0), (50.0, 20.0, 460_000.0)], 0.0);
@@ -779,30 +847,25 @@ mod tests {
     }
 
     #[test]
-    fn a_proposal_adds_up_to_zero_in_whole_units_and_shows_where_it_leads() {
+    fn a_proposal_with_one_side_only_leaves_the_rest_to_place() {
+        // Only the first is beyond its band (over); the others are under and inside theirs.
         let result = standing(
             &[
-                (33.3, 5.0, 400_000.5),
-                (33.3, 50.0, 300_000.25),
-                (33.4, 50.0, 299_999.25),
+                (40.0, 20.0, 500_000.0),
+                (30.0, 25.0, 240_000.0),
+                (30.0, 25.0, 260_000.0),
             ],
             0.0,
         );
         let amounts = propose(&result);
-        assert!(amounts.iter().all(|a| a.fract() == 0.0));
-        assert_eq!(amounts.iter().sum::<f64>(), 0.0);
-
+        // It is sold down to its band (48%): 20,001. What to buy with that is not proposed.
+        assert_eq!(amounts, vec![-20_001.0, 0.0, 0.0]);
         let then = after(&result, &amounts);
         assert!(!then[0].outside);
-        assert!((then[0].actual_pct - 33.3).abs() < 0.01);
-        assert!(close(
-            then.iter().map(|a| a.value).sum::<f64>(),
-            result.total
-        ));
+        // Whole units, always.
+        assert!(amounts.iter().all(|a| a.fract() == 0.0));
         // Changes that do not add up yet are still measured against the plan as it is.
-        let half = after(&result, &[amounts[0]]);
-        assert!((half[0].actual_pct - 33.3).abs() < 0.01);
-        assert!(close(half[1].actual_pct, result.rows[1].actual_pct));
+        assert!(close(then[1].actual_pct, result.rows[1].actual_pct));
         // No change given: where it stands now.
         let now = after(&result, &[]);
         assert!(now[0].outside);
@@ -810,17 +873,16 @@ mod tests {
     }
 
     #[test]
-    fn what_is_in_no_group_is_not_proposed_for_and_leaves_a_rest() {
-        // 100,000 in no group: the two groups are both under their targets.
+    fn what_is_in_no_group_is_not_proposed_for() {
+        // 100,000 in no group: the first group is under its band, the second inside its own.
         let result = standing(
             &[(60.0, 5.0, 500_000.0), (40.0, 50.0, 400_000.0)],
             100_000.0,
         );
         let amounts = propose(&result);
         assert_eq!(amounts.len(), 2);
-        // The first is beyond its band and goes to target; nothing inside a
-        // band is on the other side, so that much is left to place.
-        assert_eq!(amounts, vec![100_000.0, 0.0]);
+        // Bought up to its band (57%): 70,001, with nothing proposed to pay for it.
+        assert_eq!(amounts, vec![70_001.0, 0.0]);
     }
 
     #[test]
