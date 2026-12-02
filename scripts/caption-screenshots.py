@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Sets each store screenshot under a caption, as a card on the brand's ground.
 
-  scripts/caption-screenshots.py RAW_DIR OUT_DIR WIDTHxHEIGHT
+  scripts/caption-screenshots.py RAW_DIR OUT_DIR WIDTHxHEIGHT [SHOT=PART ...]
 
 RAW_DIR holds the plain captures, named as in CAPTIONS below; OUT_DIR gets one picture
 of the size given for each. The capture is cut at a clean line (a band of empty ground
@@ -98,7 +98,12 @@ def clean_cut(shot: Image.Image, most: int) -> int:
     if not bands:
         return most
     # The lowest band of a decent height, to show as much as fits; failing that the tallest.
-    tall, top, bottom = next((band for band in bands if band[0] >= decent), max(bands))
+    fit = [band for band in bands if band[0] >= decent] or [max(bands)]
+    tall, top, bottom = fit[0]
+    # Not just under a heading with nothing after it: when all that lies between this band and the one above
+    # is a single short line, the cut goes above that line.
+    if len(fit) > 1 and top - fit[1][2] < shot.width // 20:
+        tall, top, bottom = fit[1]
     return min(bottom, top + max(least, min(tall, shot.width // 28)))
 
 
@@ -132,7 +137,7 @@ def close_up(shot: Image.Image, most: int) -> Image.Image:
     return result
 
 
-def caption(raw: pathlib.Path, out: pathlib.Path, width: int, height: int, text: str) -> None:
+def caption(raw: pathlib.Path, out: pathlib.Path, width: int, height: int, text: str, part: float = 1.0) -> None:
     canvas = Image.new("RGB", (width, height), GROUND)
     draw = ImageDraw.Draw(canvas)
     upright = height >= width
@@ -157,7 +162,8 @@ def caption(raw: pathlib.Path, out: pathlib.Path, width: int, height: int, text:
     shot = flat(raw)
     card_width = round(width * (0.86 if upright else 0.84))
     scale = card_width / shot.width
-    most = int((height - top - foot) / scale)
+    # `part` holds a shot to less than the card could show, where what comes next is better left out.
+    most = int((height - top - foot) / scale * part)
     centred = close_up(shot, most)
     cut = centred.height if centred is not shot else clean_cut(shot, most)
     shot = centred
@@ -189,12 +195,14 @@ def caption(raw: pathlib.Path, out: pathlib.Path, width: int, height: int, text:
 
 def main() -> None:
     raw, out, size = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3]
-    width, height = (int(part) for part in size.split("x"))
+    width, height = (int(side) for side in size.split("x"))
+    # Further arguments hold a shot to part of the card's height: 5-income=0.8
+    parts = {name: float(value) for name, value in (word.split("=") for word in sys.argv[4:])}
     out.mkdir(parents=True, exist_ok=True)
     for name, text in CAPTIONS.items():
         source = raw / f"{name}.png"
         if source.exists():
-            caption(source, out / f"{name}.png", width, height, text)
+            caption(source, out / f"{name}.png", width, height, text, parts.get(name, 1.0))
             print("wrote", out / f"{name}.png")
 
 

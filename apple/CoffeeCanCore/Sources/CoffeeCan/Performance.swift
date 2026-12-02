@@ -718,7 +718,7 @@ struct PerformanceChartView: View {
                     Text(Format.signedMoney(gain))
                         .font(.ui(size: 13)).monospacedDigit().foregroundStyle(Ink.change(gain))
                     Text(point.date.formatted(.dateTime.day().month(.abbreviated).year()))
-                        .font(.ui(size: 12)).foregroundStyle(Ink.muted)
+                        .font(.ui(size: 12)).foregroundStyle(Ink.muted).lineLimit(1).minimumScaleFactor(0.75)
                 }
                 if Device.phone {
                     // Two lines: all of them do not fit across.
@@ -786,8 +786,9 @@ struct PerformanceChartView: View {
             }
             .stroke(color, style: StrokeStyle(lineWidth: 2, dash: dashed ? [4, 3] : []))
             .frame(width: 16, height: 2)
-            Text(name).font(.ui(size: 12)).foregroundStyle(Ink.muted)
-            Text(figure).font(.ui(size: 13, weight: .medium)).monospacedDigit().foregroundStyle(figure == "off" ? Ink.faint : Ink.text)
+            // The name is kept whole: on a narrow screen the date at the end of the line gives way first.
+            Text(name).font(.ui(size: 12)).foregroundStyle(Ink.muted).lineLimit(1).fixedSize()
+            Text(figure).font(.ui(size: 13, weight: .medium)).monospacedDigit().lineLimit(1).fixedSize().foregroundStyle(figure == "off" ? Ink.faint : Ink.text)
         }
         .contentShape(Rectangle())
     }

@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -6,14 +8,15 @@ plugins {
 
 android {
     namespace = "app.coffeecan"
-    compileSdk = 34
+    compileSdk = 36
 
     defaultConfig {
         // The same identity as the iPhone and Mac apps' bundle id.
         // The name on Google Play, where app.coffeecan was taken. The code keeps the namespace app.coffeecan.
         applicationId = "com.getcoffeecan.app"
         minSdk = 26
-        targetSdk = 34
+        // Google Play takes nothing lower for a new app since 31 August 2026.
+        targetSdk = 36
         versionCode = 1
         versionName = "1.0"
 
@@ -22,6 +25,23 @@ android {
         // each without the core, and the app would crash on such a device.
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
+        }
+    }
+
+    // The key a release for Google Play is signed with (the "upload key"; Play signs what users get with its own).
+    // It is not in the repo: a file of four lines outside it says where the key is, and a build without that file
+    // leaves the release unsigned.
+    //   storeFile=...  storePassword=...  keyAlias=...  keyPassword=...
+    val upload = Properties().apply {
+        val file = File(System.getenv("COFFEECAN_UPLOAD_KEY") ?: "${System.getProperty("user.home")}/.config/coffee-can/android-upload.properties")
+        if (file.exists()) file.inputStream().use { load(it) }
+    }
+    signingConfigs {
+        if (upload.containsKey("storeFile")) create("upload") {
+            storeFile = File(upload.getProperty("storeFile"))
+            storePassword = upload.getProperty("storePassword")
+            keyAlias = upload.getProperty("keyAlias")
+            keyPassword = upload.getProperty("keyPassword")
         }
     }
 
@@ -34,6 +54,7 @@ android {
         release {
             isMinifyEnabled = false
             buildConfigField("boolean", "STORE", "true")
+            signingConfig = signingConfigs.findByName("upload")
         }
     }
 
@@ -78,7 +99,7 @@ dependencies {
     implementation("com.google.android.gms:play-services-auth:21.2.0")
 
     // The one-time purchase that unlocks the app after the free trial.
-    implementation("com.android.billingclient:billing-ktx:7.1.1")
+    implementation("com.android.billingclient:billing-ktx:8.0.0")
 
     // The generated bindings reach the core through JNA.
     implementation("net.java.dev.jna:jna:5.17.0@aar")

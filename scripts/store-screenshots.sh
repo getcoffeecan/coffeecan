@@ -103,13 +103,17 @@ if [ "$WHICH" != mac ]; then
     xcrun simctl status_bar "$SIM" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3
     FIRST=1
     echo "$SHOTS" | while IFS='|' read -r NAME SHOW EXTRA; do
+      # ONLY="8-review" takes just those again.
+      case " ${ONLY:-$NAME} " in *" $NAME "*) ;; *) continue ;; esac
       ( extra "$EXTRA"
         env COFFEECAN_PROFILE=Household COFFEECAN_APPEARANCE=light SIM="$SIM" BUILD=$FIRST WAIT=${WAIT:-20} SHOT="$PWD/$OUT/$SET/raw/$NAME.png" ./scripts/run-ios.sh $SHOW >/dev/null </dev/null )
       FIRST=0
       echo "$OUT/$SET/raw/$NAME.png"
     done
     xcrun simctl status_bar "$SIM" clear
-    python3 scripts/caption-screenshots.py "$OUT/$SET/raw" "$OUT/$SET" "$(size "$SET")"
+    # On a phone the income table cuts long names short to fit its months: the card stops above it.
+    case "$SET" in iphone-*) PARTS="5-income=0.82" ;; *) PARTS="" ;; esac
+    python3 scripts/caption-screenshots.py "$OUT/$SET/raw" "$OUT/$SET" "$(size "$SET")" $PARTS
   done
 fi
 

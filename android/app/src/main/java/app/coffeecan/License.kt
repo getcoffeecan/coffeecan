@@ -138,7 +138,7 @@ object License {
         val client = client ?: return
         val wanted = QueryProductDetailsParams.newBuilder().setProductList(listOf(
             QueryProductDetailsParams.Product.newBuilder().setProductId(productId).setProductType(BillingClient.ProductType.INAPP).build())).build()
-        client.queryProductDetailsAsync(wanted) { _, found -> product = found.firstOrNull() }
+        client.queryProductDetailsAsync(wanted) { _, found -> product = found.productDetailsList.firstOrNull() }
         client.queryPurchasesAsync(QueryPurchasesParams.newBuilder().setProductType(BillingClient.ProductType.INAPP).build()) { result, purchases ->
             if (result.responseCode != BillingClient.BillingResponseCode.OK) return@queryPurchasesAsync unanswered()
             settle(purchases)
