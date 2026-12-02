@@ -183,10 +183,14 @@ private final class Listener: @unchecked Sendable {
     private func serve(_ client: Int32) {
         defer { close(client) }
         var lines = LineReader(descriptor: client)
-        // The secret comes first; a relay without it is turned away unanswered.
+        // The secret comes first, and the relay is told whether it was taken: a relay without it gets nothing more.
         guard let given = lines.next() else { return }
         let known = DispatchQueue.main.sync { MainActor.assumeIsolated { self.link?.secret } }
-        guard let known, given == known else { return }
+        guard let known, given == known else {
+            _ = writeLine("no", to: client)
+            return
+        }
+        guard writeLine("yes", to: client) else { return }
         DispatchQueue.main.sync { MainActor.assumeIsolated { self.link?.connected += 1 } }
         defer { DispatchQueue.main.async { MainActor.assumeIsolated { self.link?.connected -= 1 } } }
         while let message = lines.next() {
@@ -240,6 +244,8 @@ enum Relay {
         // A closed pipe must end a write with an error, not end the relay.
         signal(SIGPIPE, SIG_IGN)
         var app: (descriptor: Int32, lines: LineReader)?
+        // The app is there but would not take the key.
+        var refused = false
         while let message = readLine(strippingNewline: true) {
             if message.trimmingCharacters(in: .whitespaces).isEmpty { continue }
             var answer: String?
@@ -247,7 +253,15 @@ enum Relay {
             // The app may have been opened, or closed, since the last message: try twice.
             for _ in 0..<2 where !passed {
                 if app == nil, let descriptor = connect(secret: secret) {
-                    app = (descriptor, LineReader(descriptor: descriptor))
+                    var lines = LineReader(descriptor: descriptor)
+                    // The app says whether it takes the key before anything is asked.
+                    let taken = lines.next()
+                    refused = taken == "no"
+                    if taken == "yes" {
+                        app = (descriptor, lines)
+                    } else {
+                        close(descriptor)
+                    }
                 }
                 guard var open = app else { break }
                 if writeLine(message, to: open.descriptor), let line = open.lines.next() {
@@ -260,7 +274,7 @@ enum Relay {
                 }
             }
             if !passed {
-                answer = mcpRespond(message: message, state: .closed, profiles: [], current: nil)
+                answer = mcpRespond(message: message, state: refused ? .refused : .closed, profiles: [], current: nil)
             }
             if let answer {
                 FileHandle.standardOutput.write(Data((answer + "\n").utf8))

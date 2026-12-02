@@ -60,6 +60,9 @@ pub enum McpState {
     /// The app is not running: said by the relay the assistant starts, which
     /// has no one to pass the question to.
     Closed,
+    /// The app is running but did not take the key the assistant was set up
+    /// with: also said by the relay.
+    Refused,
 }
 
 const VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -178,6 +181,7 @@ fn call(
         McpState::Locked => return Err("Coffee Can is locked. Ask the user to unlock it.".into()),
         McpState::SignedOut => return Err("Coffee Can is signed out. Ask the user to open it and sign in.".into()),
         McpState::Unpaid => return Err("The free trial of Coffee Can is over. Sharing with assistants works again once the app is unlocked.".into()),
+        McpState::Refused => return Err("Coffee Can did not accept this assistant's key. Ask the user to open Coffee Can, go to Settings, Connect an AI assistant, copy the lines there into the assistant's settings again, and restart the assistant.".into()),
         McpState::Closed => return Err("Coffee Can is not open. Ask the user to open the Coffee Can app, then try again.".into()),
     }
     if profiles.is_empty() {
@@ -1185,5 +1189,24 @@ mod tests {
         assert!(
             text.contains("Household") && text.contains("percentages") && !text.contains("Trust")
         );
+    }
+
+    #[test]
+    fn the_relay_says_why_the_app_does_not_answer() {
+        for (state, word) in [
+            (McpState::Closed, "not open"),
+            (McpState::Refused, "did not accept"),
+        ] {
+            let answer = ask(
+                "tools/call",
+                json!({ "name": "summary", "arguments": {} }),
+                &[],
+                state,
+            );
+            assert!(answer["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains(word));
+        }
     }
 }
