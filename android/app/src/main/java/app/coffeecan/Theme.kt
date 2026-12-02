@@ -64,7 +64,7 @@ object Format {
 
     /** An amount as it is typed: no grouping, cents only where there are any. */
     fun plain(value: Double): String =
-        if (value == Math.floor(value)) String.format("%.0f", value) else String.format("%.2f", value)
+        java.text.DecimalFormat(if (value == Math.floor(value)) "#,##0" else "#,##0.00", java.text.DecimalFormatSymbols(java.util.Locale.US)).format(value)
 
     fun percent(value: Double?): String =
         if (value == null) "" else (if (value > 0) "+" else "") + String.format("%.1f%%", value)

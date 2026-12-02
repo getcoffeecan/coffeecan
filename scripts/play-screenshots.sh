@@ -29,7 +29,8 @@ if [ -n "${SHEET:-}" ]; then
 fi
 export COFFEECAN_DEV_DIR="$DEV"
 
-# The first run builds, starts the emulator and warms the app's copy of the sheet.
+# The first run builds, starts the emulator and reads the sheet. The shots after it all use that one reading
+# (PRESET frozen=1), so that their figures agree to the dollar.
 WAIT=25 SHOT="$OUT/warm.png" ./scripts/run-android.sh
 rm -f "$OUT/warm.png"
 EMU=$("$ADB" devices | awk '/^emulator-.*device$/ { print $1; exit }')
@@ -59,15 +60,15 @@ SHOTS="1-overview|||range=All||
 2-privacy|||||1
 3-holding||VTI|||
 4-performance|Performance|||58|
-5-income|Income|||325|
+5-income|Income|||312|
 6-composition|Allocation||||
 7-rental||Rental duplex|||
-8-review|Review||||"
+8-review|Review||dates=us||"
 DPI=$("$ADB" -s "$EMU" shell wm density | sed -n 's/.*: //p' | tail -1 | tr -d '\r')
 mkdir -p "$OUT/raw"
 echo "$SHOTS" | while IFS='|' read -r NAME PAGE HOLDING PRESET SCROLL SIGNIN; do
   case " ${ONLY:-$NAME} " in *" $NAME "*) ;; *) continue ;; esac
-  BUILD=0 WAIT=${WAIT:-10} SHOW="$PAGE" HOLDING="$HOLDING" PRESET="$PRESET" SIGNIN="$SIGNIN" SCROLL="${SCROLL:+$(( SCROLL * DPI / 160 ))}" \
+  BUILD=0 WAIT=${WAIT:-10} SHOW="$PAGE" HOLDING="$HOLDING" PRESET="frozen=1${PRESET:+;$PRESET}" SIGNIN="$SIGNIN" SCROLL="${SCROLL:+$(( SCROLL * DPI / 160 ))}" \
     SHOT="$OUT/raw/$NAME.png" ./scripts/run-android.sh </dev/null
   [ "$CROP" = 0 ] || python3 -c "
 import sys

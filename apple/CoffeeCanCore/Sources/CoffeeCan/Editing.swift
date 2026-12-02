@@ -105,8 +105,10 @@ func parseNumber(_ text: String) -> Double? {
     return cleaned.isEmpty ? nil : Double(cleaned)
 }
 
+/// A number as a field shows it: thousands grouped as everywhere else in the
+/// app, as many decimals as it has. `parseNumber` reads it back.
 func plain(_ value: Double) -> String {
-    value.formatted(.number.grouping(.never).precision(.fractionLength(0...8)))
+    value.formatted(.number.grouping(.automatic).precision(.fractionLength(0...8)).locale(Locale(identifier: "en_US")))
 }
 
 /// What an own-value holding is, which decides what the form asks for.

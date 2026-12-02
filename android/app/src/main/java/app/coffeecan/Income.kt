@@ -51,6 +51,7 @@ fun IncomePage(model: AppModel, view: PortfolioView) {
     var picked by remember { mutableStateOf<Int?>(null) }
     // The twelve months shown start this many months from now; before now they show what was received.
     var shift by remember { mutableStateOf(0) }
+    var notesOpen by remember { mutableStateOf(false) }
     var reinvest by remember { mutableStateOf(model.remembered("income_reinvest", "yes") == "yes") }
     val first = YearMonth.now().plusMonths(shift.toLong())
     val result = remember(view, by, shift, reinvest) {
@@ -71,10 +72,17 @@ fun IncomePage(model: AppModel, view: PortfolioView) {
         Halves({ Stat("A month, on average", Format.money(result.total / 12), modifier = it) },
                { Stat("Of your assets", if (view.assets > 0) String.format("%.1f%%", result.total / view.assets * 100) else "–", modifier = it) })
         Spacer(Modifier.height(10.dp))
-        Note("A forecast from today's balances, rates, dividends and exchange rates, before tax. Months behind us show the payments you recorded on each holding's page.")
-        Note(if (reinvest) "When something matures, what you paid for it is assumed to be put to work again at the rate it had. The gain, and all other income, is not assumed reinvested."
-             else "Nothing is assumed reinvested: what matures stops paying from then on.")
-        if (result.estimated) Note("Some of it is an estimate: income worked out from a yield, where the months are a guess.")
+        // One line by the figure; how it is worked out is a tap away.
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("A forecast, before tax.", color = Ink.muted, fontSize = 13.sp)
+            QuietButton(if (notesOpen) "Hide how this is calculated" else "How this is calculated") { notesOpen = !notesOpen }
+        }
+        if (notesOpen) {
+            Note("A forecast from today's balances, rates, dividends and exchange rates, before tax. Months behind us show the payments you recorded on each holding's page.")
+            Note(if (reinvest) "When something matures, what you paid for it is assumed to be put to work again at the rate it had. The gain, and all other income, is not assumed reinvested."
+                 else "Nothing is assumed reinvested: what matures stops paying from then on.")
+            if (result.estimated) Note("Some of it is an estimate: income worked out from a yield, where the months are a guess.")
+        }
 
         Spacer(Modifier.height(22.dp))
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -95,12 +103,6 @@ fun IncomePage(model: AppModel, view: PortfolioView) {
             Text("${monthName(result.months.first())} to ${monthName(result.months.last())}", color = Ink.muted, fontSize = 14.sp)
             QuietButton("›", strong = true) { shift += 12; picked = null }
             if (shift != 0) QuietButton("Now") { shift = 0; picked = null }
-        }
-        Chips {
-            Chip("Assume principal is reinvested at maturity", reinvest) {
-                reinvest = !reinvest
-                model.remember("income_reinvest", if (reinvest) "yes" else "no")
-            }
         }
         Spacer(Modifier.height(14.dp))
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
@@ -132,6 +134,14 @@ fun IncomePage(model: AppModel, view: PortfolioView) {
                 }
             }
             Hairline()
+        }
+        // A quiet choice at the foot: it changes the forecast, but is rarely touched.
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
+            Text(if (reinvest) "Assumes principal is reinvested at maturity." else "Assumes nothing is reinvested at maturity.", color = Ink.muted, fontSize = 13.sp)
+            QuietButton(if (reinvest) "Assume it is not" else "Assume it is") {
+                reinvest = !reinvest
+                model.remember("income_reinvest", if (reinvest) "yes" else "no")
+            }
         }
         if (result.missing.isNotEmpty()) {
             Section("Nothing known about what these pay")

@@ -323,7 +323,7 @@ struct CompositionView: View {
             }
             HStack(spacing: 10) {
                 Text("Then").font(.body13).foregroundStyle(Ink.faint).frame(width: 34, alignment: .leading)
-                Tabs(options: [(Dimension?.none, "Nothing")]
+                Tabs(options: [(Dimension?.none, "None")]
                     + Dimension.allCases.filter { $0 != first }.map { (Dimension?.some($0), $0.rawValue) },
                      selection: $second)
             }

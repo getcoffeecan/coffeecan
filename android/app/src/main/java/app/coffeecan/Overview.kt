@@ -161,7 +161,11 @@ fun Overview(model: AppModel, view: PortfolioView) {
             if (history == null) {
                 Text(if (model.historyMissing) "The history could not be read just now." else "Reading the history", color = Ink.muted, fontSize = 13.sp, modifier = Modifier.padding(vertical = 40.dp))
             } else {
-                LineChart(history.dates.zip(history.netWorth, ::Point), range, { range = it; model.remember("range", it) })
+                // The line ends at the figure in the headline: today's logged value is from the first look of the day.
+                val today = java.time.LocalDate.now().toString()
+                val logged = history.dates.zip(history.netWorth, ::Point)
+                val points = logged.filter { it.date < today } + Point(today, view.total.value)
+                LineChart(points, range, { range = it; model.remember("range", it) })
                 val recap = history.recap
                 if (listOfNotNull(recap.week, recap.month, recap.yearToDate, recap.year).isNotEmpty()) {
                     Spacer(Modifier.height(16.dp))

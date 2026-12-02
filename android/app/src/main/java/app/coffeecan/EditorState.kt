@@ -84,9 +84,10 @@ object Dates {
 /** A number typed by the user. Accepts thousands separators. */
 fun parseNumber(text: String): Double? = text.trim().replace(",", "").takeIf { it.isNotEmpty() }?.toDoubleOrNull()
 
-/** A number as it is typed: no grouping, as many decimals as it has, up to eight. */
+/** A number as a field shows it: thousands grouped as everywhere else, as many decimals as it has, up to eight. `parseNumber` reads it back. */
 fun plain(value: Double): String =
-    if (value.isNaN() || value.isInfinite()) "" else BigDecimal(value).setScale(8, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
+    if (value.isNaN() || value.isInfinite()) ""
+    else java.text.DecimalFormat("#,##0.########", java.text.DecimalFormatSymbols(java.util.Locale.US)).apply { roundingMode = RoundingMode.HALF_UP }.format(BigDecimal(value))
 
 enum class PriceKind(val title: String) { Market("Market price"), Manual("My own value"), Formula("Formula") }
 

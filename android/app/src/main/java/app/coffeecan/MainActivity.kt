@@ -32,16 +32,17 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         Lock.start(this)
+        // Development only, and read before anything is opened: "range=All;income_by=Owner".
+        model.preset = intent.getStringExtra("preset").orEmpty().split(";").mapNotNull { pair ->
+            pair.split("=", limit = 2).takeIf { it.size == 2 }?.let { it[0] to it[1] }
+        }.toMap()
         model.start()
         License.start(this, model.development, if (model.development) intent.getStringExtra("license") else null)
         // A development run can open on a page: scripts/run-android.sh with SHOW=Income.
         if (savedInstanceState == null && model.development) {
             intent.getStringExtra("show")?.let { asked -> Pages.firstOrNull { it.equals(asked, ignoreCase = true) }?.let(model::show) }
             // EDIT=<a holding's name or symbol>, or EDIT=new, opens the editor once the portfolio is read.
-            // "range=All;income_by=Owner"
-            model.preset = intent.getStringExtra("preset").orEmpty().split(";").mapNotNull { pair ->
-                pair.split("=", limit = 2).takeIf { it.size == 2 }?.let { it[0] to it[1] }
-            }.toMap()
+            if (model.preset["dates"] == "us") model.setDates(true)
             model.editing = intent.getStringExtra("edit")
             model.opening = intent.getStringExtra("holding")
         }

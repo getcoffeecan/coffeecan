@@ -93,6 +93,7 @@ struct PerformanceView: View {
     @AppStorage("performanceBy") private var by = Dimension.holding
     @State private var facets = Facets()
     @State private var filtering = false
+    @State private var notesOpen = false
     @State private var sort = PerformanceColumn.value
     @State private var ascending = false
     @State private var expanded: Set<String> = []
@@ -195,7 +196,7 @@ struct PerformanceView: View {
                 }
             }
             let stats = Group {
-                stat("Gain", Format.signedMoney(total.gain), Ink.change(total.gain))
+                stat(abs(total.income) >= 0.5 ? "Gain, with income" : "Gain", Format.signedMoney(total.gain), Ink.change(total.gain))
                 if abs(total.income) >= 0.5 {
                     stat("Of it, income", Format.money(total.income), Ink.text)
                 }
@@ -246,9 +247,20 @@ struct PerformanceView: View {
                 : "Price changes only.")
         }
         lines.append("Holdings you have sold are not included. Costs in other currencies are converted at today's rate.")
+        // What explains a figure that looks wrong stays by it, short; the method is a tap away.
+        let short = result.coveredPct.flatMap { $0 < 99.5 ? "Covers \($0.formatted(.number.precision(.fractionLength(0))))% of assets" : nil }
         return VStack(alignment: .leading, spacing: 4) {
-            ForEach(lines, id: \.self) { line in
-                Text(line).font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 4) {
+                if let short, !notesOpen {
+                    Button(short) { notesOpen = true }.buttonStyle(QuietButtonStyle()).padding(.leading, -8)
+                }
+                Button(notesOpen ? "Hide how this is calculated" : "How this is calculated") { notesOpen.toggle() }
+                    .buttonStyle(QuietButtonStyle()).padding(.leading, short == nil || notesOpen ? -8 : 0)
+            }
+            if notesOpen {
+                ForEach(lines, id: \.self) { line in
+                    Text(line).font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
     }

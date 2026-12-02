@@ -11,6 +11,10 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.clickable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,6 +52,7 @@ fun ReviewPage(model: AppModel, view: PortfolioView) {
     val found = remember(view) { review(view) }
     val payments = remember(view, model.skippedPayments, model.paymentPrompts) { due(view, model) }
     val count = found.due.toInt() + payments.size
+    val introSeen = remember { model.introSeen("review") }
     fun amount(value: Double?, currency: String) = if (value == null) "" else "${Format.number(value)} $currency".trim()
 
     Screen(model, "Review") {
@@ -56,11 +61,18 @@ fun ReviewPage(model: AppModel, view: PortfolioView) {
             Text(if (count == 1) "thing to look at" else "things to look at", color = Ink.muted, fontSize = 16.sp, fontWeight = FontWeight.Medium,
                  modifier = Modifier.padding(start = 12.dp, bottom = 9.dp))
         }
-        Note("Prices from the market look after themselves. What you type by hand comes back here when it has not been updated for a while. Type the new figure, or say there is no change.")
+        // The paragraph teaches the page: it shows until it has been seen once, and whenever there is nothing to do.
+        Note(if (count == 0 || !introSeen) "Prices from the market look after themselves. What you type by hand comes back here when it has not been updated for a while. Type the new figure, or say there is no change."
+             else "Update what you entered by hand, or mark it unchanged.")
 
         if (payments.isNotEmpty()) {
-            Section("Payments to record")
-            Aside("Turn these off", strong = false) { model.setPrompts(false) }
+            Spacer(Modifier.height(28.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Eyebrow("Payments to record", Modifier.weight(1f))
+                Text("Turn these off", color = Ink.faint, fontSize = 12.sp, modifier = Modifier.clickable { model.setPrompts(false) }.padding(vertical = 4.dp))
+            }
+            Spacer(Modifier.height(4.dp))
+            Hairline()
             for (payment in payments) PaymentLine(model, payment)
         }
         if (found.unconfirmed.isNotEmpty()) {

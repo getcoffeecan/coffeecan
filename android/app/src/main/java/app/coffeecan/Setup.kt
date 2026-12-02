@@ -4,6 +4,7 @@ package app.coffeecan
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -87,16 +88,28 @@ fun SignInScreen(model: AppModel) {
         BrandMark(96.dp)
         Text("Coffee Can", color = Ink.text, fontSize = 30.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.6).sp)
         Text(
-            "A private net worth tracker. Everything you enter lives in a spreadsheet in your own Google Drive. There is no Coffee Can server, and nobody but you can see what you own.",
+            "A private net worth tracker. Everything you enter lives in a spreadsheet in your own Google Drive. There is no Coffee Can server, and we can't see what you own.",
             color = Ink.muted, fontSize = 15.sp, lineHeight = 22.sp, textAlign = TextAlign.Center,
         )
-        PrimaryButton(if (model.stage == Stage.SigningIn) "Waiting for Google" else "Sign in with Google",
-                      enabled = model.stage != Stage.SigningIn) { model.signIn() }
+        GoogleButton(waiting = model.stage == Stage.SigningIn) { model.signIn() }
         Text(
             "One permission is requested: to use the spreadsheet Coffee Can creates. It cannot see anything else in your Drive.",
             color = Ink.faint, fontSize = 12.sp, lineHeight = 17.sp, textAlign = TextAlign.Center,
         )
         model.problem?.let { Text(it, color = Ink.alert, fontSize = 13.sp, textAlign = TextAlign.Center) }
+    }
+}
+
+/** Sign in with Google, as Google's branding guidelines draw it: their dark button, with the "G" in its own colours. */
+@Composable
+fun GoogleButton(waiting: Boolean, action: () -> Unit) {
+    Row(Modifier.clip(RoundedCornerShape(50)).background(androidx.compose.ui.graphics.Color(0xFF131314))
+            .border(1.dp, androidx.compose.ui.graphics.Color(0xFF8E918F), RoundedCornerShape(50))
+            .clickable(enabled = !waiting, onClick = action).padding(start = 14.dp, end = 18.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Image(painterResource(R.drawable.google_g), contentDescription = null, modifier = Modifier.size(20.dp))
+        Text(if (waiting) "Waiting for Google" else "Sign in with Google", color = androidx.compose.ui.graphics.Color(0xFFE3E3E3),
+             fontSize = 15.sp, fontWeight = FontWeight.Medium)
     }
 }
 

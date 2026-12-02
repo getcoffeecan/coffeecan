@@ -112,14 +112,12 @@ struct SignInView: View {
                 .font(.ui(size: 40, weight: .semibold))
                 .tracking(-1)
                 .foregroundStyle(Ink.text)
-            Text("A private net worth tracker. Everything you enter lives in a spreadsheet in your own Google Drive. There is no Coffee Can server, and nobody but you can see what you own.")
+            Text("A private net worth tracker. Everything you enter lives in a spreadsheet in your own Google Drive. There is no Coffee Can server, and we can't see what you own.")
                 .font(.ui(size: 15))
                 .lineSpacing(3)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(Ink.muted)
-            Button(model.stage == .signingIn ? "Waiting for your browser" : "Sign in with Google") { model.signIn() }
-                .buttonStyle(PrimaryButtonStyle())
-                .disabled(model.stage == .signingIn)
+            GoogleButton(waiting: model.stage == .signingIn) { model.signIn() }
                 .padding(.top, 4)
             Text("One permission is requested: to use the spreadsheet Coffee Can creates. It cannot see anything else in your Drive.")
                 .font(.ui(size: 12))
@@ -649,7 +647,7 @@ struct PortfolioScreen: View {
         if let whole = model.history, whole.dates.count > 1, !compact {
             let history = owner.map { historyForOwner(history: whole, owner: $0) } ?? whole
             if history.dates.count > 1 {
-                HistoryChart(history: history, range: $range).padding(.top, 30)
+                HistoryChart(history: history, now: view.total.value, range: $range).padding(.top, 30)
                 RecapStrip(recap: history.recap).padding(.top, 22)
             } else if let owner {
                 Text("History for \(owner) starts today. It builds from the day an owner is first recorded.")
@@ -1387,6 +1385,9 @@ enum ChartRange: String, CaseIterable, Identifiable {
 /// Net worth over time: one flat line, no axes, no fill.
 struct HistoryChart: View {
     let history: History
+    /// The figure in the headline. The line ends at it: today's logged value
+    /// is from the first look of the day.
+    var now: Double?
     @Binding var range: ChartRange
     @State private var hover: Point?
 
@@ -1398,8 +1399,12 @@ struct HistoryChart: View {
     }
 
     private var points: [Point] {
-        let all: [Point] = zip(history.dates.indices, history.dates).compactMap { index, text in
+        var all: [Point] = zip(history.dates.indices, history.dates).compactMap { index, text in
             Dates.parse(text).map { Point(date: $0, value: history.netWorth[index], estimated: history.estimated[index]) }
+        }
+        if let now, let today = Dates.parse(Dates.iso(Date())) {
+            all.removeAll { $0.date >= today }
+            all.append(Point(date: today, value: now, estimated: false))
         }
         guard let last = all.last?.date, let start = range.start(from: last) else { return all }
         return all.filter { $0.date >= start }

@@ -24,7 +24,7 @@ CAPTIONS = {
     "3-holding": "See what you put in\nand what it grew to",
     "4-performance": "Real returns, not just balances",
     "5-income": "Know what income\nis coming",
-    "6-composition": "See how it's all split",
+    "6-composition": "See your allocation,\nand what to rebalance",
     "7-rental": "Property and\nprivate assets too",
     "8-review": "A gentle reminder when\nsomething needs updating",
 }
@@ -75,9 +75,9 @@ def clean_cut(shot: Image.Image, most: int) -> int:
     return min(bottom, top + max(least, min(tall, shot.width // 28)))
 
 
-def close_up(shot: Image.Image) -> Image.Image:
-    """A screen with its content in the middle (the sign-in screen) has a tall empty stretch under the status
-    bar. Most of that is taken out, so that the content is not pushed off the card."""
+def close_up(shot: Image.Image, most: int) -> Image.Image:
+    """A screen with its content in the middle (the sign-in screen) is taller than the card shows, which
+    would leave the content low or cut. It is set again in the middle of the `most` rows that fit."""
     grey = shot.convert("L")
     width = grey.width
     data = grey.tobytes()
@@ -90,12 +90,17 @@ def close_up(shot: Image.Image) -> Image.Image:
     end = start
     while end < shot.height and empty(end):
         end += 1
-    keep = int(shot.height * 0.07)
-    if end - start <= keep * 2:
+    if end - start <= shot.height * 0.14 or end >= shot.height:
         return shot
-    result = Image.new("RGB", (shot.width, shot.height - (end - start - keep)))
+    # What is in the middle is set in the middle of as much as the card shows.
+    foot = shot.height - 1
+    while foot > end and empty(foot):
+        foot -= 1
+    most = min(most, shot.height)
+    result = Image.new("RGB", (shot.width, most), shot.getpixel((4, end - 2)))
     result.paste(shot.crop((0, 0, shot.width, start)), (0, 0))
-    result.paste(shot.crop((0, end - keep, shot.width, shot.height)), (0, start))
+    content = shot.crop((0, end, shot.width, foot + 1))
+    result.paste(content, (0, start + max(0, (most - start - content.height) // 2)))
     return result
 
 
@@ -116,10 +121,13 @@ def caption(raw: pathlib.Path, out: pathlib.Path, width: int, height: int, text:
     top = y + round(size * 0.75)
     foot = round(height * 0.035)
 
-    shot = close_up(Image.open(raw).convert("RGB"))
+    shot = Image.open(raw).convert("RGB")
     card_width = round(width * (0.86 if upright else 0.84))
     scale = card_width / shot.width
-    cut = clean_cut(shot, int((height - top - foot) / scale))
+    most = int((height - top - foot) / scale)
+    centred = close_up(shot, most)
+    cut = centred.height if centred is not shot else clean_cut(shot, most)
+    shot = centred
     shot = shot.crop((0, 0, shot.width, cut))
     if shot.width > shot.height * 0.9:
         # A wide capture's sidebar is cut wherever the page is: what is left of a row there is painted over.

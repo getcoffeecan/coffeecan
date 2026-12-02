@@ -225,6 +225,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     fun refresh(force: Boolean = false) {
         val core = core ?: return
         val sheet = spreadsheet ?: return
+        // Development only: PRESET="frozen=1" keeps what was read last time, so that a set of screenshots agrees to the dollar.
+        if (frozen && view != null) return updateHistory()
         run({ core.sync(sheet.id, force).view }) {
             view = it
             openAsked()
@@ -242,7 +244,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 if (spreadsheet?.id != sheet.id) return@onSuccess
                 history = it.history
                 scopeHistory()
-                view = it.view
+                if (!(frozen && view != null)) view = it.view
+                openAsked()
             }.onFailure { historyMissing = history == null }
         }
     }
@@ -544,6 +547,16 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** A choice the app remembers between launches (a development run starts from the defaults). */
+    private val frozen get() = development && preset["frozen"] == "1"
+
+    /** Whether a page's opening explanation has been shown before; asking marks it as shown. A development run has always seen it. */
+    fun introSeen(page: String): Boolean {
+        if (development) return true
+        val seen = settings.getBoolean("intro_$page", false)
+        if (!seen) settings.edit().putBoolean("intro_$page", true).apply()
+        return seen
+    }
+
     /** Development only: choices to start from in place of the defaults, by the names `remembered` is asked for. */
     var preset: Map<String, String> = emptyMap()
 

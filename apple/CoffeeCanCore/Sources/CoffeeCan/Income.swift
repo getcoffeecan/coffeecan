@@ -46,6 +46,7 @@ struct IncomeView: View {
     @State private var expanded: Set<String> = []
     /// Whether what matures is assumed to be put to work again. Kept between launches.
     @AppStorage("incomeReinvest") private var reinvest = true
+    @State private var notesOpen = false
     /// Holdings being marked as paying nothing, and what went wrong if it failed.
     @State private var marking: Set<String> = []
     @State private var markProblem: String?
@@ -82,6 +83,15 @@ struct IncomeView: View {
                 }
                 controls(first).padding(.top, 34)
                 table(result, real: real).padding(.top, 14).id(model.hideBalances)
+                // A quiet choice at the foot: it changes the forecast, but is rarely touched.
+                HStack(spacing: 2) {
+                    Text(reinvest ? "Assumes principal is reinvested at maturity." : "Assumes nothing is reinvested at maturity.")
+                        .font(.body13).foregroundStyle(Ink.muted)
+                    Button(reinvest ? "Assume it is not" : "Assume it is") { reinvest.toggle() }
+                        .buttonStyle(QuietButtonStyle())
+                }
+                .padding(.top, 14)
+                .padding(.leading, Device.rowEdge)
             }
             if !result.missing.isEmpty {
                 missing(result.missing).padding(.top, 34).id(model.hideBalances)
@@ -139,9 +149,17 @@ struct IncomeView: View {
         if result.estimated {
             lines.append("Amounts in grey are estimates: income worked out from a yield, where the months are a guess, and what the principal of a maturity would earn if reinvested.")
         }
+        // One line by the figure; how it is worked out is a tap away.
         return VStack(alignment: .leading, spacing: 4) {
-            ForEach(lines, id: \.self) { line in
-                Text(line).font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 4) {
+                Text("A forecast, before tax.").font(.body13).foregroundStyle(Ink.muted)
+                Button(notesOpen ? "Hide how this is calculated" : "How this is calculated") { notesOpen.toggle() }
+                    .buttonStyle(QuietButtonStyle())
+            }
+            if notesOpen {
+                ForEach(lines, id: \.self) { line in
+                    Text(line).font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
     }
@@ -159,15 +177,8 @@ struct IncomeView: View {
                 Text("\(Months.long(first)) to \(Months.long(first + shown - 1))")
                     .font(.body13).monospacedDigit().foregroundStyle(Ink.muted)
                 step("chevron.right", "Six months later", enabled: offset < 108) { offset += 6 }
-                if !Device.phone {
-                    Chip(title: "Assume principal is reinvested at maturity", selected: reinvest) { reinvest.toggle() }
-                        .padding(.leading, 12)
-                }
             }
             .padding(.leading, -8)
-            if Device.phone {
-                Chip(title: "Assume principal is reinvested at maturity", selected: reinvest) { reinvest.toggle() }
-            }
         }
     }
 

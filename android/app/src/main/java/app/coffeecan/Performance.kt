@@ -10,6 +10,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -77,6 +78,7 @@ fun PerformancePage(model: AppModel, view: PortfolioView) {
     var open by remember { mutableStateOf(setOf<String>()) }
     val history = model.shownHistory
     var facets by remember { mutableStateOf(Facets()) }
+    var caveatsOpen by remember { mutableStateOf(false) }
     val labels = remember(view) { Atom.labels(Atom.assets(view)) }
     val result = remember(view, history, period, by, facets) {
         performance(view, history, PerformanceQuery(periodStart(period), Cuts.first { it.first == by }.second, facets.hidden(labels)))
@@ -98,7 +100,7 @@ fun PerformancePage(model: AppModel, view: PortfolioView) {
             }
         }
         Spacer(Modifier.height(14.dp))
-        Halves({ Stat("Gain", Format.signedMoney(total.gain), color = tone(total.gain), modifier = it) },
+        Halves({ Stat(if (Math.abs(total.income) >= 0.5) "Gain, with income" else "Gain", Format.signedMoney(total.gain), color = tone(total.gain), modifier = it) },
                { Stat("Of it, income", Format.money(total.income), modifier = it) })
         Spacer(Modifier.height(16.dp))
         Halves({ Stat("Return in all", total.simplePct?.let { p -> Format.percent(p) } ?: "–", modifier = it) },
@@ -106,15 +108,24 @@ fun PerformancePage(model: AppModel, view: PortfolioView) {
         Spacer(Modifier.height(16.dp))
         Stat("Value now", Format.money(total.value))
         Spacer(Modifier.height(10.dp))
-        result.coveredPct?.takeIf { it < 99.5 }?.let { Note("Covers ${String.format("%.0f", it)}% of your assets by value; the rest is listed at the end.") }
-        result.incomeSince?.let { from ->
-            Note(when {
-                result.incomeRecorded && result.incomeEstimated -> "Includes income since ${day(from)}: the payments you recorded, and for the rest an estimate from the yield, dividend, rent or coupon entered."
-                result.incomeRecorded -> "Includes the payments you recorded as received, from ${day(from)}."
-                else -> "Includes estimated income since ${day(from)}, from the yield, dividend, rent or coupon entered on each holding."
-            })
+                val caveats = buildList {
+            result.coveredPct?.takeIf { it < 99.5 }?.let { add("Covers ${String.format("%.0f", it)}% of your assets by value; the rest is listed at the end.") }
+            result.incomeSince?.let { from ->
+                add(when {
+                    result.incomeRecorded && result.incomeEstimated -> "Includes income since ${day(from)}: the payments you recorded, and for the rest an estimate from the yield, dividend, rent or coupon entered."
+                    result.incomeRecorded -> "Includes the payments you recorded as received, from ${day(from)}."
+                    else -> "Includes estimated income since ${day(from)}, from the yield, dividend, rent or coupon entered on each holding."
+                })
+            }
+            add("Holdings you have sold are not included. Costs in other currencies are converted at today's rate.")
         }
-        Note("Holdings you have sold are not included. Costs in other currencies are converted at today's rate.")
+        // What explains a figure that looks wrong stays by it, short; the method is a tap away.
+        val short = result.coveredPct?.takeIf { it < 99.5 }?.let { "Covers ${String.format("%.0f", it)}% of assets" }
+        Row(Modifier.offset(x = (-10).dp)) {
+            if (short != null && !caveatsOpen) QuietButton(short) { caveatsOpen = true }
+            QuietButton(if (caveatsOpen) "Hide how this is calculated" else "How this is calculated") { caveatsOpen = !caveatsOpen }
+        }
+        if (caveatsOpen) for (line in caveats) Note(line)
 
         if (result.chart.dates.size >= 2) {
             Spacer(Modifier.height(22.dp))

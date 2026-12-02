@@ -590,3 +590,119 @@ enum Format {
         return "\(value.formatted(.number.precision(.fractionLength(2)))) \(currency)"
     }
 }
+
+/// Sign in with Google, as Google's branding guidelines draw it: their dark
+/// button, with the "G" in its own colours.
+struct GoogleButton: View {
+    let waiting: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                GoogleMark().frame(width: 18, height: 18)
+                Text(waiting ? "Waiting for your browser" : "Sign in with Google")
+                    .font(.ui(size: 14, weight: .medium))
+                    .foregroundStyle(Color(red: 0.89, green: 0.89, blue: 0.89))
+            }
+            .padding(.leading, 14).padding(.trailing, 18).padding(.vertical, 11)
+            .background(Capsule().fill(Color(red: 0.075, green: 0.075, blue: 0.078)))
+            .overlay(Capsule().strokeBorder(Color(red: 0.557, green: 0.569, blue: 0.561), lineWidth: 1))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(waiting)
+    }
+}
+
+/// Google's "G": four shapes in a 48-point square, as Google publishes them.
+struct GoogleMark: View {
+    private static let parts: [(Color, String)] = [
+        (Color(red: 0.918, green: 0.263, blue: 0.208), "M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"),
+        (Color(red: 0.259, green: 0.522, blue: 0.957), "M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"),
+        (Color(red: 0.984, green: 0.737, blue: 0.020), "M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"),
+        (Color(red: 0.204, green: 0.659, blue: 0.325), "M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"),
+    ]
+
+    var body: some View {
+        Canvas { context, size in
+            let scale = min(size.width, size.height) / 48
+            for (color, drawing) in Self.parts {
+                context.fill(Self.path(drawing).applying(CGAffineTransform(scaleX: scale, y: scale)), with: .color(color))
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    /// Reads the handful of SVG path commands these shapes use.
+    static func path(_ drawing: String) -> Path {
+        var numbers: [CGFloat] = []
+        var commands: [(Character, [CGFloat])] = []
+        var command: Character?
+        var token = ""
+        func flush() {
+            if !token.isEmpty, let value = Double(token) { numbers.append(CGFloat(value)) }
+            token = ""
+        }
+        for character in drawing {
+            if character.isLetter {
+                flush()
+                if let command { commands.append((command, numbers)) }
+                command = character
+                numbers = []
+            } else if character == "-" {
+                flush()
+                token = "-"
+            } else if character == "." {
+                // A second point starts a new number: ".15-.38" and "1.5.2".
+                if token.contains(".") { flush() }
+                token.append(character)
+            } else if character == " " || character == "," {
+                flush()
+            } else {
+                token.append(character)
+            }
+        }
+        flush()
+        if let command { commands.append((command, numbers)) }
+
+        var path = Path()
+        var at = CGPoint.zero
+        var handle = CGPoint.zero
+        for (command, values) in commands {
+            let relative = command.isLowercase
+            func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { relative ? CGPoint(x: at.x + x, y: at.y + y) : CGPoint(x: x, y: y) }
+            switch Character(command.lowercased()) {
+            case "m":
+                at = point(values[0], values[1]); path.move(to: at); handle = at
+            case "l":
+                for i in stride(from: 0, to: values.count - 1, by: 2) { at = point(values[i], values[i + 1]); path.addLine(to: at) }
+                handle = at
+            case "h":
+                for x in values { at = CGPoint(x: relative ? at.x + x : x, y: at.y); path.addLine(to: at) }
+                handle = at
+            case "v":
+                for y in values { at = CGPoint(x: at.x, y: relative ? at.y + y : y); path.addLine(to: at) }
+                handle = at
+            case "c":
+                for i in stride(from: 0, to: values.count - 5, by: 6) {
+                    let one = point(values[i], values[i + 1]), two = point(values[i + 2], values[i + 3]), end = point(values[i + 4], values[i + 5])
+                    path.addCurve(to: end, control1: one, control2: two)
+                    handle = two; at = end
+                }
+            case "s":
+                for i in stride(from: 0, to: values.count - 3, by: 4) {
+                    let one = CGPoint(x: 2 * at.x - handle.x, y: 2 * at.y - handle.y)
+                    let two = point(values[i], values[i + 1]), end = point(values[i + 2], values[i + 3])
+                    path.addCurve(to: end, control1: one, control2: two)
+                    handle = two; at = end
+                }
+            case "z":
+                path.closeSubpath()
+            default:
+                break
+            }
+        }
+        return path
+    }
+}

@@ -20,6 +20,8 @@ struct ReviewView: View {
     @EnvironmentObject private var model: AppModel
     /// What was ticked or retyped since the page was opened, to show as done.
     @State private var done: [Finished] = []
+    /// The paragraph that explains the page shows until it has been seen once, and whenever the list is empty.
+    @AppStorage("reviewIntroSeen") private var introSeen = false
     @State private var busy: Set<String> = []
     /// Rows already dealt with, whose save is still on its way: they leave
     /// the list at once and do not wait for the spreadsheet.
@@ -174,9 +176,12 @@ struct ReviewView: View {
                 }
                 .frame(width: Device.phone ? nil : 260, height: 4)
             }
-            Text("Prices from the market look after themselves. What you type by hand, a balance, a property's value, a private fund, comes back here when it has not been updated for a while: balances after about a month, other values after about three. Type the new figure, or say there is no change.")
+            Text(total == 0 || !introSeen
+                 ? "Prices from the market look after themselves. What you type by hand, a balance, a property's value, a private fund, comes back here when it has not been updated for a while: balances after about a month, other values after about three. Type the new figure, or say there is no change."
+                 : "Update what you entered by hand, or mark it unchanged.")
                 .font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: 620, alignment: .leading)
+                .onDisappear { introSeen = true }
         }
     }
 

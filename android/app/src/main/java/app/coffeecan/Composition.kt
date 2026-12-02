@@ -114,7 +114,7 @@ private fun Breakdown(model: AppModel, view: PortfolioView) {
     }
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
         Text("Then", color = Ink.faint, fontSize = 14.sp, modifier = Modifier.width(44.dp))
-        Pill("Nothing", second == null) { then = null; model.remember("composition_then", "") }
+        Pill("None", second == null) { then = null; model.remember("composition_then", "") }
         for (each in Dimension.entries.filter { it != by }) Pill(each.title, each == second) { then = each; model.remember("composition_then", each.title) }
     }
     Spacer(Modifier.height(6.dp))
