@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -31,6 +32,8 @@ import uniffi.coffeecan.PortfolioView
 import uniffi.coffeecan.TargetGroup
 import uniffi.coffeecan.TargetPlan
 import uniffi.coffeecan.allocation
+import uniffi.coffeecan.allocationAfter
+import uniffi.coffeecan.proposeRebalance
 import uniffi.coffeecan.starterPlan
 
 private var groupSerial = 0L
@@ -182,8 +185,23 @@ fun Targets(model: AppModel, view: PortfolioView) {
     }
 
     val result = remember(view, plan) { allocation(view, plan) }
+    // While rebalancing: what is typed as the change to each group, by the group's name. A calculation only: nothing is saved.
+    var proposed by remember(plan.name, Format.hidden) { mutableStateOf<Map<String, String>?>(null) }
+    val typed = { amount: Double -> if (abs(amount) < 0.5) "" else (if (amount > 0) "+" else "") + plain(Math.rint(amount)) }
+    // Nothing typed, or what cannot be read, is no change.
+    val change = { group: String -> parseNumber((proposed?.get(group) ?: "").replace("−", "-")) ?: 0.0 }
+    val propose = { proposed = result.rows.map { it.group }.zip(proposeRebalance(result)).associate { it.first to typed(it.second) } }
+    // What the changes still have to add up to before they come to zero: left to buy (positive) or to sell (negative).
+    val left = -result.rows.sumOf { change(it.group) }
+    val afters = if (proposed == null) emptyList() else allocationAfter(result, result.rows.map { change(it.group) })
     if (view.plans.size > 1) Chips { for (other in view.plans) Chip(other.name, other.name == plan.name) { chosen = other.name; model.remember("target_plan", other.name) } }
     Row(Modifier.offset(x = (-10).dp)) {
+        if (proposed != null) {
+            QuietButton("Done", strong = true) { proposed = null }
+            QuietButton("Start again") { propose() }
+        } else if (!Format.hidden && result.total > 0) {
+            QuietButton("Rebalance", strong = true) { propose() }
+        }
         QuietButton("Edit") { begin(plan, false) }
         QuietButton("New plan") { begin(starterPlan(view, ""), true) }
     }
@@ -206,6 +224,17 @@ fun Targets(model: AppModel, view: PortfolioView) {
                   else -> "–"
               },
               if (drift != null && row.outside) (if (drift >= 0) Ink.up else Ink.alert) else Ink.muted, strong = true) { open = if (shown) open - label else open + label }
+        val after = afters.getOrNull(result.rows.indexOf(row))
+        if (after != null && row.group.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth().padding(start = 22.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Field("", proposed?.get(row.group) ?: "", if (abs(row.rebalance) < 0.5) "0" else typed(row.rebalance), Modifier.width(170.dp), Typing.Number) {
+                    proposed = proposed.orEmpty() + (row.group to it)
+                }
+                Text("then ${pct(after.actualPct)}", color = if (after.outside) Ink.alert else Ink.muted, fontSize = 13.sp)
+                // Puts what is left to place into this group.
+                if (abs(left) >= 0.5) QuietButton("Fill") { proposed = proposed.orEmpty() + (row.group to typed(change(row.group) + left)) }
+            }
+        }
         if (shown) for (holding in row.holdings) {
             Entry(holding.name, if (holding.partPct < 99.95) "${pct(holding.partPct)} of it counts here" else "", Format.money(holding.value),
                   if (result.total > 0) pct(holding.value / result.total * 100) else "", inset = true) { model.holding = holding.holdingId }
@@ -217,8 +246,13 @@ fun Targets(model: AppModel, view: PortfolioView) {
     for (row in result.rows) line(row, row.group)
     if (result.unassigned.value > 0.5 || result.unassigned.holdings.isNotEmpty()) line(result.unassigned, "In no group")
     Entry("Total", "Targets add up to ${pct(result.targetTotalPct)}", Format.money(result.total), strong = true)
+    if (proposed != null) {
+        if (abs(left) < 0.5) Text("The changes add up to zero", color = Ink.muted, fontSize = 13.sp, modifier = Modifier.padding(bottom = 10.dp))
+        else Text("Left to place  ${Format.signedMoney(left)}", color = Ink.alert, fontSize = 13.sp, modifier = Modifier.padding(bottom = 10.dp))
+    }
     Hairline()
     Spacer(Modifier.height(8.dp))
+    if (proposed != null) Note("A calculation only: nothing is saved or traded. Groups beyond their band go back to target, and what that leaves over goes to as few of the others as it takes. An empty field shows, in grey, what would bring that group to target.")
     if (abs(result.targetTotalPct - 100) > 0.05) Note("The targets add up to ${pct(result.targetTotalPct)}, not 100%. Edit the plan to fix that.")
     fault?.let { Text(it, color = Ink.alert, fontSize = 13.sp) }
     if (result.unassigned.holdings.isNotEmpty()) Note("Some holdings are in no group. Edit the plan to give them one, or open “In no group” to leave them out of target plans.")

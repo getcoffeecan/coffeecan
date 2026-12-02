@@ -294,7 +294,7 @@ struct CompositionView: View {
         }
         .onAppear {
             let show = ProcessInfo.processInfo.environment["COFFEECAN_SHOW"]
-            if show == "targets" || show == "targetsedit" { showingTargets = true }
+            if show == "targets" || show == "targetsedit" || show == "rebalance" { showingTargets = true }
             if ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] == "nested" {
                 second = .subtype
                 filtering = true

@@ -40,6 +40,9 @@ struct TargetsView: View {
     @State private var showingLeftOut = false
     /// Why a holding could not be left out of the plans.
     @State private var fault: String?
+    /// While rebalancing: what is typed as the change to each group, by the
+    /// group's name. Nil when not. A calculation only: nothing is saved.
+    @State private var proposed: [String: String]?
     // The plan being edited: nil when none is.
     @State private var groups: [GroupDraft]?
     @State private var name = ""
@@ -57,8 +60,8 @@ struct TargetsView: View {
             if groups != nil {
                 editor
             } else if let plan {
-                picker(plan)
                 let result = allocation(view: view, plan: plan)
+                picker(plan, result)
                 table(result).padding(.top, 22).id(model.hideBalances)
                 reconciliation(result).padding(.top, 26).id(model.hideBalances)
                 notes(result).padding(.top, 18).id(model.hideBalances)
@@ -73,7 +76,14 @@ struct TargetsView: View {
                 .padding(.top, 20)
             }
         }
+        // The amounts are for one plan, and cannot be shown as dots.
+        .onChange(of: chosen) { proposed = nil }
+        .onChange(of: model.hideBalances) { proposed = nil }
         .onAppear {
+            // Development only: COFFEECAN_SHOW=rebalance opens with the proposal.
+            if ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] == "rebalance", let plan {
+                propose(allocation(view: view, plan: plan))
+            }
             if ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] == "targetsedit" {
                 if let plan { begin(plan, new: false) } else { begin(starterPlan(view: view, name: "By asset type"), new: true) }
             }
@@ -82,13 +92,57 @@ struct TargetsView: View {
 
     // MARK: Choosing
 
-    private func picker(_ plan: TargetPlan) -> some View {
+    // MARK: Proposed changes
+
+    /// Fills in the changes that bring the plan back inside its bands.
+    private func propose(_ result: Allocation) {
+        let amounts = proposeRebalance(result: result)
+        proposed = Dictionary(uniqueKeysWithValues: zip(result.rows.map(\.group), amounts).map { ($0, Self.typed($1)) })
+    }
+
+    /// An amount as the field shows it: signed, grouped, empty for none.
+    private static func typed(_ amount: Double) -> String {
+        abs(amount) < 0.5 ? "" : (amount > 0 ? "+" : "") + plain(amount.rounded())
+    }
+
+    /// What is typed for a group, as an amount: nothing, or what cannot be read, is no change.
+    private func change(_ group: String) -> Double {
+        parseNumber((proposed?[group] ?? "").replacingOccurrences(of: "−", with: "-")) ?? 0
+    }
+
+    /// What the changes still have to add up to before they come to zero:
+    /// what is left to buy (positive) or to sell (negative).
+    private func leftToPlace(_ result: Allocation) -> Double {
+        -result.rows.map { change($0.group) }.reduce(0, +)
+    }
+
+    /// The field for a group's change, with the button that puts what is left to place into it.
+    private func proposedCell(_ row: AllocationRow, left: Double) -> some View {
+        let text = Binding(get: { proposed?[row.group] ?? "" }, set: { proposed?[row.group] = $0 })
+        return HStack(spacing: 2) {
+            if abs(left) >= 0.5 {
+                Button("Fill") { proposed?[row.group] = Self.typed(change(row.group) + left) }
+                    .buttonStyle(QuietButtonStyle())
+                    .help("Put what is left to place here")
+            }
+            Field(label: "", text: text, kind: .number, prompt: abs(row.rebalance) < 0.5 ? "0" : Self.typed(row.rebalance))
+                .frame(width: Column.field)
+        }
+    }
+
+    private func picker(_ plan: TargetPlan, _ result: Allocation) -> some View {
         let plans = Flow(spacing: 6) {
             ForEach(view.plans, id: \.name) { other in
                 Chip(title: other.name, selected: other.name == plan.name) { chosen = other.name }
             }
         }
         let buttons = Group {
+            if proposed != nil {
+                Button("Start again") { propose(result) }.buttonStyle(QuietButtonStyle())
+                Button("Done") { proposed = nil }.buttonStyle(QuietButtonStyle(tint: Ink.text))
+            } else if !model.hideBalances, result.total > 0 {
+                Button("Rebalance") { propose(result) }.buttonStyle(QuietButtonStyle(tint: Ink.text))
+            }
             Button("Edit") { begin(plan, new: false) }.buttonStyle(QuietButtonStyle())
             Button("New plan") { begin(starterPlan(view: view, name: ""), new: true) }.buttonStyle(QuietButtonStyle())
         }
@@ -119,6 +173,10 @@ struct TargetsView: View {
         static let drift: CGFloat = 132
         static let value: CGFloat = 110
         static let rebalance: CGFloat = 120
+        /// While rebalancing: the field, the column it stands in (with room for "Fill"), and where it leads.
+        static let field: CGFloat = 118
+        static let proposed: CGFloat = 176
+        static let after: CGFloat = 86
     }
 
     private func table(_ result: Allocation) -> some View {
@@ -130,21 +188,31 @@ struct TargetsView: View {
                     Eyebrow("Value · Drift")
                 } else {
                     Eyebrow("Value").frame(width: Column.value, alignment: .trailing)
-                    Eyebrow("Target").frame(width: Column.target, alignment: .trailing)
-                    Eyebrow("Actual").frame(width: Column.actual, alignment: .trailing)
-                    Eyebrow("Drift").frame(width: Column.drift, alignment: .trailing)
-                    Eyebrow("To rebalance").frame(width: Column.rebalance, alignment: .trailing)
+                    if proposed != nil {
+                        // The target moves under the name and the amount to target into the empty fields, to make room.
+                        Eyebrow("Actual").frame(width: Column.actual, alignment: .trailing)
+                        Eyebrow("Drift").frame(width: Column.drift, alignment: .trailing)
+                        Eyebrow("Proposed").frame(width: Column.proposed, alignment: .trailing)
+                        Eyebrow("After").frame(width: Column.after, alignment: .trailing)
+                    } else {
+                        Eyebrow("Target").frame(width: Column.target, alignment: .trailing)
+                        Eyebrow("Actual").frame(width: Column.actual, alignment: .trailing)
+                        Eyebrow("Drift").frame(width: Column.drift, alignment: .trailing)
+                        Eyebrow("To rebalance").frame(width: Column.rebalance, alignment: .trailing)
+                    }
                 }
             }
             .padding(.horizontal, Device.rowEdge)
             .padding(.bottom, 8)
             Hairline()
-            ForEach(result.rows, id: \.group) { row in
-                line(row, label: row.group, total: result.total)
+            let left = leftToPlace(result)
+            let afters = proposed == nil ? [] : allocationAfter(result: result, amounts: result.rows.map { change($0.group) })
+            ForEach(Array(result.rows.enumerated()), id: \.element.group) { index, row in
+                line(row, label: row.group, total: result.total, after: afters.indices.contains(index) ? afters[index] : nil, left: left)
                 Hairline()
             }
             if result.unassigned.value > 0 {
-                line(result.unassigned, label: "In no group", total: result.total)
+                line(result.unassigned, label: "In no group", total: result.total, after: nil, left: 0)
                 Hairline()
             }
             HStack(spacing: 0) {
@@ -157,16 +225,24 @@ struct TargetsView: View {
                     }
                     .padding(.leading, 26)
                     Spacer()
-                    Text(Format.money(result.total)).font(.ui(size: 14, weight: .medium)).monospacedDigit()
+                    VStack(alignment: .trailing, spacing: 3) {
+                        Text(Format.money(result.total)).font(.ui(size: 14, weight: .medium)).monospacedDigit()
+                        if proposed != nil { placing(left).font(.ui(size: 12)) }
+                    }
                 } else {
                 Text("Total").font(.ui(size: 15, weight: .medium)).foregroundStyle(Ink.text)
                 Spacer()
                 Text(Format.money(result.total)).font(.ui(size: 14, weight: .medium)).monospacedDigit()
                     .frame(width: Column.value, alignment: .trailing)
+                if proposed != nil {
+                    placing(left).font(.ui(size: 14))
+                        .frame(width: Column.actual + Column.drift + Column.proposed + Column.after, alignment: .trailing)
+                } else {
                 Text(share(result.targetTotalPct)).font(.ui(size: 14, weight: .medium)).monospacedDigit()
                     .foregroundStyle(whole ? Ink.text : Ink.alert)
                     .frame(width: Column.target, alignment: .trailing)
                 Color.clear.frame(width: Column.actual + Column.drift + Column.rebalance, height: 1)
+                }
                 }
             }
             .padding(.horizontal, Device.rowEdge)
@@ -179,11 +255,35 @@ struct TargetsView: View {
         "\(percent.formatted(.number.precision(.fractionLength(0...1))))%"
     }
 
+    /// Whether the proposed changes add up to zero, and what is left if not.
+    private func placing(_ left: Double) -> Text {
+        abs(left) < 0.5
+            ? Text("The changes add up to zero").foregroundStyle(Ink.muted)
+            : Text("Left to place  \(Format.signedMoney(left))").foregroundStyle(Ink.alert).monospacedDigit()
+    }
+
     @ViewBuilder
-    private func line(_ row: AllocationRow, label: String, total: Double) -> some View {
+    private func line(_ row: AllocationRow, label: String, total: Double, after: AllocationAfter?, left: Double) -> some View {
         let isOpen = expanded.contains(label)
-        TargetLine(row: row, label: label, isOpen: isOpen) {
+        TargetLine(row: row, label: label, isOpen: isOpen, proposing: proposed != nil, after: after) {
             expanded.formSymmetricDifference([label])
+        }
+        // The field is not part of the row's button: it lies over the room the row leaves for it.
+        .overlay(alignment: .trailing) {
+            if after != nil, !Device.phone {
+                proposedCell(row, left: left)
+                    .frame(width: Column.proposed, alignment: .trailing)
+                    .padding(.trailing, Device.rowEdge + Column.after)
+            }
+        }
+        if let after, Device.phone {
+            HStack(spacing: 8) {
+                proposedCell(row, left: left)
+                Text("then \(share(after.actualPct))").font(.ui(size: 12)).monospacedDigit()
+                    .foregroundStyle(after.outside ? Ink.down : Ink.muted)
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, Device.rowEdge + 26).padding(.trailing, Device.rowEdge).padding(.bottom, 10)
         }
         if isOpen {
             ForEach(row.holdings, id: \.holdingId) { holding in
@@ -211,6 +311,9 @@ struct TargetsView: View {
 
     private func notes(_ result: Allocation) -> some View {
         var lines: [String] = []
+        if proposed != nil {
+            lines.append("A calculation only: nothing is saved or traded. Groups beyond their band go back to target, and what that leaves over goes to as few of the others as it takes. An empty field shows, in grey, what would bring that group to target.")
+        }
         if abs(result.targetTotalPct - 100) >= 0.05 {
             lines.append("The targets add up to \(share(result.targetTotalPct)), not 100%. Edit the plan to fix that.")
         }
@@ -442,6 +545,10 @@ private struct TargetLine: View {
     let row: AllocationRow
     let label: String
     let isOpen: Bool
+    /// While rebalancing the columns are others: see the table's heading.
+    var proposing = false
+    /// Where the group would stand after the proposed change; nil for what has no field.
+    var after: AllocationAfter?
     let action: () -> Void
     @State private var hovering = false
 
@@ -473,15 +580,24 @@ private struct TargetLine: View {
                 } else {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(label).font(.ui(size: 15, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
-                    Text("\(row.holdings.count) holding\(row.holdings.count == 1 ? "" : "s")")
+                    Text(proposing && row.targetPct > 0 ? "target \(share(row.targetPct))"
+                         : "\(row.holdings.count) holding\(row.holdings.count == 1 ? "" : "s")")
                         .font(.ui(size: 12)).foregroundStyle(Ink.muted)
                 }
                 Spacer(minLength: 12)
                 figure(Format.money(row.value), Ink.text, 110)
+                if proposing {
+                    figure(share(row.actualPct), Ink.text, 70)
+                    drift.frame(width: 132, alignment: .trailing)
+                    // The field lies over this.
+                    Color.clear.frame(width: 176, height: 1)
+                    figure(after.map { share($0.actualPct) } ?? "", after?.outside == true ? Ink.down : Ink.text, 86)
+                } else {
                 figure(row.targetPct > 0 ? share(row.targetPct) : "–", Ink.muted, 70)
                 figure(share(row.actualPct), Ink.text, 70)
                 drift.frame(width: 132, alignment: .trailing)
                 figure(abs(row.rebalance) < 0.5 ? "–" : Format.signedMoney(row.rebalance), row.outside ? Ink.text : Ink.muted, 120)
+                }
                 }
             }
             .padding(.horizontal, Device.rowEdge)

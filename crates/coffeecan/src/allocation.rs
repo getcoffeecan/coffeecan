@@ -414,6 +414,104 @@ pub fn allocation(view: &PortfolioView, plan: &TargetPlan) -> Allocation {
     }
 }
 
+/// Where a group would stand once the proposed changes are made.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct AllocationAfter {
+    pub value: f64,
+    pub actual_pct: f64,
+    /// As in [`AllocationRow`]: `None` when the target is zero.
+    pub drift_pct: Option<f64>,
+    pub outside: bool,
+}
+
+/// Changes that bring the plan back inside its bands with as few groups
+/// touched as possible: what to buy (positive) or sell (negative) of each
+/// group, one amount for each of `result.rows` in order, in whole units.
+///
+/// A group beyond its band goes back to its target. What that leaves over
+/// (the purchases and the sales seldom match) goes to the groups inside
+/// their bands that are furthest from target on the other side, the largest
+/// gap first and none past its own target, so that the amounts add up to
+/// zero. Where they cannot (holdings in no group, or targets that do not
+/// add up to 100%), the rest is left for the user to place. Holdings in no
+/// group are not proposed for: the plan does not say what they are.
+pub fn propose(result: &Allocation) -> Vec<f64> {
+    let rows = &result.rows;
+    let mut amounts: Vec<f64> = rows
+        .iter()
+        .map(|r| if r.outside { r.rebalance } else { 0.0 })
+        .collect();
+    // What the groups inside their bands have to take: the opposite of what
+    // the others add up to.
+    let mut left = -amounts.iter().sum::<f64>();
+    let mut inside: Vec<usize> = (0..rows.len())
+        .filter(|i| !rows[*i].outside && rows[*i].rebalance * left > 0.0)
+        .collect();
+    inside.sort_by(|a, b| {
+        rows[*b]
+            .rebalance
+            .abs()
+            .total_cmp(&rows[*a].rebalance.abs())
+    });
+    for index in inside {
+        if left.abs() < 0.5 {
+            break;
+        }
+        let take = left.abs().min(rows[index].rebalance.abs()) * left.signum();
+        amounts[index] = take;
+        left -= take;
+    }
+    // Whole units, and still zero in all when it was: the largest amount
+    // carries what the rounding leaves.
+    let exact: f64 = amounts.iter().sum();
+    for amount in amounts.iter_mut() {
+        *amount = amount.round();
+    }
+    if exact.abs() < 0.5 {
+        let off: f64 = amounts.iter().sum();
+        if let Some(largest) = amounts
+            .iter_mut()
+            .max_by(|a, b| a.abs().total_cmp(&b.abs()))
+        {
+            *largest -= off;
+        }
+    }
+    amounts
+}
+
+/// Each group of `result.rows` after buying or selling `amounts` of it (one
+/// for each row, in order; a missing one is no change). The shares are of
+/// the plan's total as it is: changes that do not yet add up to zero are
+/// unfinished, and what is left to place will come from, or go to, the rest
+/// of the same plan. Counting the total with them would make every share
+/// look wrong until the last amount is typed.
+pub fn after(result: &Allocation, amounts: &[f64]) -> Vec<AllocationAfter> {
+    let change = |index: usize| amounts.get(index).copied().unwrap_or(0.0);
+    let total = result.total;
+    result
+        .rows
+        .iter()
+        .enumerate()
+        .map(|(index, row)| {
+            let value = row.value + change(index);
+            let actual_pct = if total > 0.0 {
+                value / total * 100.0
+            } else {
+                0.0
+            };
+            let drift_pct = (row.target_pct > 0.0 && total > 0.0)
+                .then(|| (actual_pct / row.target_pct - 1.0) * 100.0);
+            AllocationAfter {
+                value,
+                actual_pct,
+                drift_pct,
+                outside: drift_pct.is_some_and(|d| d.abs() > row.band_pct + 1e-9),
+            }
+        })
+        .collect()
+}
+
 /// A plan to start from: a group for each asset type among the investable
 /// assets, with today's shares, rounded to whole percents that add up to
 /// 100, as the targets.
@@ -605,6 +703,124 @@ mod tests {
         assert!(close(result.unassigned.value, 100_000.0));
         assert_eq!(result.unassigned.holdings[0].name, "Savings");
         assert!(result.unassigned.outside);
+    }
+
+    /// A result with these groups, each (target %, band %, value).
+    fn standing(groups: &[(f64, f64, f64)], unassigned: f64) -> Allocation {
+        let total: f64 = groups.iter().map(|g| g.2).sum::<f64>() + unassigned;
+        let rows = groups
+            .iter()
+            .enumerate()
+            .map(|(index, (target, band, value))| {
+                let actual = value / total * 100.0;
+                let drift = (actual / target - 1.0) * 100.0;
+                AllocationRow {
+                    group: format!("G{index}"),
+                    target_pct: *target,
+                    band_pct: *band,
+                    value: *value,
+                    actual_pct: actual,
+                    drift_pct: Some(drift),
+                    outside: drift.abs() > *band,
+                    rebalance: target / 100.0 * total - value,
+                    holdings: Vec::new(),
+                }
+            })
+            .collect();
+        Allocation {
+            total,
+            target_total_pct: groups.iter().map(|g| g.0).sum(),
+            rows,
+            unassigned: AllocationRow {
+                value: unassigned,
+                outside: unassigned > 0.0,
+                ..AllocationRow::default()
+            },
+            ..Allocation::default()
+        }
+    }
+
+    #[test]
+    fn a_proposal_moves_what_is_beyond_its_band_and_as_little_else_as_it_can() {
+        // Of 1,000,000: the first is 100,000 over (50% against 40%, band 20%),
+        // the others are under and inside their bands by 60,000, 30,000 and 10,000.
+        let result = standing(
+            &[
+                (40.0, 20.0, 500_000.0),
+                (30.0, 25.0, 240_000.0),
+                (20.0, 20.0, 170_000.0),
+                (10.0, 20.0, 90_000.0),
+            ],
+            0.0,
+        );
+        assert!(result.rows[0].outside);
+        assert!(result.rows[1..].iter().all(|r| !r.outside));
+        let amounts = propose(&result);
+        // The one beyond its band goes to target; the two largest gaps take
+        // it, the largest in full, and the smallest is left alone.
+        assert_eq!(amounts, vec![-100_000.0, 60_000.0, 30_000.0, 10_000.0]);
+        assert!(close(amounts.iter().sum(), 0.0));
+
+        // With less to place, fewer groups are touched.
+        let result = standing(
+            &[
+                (40.0, 5.0, 440_000.0),
+                (30.0, 25.0, 260_000.0),
+                (20.0, 20.0, 200_000.0),
+                (10.0, 20.0, 100_000.0),
+            ],
+            0.0,
+        );
+        assert_eq!(propose(&result), vec![-40_000.0, 40_000.0, 0.0, 0.0]);
+
+        // Nothing beyond its band: nothing is proposed, however uneven.
+        let result = standing(&[(50.0, 20.0, 540_000.0), (50.0, 20.0, 460_000.0)], 0.0);
+        assert_eq!(propose(&result), vec![0.0, 0.0]);
+    }
+
+    #[test]
+    fn a_proposal_adds_up_to_zero_in_whole_units_and_shows_where_it_leads() {
+        let result = standing(
+            &[
+                (33.3, 5.0, 400_000.5),
+                (33.3, 50.0, 300_000.25),
+                (33.4, 50.0, 299_999.25),
+            ],
+            0.0,
+        );
+        let amounts = propose(&result);
+        assert!(amounts.iter().all(|a| a.fract() == 0.0));
+        assert_eq!(amounts.iter().sum::<f64>(), 0.0);
+
+        let then = after(&result, &amounts);
+        assert!(!then[0].outside);
+        assert!((then[0].actual_pct - 33.3).abs() < 0.01);
+        assert!(close(
+            then.iter().map(|a| a.value).sum::<f64>(),
+            result.total
+        ));
+        // Changes that do not add up yet are still measured against the plan as it is.
+        let half = after(&result, &[amounts[0]]);
+        assert!((half[0].actual_pct - 33.3).abs() < 0.01);
+        assert!(close(half[1].actual_pct, result.rows[1].actual_pct));
+        // No change given: where it stands now.
+        let now = after(&result, &[]);
+        assert!(now[0].outside);
+        assert!(close(now[0].actual_pct, result.rows[0].actual_pct));
+    }
+
+    #[test]
+    fn what_is_in_no_group_is_not_proposed_for_and_leaves_a_rest() {
+        // 100,000 in no group: the two groups are both under their targets.
+        let result = standing(
+            &[(60.0, 5.0, 500_000.0), (40.0, 50.0, 400_000.0)],
+            100_000.0,
+        );
+        let amounts = propose(&result);
+        assert_eq!(amounts.len(), 2);
+        // The first is beyond its band and goes to target; nothing inside a
+        // band is on the other side, so that much is left to place.
+        assert_eq!(amounts, vec![100_000.0, 0.0]);
     }
 
     #[test]

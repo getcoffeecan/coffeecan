@@ -439,6 +439,22 @@ pub fn closed_report(
     crate::closed::report(&view, by, &search, owner.as_deref())
 }
 
+/// Changes that bring a plan back inside its bands, one amount for each of
+/// its rows: see [`crate::allocation::propose`]. Pure.
+#[uniffi::export]
+pub fn propose_rebalance(result: crate::allocation::Allocation) -> Vec<f64> {
+    crate::allocation::propose(&result)
+}
+
+/// Each row of a plan after the changes in `amounts`. Pure.
+#[uniffi::export]
+pub fn allocation_after(
+    result: crate::allocation::Allocation,
+    amounts: Vec<f64>,
+) -> Vec<crate::allocation::AllocationAfter> {
+    crate::allocation::after(&result, &amounts)
+}
+
 /// Where the holdings in `view` stand against a target allocation. Pure.
 #[uniffi::export]
 pub fn allocation(
