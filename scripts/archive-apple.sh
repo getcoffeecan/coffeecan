@@ -19,6 +19,8 @@ xcodegen generate --spec project.yml >/dev/null
 mkdir -p archives
 
 archive() { # scheme, destination, name
+  # Earlier archives of the same app go first: only the newest is ever uploaded (Isaac, 2026-12-02).
+  rm -rf archives/CoffeeCan-"$3"-*.xcarchive
   xcodebuild -project CoffeeCan.xcodeproj -scheme "$1" -configuration Release \
     -destination "$2" -derivedDataPath "archives/derived-$3" \
     -archivePath "archives/CoffeeCan-$3-$BUILD.xcarchive" \
