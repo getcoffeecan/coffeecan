@@ -155,7 +155,7 @@ fn tools() -> Value {
              json!({ "by": by, "then": by })),
         tool("targets", "Targets", "The user's target allocation plans: each group's target, actual share and drift, and what would bring it back to target.",
              json!({ "plan": { "type": "string", "description": "A plan's name. Leave out for all of them." } })),
-        tool("performance", "Performance", "Money-weighted return (a year, and in total) with gain and income, for the whole portfolio and for each group or holding.",
+        tool("performance", "Performance", "Money-weighted return (a year, and in total) with gain and income, for the whole portfolio and for each group or holding. The return a year is given only for what has been held, or measured, for a year or more; for less, use the return over the period and do not annualize it.",
              json!({ "period": { "type": "string", "enum": ["1M", "3M", "this year", "1Y", "3Y", "all"], "description": "Defaults to all." }, "by": by })),
         tool("income", "Income", "Income expected over the next twelve months, month by month: dividends, interest, rent and coupons. A forecast, before tax.",
              json!({ "by": by })),
@@ -602,9 +602,17 @@ fn targets(view: &PortfolioView, named: Option<&str>) -> Result<Value, String> {
 }
 
 fn measure(found: &Measure) -> Value {
+    // A return over less than a year, stretched to a year, is a large and misleading figure: a month's
+    // rise of 5% reads as 80% a year. An assistant would quote it, so it is not sent (Isaac, 2026-12-02).
+    let a_year = if found.days >= 365 {
+        optional(found.annual_pct, pct)
+    } else {
+        Value::Null
+    };
     json!({
-        // Money-weighted: it counts when money went in.
-        "return_a_year_pct": optional(found.annual_pct, pct),
+        // Money-weighted: it counts when money went in. Not given for less than a year.
+        "return_a_year_pct": a_year,
+        "measured_over_days": found.days,
         "return_in_all_pct": optional(found.simple_pct, pct),
         "return_over_the_period_pct": optional(found.period_pct, pct),
         "gain_with_income": money(found.gain),
@@ -1208,5 +1216,22 @@ mod tests {
                 .unwrap()
                 .contains(word));
         }
+    }
+
+    #[test]
+    fn a_return_is_not_stretched_to_a_year_for_less_than_a_year() {
+        let mut short = Measure {
+            annual_pct: Some(83.4),
+            period_pct: Some(5.1),
+            simple_pct: Some(5.1),
+            days: 31,
+            ..Default::default()
+        };
+        assert_eq!(measure(&short)["return_a_year_pct"], Value::Null);
+        assert_eq!(measure(&short)["return_over_the_period_pct"], json!(5.1));
+        short.days = 364;
+        assert_eq!(measure(&short)["return_a_year_pct"], Value::Null);
+        short.days = 365;
+        assert_eq!(measure(&short)["return_a_year_pct"], json!(83.4));
     }
 }
