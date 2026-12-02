@@ -109,7 +109,11 @@ fun Field(label: String, text: String, prompt: String = "", modifier: Modifier =
         Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Ink.surface).padding(horizontal = 12.dp, vertical = 12.dp)) {
             if (text.isEmpty()) Text(prompt, color = Ink.faint, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             BasicTextField(
-                value = text, onValueChange = change, singleLine = true,
+                // The number pad has no slash: a full stop, comma or space typed in a date stands for the separator.
+                value = text, singleLine = true,
+                onValueChange = { typed ->
+                    change(if (typing != Typing.Date) typed else if (Dates.us) typed.replace(Regex("[., ]"), "/") else typed.replace(Regex("[., /]"), "-"))
+                },
                 textStyle = TextStyle(color = Ink.text, fontSize = 16.sp),
                 cursorBrush = SolidColor(Ink.text),
                 keyboardOptions = KeyboardOptions(
