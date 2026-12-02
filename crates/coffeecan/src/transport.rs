@@ -47,7 +47,10 @@ pub struct UreqTransport {
 
 impl UreqTransport {
     pub fn new() -> Self {
+        // Google sends its answers compressed only to a client whose name
+        // says "gzip" as well as its Accept-Encoding header (which ureq sets).
         let agent = ureq::AgentBuilder::new()
+            .user_agent("coffee-can (gzip)")
             .timeout_connect(std::time::Duration::from_secs(10))
             .timeout(std::time::Duration::from_secs(60))
             .build();

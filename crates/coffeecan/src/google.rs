@@ -138,13 +138,27 @@ impl Google {
     /// per row, dates as serial numbers. Used for the history tabs, which
     /// grow by thousands of rows a year.
     pub fn values_of_sheets(&self, spreadsheet_id: &str, sheet_ids: &[i64]) -> Result<Value> {
+        let whole: Vec<(i64, usize)> = sheet_ids.iter().map(|id| (*id, 0)).collect();
+        self.values_of_sheets_from(spreadsheet_id, &whole)
+    }
+
+    /// As [`Google::values_of_sheets`], each tab from a row on (zero is the
+    /// first): for a log of which the rows before are already known.
+    pub fn values_of_sheets_from(
+        &self,
+        spreadsheet_id: &str,
+        sheets: &[(i64, usize)],
+    ) -> Result<Value> {
         let url = format!(
             "{SHEETS}/{}/values:batchGetByDataFilter",
             encode(spreadsheet_id)
         );
-        let filters: Vec<Value> = sheet_ids
+        let filters: Vec<Value> = sheets
             .iter()
-            .map(|id| json!({"gridRange": {"sheetId": id}}))
+            .map(|(id, from)| match from {
+                0 => json!({"gridRange": {"sheetId": id}}),
+                from => json!({"gridRange": {"sheetId": id, "startRowIndex": from}}),
+            })
             .collect();
         let body = json!({
             "dataFilters": filters,

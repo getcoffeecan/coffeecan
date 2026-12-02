@@ -20,4 +20,4 @@ serde_json.workspace = true
 thiserror = "2"
 getrandom = "0.2"
 serde = { version = "1", features = ["derive"] }
-ureq = { version = "2", default-features = false, features = ["tls"] }
+ureq = { version = "2", default-features = false, features = ["tls", "gzip"] }

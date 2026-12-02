@@ -520,8 +520,9 @@ pub struct CoffeeCan {
 
 #[uniffi::export]
 impl CoffeeCan {
-    /// `cache_dir` is a directory the app owns. The core keeps one small file
-    /// per spreadsheet there; deleting it loses nothing.
+    /// `cache_dir` is a directory the app owns. The core keeps two files per
+    /// spreadsheet there (the last view, and the history log as last read);
+    /// deleting them loses nothing.
     #[uniffi::constructor]
     pub fn new(cache_dir: String, tokens: Arc<dyn AccessTokens>) -> Arc<Self> {
         let transport = Arc::new(crate::transport::UreqTransport::new());
