@@ -72,9 +72,15 @@ fun Screen(model: AppModel, title: String, content: @Composable ColumnScope.() -
                 modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = !model.working) { model.refresh(force = true) }
                     .padding(horizontal = 9.dp, vertical = 8.dp).size(22.dp))
             Eye(model.hideBalances) { model.hideBalances = !model.hideBalances }
-            Text("Add", color = Ink.background, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-                 modifier = Modifier.padding(start = 2.dp, end = 6.dp).clip(RoundedCornerShape(50)).background(Ink.text)
-                     .clickable { if (License.readOnly) License.offering = true else model.editor = "new" }.padding(horizontal = 16.dp, vertical = 8.dp))
+            if (model.viewOnly) {
+                // In place of Add: what the user may do with this profile, which somebody shared with them to view.
+                Text("View only", color = Ink.muted, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                     modifier = Modifier.padding(start = 2.dp, end = 6.dp).clip(RoundedCornerShape(50)).background(Ink.surface).padding(horizontal = 12.dp, vertical = 8.dp))
+            } else {
+                Text("Add", color = Ink.background, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                     modifier = Modifier.padding(start = 2.dp, end = 6.dp).clip(RoundedCornerShape(50)).background(Ink.text)
+                         .clickable { if (License.readOnly) License.offering = true else model.editor = "new" }.padding(horizontal = 16.dp, vertical = 8.dp))
+            }
         }
         Hairline()
         // On a wide screen the page keeps to a width that reads well.
@@ -131,7 +137,8 @@ fun Menu(model: AppModel, view: uniffi.coffeecan.PortfolioView, due: Int, sideba
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 14.dp)) {
             // Settings is reached from the foot, and Private funds has an entry once there is one.
             val funds = view.holdings.any { it.commitment != null }
-            for (page in Pages.filter { it != "Settings" && it != "Accounts" && (it != "Private funds" || funds || model.page == it) }) {
+            // Review is a list of things to update: nothing for somebody who may only look.
+            for (page in Pages.filter { it != "Settings" && it != "Accounts" && (it != "Private funds" || funds || model.page == it) && !(it == "Review" && model.viewOnly) }) {
                 MenuItem(page, page == model.page, if (page == "Review") due else 0) { model.show(page) }
             }
             if (view.owners.size > 1) {

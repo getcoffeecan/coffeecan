@@ -96,7 +96,7 @@ struct HoldingPage: View {
                 .buttonStyle(QuietButtonStyle())
                 .keyboardShortcut(.cancelAction)
                 Spacer()
-                Button("Edit", action: edit).buttonStyle(QuietButtonStyle(tint: Ink.text))
+                if !model.viewOnly { Button("Edit", action: edit).buttonStyle(QuietButtonStyle(tint: Ink.text)) }
             }
             .padding(.leading, -10)
 

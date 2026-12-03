@@ -78,8 +78,11 @@ fun SettingsPage(model: AppModel, view: PortfolioView) {
         Part("Display") {
             Label("Appearance")
             Chips { for ((key, title) in Appearance.choices) Chip(title, key == Appearance.choice) { Appearance.set(key, context) } }
-            Label("Show amounts in")
-            Chips { for (code in CommonCurrencies) Chip(code, code == view.viewCurrency) { model.setViewCurrency(code) } }
+            // Kept in the spreadsheet, so not a viewer's to choose.
+            if (!model.viewOnly) {
+                Label("Show amounts in")
+                Chips { for (code in CommonCurrencies) Chip(code, code == view.viewCurrency) { model.setViewCurrency(code) } }
+            }
             Label("Dates in the app")
             Chips {
                 Chip("2019-10-16", !model.usDates) { model.setDates(false) }
@@ -111,7 +114,7 @@ fun SettingsPage(model: AppModel, view: PortfolioView) {
             Words("The Review page asks what arrived of the dividends, interest and rent that were due. Where a holding's earlier payments come at a regular pace, it asks the day after the next one was due; otherwise once the month is over. The rest of the Review page is not affected.")
         }
         Part("Profiles") {
-            Words("Each profile is its own spreadsheet in your Google Drive, with its own holdings and history.")
+            Words("Each profile is its own spreadsheet in your Google Drive, with its own holdings and history. To share one, share its spreadsheet in Google Sheets: as an editor to let somebody change it, as a viewer to let them only look.")
             Column {
                 Hairline()
                 for (sheet in model.profiles) {
@@ -120,7 +123,7 @@ fun SettingsPage(model: AppModel, view: PortfolioView) {
                         ProfileTile(sheet, 32.dp)
                         Column {
                             Text(sheet.name.ifEmpty { "Untitled" }, color = Ink.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                            if (current) Text("Open now", color = Ink.muted, fontSize = 12.sp)
+                            if (current) Text(if (model.viewOnly) "Open now · view only" else "Open now", color = Ink.muted, fontSize = 12.sp)
                         }
                     }
                     Row(Modifier.offset(x = (-10).dp).padding(bottom = 4.dp)) {
@@ -146,7 +149,7 @@ fun SettingsPage(model: AppModel, view: PortfolioView) {
                 Aside("Show again", strong = false) { model.restoreRemovedProfiles() }
             }
         }
-        Part("Accounts and owners") {
+        if (!model.viewOnly) Part("Accounts and owners") {
             Words("Where things are held, who owns them and how they are taxed.")
             Aside("Manage accounts and owners") { model.show("Accounts") }
         }

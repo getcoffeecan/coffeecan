@@ -185,6 +185,18 @@ impl Google {
         self.call(Method::Get, &url, None)
     }
 
+    /// Whether the signed-in user may change this file, as Drive says. A file
+    /// shared with them as a viewer or a commenter can only be read.
+    pub fn can_edit(&self, file_id: &str) -> Result<bool> {
+        let url = format!(
+            "{DRIVE_FILES}/{}?fields={}",
+            encode(file_id),
+            encode("capabilities(canEdit)")
+        );
+        let answer = self.call(Method::Get, &url, None)?;
+        Ok(answer["capabilities"]["canEdit"].as_bool().unwrap_or(true))
+    }
+
     pub fn trash_file(&self, file_id: &str) -> Result<Value> {
         let url = format!("{DRIVE_FILES}/{}?fields=id", encode(file_id));
         self.call(Method::Patch, &url, Some(&json!({ "trashed": true })))

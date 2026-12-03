@@ -343,14 +343,20 @@ final class GoogleSession: AccessTokens, @unchecked Sendable {
         return (session, picked)
     }
 
-    /// Forgets the account on this device and asks Google to revoke the grant.
+    /// Forgets the account on this device. Google is not asked to withdraw the permission: that would withdraw
+    /// it for every device signed in with the same account (a household's other Macs and phones), and with it
+    /// the spreadsheets other people shared. Withdrawing it altogether is done at myaccount.google.com/permissions.
     func signOut() {
         Keychain.delete()
-        var request = URLRequest(url: URL(string: "https://oauth2.googleapis.com/revoke")!)
-        request.httpMethod = "POST"
-        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        request.httpBody = Data("token=\(refreshToken)".utf8)
-        URLSession.shared.dataTask(with: request).resume()
+    }
+
+    /// Drops the access token in hand, so that the next request gets a new one from Google. For when Google
+    /// has turned it away before its hour is up.
+    func forgetAccessToken() {
+        lock.lock()
+        accessTokenValue = nil
+        expires = .distantPast
+        lock.unlock()
     }
 
     /// The address of the signed-in account, to show in the app. Read with

@@ -262,8 +262,10 @@ struct TargetsView: View {
             } else if !model.hideBalances, result.total > 0 {
                 Button("Rebalance") { propose(result) }.buttonStyle(QuietButtonStyle(tint: Ink.text))
             }
-            Button("Edit") { begin(plan, new: false) }.buttonStyle(QuietButtonStyle())
-            Button("New plan") { begin(starterPlan(view: view, name: ""), new: true) }.buttonStyle(QuietButtonStyle())
+            if !model.viewOnly {
+                Button("Edit") { begin(plan, new: false) }.buttonStyle(QuietButtonStyle())
+                Button("New plan") { begin(starterPlan(view: view, name: ""), new: true) }.buttonStyle(QuietButtonStyle())
+            }
         }
         return Group {
             if Device.phone {
@@ -483,7 +485,7 @@ struct TargetsView: View {
             ForEach(row.holdings, id: \.holdingId) { holding in
                 // What no group names can be left out of the plans from here.
                 HeldLine(holding: holding, share: total > 0 ? holding.value / total * 100 : 0,
-                         aside: row.group.isEmpty ? ("Leave out of target plans", { leaveOut(holding) }) : nil) { edit(holding.holdingId) }
+                         aside: row.group.isEmpty && !model.viewOnly ? ("Leave out of target plans", { leaveOut(holding) }) : nil) { edit(holding.holdingId) }
             }
         }
     }

@@ -26,6 +26,9 @@ pub enum Error {
     /// Any other error response from Google.
     #[error("Google returned {status}: {message}")]
     Google { status: u16, message: String },
+    /// The spreadsheet is shared with the user to view: it can be read, not changed.
+    #[error("this spreadsheet is shared with you to view, not to edit")]
+    ViewOnly,
     /// The caller passed a value the core cannot use.
     #[error("invalid input: {0}")]
     InvalidInput(String),

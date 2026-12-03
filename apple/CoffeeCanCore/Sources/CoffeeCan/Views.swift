@@ -678,6 +678,7 @@ struct PortfolioScreen: View {
     /// Opens the form for a new holding, or the purchase screen once the free
     /// trial is over and the app is read-only.
     private func add() {
+        guard !model.viewOnly else { return }
         if License.shared.readOnly { License.shared.offering = true } else { editing = .new }
     }
 
@@ -690,6 +691,8 @@ struct PortfolioScreen: View {
 
     /// Opens the editor on the whole holding, whatever part of it was clicked.
     private func change(_ holdingID: String) {
+        // Only to view: the holding's page, never the form.
+        if model.viewOnly { return edit(holdingID) }
         if let holding = model.view?.holdings.first(where: { $0.id == holdingID }) {
             editing = .existing(holding)
         }
@@ -960,9 +963,17 @@ struct TopBar: View {
         .buttonStyle(QuietButtonStyle(tint: model.hideBalances ? Ink.text : Ink.muted))
         .help(model.hideBalances ? "Show balances" : "Hide balances")
 
-        Button("Add", action: add)
-            .buttonStyle(PrimaryButtonStyle())
-            .disabled(model.view == nil)
+        if model.viewOnly {
+            // In place of Add: what the user may do with this profile.
+            Text("View only").font(.ui(size: 13, weight: .medium)).foregroundStyle(Ink.muted)
+                .padding(.horizontal, 12).padding(.vertical, 7)
+                .overlay(Capsule().strokeBorder(Ink.line, lineWidth: 1))
+                .help("This spreadsheet is shared with you to view. Its owner can make you an editor in Google Sheets.")
+        } else {
+            Button("Add", action: add)
+                .buttonStyle(PrimaryButtonStyle())
+                .disabled(model.view == nil)
+        }
     }
 }
 
@@ -1001,7 +1012,8 @@ struct Sidebar: View {
                 // Settings is reached by the cog below, not from this list.
                 // Private funds has an entry once there is one.
                 let hasFunds = model.view?.holdings.contains { $0.commitment != nil } ?? false
-                ForEach(AppSection.allCases.filter { $0 != .settings && ($0 != .privateFunds || hasFunds || section == .privateFunds) }) { item in
+                // Review is a list of things to update: nothing for somebody who may only look.
+                ForEach(AppSection.allCases.filter { $0 != .settings && ($0 != .privateFunds || hasFunds || section == .privateFunds) && !($0 == .review && model.viewOnly) }) { item in
                     // Review carries a quiet count of what is due.
                     let due = item == .review ? model.view.map { Int(review(view: $0).due) + model.duePayments(in: $0).count } ?? 0 : 0
                     SidebarItem(title: item.rawValue, selected: section == item, count: due) { section = item }
@@ -1219,11 +1231,14 @@ struct SettingsView: View {
                         }
                     }
                 }
-                VStack(alignment: .leading, spacing: 8) {
-                    label("Show amounts in")
-                    Flow(spacing: 5) {
-                        ForEach(commonCurrencies, id: \.self) { code in
-                            Chip(title: code, selected: code == model.view?.viewCurrency) { model.setViewCurrency(code) }
+                // Kept in the spreadsheet, so not a viewer's to choose.
+                if !model.viewOnly {
+                    VStack(alignment: .leading, spacing: 8) {
+                        label("Show amounts in")
+                        Flow(spacing: 5) {
+                            ForEach(commonCurrencies, id: \.self) { code in
+                                Chip(title: code, selected: code == model.view?.viewCurrency) { model.setViewCurrency(code) }
+                            }
                         }
                     }
                 }
@@ -1269,7 +1284,7 @@ struct SettingsView: View {
                 }
             }
             part("Profiles") {
-                Text("Each profile is its own spreadsheet in your Google Drive, with its own holdings and history.")
+                Text("Each profile is its own spreadsheet in your Google Drive, with its own holdings and history. To share one, share its spreadsheet in Google Sheets: as an editor to let somebody change it, as a viewer to let them only look.")
                     .font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                 VStack(alignment: .leading, spacing: 0) {
                     Hairline()
@@ -1279,7 +1294,7 @@ struct SettingsView: View {
                             ProfileTile(sheet: sheet, size: 32)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(sheet.name.isEmpty ? "Untitled" : sheet.name).font(.ui(size: 14, weight: .medium)).foregroundStyle(Ink.text)
-                                if current { Text("Open now").font(.ui(size: 12)).foregroundStyle(Ink.muted) }
+                                if current { Text(model.viewOnly ? "Open now · view only" : "Open now").font(.ui(size: 12)).foregroundStyle(Ink.muted) }
                             }
                         } controls: {
                             if let url = URL(string: sheet.url), !sheet.url.isEmpty {
@@ -1316,11 +1331,13 @@ struct SettingsView: View {
                     }
                 }
             }
-            part("Accounts and owners") {
-                Text("Where things are held, who owns them and how they are taxed.")
-                    .font(.body13).foregroundStyle(Ink.muted)
-                Button("Manage accounts and owners", action: manageAccounts)
-                    .buttonStyle(QuietButtonStyle(tint: Ink.text)).padding(.leading, -10)
+            if !model.viewOnly {
+                part("Accounts and owners") {
+                    Text("Where things are held, who owns them and how they are taxed.")
+                        .font(.body13).foregroundStyle(Ink.muted)
+                    Button("Manage accounts and owners", action: manageAccounts)
+                        .buttonStyle(QuietButtonStyle(tint: Ink.text)).padding(.leading, -10)
+                }
             }
             part("Google account") {
                 Text("Signed in as \(model.account ?? "your Google account").").font(.body13).foregroundStyle(Ink.muted)

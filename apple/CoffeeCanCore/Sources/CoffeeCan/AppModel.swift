@@ -315,6 +315,8 @@ final class AppModel: ObservableObject {
     }
 
     func signOut() {
+        // See `handle`: nothing of a development run's is the installed app's to lose.
+        guard !development else { return }
         session?.signOut()
         session = nil
         core = nil
@@ -325,6 +327,8 @@ final class AppModel: ObservableObject {
         defaults.removeObject(forKey: profilesKey)
         defaults.removeObject(forKey: removedKey)
         defaults.removeObject(forKey: sharedKey)
+        defaults.removeObject(forKey: viewOnlyKey)
+        viewOnly = false
         profiles = []
         removedProfiles = []
         account = nil
@@ -401,6 +405,7 @@ final class AppModel: ObservableObject {
             repairs = []
         }
         spreadsheet = sheet
+        viewOnly = pretendViewOnly || (defaults.stringArray(forKey: viewOnlyKey) ?? []).contains(sheet.id)
         rememberProfile(sheet)
         if remember && !development {
             defaults.set(["id": sheet.id, "name": sheet.name, "url": sheet.url], forKey: spreadsheetKey)
@@ -444,6 +449,7 @@ final class AppModel: ObservableObject {
             // The profile was changed while this was reading: what came back belongs to the one that was left,
             // and must not be put on screen under the new one's name.
             guard sheet.id == self.spreadsheet?.id else { self.refreshWanted = true; return }
+            self.noteAccess(synced.viewOnly, of: sheet.id)
             // An edit that landed while this was reading is newer than it.
             if started == self.viewNumber {
                 self.viewNumber += 1
@@ -488,17 +494,49 @@ final class AppModel: ObservableObject {
         // One edit at a time, in the order they were asked for: each reads
         // the sheet after writing, so its result holds every edit before it.
         let previous = lastEdit
+        let session = development ? nil : session
         let task = Task.detached { () throws -> T in
             await previous?.value
-            return try work(core, sheet.id)
+            do {
+                return try work(core, sheet.id)
+            } catch CoffeeCanError.Auth {
+                // As in `run`: a new token, and once more.
+                guard let session else { throw CoffeeCanError.Auth(message: "sign-in required") }
+                session.forgetAccessToken()
+                return try work(core, sheet.id)
+            }
         }
         lastEdit = Task { _ = try? await task.value }
         return try await task.value
     }
 
     /// Takes the portfolio an edit returned and brings the history up to date.
+    /// True when the open spreadsheet is shared with the user to view only: it is shown, and nothing in the
+    /// app offers to change it. Known from the last reading, and kept for each profile so that the copy on
+    /// the device opens the same way before Google has answered.
+    @Published private(set) var viewOnly = false
+    private let viewOnlyKey = "viewOnlyProfiles"
+
+    /// Development only: COFFEECAN_VIEWONLY=1 shows the app as it is for a spreadsheet that may only be viewed.
+    private var pretendViewOnly: Bool { development && ProcessInfo.processInfo.environment["COFFEECAN_VIEWONLY"] != nil }
+
+    private func noteAccess(_ viewOnly: Bool, of id: String) {
+        let viewOnly = viewOnly || pretendViewOnly
+        var known = Set(defaults.stringArray(forKey: viewOnlyKey) ?? [])
+        if viewOnly { known.insert(id) } else { known.remove(id) }
+        if !development { defaults.set(Array(known), forKey: viewOnlyKey) }
+        if id == spreadsheet?.id { self.viewOnly = viewOnly }
+    }
+
+    /// Before anything that changes the spreadsheet: not one that is only to view, and not past the free trial.
+    private func requireWritable() throws {
+        if viewOnly { throw CoffeeCanError.ViewOnly }
+        try License.shared.requireUnlocked()
+    }
+
     private func apply(_ result: SyncResult, history: Bool = true) {
         viewNumber += 1
+        if let id = spreadsheet?.id { noteAccess(result.viewOnly, of: id) }
         view = result.view
         notices = result.notices
         repairs = result.repairs
@@ -514,14 +552,14 @@ final class AppModel: ObservableObject {
     }
 
     func addHolding(_ holding: NewHolding, lots: [NewLot]) async throws {
-        try License.shared.requireUnlocked()
+        try requireWritable()
         apply(try await call { core, sheet in
             try core.addHolding(spreadsheetId: sheet, holding: holding, lots: lots).result
         })
     }
 
     func saveHolding(id: String, changes: HoldingChanges, lotEdits: [LotEdit], newLots: [NewLot], deleted: [String]) async throws {
-        try License.shared.requireUnlocked()
+        try requireWritable()
         apply(try await call { core, sheet in
             try core.saveHolding(spreadsheetId: sheet, holdingId: id, changes: changes,
                                  lotEdits: lotEdits, newLots: newLots, deletedLots: deleted)
@@ -530,13 +568,13 @@ final class AppModel: ObservableObject {
 
     /// Marks holdings as looked at today: their values stand as they are.
     func markReviewed(_ holdingIds: [String]) async throws {
-        try License.shared.requireUnlocked()
+        try requireWritable()
         apply(try await call { core, sheet in try core.markReviewed(spreadsheetId: sheet, holdingIds: holdingIds) }, history: false)
     }
 
     /// Records a sale: the lots, or parts of them, move to the Closed tab.
     func closeLots(holdingId: String, date: String, sales: [Sale], note: String) async throws {
-        try License.shared.requireUnlocked()
+        try requireWritable()
         apply(try await call { core, sheet in
             try core.closeLots(spreadsheetId: sheet, holdingId: holdingId, date: date, sales: sales, note: note)
         })
@@ -544,7 +582,7 @@ final class AppModel: ObservableObject {
 
     /// Replaces the payments recorded as received from one holding.
     func saveDistributions(holdingId: String, payments: [Distribution]) async throws {
-        try License.shared.requireUnlocked()
+        try requireWritable()
         apply(try await call { core, sheet in
             try core.saveDistributions(spreadsheetId: sheet, holdingId: holdingId, payments: payments)
         }, history: false)
@@ -552,36 +590,36 @@ final class AppModel: ObservableObject {
 
     /// Replaces the target plans in the spreadsheet's Targets tab.
     func savePlans(_ plans: [TargetPlan]) async throws {
-        try License.shared.requireUnlocked()
+        try requireWritable()
         apply(try await call { core, sheet in try core.savePlans(spreadsheetId: sheet, plans: plans) })
     }
 
     /// Saves what was typed for the tax estimate to the spreadsheet's settings.
     func setTaxInputs(_ inputs: TaxInputs) async throws {
-        try License.shared.requireUnlocked()
+        try requireWritable()
         apply(try await call { core, sheet in try core.setTaxInputs(spreadsheetId: sheet, inputs: inputs) })
     }
 
     func deleteHolding(id: String) async throws {
-        try License.shared.requireUnlocked()
+        try requireWritable()
         apply(try await call { core, sheet in try core.deleteHolding(spreadsheetId: sheet, holdingId: id) })
     }
 
     func addAccount(name: String, owner: String, taxTreatment: String) async throws {
-        try License.shared.requireUnlocked()
+        try requireWritable()
         let account = NewAccount(name: name, owner: owner, taxTreatment: taxTreatment)
         apply(try await call { core, sheet in try core.addAccount(spreadsheetId: sheet, account: account).result })
     }
 
     func updateAccount(id: String, changes: AccountChanges) async throws {
-        try License.shared.requireUnlocked()
+        try requireWritable()
         apply(try await call { core, sheet in
             try core.updateAccount(spreadsheetId: sheet, accountId: id, changes: changes)
         })
     }
 
     func deleteAccount(id: String) async throws {
-        try License.shared.requireUnlocked()
+        try requireWritable()
         apply(try await call { core, sheet in try core.deleteAccount(spreadsheetId: sheet, accountId: id) })
     }
 
@@ -589,7 +627,8 @@ final class AppModel: ObservableObject {
     private var pendingCurrency: String?
 
     func setViewCurrency(_ code: String) {
-        guard let core, let sheet = spreadsheet else { return }
+        // The currency is kept in the spreadsheet, which a viewer cannot change.
+        guard let core, let sheet = spreadsheet, !viewOnly else { return }
         if working {
             // Busy (often with history after an edit): do it next, not never.
             pendingCurrency = code
@@ -613,8 +652,17 @@ final class AppModel: ObservableObject {
         working = true
         status = label
         problem = nil
+        let session = development ? nil : session
         Task.detached {
-            let result = Result { try work() }
+            let first = Result { try work() }
+            let result: Result<T, Error>
+            // Google turned the token away: get a new one and try once more, before sending the user to sign in.
+            if case .failure(CoffeeCanError.Auth) = first, let session {
+                session.forgetAccessToken()
+                result = Result { try work() }
+            } else {
+                result = first
+            }
             await MainActor.run {
                 self.working = false
                 self.status = ""
@@ -638,6 +686,10 @@ final class AppModel: ObservableObject {
 
     private func handle(_ error: Error) {
         switch error {
+        case CoffeeCanError.Auth where development:
+            // A development run borrows the command-line tool's sign-in and owns nothing: signing out here
+            // would clear the folder and the settings the installed app keeps.
+            problem = "The development sign-in has expired. Run `coffeecan auth`."
         case CoffeeCanError.Auth:
             // The grant is gone: back to the sign-in screen, keeping nothing.
             signOut()

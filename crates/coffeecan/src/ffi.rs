@@ -34,6 +34,9 @@ pub enum CoffeeCanError {
     /// A tab holding the user's data is missing; only the user can decide.
     #[error("{message}")]
     LayoutNeedsDecision { message: String },
+    /// The spreadsheet is shared with the user to view: nothing in it can be changed from here.
+    #[error("This spreadsheet is shared with you to view. Ask its owner to make you an editor to change it.")]
+    ViewOnly,
     /// What the user entered cannot be used; the message says why.
     #[error("{message}")]
     InvalidInput { message: String },
@@ -52,6 +55,7 @@ impl From<Error> for CoffeeCanError {
             Error::RateLimited => Self::RateLimited,
             Error::SchemaTooNew { found, supported } => Self::SchemaTooNew { found, supported },
             Error::LayoutNeedsDecision(message) => Self::LayoutNeedsDecision { message },
+            Error::ViewOnly => Self::ViewOnly,
             Error::InvalidInput(message) => Self::InvalidInput { message },
             Error::Google { .. } | Error::Unexpected(_) => Self::Other { message },
         }
@@ -93,6 +97,8 @@ impl TokenProvider for HostTokens {
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct SyncResult {
     pub view: PortfolioView,
+    /// True when the spreadsheet is shared with the user to view only: the app shows it and offers no way to change it.
+    pub view_only: bool,
     /// What the app fixed in the sheet on the way, in plain words.
     pub repairs: Vec<String>,
     /// What the user should look at in the sheet, in plain words.
@@ -103,6 +109,7 @@ impl From<crate::Synced> for SyncResult {
     fn from(synced: crate::Synced) -> Self {
         Self {
             view: synced.view,
+            view_only: synced.view_only,
             repairs: synced.repairs.iter().map(ToString::to_string).collect(),
             notices: synced.notices.iter().map(ToString::to_string).collect(),
         }
@@ -616,6 +623,9 @@ impl CoffeeCan {
     /// Reads the sheet, repairs it if needed, and values the portfolio.
     /// `force_refresh` asks for fresh quotes even if the sheet looks current.
     pub fn sync(&self, spreadsheet_id: String, force_refresh: bool) -> Result<SyncResult> {
+        // Whether it may be changed is asked each time: its owner can alter the sharing at any moment. An
+        // answer that does not come (no network) leaves what was known; the reading that follows says why.
+        let _ = self.engine.check_access(&spreadsheet_id);
         Ok(self.engine.sync(&spreadsheet_id, force_refresh)?.into())
     }
 

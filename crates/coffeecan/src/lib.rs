@@ -88,6 +88,8 @@ pub struct Loaded {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Synced {
     pub view: PortfolioView,
+    /// True when the spreadsheet is shared with the user to view only.
+    pub view_only: bool,
     /// Fixes and upkeep the app applied to the sheet during this sync.
     pub repairs: Vec<Repair>,
     /// Problems the app does not fix by itself.
@@ -268,6 +270,9 @@ fn new_id(prefix: &str) -> String {
 pub struct Engine {
     google: Google,
     cache_dir: Option<PathBuf>,
+    /// The spreadsheets known to be shared with the user to view only: read,
+    /// never written to. See [`Engine::check_access`].
+    view_only: std::sync::Mutex<std::collections::HashSet<String>>,
 }
 
 impl Engine {
@@ -275,6 +280,7 @@ impl Engine {
         Self {
             google: Google::new(transport, tokens),
             cache_dir: None,
+            view_only: Default::default(),
         }
     }
 
@@ -282,7 +288,81 @@ impl Engine {
         Self {
             google,
             cache_dir: None,
+            view_only: Default::default(),
         }
+    }
+
+    /// Asks Google whether the user may change this spreadsheet, and keeps
+    /// the answer: true when they may only view it. A spreadsheet somebody
+    /// shared as a viewer is then read as it is. Nothing is repaired in it,
+    /// no day is logged, and an edit is refused with [`Error::ViewOnly`]
+    /// before anything is sent. Asked at each sync by the apps, since the
+    /// owner can change the sharing at any time.
+    pub fn check_access(&self, spreadsheet_id: &str) -> Result<bool> {
+        let view_only = !self.google.can_edit(spreadsheet_id)?;
+        self.mark_view_only(spreadsheet_id, view_only);
+        Ok(view_only)
+    }
+
+    fn mark_view_only(&self, spreadsheet_id: &str, view_only: bool) {
+        let mut known = self.view_only.lock().unwrap_or_else(|e| e.into_inner());
+        if view_only {
+            known.insert(spreadsheet_id.to_string());
+        } else {
+            known.remove(spreadsheet_id);
+        }
+    }
+
+    pub fn is_view_only(&self, spreadsheet_id: &str) -> bool {
+        self.view_only
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(spreadsheet_id)
+    }
+
+    /// Every write to a spreadsheet goes through here or `write_returning`.
+    /// One known to be view only is not written to. One that turns out to be
+    /// (Google refuses the write, though the read before it went through) is
+    /// remembered as such, and the caller is told so, not that access is lost.
+    fn write(
+        &self,
+        spreadsheet_id: &str,
+        requests: Vec<serde_json::Value>,
+    ) -> Result<serde_json::Value> {
+        if self.is_view_only(spreadsheet_id) {
+            return Err(Error::ViewOnly);
+        }
+        self.refused(
+            spreadsheet_id,
+            self.google.batch_update(spreadsheet_id, requests),
+        )
+    }
+
+    fn write_returning(
+        &self,
+        spreadsheet_id: &str,
+        requests: Vec<serde_json::Value>,
+        range: &str,
+    ) -> Result<serde_json::Value> {
+        if self.is_view_only(spreadsheet_id) {
+            return Err(Error::ViewOnly);
+        }
+        let answer = self
+            .google
+            .batch_update_returning(spreadsheet_id, requests, range);
+        self.refused(spreadsheet_id, answer)
+    }
+
+    fn refused(
+        &self,
+        spreadsheet_id: &str,
+        answer: Result<serde_json::Value>,
+    ) -> Result<serde_json::Value> {
+        if let Err(Error::AccessLost(_)) = answer {
+            self.mark_view_only(spreadsheet_id, true);
+            return Err(Error::ViewOnly);
+        }
+        answer
     }
 
     /// Keeps the last view of each spreadsheet in this directory, so the app
@@ -456,8 +536,23 @@ impl Engine {
     /// `now` cell tells the two apart: if it has not moved since the last
     /// sync, or `force_refresh` is set, the app writes one cell and reads again.
     pub fn sync(&self, spreadsheet_id: &str, force_refresh: bool) -> Result<Synced> {
+        match self.sync_once(spreadsheet_id, force_refresh) {
+            // Google refused a write of the upkeep: the spreadsheet is now
+            // known to be view only, and is read again as one.
+            Err(Error::ViewOnly) => self.sync_once(spreadsheet_id, force_refresh),
+            done => done,
+        }
+    }
+
+    fn sync_once(&self, spreadsheet_id: &str, force_refresh: bool) -> Result<Synced> {
         let (sheet, mut loaded) = self.load_with_sheet(spreadsheet_id)?;
+        let view_only = self.is_view_only(spreadsheet_id);
         let mut plan = upkeep::plan(&sheet, &loaded.book);
+        if view_only {
+            // Somebody else's to keep up: read as it is.
+            plan.requests.clear();
+            plan.repairs.clear();
+        }
 
         let seen_before = self
             .read_cache(spreadsheet_id)
@@ -465,14 +560,14 @@ impl Engine {
         let frozen = loaded.book.sheet_now.is_some() && loaded.book.sheet_now == seen_before;
         let mut nudged = false;
         // Any write recalculates the sheet, so upkeep already serves as a nudge.
-        if plan.is_empty() && (force_refresh || frozen) {
+        if !view_only && plan.is_empty() && (force_refresh || frozen) {
             if let Some(request) = upkeep::nudge(&sheet, &utc_stamp()) {
                 plan.requests.push(request);
                 nudged = true;
             }
         }
         if !plan.is_empty() {
-            self.google.batch_update(spreadsheet_id, plan.requests)?;
+            self.write(spreadsheet_id, plan.requests)?;
             let mut repairs = std::mem::take(&mut loaded.repairs);
             repairs.extend(plan.repairs);
             let (_, again) = self.load_with_sheet(spreadsheet_id)?;
@@ -507,6 +602,7 @@ impl Engine {
         self.write_cache(spreadsheet_id, &cached);
         Ok(Synced {
             view: cached.view,
+            view_only,
             repairs: loaded.repairs,
             notices: loaded.notices,
             nudged,
@@ -533,7 +629,7 @@ impl Engine {
         }
         let recreated = !requests.is_empty();
         if recreated {
-            self.google.batch_update(spreadsheet_id, requests)?;
+            self.write(spreadsheet_id, requests)?;
             found = self.read_layout(spreadsheet_id)?;
         }
         // A sheet made by an earlier version may lack columns added since
@@ -571,7 +667,7 @@ impl Engine {
             }
         }
         if !additions.is_empty() {
-            self.google.batch_update(spreadsheet_id, additions)?;
+            self.write(spreadsheet_id, additions)?;
             found = self.read_layout(spreadsheet_id)?;
         }
         let tab = |key: &str| {
@@ -592,9 +688,50 @@ impl Engine {
     /// sheet's clock, so a user who travels does not get two snapshots for
     /// one day or none.
     pub fn update_history(&self, spreadsheet_id: &str) -> Result<HistoryUpdate> {
+        match self.history_once(spreadsheet_id) {
+            // As in `sync`: found to be view only on the way, read again as one.
+            Err(Error::ViewOnly) => self.history_once(spreadsheet_id),
+            done => done,
+        }
+    }
+
+    fn history_once(&self, spreadsheet_id: &str) -> Result<HistoryUpdate> {
         let (sheet, loaded) = self.load_with_sheet(spreadsheet_id)?;
         let book = &loaded.book;
-        let (snapshots, fx, tabs_recreated) = self.history_tabs(spreadsheet_id)?;
+        let view_only = self.is_view_only(spreadsheet_id);
+        let (snapshots, fx, tabs_recreated) = if view_only {
+            // The log is read as it stands. Where its tabs are missing there
+            // is no history to show, and none is made in a sheet that is not
+            // the user's to change.
+            let found = self.read_layout(spreadsheet_id)?;
+            let tab = |key: &str| found.tab(key).cloned();
+            match (tab(layout::tab::SNAPSHOTS), tab(layout::tab::FX_HISTORY)) {
+                (Some(snapshots), Some(fx)) => (snapshots, fx, false),
+                _ => {
+                    let last_prices = self
+                        .read_cache(spreadsheet_id)
+                        .map(|cached| cached.last_prices)
+                        .unwrap_or_default();
+                    let view_rate = valuation::rate_to_usd(book, &book.view_currency);
+                    return Ok(HistoryUpdate {
+                        view: valuation::value_with(book, &last_prices),
+                        history: history::build(
+                            &history::Log::default(),
+                            &book.view_currency,
+                            view_rate,
+                        ),
+                        rows_logged: 0,
+                        tabs_recreated: false,
+                        dates_filled: 0,
+                        series_missing: Vec::new(),
+                        dates_estimated: 0,
+                        backfill_error: None,
+                    });
+                }
+            }
+        } else {
+            self.history_tabs(spreadsheet_id)?
+        };
 
         let (snapshot_rows, fx_rows) =
             self.read_log(spreadsheet_id, snapshots.sheet_id, fx.sheet_id)?;
@@ -621,10 +758,12 @@ impl Engine {
                 .collect();
             requests.push(layout::append_cells_request(fx.sheet_id, &cells));
         }
-        if !requests.is_empty() {
-            self.google.batch_update(spreadsheet_id, requests)?;
+        // Viewing only, today is still shown, from what was just read: it is
+        // not written into the log, which is the owner's to keep.
+        if !requests.is_empty() && !view_only {
+            self.write(spreadsheet_id, requests)?;
         }
-        let rows_logged = new_rows.len();
+        let rows_logged = if view_only { 0 } else { new_rows.len() };
         log.merge(new_rows, new_rates);
 
         // Fill the weekdays the app was not opened. Best effort: whatever goes
@@ -632,7 +771,10 @@ impl Engine {
         let mut dates_filled = 0;
         let mut series_missing = Vec::new();
         let mut backfill_error = None;
-        if let Some(plan) = backfill::plan(&log, book, today) {
+        let backfill = (!view_only)
+            .then(|| backfill::plan(&log, book, today))
+            .flatten();
+        if let Some(plan) = backfill {
             let filled =
                 self.fetch_series(spreadsheet_id, &plan.queries)
                     .and_then(|(prices, missing)| {
@@ -654,7 +796,10 @@ impl Engine {
         // for the holdings whose dated lots have changed since it was last
         // done (all of them the first time).
         let mut dates_estimated = 0;
-        if let Some(plan) = estimate::plan(&log, book, today) {
+        let estimate = (!view_only)
+            .then(|| estimate::plan(&log, book, today))
+            .flatten();
+        if let Some(plan) = estimate {
             let estimated =
                 self.fetch_series(spreadsheet_id, &plan.queries)
                     .and_then(|(prices, missing)| {
@@ -666,7 +811,7 @@ impl Engine {
                             &dates::iso(today),
                         );
                         if let Some(request) = done {
-                            self.google.batch_update(spreadsheet_id, vec![request])?;
+                            self.write(spreadsheet_id, vec![request])?;
                         }
                         Ok((rows, rates, missing))
                     });
@@ -746,14 +891,14 @@ impl Engine {
                 .iter()
                 .map(|row| history::snapshot_cells(row, snapshots))
                 .collect();
-            self.google.batch_update(
+            self.write(
                 spreadsheet_id,
                 vec![layout::append_cells_request(snapshots.sheet_id, &cells)],
             )?;
         }
         for chunk in rates.chunks(CHUNK) {
             let cells: Vec<_> = chunk.iter().map(|row| history::fx_cells(row, fx)).collect();
-            self.google.batch_update(
+            self.write(
                 spreadsheet_id,
                 vec![layout::append_cells_request(fx.sheet_id, &cells)],
             )?;
@@ -791,9 +936,7 @@ impl Engine {
         }
         requests.push(layout::set_cells_request(scratch_id, 0, 0, &cells));
         let range = format!("'{title}'!A1:{}{rows}", layout::column_letters(columns - 1));
-        let written = self
-            .google
-            .batch_update_returning(spreadsheet_id, requests, &range)?;
+        let written = self.write_returning(spreadsheet_id, requests, &range)?;
         let parsed = raw::parse(&written["updatedSpreadsheet"]);
         let scratch = parsed
             .tabs
@@ -869,7 +1012,7 @@ impl Engine {
         let outcome = fetch();
         if created {
             // Remove the scratch tab whether or not the fetch succeeded.
-            let _ = self.google.batch_update(
+            let _ = self.write(
                 spreadsheet_id,
                 vec![json!({"deleteSheet": {"sheetId": scratch_id}})],
             );
@@ -885,10 +1028,13 @@ impl Engine {
         spreadsheet_id: &str,
         plan: impl FnOnce(&raw::Spreadsheet, &Book) -> Result<Vec<serde_json::Value>>,
     ) -> Result<Synced> {
+        if self.is_view_only(spreadsheet_id) {
+            return Err(Error::ViewOnly);
+        }
         let (sheet, loaded) = self.load_with_sheet(spreadsheet_id)?;
         let requests = plan(&sheet, &loaded.book)?;
         if !requests.is_empty() {
-            self.google.batch_update(spreadsheet_id, requests)?;
+            self.write(spreadsheet_id, requests)?;
         }
         let mut synced = self.sync(spreadsheet_id, false)?;
         let mut repairs = loaded.repairs;
@@ -1108,13 +1254,13 @@ impl Engine {
                 ],
             ));
         }
-        let written = self.google.batch_update_returning(
+        let written = self.write_returning(
             spreadsheet_id,
             requests,
             &format!("'{title}'!A1:D{}", candidates.len()),
         );
         // Remove the scratch tab whatever happened to the read.
-        let removed = self.google.batch_update(
+        let removed = self.write(
             spreadsheet_id,
             vec![json!({"deleteSheet": {"sheetId": sheet_id}})],
         );
@@ -1258,7 +1404,8 @@ impl Engine {
                 self.read_surroundings(spreadsheet_id)?
             };
             let plan = repair::plan_layout(&sheet, &around)?;
-            if plan.is_empty() {
+            // Viewing only, the layout is taken as it is found.
+            if plan.is_empty() || self.is_view_only(spreadsheet_id) {
                 break sheet;
             }
             passes += 1;
@@ -1267,7 +1414,7 @@ impl Engine {
                     "the spreadsheet layout did not settle after repairs".into(),
                 ));
             }
-            self.google.batch_update(spreadsheet_id, plan.requests)?;
+            self.write(spreadsheet_id, plan.requests)?;
             repairs.extend(plan.repairs);
         };
 
@@ -1286,10 +1433,14 @@ impl Engine {
         plan.extend(lots.plan);
         plan.extend(accounts.plan);
         plan.extend(built.plan);
-        if !plan.is_empty() {
-            self.google.batch_update(spreadsheet_id, plan.requests)?;
+        // Viewing only, rows without an id keep the one given them for this
+        // reading; nothing is written into the sheet.
+        if !self.is_view_only(spreadsheet_id) {
+            if !plan.is_empty() {
+                self.write(spreadsheet_id, plan.requests)?;
+            }
+            repairs.extend(plan.repairs);
         }
-        repairs.extend(plan.repairs);
         let loaded = Loaded {
             book: built.book,
             repairs,
@@ -1636,6 +1787,61 @@ mod tests {
             "the upkeep write already refreshes the sheet"
         );
         assert_eq!(fake.sent().len(), 5);
+    }
+
+    /// No request changed the spreadsheet.
+    fn nothing_written(fake: &FakeTransport) -> bool {
+        fake.sent()
+            .iter()
+            .all(|sent| !sent.url.contains(":batchUpdate"))
+    }
+
+    #[test]
+    fn a_spreadsheet_shared_to_view_is_read_and_never_written_to() {
+        let cache = temp_cache("viewonly");
+        let fake = Arc::new(FakeTransport::default());
+        let engine = Engine::with_google(client(&fake)).with_cache_dir(&cache);
+        fake.push(200, r#"{"capabilities":{"canEdit":false}}"#);
+        assert!(engine.check_access("s1").unwrap());
+
+        // Rows typed by hand, which an editor's sync gives ids and formulas
+        // (five requests, three of them writes): here it is one read.
+        fake.push(200, &raw::testing::seeded_by_hand().to_string());
+        let synced = engine.sync("s1", false).unwrap();
+        assert!(synced.view_only);
+        assert!(synced.repairs.is_empty() && !synced.nudged);
+        assert!(!synced.view.holdings.is_empty());
+        assert_eq!(fake.sent().len(), 2);
+
+        // The same reading twice, and asked to refresh: an editor would write a cell to wake the quotes.
+        fake.push(200, &raw::testing::seeded_by_hand().to_string());
+        assert!(!engine.sync("s1", true).unwrap().nudged);
+        assert_eq!(fake.sent().len(), 3);
+
+        // An edit is refused before anything is sent.
+        assert_eq!(engine.delete_holding("s1", "h1"), Err(Error::ViewOnly));
+        assert_eq!(fake.sent().len(), 3);
+        assert!(nothing_written(&fake));
+
+        // Made an editor: the next look says so, and it is written to again.
+        fake.push(200, r#"{"capabilities":{"canEdit":true}}"#);
+        assert!(!engine.check_access("s1").unwrap());
+        assert!(!engine.is_view_only("s1"));
+        let _ = std::fs::remove_dir_all(&cache);
+    }
+
+    #[test]
+    fn a_write_google_refuses_makes_the_spreadsheet_view_only_not_lost() {
+        let fake = Arc::new(FakeTransport::default());
+        let engine = Engine::with_google(client(&fake));
+        let typed = raw::testing::seeded_by_hand().to_string();
+        // Not asked first: the read goes through, the write of the ids is refused, and it is read again as it is.
+        fake.push(200, &typed);
+        fake.push(403, r#"{"error":{"code":403,"message":"The caller does not have permission","status":"PERMISSION_DENIED"}}"#);
+        fake.push(200, &typed);
+        let synced = engine.sync("s1", false).unwrap();
+        assert!(synced.view_only && engine.is_view_only("s1"));
+        assert_eq!(fake.sent().len(), 3);
     }
 
     #[test]

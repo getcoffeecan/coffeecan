@@ -235,8 +235,10 @@ fun Targets(model: AppModel, view: PortfolioView) {
         } else if (!Format.hidden && result.total > 0) {
             QuietButton("Rebalance", strong = true) { propose() }
         }
-        QuietButton("Edit") { begin(plan, false) }
-        QuietButton("New plan") { begin(starterPlan(view, ""), true) }
+        if (!model.viewOnly) {
+            QuietButton("Edit") { begin(plan, false) }
+            QuietButton("New plan") { begin(starterPlan(view, ""), true) }
+        }
     }
     Spacer(Modifier.height(8.dp))
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -310,7 +312,7 @@ fun Targets(model: AppModel, view: PortfolioView) {
             Entry(holding.name, if (holding.partPct < 99.95) "${pct(holding.partPct)} of it counts here" else "", Format.money(holding.value),
                   if (result.total > 0) pct(holding.value / result.total * 100) else "", inset = true) { model.holding = holding.holdingId }
             // What no group names can be left out of the plans from here.
-            if (row.group.isEmpty()) Row(Modifier.padding(start = 12.dp)) { QuietButton("Leave out of target plans") { leaveOut(holding.holdingId, holding.name) } }
+            if (row.group.isEmpty() && !model.viewOnly) Row(Modifier.padding(start = 12.dp)) { QuietButton("Leave out of target plans") { leaveOut(holding.holdingId, holding.name) } }
         }
         Hairline()
     }

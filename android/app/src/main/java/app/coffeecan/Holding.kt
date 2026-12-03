@@ -103,7 +103,7 @@ fun HoldingPage(model: AppModel, view: PortfolioView, holding: HoldingView) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             QuietButton("‹ ${model.page}", strong = true) { model.holding = null }
             Spacer(Modifier.weight(1f))
-            QuietButton("Edit", strong = true) { model.editor = holding.id }
+            if (!model.viewOnly) QuietButton("Edit", strong = true) { model.editor = holding.id }
         }
         Hairline()
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 18.dp)) {

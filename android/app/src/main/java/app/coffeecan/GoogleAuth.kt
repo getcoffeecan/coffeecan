@@ -60,9 +60,16 @@ class GoogleSession(context: Context) : AccessTokens {
         return (result.tokenResponseParams?.getString("picked_file_ids") ?: "").split(",").map { it.trim() }.filter { it.isNotEmpty() }
     }
 
-    /** Asks for access without showing anything, where it was granted before. */
-    fun ask(): Grant = try {
-        read(Tasks.await(client.authorize(request), 30, TimeUnit.SECONDS))
+    // After signing out, which only forgets the sign-in on this device: Google is asked to let the user say which
+    // account, or the same one would come straight back and there would be no way to change it.
+    private val chooseRequest = AuthorizationRequest.builder()
+        .setRequestedScopes(listOf(Scope(SCOPE)))
+        .setPrompt(AuthorizationRequest.Prompt.SELECT_ACCOUNT)
+        .build()
+
+    /** Asks for access without showing anything, where it was granted before. With `choose`, Google asks which account. */
+    fun ask(choose: Boolean = false): Grant = try {
+        read(Tasks.await(client.authorize(if (choose) chooseRequest else request), 30, TimeUnit.SECONDS))
     } catch (error: Exception) {
         Grant.Refused(explain(error))
     }
@@ -99,25 +106,37 @@ class GoogleSession(context: Context) : AccessTokens {
         }
     }
 
+    /** The token last handed to the core, to be dropped if Google turns it away. */
+    @Volatile private var handed: String? = null
+
+    /**
+     * Drops the token Play services keep. They hand the same one out until it is an hour old, even after Google has
+     * stopped taking it (the permission was withdrawn somewhere else, or given again through the picker): asking
+     * again after this gets a new one, or Google's screen where there is no permission any more.
+     */
+    fun forget() {
+        val token = handed ?: return
+        handed = null
+        runCatching {
+            Tasks.await(client.clearToken(com.google.android.gms.auth.api.identity.ClearTokenRequest.builder().setToken(token).build()), 15, TimeUnit.SECONDS)
+        }
+    }
+
     /** Called by the core from a background thread. Play services refresh the token as needed. */
     override fun accessToken(): String = when (val grant = ask()) {
-        is Grant.Granted -> grant.token
+        is Grant.Granted -> grant.token.also { handed = it }
         is Grant.NeedsConsent -> throw CoffeeCanException.Auth("Your Google sign-in has expired. Sign in again.")
         is Grant.Refused -> throw CoffeeCanException.Auth(grant.reason)
     }
 
-    /** Asks Google to revoke the grant, as the other apps do: the next sign-in asks again. */
-    fun signOut(token: String?) {
-        if (token == null) return
-        runCatching {
-            val connection = java.net.URL("https://oauth2.googleapis.com/revoke").openConnection() as java.net.HttpURLConnection
-            connection.requestMethod = "POST"
-            connection.doOutput = true
-            connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
-            connection.outputStream.use { it.write("token=${java.net.URLEncoder.encode(token, "UTF-8")}".toByteArray()) }
-            connection.responseCode
-            connection.disconnect()
-        }
+    /**
+     * Signing out is of this device only: the token is dropped here, and Google is not asked to withdraw the
+     * permission. That would withdraw it for every device signed in with the same account (a household's other
+     * phones and Macs), and with it the spreadsheets other people shared. Withdrawing it altogether is done at
+     * myaccount.google.com/permissions.
+     */
+    fun signOut() {
+        forget()
     }
 
     companion object {

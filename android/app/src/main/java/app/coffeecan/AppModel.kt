@@ -102,6 +102,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             open(SpreadsheetRef(sheet, name, "https://docs.google.com/spreadsheets/d/$sheet/edit"), remember = false)
             return
         }
+        // Signed out on this device: Google would still say yes without asking, so it is not asked.
+        if (settings.getBoolean("signed_out", false)) {
+            stage = Stage.SignedOut
+            return
+        }
         // Signed in before: go straight on. Otherwise wait to be asked.
         viewModelScope.launch {
             when (val grant = withContext(Dispatchers.IO) { google.ask() }) {
@@ -116,7 +121,22 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     fun signIn() {
         stage = Stage.SigningIn
         problem = null
-        viewModelScope.launch { settle(withContext(Dispatchers.IO) { google.ask() }) }
+        val choose = settings.getBoolean("signed_out", false)
+        viewModelScope.launch { settle(withContext(Dispatchers.IO) { google.ask(choose) }) }
+    }
+
+    /**
+     * True when the open spreadsheet is shared with the user to view only: it is shown, and nothing in the app offers
+     * to change it. Known from the last reading, and kept for each profile so that the copy on the device opens the
+     * same way before Google has answered.
+     */
+    var viewOnly by mutableStateOf(false)
+        private set
+
+    private fun noteAccess(viewOnly: Boolean, id: String) {
+        val known = settings.getStringSet("view_only_profiles", emptySet()) ?: emptySet()
+        if (!development) settings.edit().putStringSet("view_only_profiles", if (viewOnly) known + id else known - id).apply()
+        if (id == spreadsheet?.id) this.viewOnly = viewOnly
     }
 
     /** Why a shared spreadsheet could not be opened, for the Profiles part of Settings and the first screen. */
@@ -201,6 +221,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     private fun signedIn(token: String) {
         lastToken = token
+        settings.edit().remove("signed_out").apply()
         adopt(google)
         val saved = settings.getString("sheet_id", null)
         if (saved != null) {
@@ -217,11 +238,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun signOut() {
-        val token = lastToken
-        viewModelScope.launch(Dispatchers.IO) { google.signOut(token) }
+        viewModelScope.launch(Dispatchers.IO) { google.signOut() }
         // What was last read from the spreadsheets goes with the sign-in.
         File(context.cacheDir, "core").deleteRecursively()
-        settings.edit().clear().apply()
+        settings.edit().clear().putBoolean("signed_out", true).apply()
         core = null
         view = null
         history = null
@@ -273,6 +293,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 .putString("sheet_url", sheet.url).apply()
         }
         stage = Stage.Ready
+        viewOnly = sheet.id in (settings.getStringSet("view_only_profiles", emptySet()) ?: emptySet())
         // What was read last time shows at once; the fresh read replaces it.
         view = runCatching { core.cachedView(sheet.id) }.getOrNull()
         openAsked()
@@ -284,11 +305,12 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         val sheet = spreadsheet ?: return
         // Development only: PRESET="frozen=1" keeps what was read last time, so that a set of screenshots agrees to the dollar.
         if (frozen && view != null) return updateHistory()
-        run({ core.sync(sheet.id, force).view }) {
+        run({ core.sync(sheet.id, force) }) { synced ->
             // The profile was changed while this was reading: what came back belongs to the one that was left,
             // and must not be put on screen under the new one's name.
             if (spreadsheet?.id != sheet.id) return@run
-            view = it
+            noteAccess(synced.viewOnly, sheet.id)
+            view = synced.view
             openAsked()
             updateHistory()
         }
@@ -455,6 +477,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     fun setViewCurrency(code: String) {
         val core = core ?: return
         val sheet = spreadsheet ?: return
+        // The currency is kept in the spreadsheet, which a viewer cannot change.
+        if (viewOnly) return
         if (License.readOnly) {
             License.offering = true
             return
@@ -494,6 +518,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     /** Makes a change in the spreadsheet. Past the free trial, changes wait for the app to be unlocked. */
     private suspend fun <T> call(work: (CoffeeCan, String) -> T): T {
+        if (viewOnly) throw IllegalStateException("This spreadsheet is shared with you to view. Ask its owner to make you an editor to change it.")
         License.requireUnlocked()
         val core = core ?: throw IllegalStateException("Not signed in.")
         val sheet = spreadsheet ?: throw IllegalStateException("No spreadsheet is open.")
@@ -502,6 +527,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     /** Shows the portfolio as a change left it. The history is read again where the change can move the past. */
     private fun took(result: uniffi.coffeecan.SyncResult, history: Boolean = true) {
+        spreadsheet?.let { noteAccess(result.viewOnly, it.id) }
         view = result.view
         if (history) updateHistory()
     }
@@ -548,6 +574,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private fun change(key: String, work: (CoffeeCan, String) -> PortfolioView) {
         val core = core ?: return
         val sheet = spreadsheet ?: return
+        if (viewOnly) return
         if (License.readOnly) {
             License.offering = true
             return
@@ -639,7 +666,22 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         problem = null
         viewModelScope.launch {
             try {
-                then(withContext(Dispatchers.IO) { work() })
+                val answer = try {
+                    withContext(Dispatchers.IO) { work() }
+                } catch (refused: uniffi.coffeecan.CoffeeCanException.Auth) {
+                    // Google turned the token away. Play services may only be holding a stale one: drop it and try
+                    // once more. Where the permission itself is gone, the second try says so, and the user signs in.
+                    if (development) throw refused
+                    withContext(Dispatchers.IO) { google.forget(); work() }
+                }
+                then(answer)
+            } catch (error: uniffi.coffeecan.CoffeeCanException.Auth) {
+                if (development) {
+                    problem = (error.message ?: error.toString()).lineSequence().first()
+                } else {
+                    problem = "Your Google sign-in has expired. Sign in again."
+                    stage = Stage.SignedOut
+                }
             } catch (error: Exception) {
                 problem = (error.message ?: error.toString()).lineSequence().first()
                 if (stage == Stage.Finding) stage = Stage.SignedOut
