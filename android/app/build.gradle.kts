@@ -96,7 +96,7 @@ dependencies {
     implementation("androidx.compose.material3:material3")
 
     // Google sign-in: access to the files this app created, through Play services.
-    implementation("com.google.android.gms:play-services-auth:21.2.0")
+    implementation("com.google.android.gms:play-services-auth:21.5.0")
 
     // The one-time purchase that unlocks the app after the free trial.
     implementation("com.android.billingclient:billing-ktx:8.0.0")

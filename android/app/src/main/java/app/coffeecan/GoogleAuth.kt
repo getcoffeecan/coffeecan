@@ -36,6 +36,30 @@ class GoogleSession(context: Context) : AccessTokens {
         .setRequestedScopes(listOf(Scope(SCOPE)))
         .build()
 
+    // Google's file picker: the consent screen, followed by a list of the user's spreadsheets to choose from.
+    // What is chosen comes within the app's reach, which is how a spreadsheet that somebody else shared with
+    // the user can be opened: the permission covers only files the app made or was handed like this.
+    private val pickRequest = AuthorizationRequest.builder()
+        .setRequestedScopes(listOf(Scope(SCOPE)))
+        .setOptOutIncludingGrantedScopes(true)
+        .setPrompt(AuthorizationRequest.Prompt.CONSENT)
+        .addResourceParameter(AuthorizationRequest.ResourceParameter.PICKER_OAUTH_TRIGGER, "true")
+        .addResourceParameter(AuthorizationRequest.ResourceParameter.PICKER_MIMETYPES, "application/vnd.google-apps.spreadsheet")
+        .build()
+
+    /** Asks for the picker. Granted with nothing to open means Google showed no list. */
+    fun pick(): Grant = try {
+        read(Tasks.await(client.authorize(pickRequest), 30, TimeUnit.SECONDS))
+    } catch (error: Exception) {
+        Grant.Refused(explain(error))
+    }
+
+    /** The ids of the spreadsheets chosen in the picker, from what its screen sent back. */
+    fun picked(data: android.content.Intent?): List<String> {
+        val result = client.getAuthorizationResultFromIntent(data)
+        return (result.tokenResponseParams?.getString("picked_file_ids") ?: "").split(",").map { it.trim() }.filter { it.isNotEmpty() }
+    }
+
     /** Asks for access without showing anything, where it was granted before. */
     fun ask(): Grant = try {
         read(Tasks.await(client.authorize(request), 30, TimeUnit.SECONDS))

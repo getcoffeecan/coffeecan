@@ -136,6 +136,9 @@ fun SettingsPage(model: AppModel, view: PortfolioView) {
                     QuietButton("New profile", strong = true) { model.startNewSpreadsheet() }
                     QuietButton("Look in your Drive for others") { model.refreshProfiles() }
                 }
+                // A Coffee Can spreadsheet somebody shared in Google Sheets: Google asks the user to choose it, which lets the app open it.
+                Row(Modifier.offset(x = (-10).dp)) { QuietButton("Open one shared with you") { model.openShared() } }
+                model.sharingProblem?.let { Text(it, color = Ink.alert, fontSize = 13.sp, lineHeight = 18.sp) }
             }
             if (model.removedProfiles.isNotEmpty()) {
                 val count = model.removedProfiles.size

@@ -213,7 +213,14 @@ fun CreateSpreadsheetScreen(model: AppModel) {
             model.createSpreadsheet(title, currency)
         }
         model.problem?.let { Text(it, color = Ink.alert, fontSize = 13.sp, textAlign = TextAlign.Center) }
-        if (model.canGoBack) QuietButton("Back to your portfolio") { model.backToPortfolio() } else QuietButton("Sign out") { model.signOut() }
+        if (model.canGoBack) {
+            QuietButton("Back to your portfolio") { model.backToPortfolio() }
+        } else {
+            // Somebody joining a household has a spreadsheet already, in another person's Drive: making an empty one first would only be in the way.
+            QuietButton("Open one shared with you") { model.openShared() }
+            model.sharingProblem?.let { Text(it, color = Ink.alert, fontSize = 13.sp, textAlign = TextAlign.Center) }
+            QuietButton("Sign out") { model.signOut() }
+        }
     }
 }
 

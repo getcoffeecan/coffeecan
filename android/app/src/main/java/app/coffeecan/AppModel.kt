@@ -119,6 +119,56 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { settle(withContext(Dispatchers.IO) { google.ask() }) }
     }
 
+    /** Why a shared spreadsheet could not be opened, for the Profiles part of Settings and the first screen. */
+    var sharingProblem by mutableStateOf<String?>(null)
+        private set
+    // Google's screen, when it is open, is the picker and not the sign-in.
+    private var picking = false
+
+    /**
+     * Opens a spreadsheet that somebody else shared with the user: Google's picker hands it to the app, which
+     * could not reach it otherwise.
+     */
+    fun openShared() {
+        if (development || core == null) return
+        sharingProblem = null
+        viewModelScope.launch {
+            when (val grant = withContext(Dispatchers.IO) { google.pick() }) {
+                is Grant.NeedsConsent -> { picking = true; consent = grant.screen }
+                is Grant.Granted -> sharingProblem = "Google did not show its list of spreadsheets. Try again."
+                is Grant.Refused -> sharingProblem = grant.reason
+            }
+        }
+    }
+
+    private fun pickAnswered(data: Intent?) {
+        // Backed out of: nothing to say.
+        if (data == null) return
+        val core = core ?: return
+        val id = try {
+            google.picked(data).firstOrNull()
+        } catch (error: Exception) {
+            sharingProblem = "Google did not complete it (${error.message ?: "no reason given"})."
+            return
+        }
+        if (id == null) {
+            sharingProblem = "No spreadsheet was chosen."
+            return
+        }
+        // Not through `run`: a spreadsheet that cannot be opened here must leave the open one as it is.
+        viewModelScope.launch {
+            try {
+                val sheet = withContext(Dispatchers.IO) { core.pickedSpreadsheet(id) }
+                settings.edit().putStringSet("shared_profiles", (settings.getStringSet("shared_profiles", emptySet()) ?: emptySet()) + sheet.id).apply()
+                open(sheet)
+            } catch (error: uniffi.coffeecan.CoffeeCanException.InvalidInput) {
+                sharingProblem = "That is not a Coffee Can spreadsheet. Choose one that Coffee Can made."
+            } catch (error: Exception) {
+                sharingProblem = "The spreadsheet could not be opened: ${error.message ?: "no reason given"}"
+            }
+        }
+    }
+
     /** The consent screen has been opened: it is not opened twice. */
     fun consentShown() {
         consent = null
@@ -126,6 +176,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     /** Google's consent screen closed, with this answer (none if it was backed out of). */
     fun consentAnswered(data: Intent?) {
+        if (picking) {
+            picking = false
+            return pickAnswered(data)
+        }
         if (data == null) {
             stage = Stage.SignedOut
             problem = "Sign-in was not completed."
@@ -322,6 +376,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         run({ core.findSpreadsheets() }) { found ->
             val all = found.filter { it.id !in removedProfiles }.toMutableList()
             spreadsheet?.let { open -> if (all.none { it.id == open.id }) all.add(0, open) }
+            // Those opened through Google's picker are somebody else's: a look in the user's Drive may not list them.
+            val shared = settings.getStringSet("shared_profiles", emptySet()) ?: emptySet()
+            for (kept in profiles) if (kept.id in shared && kept.id !in removedProfiles && all.none { it.id == kept.id }) all.add(kept)
             profiles = all
             saveProfiles()
         }
