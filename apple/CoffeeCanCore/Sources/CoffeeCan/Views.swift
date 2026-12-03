@@ -126,6 +126,7 @@ struct SignInView: View {
                 .foregroundStyle(Ink.muted)
             GoogleButton(waiting: model.stage == .signingIn) { model.signIn() }
                 .padding(.top, 4)
+            BrowserWait()
             Text("One permission is requested: to use the spreadsheet Coffee Can creates. It cannot see anything else in your Drive.")
                 .font(.ui(size: 12))
                 .lineSpacing(2)
@@ -133,6 +134,43 @@ struct SignInView: View {
                 .foregroundStyle(Ink.faint)
             if let problem = model.problem {
                 Text(problem).font(.body13).multilineTextAlignment(.center).foregroundStyle(Ink.alert)
+            }
+        }
+    }
+}
+
+/// While the app waits for Google's page in the user's browser: a way to open the page somewhere else, and
+/// a way to stop waiting. Nothing when it is not waiting, or when the system's own sign-in sheet is used.
+struct BrowserWait: View {
+    @EnvironmentObject private var model: AppModel
+    var centered = true
+    @State private var copied = false
+
+    var body: some View {
+        if let link = model.browserLink {
+            VStack(alignment: centered ? .center : .leading, spacing: 2) {
+                Text("Google's page is open in your browser. Wrong browser or profile, or closed it? Copy the link and open it where you want.")
+                    .font(.ui(size: 12)).foregroundStyle(Ink.muted)
+                    .multilineTextAlignment(centered ? .center : .leading).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 2) {
+                    Button(copied ? "Copied" : "Copy the link") {
+                        #if os(macOS)
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(link.absoluteString, forType: .string)
+                        #else
+                        UIPasteboard.general.string = link.absoluteString
+                        #endif
+                        copied = true
+                        Task {
+                            try? await Task.sleep(for: .seconds(2))
+                            copied = false
+                        }
+                    }
+                    .buttonStyle(QuietButtonStyle(tint: Ink.text))
+                    Button("Open it again") { openInBrowser(link) }.buttonStyle(QuietButtonStyle())
+                    Button("Cancel") { model.stopWaitingForBrowser() }.buttonStyle(QuietButtonStyle())
+                }
+                .padding(.leading, centered ? 0 : -10)
             }
         }
     }
@@ -200,6 +238,16 @@ struct CreateSpreadsheetView: View {
                     .buttonStyle(QuietButtonStyle())
                     .disabled(model.working)
             } else {
+                // Somebody joining a household has a spreadsheet already, in another person's Drive: making an
+                // empty one first would only be in the way.
+                Button("Open one shared with you") { model.openShared() }
+                    .buttonStyle(QuietButtonStyle())
+                    .disabled(model.working)
+                    .help("A Coffee Can spreadsheet somebody shared with you in Google Sheets. Google asks you to choose it, which lets this app open it.")
+                BrowserWait()
+                if let problem = model.sharingProblem {
+                    Text(problem).font(.body13).multilineTextAlignment(.center).foregroundStyle(Ink.alert)
+                }
                 AccountLine()
             }
         }
@@ -1250,8 +1298,14 @@ struct SettingsView: View {
                 Flow(spacing: 4) {
                     Button("New profile") { model.startNewSpreadsheet() }.buttonStyle(QuietButtonStyle(tint: Ink.text))
                     Button("Look in your Drive for others") { model.refreshProfiles() }.buttonStyle(QuietButtonStyle())
+                    Button("Open one shared with you") { model.openShared() }.buttonStyle(QuietButtonStyle())
+                        .help("A Coffee Can spreadsheet somebody shared with you in Google Sheets. Google asks you to choose it, which lets this app open it.")
                 }
                 .padding(.leading, -10)
+                BrowserWait(centered: false)
+                if let problem = model.sharingProblem {
+                    Text(problem).font(.ui(size: 12)).foregroundStyle(Ink.alert).fixedSize(horizontal: false, vertical: true)
+                }
                 if !model.removedProfiles.isEmpty {
                     let count = model.removedProfiles.count
                     Row(spacing: 2) {

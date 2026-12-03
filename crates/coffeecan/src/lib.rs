@@ -1211,6 +1211,24 @@ impl Engine {
             .collect())
     }
 
+    /// A spreadsheet the user chose in Google's file picker, which is how
+    /// one that somebody else shared with them comes within the app's reach.
+    /// It must be one of the app's own: any other is refused here, before
+    /// anything reads it as a portfolio or writes the app's tabs into it.
+    pub fn picked_spreadsheet(&self, spreadsheet_id: &str) -> Result<SpreadsheetRef> {
+        let layout = self.read_layout(spreadsheet_id)?;
+        if layout.schema_version.is_none() && layout.tabs.iter().all(|tab| tab.key.is_none()) {
+            return Err(Error::InvalidInput(
+                "this is not a Coffee Can spreadsheet".into(),
+            ));
+        }
+        Ok(SpreadsheetRef {
+            id: spreadsheet_id.to_string(),
+            name: layout.title,
+            url: format!("https://docs.google.com/spreadsheets/d/{spreadsheet_id}/edit"),
+        })
+    }
+
     /// Reads holdings and lots, repairing the layout and row identity first.
     ///
     /// Layout repairs are applied and the sheet read again until the layout is
@@ -2292,6 +2310,30 @@ mod tests {
             ))
         );
         assert_eq!(fake.sent().len(), 2);
+    }
+
+    #[test]
+    fn a_picked_spreadsheet_must_be_one_of_the_apps_own() {
+        let fake = Arc::new(FakeTransport::default());
+        // Somebody's budget: no mark of the app on the spreadsheet or on any tab.
+        fake.push(
+            200,
+            r#"{"properties":{"title":"Budget"},"sheets":[{"properties":{"sheetId":1,"title":"Sheet1"}}]}"#,
+        );
+        fake.push(
+            200,
+            r#"{"properties":{"title":"Ours"},"sheets":[{"properties":{"sheetId":2,"title":"Lots"},"developerMetadata":[{"metadataKey":"cc.tab","metadataValue":"lots"}]}]}"#,
+        );
+        let engine = Engine::with_google(client(&fake));
+        assert!(matches!(
+            engine.picked_spreadsheet("b1"),
+            Err(Error::InvalidInput(_))
+        ));
+        let ours = engine.picked_spreadsheet("s1").unwrap();
+        assert_eq!((ours.id.as_str(), ours.name.as_str()), ("s1", "Ours"));
+        assert!(ours.url.ends_with("/d/s1/edit"));
+        // Looked at, and nothing written.
+        assert!(fake.sent().iter().all(|sent| sent.method == Method::Get));
     }
 
     #[test]

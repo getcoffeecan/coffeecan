@@ -121,6 +121,9 @@ final class AppModel: ObservableObject {
     /// until they are asked for.
     @Published private(set) var removedProfiles: [String] = []
     private let removedKey = "removedProfiles"
+    /// The spreadsheets opened through Google's picker: somebody else's, shared with the user. A look in the
+    /// user's Drive may not list them, so they stay among the profiles whatever it finds.
+    private let sharedKey = "sharedProfiles"
 
     /// Takes a spreadsheet off the profiles. The spreadsheet itself is not
     /// touched. The one that is open cannot be removed.
@@ -174,8 +177,59 @@ final class AppModel: ObservableObject {
         } then: { found in
             var all = found.filter { !self.removedProfiles.contains($0.id) }
             if let open = self.spreadsheet, !all.contains(where: { $0.id == open.id }) { all.insert(open, at: 0) }
+            let shared = self.defaults.stringArray(forKey: self.sharedKey) ?? []
+            for kept in self.profiles where shared.contains(kept.id) && !self.removedProfiles.contains(kept.id) && !all.contains(where: { $0.id == kept.id }) {
+                all.append(kept)
+            }
             self.profiles = all
             self.saveProfiles()
+        }
+    }
+
+    /// Why a shared spreadsheet could not be opened, for the Profiles part of Settings.
+    @Published var sharingProblem: String?
+
+    /// Opens a spreadsheet that somebody else shared with the user: Google's picker hands it to the app,
+    /// which could not reach it otherwise. The picker comes with a new sign-in, which must be for the
+    /// account already signed in with, or the profiles on this device would be another person's.
+    func openShared() {
+        guard !development, session != nil else { return }
+        sharingProblem = nil
+        let before = account
+        browserWait = Task {
+            defer { browserLink = nil }
+            do {
+                let (fresh, picked) = try await GoogleSession.pick(account: before) { self.browserLink = $0 }
+                guard let id = picked.first else {
+                    sharingProblem = "No spreadsheet was chosen."
+                    return
+                }
+                if let before, let now = await fresh.accountEmail(), now.caseInsensitiveCompare(before) != .orderedSame {
+                    sharingProblem = "That was the account \(now). Choose the one this app is signed in with, \(before), or sign out and in again with the other."
+                    return
+                }
+                fresh.keep()
+                session = fresh
+                let core = CoffeeCan(cacheDir: cacheDirectory, tokens: fresh)
+                self.core = core
+                // Not through `run`: a spreadsheet that cannot be opened here must leave the open one as it is.
+                let found = await Task.detached { Result { try core.pickedSpreadsheet(spreadsheetId: id) } }.value
+                switch found {
+                case .success(let sheet):
+                    if !development {
+                        defaults.set(Array(Set((defaults.stringArray(forKey: sharedKey) ?? []) + [sheet.id])), forKey: sharedKey)
+                    }
+                    open(sheet)
+                case .failure(CoffeeCanError.InvalidInput):
+                    sharingProblem = "That is not a Coffee Can spreadsheet. Choose one that Coffee Can made."
+                case .failure(let error):
+                    sharingProblem = "The spreadsheet could not be opened: \(error.localizedDescription)"
+                }
+            } catch SignInError.cancelled {
+                // Closed without choosing: nothing to say.
+            } catch {
+                sharingProblem = error.localizedDescription
+            }
         }
     }
 
@@ -235,15 +289,27 @@ final class AppModel: ObservableObject {
         return true
     }
 
+    /// The address of Google's page while the app waits for an answer from the user's browser. The page may
+    /// have opened in the wrong browser, or the wrong profile of it, or been closed: with this the user can
+    /// open it where they mean to, and `stopWaitingForBrowser` gives up the wait.
+    @Published var browserLink: URL?
+    private var browserWait: Task<Void, Never>?
+
+    func stopWaitingForBrowser() {
+        browserWait?.cancel()
+    }
+
     func signIn() {
         stage = .signingIn
         problem = nil
-        Task {
+        browserWait = Task {
+            defer { browserLink = nil }
             do {
-                adopt(try await GoogleSession.signIn())
+                adopt(try await GoogleSession.signIn { self.browserLink = $0 })
             } catch {
                 stage = .signedOut
-                problem = error.localizedDescription
+                // Given up by the user: nothing to report.
+                problem = Task.isCancelled ? nil : error.localizedDescription
             }
         }
     }
@@ -258,6 +324,7 @@ final class AppModel: ObservableObject {
         defaults.removeObject(forKey: spreadsheetKey)
         defaults.removeObject(forKey: profilesKey)
         defaults.removeObject(forKey: removedKey)
+        defaults.removeObject(forKey: sharedKey)
         profiles = []
         removedProfiles = []
         account = nil

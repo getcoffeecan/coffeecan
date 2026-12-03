@@ -585,6 +585,11 @@ impl CoffeeCan {
         Ok(self.engine.find_spreadsheets()?)
     }
 
+    /// A spreadsheet chosen in Google's file picker, if it is one of the app's own.
+    pub fn picked_spreadsheet(&self, spreadsheet_id: String) -> Result<SpreadsheetRef> {
+        Ok(self.engine.picked_spreadsheet(&spreadsheet_id)?)
+    }
+
     /// Creates a new, empty spreadsheet in the user's Drive. `time_zone` is an
     /// IANA name such as `America/New_York`; it decides what "today" means.
     pub fn create_spreadsheet(

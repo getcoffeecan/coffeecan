@@ -316,7 +316,7 @@ struct AssistantSettings: View {
     /// What was copied a moment ago.
     @State private var copied: String?
     /// Whether the steps are shown, and for which assistant. COFFEECAN_VENDOR=Claude opens them on one, in development.
-    @State private var open = true
+    @State private var open = Device.development && ProcessInfo.processInfo.environment["COFFEECAN_VENDOR"] != nil
     @State private var vendor: Vendor = (Device.development ? ProcessInfo.processInfo.environment["COFFEECAN_VENDOR"].flatMap(Vendor.init) : nil) ?? .lmStudio
 
     var body: some View {
@@ -353,7 +353,7 @@ struct AssistantSettings: View {
                 }
 
                 VStack(alignment: .leading, spacing: 10) {
-                    // Closed once an assistant is connected: the steps are for the first time.
+                    // Folded until asked for: the steps are for the first time, the rest of the section for every day.
                     Button { open.toggle() } label: {
                         HStack(spacing: 8) {
                             Text("Set it up in your assistant").font(.body13).foregroundStyle(Ink.text)
@@ -384,7 +384,6 @@ struct AssistantSettings: View {
                     .padding(.leading, -10)
             }
         }
-        .onAppear { if !Device.development || ProcessInfo.processInfo.environment["COFFEECAN_VENDOR"] == nil { open = link.connected == 0 } }
     }
 
     /// The assistants the steps are written for. Any that can start a local MCP server works: the last covers the rest.

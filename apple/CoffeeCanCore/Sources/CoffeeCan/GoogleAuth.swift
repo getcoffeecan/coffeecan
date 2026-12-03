@@ -246,7 +246,29 @@ final class GoogleSession: AccessTokens, @unchecked Sendable {
     }
 
     /// Opens the browser for the user to sign in and waits for the answer.
-    static func signIn() async throws -> GoogleSession {
+    /// `page` is handed the address of Google's page when it is opened in the user's own browser, so that
+    /// the app can offer it to be opened somewhere else: another browser, or another profile of the same one.
+    static func signIn(page: (@MainActor @Sendable (URL) -> Void)? = nil) async throws -> GoogleSession {
+        let session = try await authorize(picking: false, account: nil, page: page).session
+        session.keep()
+        return session
+    }
+
+    /// Google's file picker: the same page as signing in, followed by a list of the user's spreadsheets to
+    /// choose from. What is chosen comes within the app's reach, which is how a spreadsheet that somebody
+    /// else shared with the user can be opened: the app's permission covers only files it made or was handed
+    /// like this. Gives a new session, not yet kept, and the ids chosen. `account` is the address signed in
+    /// with, so that the page starts on that account.
+    static func pick(account: String?, page: (@MainActor @Sendable (URL) -> Void)? = nil) async throws -> (session: GoogleSession, picked: [String]) {
+        try await authorize(picking: true, account: account, page: page)
+    }
+
+    /// Keeps this session's sign-in on the device, in place of any before it.
+    func keep() {
+        Keychain.save(refreshToken)
+    }
+
+    private static func authorize(picking: Bool, account: String?, page: (@MainActor @Sendable (URL) -> Void)?) async throws -> (session: GoogleSession, picked: [String]) {
         guard let client = GoogleClient.load() else { throw SignInError.noClient }
         // An iOS client's redirect is its id turned round, as a URL scheme.
         let scheme = client.id.split(separator: ".").reversed().joined(separator: ".")
@@ -271,12 +293,20 @@ final class GoogleSession: AccessTokens, @unchecked Sendable {
             URLQueryItem(name: "code_challenge_method", value: "S256"),
             URLQueryItem(name: "state", value: state),
             URLQueryItem(name: "access_type", value: "offline"),
-            URLQueryItem(name: "prompt", value: "consent"),
+            // Signing in, Google first asks which account: the browser may be signed in to several, or to the wrong one.
+            URLQueryItem(name: "prompt", value: picking ? "consent" : "select_account consent"),
         ]
+        if picking {
+            // Google's own names for the picker that follows the consent page, limited to spreadsheets, one of them.
+            url.queryItems?.append(URLQueryItem(name: "trigger_onepick", value: "true"))
+            url.queryItems?.append(URLQueryItem(name: "mimetypes", value: "application/vnd.google-apps.spreadsheet"))
+            if let account, account.contains("@") { url.queryItems?.append(URLQueryItem(name: "login_hint", value: account)) }
+        }
         let signInPage = url.url!
         let answer: [String: String]
         #if os(macOS)
         if let receiver {
+            await page?(signInPage)
             await MainActor.run { _ = NSWorkspace.shared.open(signInPage) }
             answer = try await receiver.redirect()
         } else {
@@ -306,11 +336,11 @@ final class GoogleSession: AccessTokens, @unchecked Sendable {
         guard let refresh = reply["refresh_token"] as? String, let access = reply["access_token"] as? String else {
             throw SignInError.refused(reply["error_description"] as? String ?? "no token returned")
         }
-        Keychain.save(refresh)
         let session = GoogleSession(client: client, refreshToken: refresh)
         session.accessTokenValue = access
         session.expires = Date().addingTimeInterval((reply["expires_in"] as? Double ?? 3600) - 60)
-        return session
+        let picked = (answer["picked_file_ids"] ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        return (session, picked)
     }
 
     /// Forgets the account on this device and asks Google to revoke the grant.
