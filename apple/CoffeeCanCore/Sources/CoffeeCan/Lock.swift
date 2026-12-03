@@ -120,7 +120,8 @@ struct LockView: View {
 
     var body: some View {
         VStack(spacing: 18) {
-            Image(systemName: "lock.fill").font(.ui(size: 22, weight: .medium)).foregroundStyle(Ink.muted)
+            // The mark, as on the sign-in screen and on Android's locked screen.
+            BrandMark(size: 96)
             Text("Coffee Can is locked").font(.ui(size: 20, weight: .semibold)).foregroundStyle(Ink.text)
             Button(lock.asking ? "Waiting" : "Unlock") { lock.unlock() }
                 .buttonStyle(PrimaryButtonStyle())

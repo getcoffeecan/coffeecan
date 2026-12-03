@@ -54,7 +54,8 @@ struct RootView: View {
                     .background(Device.phone ? Ink.background : .clear)
                     .transition(.opacity)
             }
-            if lock.locked { LockView() }
+            // COFFEECAN_SHOW=lock shows the screen in a development run, which never locks.
+            if lock.locked || ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] == "lock" { LockView() }
         }
         .animation(.snappy(duration: 0.18), value: license.offering)
         .environmentObject(model)
