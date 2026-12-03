@@ -46,14 +46,15 @@ android {
     }
 
     buildTypes {
-        // The trial and the purchase are in the build that goes to Google Play.
-        // A debug build, like one made from source, is not limited.
+        // The trial and the purchase are in the build that goes to Google Play: a release signed with the
+        // publisher's upload key, which is not in the repository. Any build made from source (a debug build, or a
+        // release without that key) is not limited and asks for no purchase.
         debug {
             buildConfigField("boolean", "STORE", "false")
         }
         release {
             isMinifyEnabled = false
-            buildConfigField("boolean", "STORE", "true")
+            buildConfigField("boolean", "STORE", if (upload.containsKey("storeFile")) "true" else "false")
             signingConfig = signingConfigs.findByName("upload")
         }
     }

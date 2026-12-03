@@ -11,6 +11,10 @@ cd "$(dirname "$0")/.."
 WHICH=${1:-both}
 BUILD=$(git rev-list --count HEAD)
 [ -f apple/iOS/credentials.json ] || { echo "apple/iOS/credentials.json is missing: the app could not sign in"; exit 1; }
+# These archives are for the App Store, where the app has its free trial and its purchase. Both are compiled in
+# only where apple/Store.xcconfig exists (apple/Build.xcconfig); without it the archive would be an app that never
+# asks for either. SOURCE_BUILD=1 archives such a copy on purpose.
+[ -f apple/Store.xcconfig ] || [ -n "${SOURCE_BUILD:-}" ] || { echo "apple/Store.xcconfig is missing: this would archive the app with no trial and no purchase. Set SOURCE_BUILD=1 if that is what you want."; exit 1; }
 
 UNIVERSAL=1 ./scripts/build-apple.sh
 cd apple

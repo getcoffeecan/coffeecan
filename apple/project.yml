@@ -53,13 +53,17 @@ targets:
         product: CoffeeCanCore
       - package: CoffeeCanCore
         product: CoffeeCanDev
+    configFiles:
+      Debug: Build.xcconfig
+      Release: Build.xcconfig
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.coffeecan
         PRODUCT_NAME: Coffee Can
-        # Switches on the free trial and the purchase (License.swift). A build
-        # from the Swift package has neither.
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) STORE
+        # STORE switches on the free trial and the purchase (License.swift). It is
+        # set only where Store.xcconfig exists (Build.xcconfig), which the public
+        # repository does not have: a build from source has neither.
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) $(COFFEECAN_STORE)
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         DEVELOPMENT_TEAM: NJSQ533MG8
         CODE_SIGN_STYLE: Automatic
@@ -114,13 +118,17 @@ targets:
         com.apple.security.app-sandbox: true
         # Google, and nothing else. No incoming connections.
         com.apple.security.network.client: true
+    configFiles:
+      Debug: Build.xcconfig
+      Release: Build.xcconfig
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.coffeecan
         PRODUCT_NAME: Coffee Can
-        # Switches on the free trial and the purchase (License.swift). A build
-        # from the Swift package has neither.
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) STORE
+        # STORE switches on the free trial and the purchase (License.swift). It is
+        # set only where Store.xcconfig exists (Build.xcconfig), which the public
+        # repository does not have: a build from source has neither.
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) $(COFFEECAN_STORE)
         DEVELOPMENT_TEAM: NJSQ533MG8
         CODE_SIGN_STYLE: Automatic
         SWIFT_VERSION: "5.9"

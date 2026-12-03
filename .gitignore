@@ -6,6 +6,9 @@ SCOPE.md
 notes/
 spikes/
 
+# What makes a build the publisher's own, with the free trial and the purchase (apple/Build.xcconfig)
+apple/Store.xcconfig
+
 # Secrets and OAuth credentials (builders supply their own client ID)
 credentials.json
 *token*.json

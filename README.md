@@ -112,5 +112,6 @@ and are not in this repository. You are welcome to build and change the code;
 a version you distribute needs its own name and icon. A build from source
 draws a plain stand-in icon.
 
-The App Store version is free to try for 14 days and then needs a one-time
-purchase. A build from this package has no trial and no purchase.
+The App Store and Google Play versions are free to try for 14 days and then need
+a one-time purchase. A copy you build from this repository, for any platform, has
+no trial and asks for no purchase.

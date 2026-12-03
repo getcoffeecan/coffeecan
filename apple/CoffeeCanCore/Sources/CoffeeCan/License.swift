@@ -6,7 +6,7 @@
 // when the app was first downloaded and whether it has been bought.
 //
 // A build from source is not limited: the checks are compiled in only where
-// the build defines STORE (the Xcode targets in apple/project.yml do).
+// the build defines STORE: the publisher's own builds do (apple/Build.xcconfig); a build from source does not.
 
 import StoreKit
 import SwiftUI

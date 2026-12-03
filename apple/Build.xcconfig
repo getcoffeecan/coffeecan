@@ -1,0 +1,8 @@
+// Settings every build of the Xcode targets takes.
+//
+// The free trial and the purchase are compiled in only where STORE is defined (License.swift). A build from this
+// repository does not define it, so a copy you build yourself is not limited and asks for no purchase. The
+// publisher's own builds add it through a file beside this one that is not in the public repository:
+//
+//   Store.xcconfig:   COFFEECAN_STORE = STORE
+#include? "Store.xcconfig"
