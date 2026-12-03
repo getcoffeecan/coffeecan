@@ -403,6 +403,14 @@ pub fn performance(
     crate::performance::performance(&view, history.as_ref(), &query, crate::dates::today_utc())
 }
 
+/// The gain over the week, the month, this year and the year, for the
+/// Overview: money put in during a period is not counted as gain. Pure.
+/// `history` is the whole one, also when `view` is one owner's.
+#[uniffi::export]
+pub fn gains(view: PortfolioView, history: Option<History>) -> crate::history::Recap {
+    crate::performance::gains(&view, history.as_ref(), crate::dates::today_utc())
+}
+
 /// What the holdings in `view` are expected to pay, month by month. Pure;
 /// does not touch the network.
 #[uniffi::export]

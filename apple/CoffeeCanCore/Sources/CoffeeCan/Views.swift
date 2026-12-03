@@ -709,7 +709,9 @@ struct PortfolioScreen: View {
             let history = owner.map { historyForOwner(history: whole, owner: $0) } ?? whole
             if history.dates.count > 1 {
                 HistoryChart(history: history, now: view.total.value, range: $range).padding(.top, 30)
-                RecapStrip(recap: history.recap).padding(.top, 22)
+                // What the assets gained, not how far net worth moved: money put in is no gain. Past prices
+                // are the same whoever owns the holding, so they come from the whole history.
+                RecapStrip(recap: gains(view: view, history: whole)).padding(.top, 22)
             } else if let owner {
                 Text("History for \(owner) starts today. It builds from the day an owner is first recorded.")
                     .font(.body13)
@@ -1571,16 +1573,16 @@ struct RecapStrip: View {
             Hairline()
             if Device.phone {
                 Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 16) {
-                    GridRow { cell("1 week", recap.week); cell("1 month", recap.month) }
-                    GridRow { cell("This year", recap.yearToDate); cell("1 year", recap.year) }
+                    GridRow { cell("Gain, 1 week", recap.week); cell("Gain, 1 month", recap.month) }
+                    GridRow { cell("Gain, this year", recap.yearToDate); cell("Gain, 1 year", recap.year) }
                 }
                 .padding(.vertical, 16)
             } else {
                 HStack(spacing: 0) {
-                    cell("1 week", recap.week)
-                    cell("1 month", recap.month)
-                    cell("This year", recap.yearToDate)
-                    cell("1 year", recap.year)
+                    cell("Gain, 1 week", recap.week)
+                    cell("Gain, 1 month", recap.month)
+                    cell("Gain, this year", recap.yearToDate)
+                    cell("Gain, 1 year", recap.year)
                 }
                 .padding(.vertical, 16)
             }

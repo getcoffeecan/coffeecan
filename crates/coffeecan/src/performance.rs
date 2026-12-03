@@ -498,6 +498,16 @@ impl<'a> Prices<'a> {
 }
 
 impl Prices<'_> {
+    /// Whether a price was logged for the lot's holding on or before `day`.
+    fn priced_by(&self, stake: &Stake, day: i64) -> bool {
+        self.series
+            .get(stake.holding.id.as_str())
+            .is_some_and(|values| {
+                let upto = self.days.partition_point(|d| *d <= day);
+                values[..upto].iter().any(|p| p.is_some())
+            })
+    }
+
     /// What a lot earned from `start` to `today`, as money coming back: over
     /// each stretch between two logged days, a year's income at the first
     /// day's rate for the part of a year the stretch is, paid at its end.
@@ -840,6 +850,44 @@ pub fn performance(
     }
 }
 
+/// The gain over the week, the month, this year and the year to `today`,
+/// for the Overview: what the assets in `view` gained, not how much net
+/// worth changed. Money put in during a period is no gain: a lot bought in
+/// it counts from what was paid, and one held when it began from what it was
+/// worth then. The figures are those of [`performance`] over the same days.
+///
+/// A period is `None` when something held as it began has no price that far
+/// back: its gain since it was bought would be counted as the period's.
+pub fn gains(view: &PortfolioView, history: Option<&History>, today: i64) -> crate::history::Recap {
+    let (stakes, _, _, _) = stakes(view, &[]);
+    let prices = Prices::new(history);
+    let all: Vec<&Stake> = stakes.iter().collect();
+    let over = |start: i64| -> Option<crate::history::Change> {
+        if all.is_empty() || start >= today {
+            return None;
+        }
+        let known = all
+            .iter()
+            .filter(|stake| stake.bought <= start && stake.quantity != 0.0)
+            .all(|stake| prices.priced_by(stake, start));
+        if !known {
+            return None;
+        }
+        let found = measure(&all, &prices, Some(start), today);
+        Some(crate::history::Change {
+            since: dates::iso(start),
+            amount: found.gain,
+            pct: found.period_pct.or(found.simple_pct),
+        })
+    };
+    crate::history::Recap {
+        week: over(today - 7),
+        month: over(dates::months_before(today, 1)),
+        year_to_date: over(dates::start_of_year(today)),
+        year: over(dates::months_before(today, 12)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1112,6 +1160,56 @@ mod tests {
         );
         // 100 measured out of 900 of assets; the debt is not an asset.
         assert!(close(result.covered_pct.unwrap(), 100.0 / 900.0 * 100.0));
+    }
+
+    #[test]
+    fn money_put_in_during_a_period_is_not_a_gain() {
+        let today = day("2026-07-01");
+        let stock = holding(
+            "AAA",
+            "Stocks",
+            "ticker",
+            15.0,
+            vec![
+                lot("l1", 10.0, Some("2020-01-01"), Some(50.0)),
+                // Bought this year for 140: net worth rose by it, the gain did not.
+                lot("l2", 10.0, Some("2026-04-01"), Some(140.0)),
+            ],
+        );
+        let history = History {
+            dates: vec!["2025-12-31".into(), "2026-03-31".into()],
+            unit_prices: vec![PriceSeries {
+                holding_id: "AAA".into(),
+                values: vec![Some(12.0), Some(14.0)],
+            }],
+            ..Default::default()
+        };
+        let found = gains(&view(vec![stock.clone()]), Some(&history), today);
+        // This year: 30 on what was held (120 to 150), 10 on what was bought.
+        let year_to_date = found.year_to_date.unwrap();
+        assert_eq!(year_to_date.since, "2026-01-01");
+        assert!(close(year_to_date.amount, 40.0));
+        let pct = year_to_date.pct.unwrap();
+        assert!(pct > 15.0 && pct < 25.0, "{pct}");
+        // The week and the month: both lots from 14 each to 15.
+        assert!(close(found.week.unwrap().amount, 20.0));
+        assert!(close(found.month.unwrap().amount, 20.0));
+        // A year back there is no price for what was held then.
+        assert_eq!(found.year, None);
+        // Nor any at all without a history.
+        assert_eq!(gains(&view(vec![stock]), None, today).week, None);
+
+        // Everything bought within the period: it is all measured from cost.
+        let new = holding(
+            "BBB",
+            "Stocks",
+            "ticker",
+            15.0,
+            vec![lot("l3", 10.0, Some("2026-04-01"), Some(140.0))],
+        );
+        let found = gains(&view(vec![new]), None, today);
+        assert!(close(found.year.unwrap().amount, 10.0));
+        assert_eq!(found.week, None);
     }
 
     #[test]

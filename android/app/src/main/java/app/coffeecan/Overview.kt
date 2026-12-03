@@ -168,14 +168,17 @@ fun Overview(model: AppModel, view: PortfolioView) {
                 val logged = history.dates.zip(history.netWorth, ::Point)
                 val points = logged.filter { it.date < today } + Point(today, view.total.value)
                 LineChart(points, range, { range = it; model.remember("range", it) })
-                val recap = history.recap
+                // What the assets gained, not how far net worth moved: money put in is no gain. Past prices
+                // are the same whoever owns the holding, so they come from the whole history.
+                val whole = model.history
+                val recap = remember(view, whole) { uniffi.coffeecan.gains(view, whole) }
                 if (listOfNotNull(recap.week, recap.month, recap.yearToDate, recap.year).isNotEmpty()) {
                     Spacer(Modifier.height(16.dp))
                     Hairline()
                     Spacer(Modifier.height(16.dp))
-                    Halves({ Moved("1 week", recap.week, it) }, { Moved("1 month", recap.month, it) })
+                    Halves({ Moved("Gain, 1 week", recap.week, it) }, { Moved("Gain, 1 month", recap.month, it) })
                     Spacer(Modifier.height(16.dp))
-                    Halves({ Moved("This year", recap.yearToDate, it) }, { Moved("1 year", recap.year, it) })
+                    Halves({ Moved("Gain, this year", recap.yearToDate, it) }, { Moved("Gain, 1 year", recap.year, it) })
                     Spacer(Modifier.height(16.dp))
                     Hairline()
                 }
