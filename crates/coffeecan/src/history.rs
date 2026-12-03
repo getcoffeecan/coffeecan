@@ -152,6 +152,46 @@ fn rows_of(values: &Value) -> &[Value] {
         .unwrap_or_default()
 }
 
+/// One row of the Snapshots tab as it stands. `None` without a date or a
+/// holding id.
+fn parse_row(cells: &[Value], tab: &TabLayout) -> Option<SnapshotRow> {
+    let column = |key: &str| tab.column(key);
+    let day = date_at(cells, column("date"))?;
+    let holding_id = text_at(cells, column("holding_id"));
+    if holding_id.is_empty() {
+        return None;
+    }
+    Some(SnapshotRow {
+        date: day,
+        holding_id,
+        key: text_at(cells, column("key")),
+        asset_type: text_at(cells, column("type")),
+        subtype: text_at(cells, column("subtype")),
+        theme: text_at(cells, column("theme")),
+        quantity: number_at(cells, column("quantity")).unwrap_or(0.0),
+        price: number_at(cells, column("price")),
+        currency: text_at(cells, column("currency")).to_uppercase(),
+        fx_to_usd: number_at(cells, column("fx_to_usd")),
+        cost_basis: number_at(cells, column("cost_basis")),
+        income_rate: number_at(cells, column("income_rate")),
+        source: Source::parse(&text_at(cells, column("source"))),
+        account: text_at(cells, column("account")),
+        owner: text_at(cells, column("owner")),
+        tax_treatment: text_at(cells, column("tax_treatment")),
+    })
+}
+
+/// Every row of the Snapshots tab that can be read, in the sheet's order,
+/// with its row number there: nothing folded away. For looking into a day
+/// that reads wrong; the app itself goes by [`parse_log`].
+pub fn every_row(snapshots: &Value, snapshot_tab: &TabLayout) -> Vec<(usize, SnapshotRow)> {
+    rows_of(snapshots)
+        .iter()
+        .enumerate()
+        .filter_map(|(order, row)| Some((order + 2, parse_row(row.as_array()?, snapshot_tab)?)))
+        .collect()
+}
+
 /// Reads the values of the Snapshots and FX history tabs. Rows without a
 /// date or a holding id are skipped.
 pub fn parse_log(
@@ -160,41 +200,18 @@ pub fn parse_log(
     fx: &Value,
     fx_tab: &TabLayout,
 ) -> Log {
-    let column = |key: &str| snapshot_tab.column(key);
-    let (date, id, quantity) = (column("date"), column("holding_id"), column("quantity"));
     type Slot = (i64, String, String, String);
     let mut latest: BTreeMap<Slot, (usize, SnapshotRow)> = BTreeMap::new();
     for (order, row) in rows_of(snapshots).iter().enumerate() {
-        let Some(cells) = row.as_array() else {
+        let Some(parsed) = row
+            .as_array()
+            .and_then(|cells| parse_row(cells, snapshot_tab))
+        else {
             continue;
-        };
-        let (Some(day), holding_id) = (date_at(cells, date), text_at(cells, id)) else {
-            continue;
-        };
-        if holding_id.is_empty() {
-            continue;
-        }
-        let parsed = SnapshotRow {
-            date: day,
-            holding_id: holding_id.clone(),
-            key: text_at(cells, column("key")),
-            asset_type: text_at(cells, column("type")),
-            subtype: text_at(cells, column("subtype")),
-            theme: text_at(cells, column("theme")),
-            quantity: number_at(cells, quantity).unwrap_or(0.0),
-            price: number_at(cells, column("price")),
-            currency: text_at(cells, column("currency")).to_uppercase(),
-            fx_to_usd: number_at(cells, column("fx_to_usd")),
-            cost_basis: number_at(cells, column("cost_basis")),
-            income_rate: number_at(cells, column("income_rate")),
-            source: Source::parse(&text_at(cells, column("source"))),
-            account: text_at(cells, column("account")),
-            owner: text_at(cells, column("owner")),
-            tax_treatment: text_at(cells, column("tax_treatment")),
         };
         let slot = (
-            day,
-            holding_id,
+            parsed.date,
+            parsed.holding_id.clone(),
             parsed.account.clone(),
             parsed.owner.clone(),
         );
@@ -564,6 +581,47 @@ fn change(since: i64, now: f64, before: f64) -> Change {
         amount,
         pct: (before.abs() > 1e-9).then(|| amount / before.abs() * 100.0),
     }
+}
+
+/// A row as the chart counts it on its date.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Counted {
+    pub row: SnapshotRow,
+    /// In USD. `None` when no price is known for the holding by that date:
+    /// the row adds nothing.
+    pub value: Option<f64>,
+    /// The row has no price of its own and goes by the last one seen.
+    pub carried: bool,
+}
+
+/// Every row [`build`] counts, date by date, with what it adds in USD. For
+/// looking into a day that reads wrong: it follows `build` and changes
+/// nothing.
+pub fn counted(log: &Log) -> BTreeMap<i64, Vec<Counted>> {
+    let mut out: BTreeMap<i64, Vec<Counted>> = BTreeMap::new();
+    let mut last: HashMap<&str, (f64, f64)> = HashMap::new();
+    let mut rows: Vec<&SnapshotRow> = log
+        .rows
+        .iter()
+        .filter(|r| r.source != Source::Estimate || r.quantity != 0.0)
+        .collect();
+    rows.sort_by_key(|r| r.date);
+    for row in rows {
+        let fx = row.fx_to_usd.or((row.currency == "USD").then_some(1.0));
+        let (priced, carried) = match (row.price, fx) {
+            (Some(price), Some(fx)) => {
+                last.insert(row.holding_id.as_str(), (price, fx));
+                (Some((price, fx)), false)
+            }
+            _ => (last.get(row.holding_id.as_str()).copied(), true),
+        };
+        out.entry(row.date).or_default().push(Counted {
+            row: row.clone(),
+            value: priced.map(|(price, fx)| row.quantity * price * fx),
+            carried,
+        });
+    }
+    out
 }
 
 /// The view currency's USD rate on a date: the latest logged on or before
@@ -1446,6 +1504,30 @@ mod tests {
         );
         // And without even that, there is nothing to show.
         assert_eq!(build(&l, "CHF", None).net_worth, vec![0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn what_is_counted_on_a_day_adds_up_to_the_chart() {
+        let mut second = row("2026-11-28", "h_a", "Stocks", 2.0, Some(10.0));
+        second.account = "Other".into();
+        let rows = vec![
+            row("2026-11-27", "h_a", "Stocks", 2.0, Some(10.0)),
+            // The same holding under two accounts on a date: both count.
+            row("2026-11-28", "h_a", "Stocks", 2.0, Some(10.0)),
+            second,
+            // No price of its own: the last one seen.
+            row("2026-11-29", "h_a", "Stocks", 2.0, None),
+        ];
+        let log = log(rows);
+        let days = counted(&log);
+        let history = build(&log, "USD", None);
+        let totals: Vec<f64> = days
+            .values()
+            .map(|rows| rows.iter().filter_map(|c| c.value).sum())
+            .collect();
+        assert_eq!(totals, vec![20.0, 40.0, 20.0]);
+        assert_eq!(totals, history.net_worth);
+        assert!(days[&day("2026-11-29")][0].carried);
     }
 
     #[test]

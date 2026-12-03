@@ -622,6 +622,29 @@ impl Engine {
 
     /// Reads the layout of the two history tabs, rebuilding either if the
     /// user deleted it. History restarts in a rebuilt tab.
+    /// The history log as it stands in the spreadsheet, every row of it and
+    /// as the app folds it. Reads only: nothing is repaired, logged or kept.
+    /// For looking into a day that reads wrong.
+    pub fn inspect_log(
+        &self,
+        spreadsheet_id: &str,
+    ) -> Result<(Vec<(usize, history::SnapshotRow)>, history::Log)> {
+        let found = self.read_layout(spreadsheet_id)?;
+        let tab = |key: &str| {
+            found
+                .tab(key)
+                .cloned()
+                .ok_or_else(|| Error::Unexpected(format!("the spreadsheet has no {key} tab")))
+        };
+        let (snapshots, fx) = (tab(layout::tab::SNAPSHOTS)?, tab(layout::tab::FX_HISTORY)?);
+        let (snapshot_rows, fx_rows) =
+            self.read_log(spreadsheet_id, snapshots.sheet_id, fx.sheet_id)?;
+        Ok((
+            history::every_row(&snapshot_rows, &snapshots),
+            history::parse_log(&snapshot_rows, &snapshots, &fx_rows, &fx),
+        ))
+    }
+
     fn history_tabs(
         &self,
         spreadsheet_id: &str,

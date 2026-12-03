@@ -54,6 +54,10 @@ usage: coffeecan <command>
                                save the figures given, then print the tax estimate
   history                      log today's snapshot if needed and print the history
   mcp [percentages]            serve the current sheet to an AI assistant over stdin and stdout (development)
+  explain-day SPREADSHEET-ID [YYYY-MM-DD]
+                               why a day of the history reads as it does: without a date, the days
+                               net worth moved most; with one, what each holding added that day,
+                               the day before and the day after. Reads only; keeps nothing.
   show [spreadsheet-id] [--refresh]
                                sync and print the portfolio; --refresh forces fresh quotes
 ";
@@ -763,6 +767,23 @@ fn run(args: &[String]) -> Result<(), String> {
             );
             Ok(())
         }
+        Some("explain-day") => {
+            let id = args
+                .get(1)
+                .ok_or("usage: coffeecan explain-day SPREADSHEET-ID [YYYY-MM-DD]")?;
+            // No cache folder: nothing read here is kept on this Mac.
+            let reader = Engine::new(Arc::new(UreqTransport::new()), Arc::new(auth::FileTokens));
+            let (every, log) = reader.inspect_log(id).map_err(fail)?;
+            let date = match args.get(2) {
+                Some(text) => Some(
+                    coffeecan::dates::parse_iso(text)
+                        .ok_or_else(|| format!("\"{text}\" is not a date like 2026-11-30"))?,
+                ),
+                None => None,
+            };
+            explain_day(&every, &log, date);
+            Ok(())
+        }
         Some("history") => {
             let update = engine().update_history(&current_or(None)?).map_err(fail)?;
             print_history(&update);
@@ -922,6 +943,154 @@ fn print_brief(synced: &coffeecan::Synced) {
     }
     for notice in &synced.notices {
         println!("  notice: {notice:?}");
+    }
+}
+
+/// Why a day of the history reads as it does. Amounts are in US dollars at
+/// the rates logged, whatever the view currency.
+fn explain_day(
+    every: &[(usize, coffeecan::history::SnapshotRow)],
+    log: &coffeecan::history::Log,
+    date: Option<i64>,
+) {
+    use coffeecan::dates::iso;
+    use std::collections::BTreeMap;
+    let days = coffeecan::history::counted(log);
+    let totals: Vec<(i64, f64)> = days
+        .iter()
+        .map(|(day, rows)| (*day, rows.iter().filter_map(|c| c.value).sum()))
+        .collect();
+    println!(
+        "{} rows in the sheet, {} counted, {} dates. Amounts in USD.",
+        every.len(),
+        days.values().map(Vec::len).sum::<usize>(),
+        totals.len()
+    );
+    let Some(date) = date else {
+        // The days net worth moved most against the day before.
+        let mut moves: Vec<(f64, usize)> = (1..totals.len())
+            .filter(|i| totals[i - 1].1.abs() > 1e-9)
+            .map(|i| ((totals[i].1 - totals[i - 1].1) / totals[i - 1].1.abs(), i))
+            .collect();
+        moves.sort_by(|a, b| b.0.abs().total_cmp(&a.0.abs()));
+        println!("\nThe days net worth moved most:");
+        println!(
+            "{:<11} {:>14} {:>14} {:>8}",
+            "date", "day before", "that day", "change"
+        );
+        for (change, i) in moves.into_iter().take(12) {
+            println!(
+                "{:<11} {:>14.0} {:>14.0} {:>+7.1}%",
+                iso(totals[i].0),
+                totals[i - 1].1,
+                totals[i].1,
+                change * 100.0
+            );
+        }
+        println!("\nRun it again with one of these dates for the holdings behind it.");
+        return;
+    };
+    let Some(at) = totals.iter().position(|(day, _)| *day == date) else {
+        println!("Nothing is logged for {}.", iso(date));
+        return;
+    };
+    let before = at.checked_sub(1).map(|i| totals[i].0);
+    let after = totals.get(at + 1).map(|(day, _)| *day);
+    let total = |day: Option<i64>| {
+        day.and_then(|d| totals.iter().find(|(x, _)| *x == d))
+            .map(|(_, v)| *v)
+    };
+    let show = |v: Option<f64>| v.map_or("-".to_string(), |v| format!("{v:.0}"));
+    println!(
+        "\nnet worth   {} {}   {} {}   {} {}",
+        before.map_or("-".into(), iso),
+        show(total(before)),
+        iso(date),
+        show(total(Some(date))),
+        after.map_or("-".into(), iso),
+        show(total(after)),
+    );
+
+    // Each holding's value on the three days, largest change into the day first.
+    let of = |day: Option<i64>| -> BTreeMap<&str, f64> {
+        let mut out = BTreeMap::new();
+        for c in day.and_then(|d| days.get(&d)).into_iter().flatten() {
+            *out.entry(c.row.holding_id.as_str()).or_default() += c.value.unwrap_or(0.0);
+        }
+        out
+    };
+    let (was, is, then) = (of(before), of(Some(date)), of(after));
+    let mut ids: Vec<&str> = was.keys().chain(is.keys()).copied().collect();
+    ids.sort();
+    ids.dedup();
+    let moved = |id: &str| is.get(id).unwrap_or(&0.0) - was.get(id).unwrap_or(&0.0);
+    ids.sort_by(|a, b| moved(b).abs().total_cmp(&moved(a).abs()));
+    println!("\nThe holdings that moved most into {}:", iso(date));
+    for id in ids.into_iter().take(12) {
+        if moved(id).abs() < 0.5 {
+            break;
+        }
+        let key = days[&date]
+            .iter()
+            .chain(before.and_then(|d| days.get(&d)).into_iter().flatten())
+            .find(|c| c.row.holding_id == id)
+            .map_or("", |c| c.row.key.as_str());
+        println!(
+            "\n{} ({})   {} -> {} -> {}   change {:+.0}",
+            key,
+            id,
+            show(was.get(id).copied()),
+            show(is.get(id).copied()),
+            show(then.get(id).copied()),
+            moved(id)
+        );
+        for (label, day) in [
+            ("before", before),
+            ("that day", Some(date)),
+            ("after", after),
+        ] {
+            let Some(day) = day else { continue };
+            let parts: Vec<_> = days
+                .get(&day)
+                .into_iter()
+                .flatten()
+                .filter(|c| c.row.holding_id == id)
+                .collect();
+            if parts.is_empty() {
+                println!("  {label:<9} not logged");
+            }
+            for c in &parts {
+                // The sheet's rows for this place on this date: the last one is the one counted.
+                let rows: Vec<usize> = every
+                    .iter()
+                    .filter(|(_, r)| {
+                        r.date == day
+                            && r.holding_id == id
+                            && r.account == c.row.account
+                            && r.owner == c.row.owner
+                    })
+                    .map(|(number, _)| *number)
+                    .collect();
+                println!(
+                    "  {label:<9} qty {:<12} price {:<12} rate {:<8} = {:<12} {} account \"{}\" owner \"{}\"{}  sheet rows {:?}",
+                    c.row.quantity,
+                    c.row.price.map_or("none".into(), |p| p.to_string()),
+                    c.row.fx_to_usd.map_or("none".into(), |f| f.to_string()),
+                    show(c.value),
+                    c.row.source.as_str(),
+                    c.row.account,
+                    c.row.owner,
+                    if c.carried { "  (no price of its own: the last one seen)" } else { "" },
+                    rows
+                );
+            }
+            if parts.len() > 1 {
+                println!(
+                    "  {label:<9} counted in {} places: their values add up",
+                    parts.len()
+                );
+            }
+        }
     }
 }
 
