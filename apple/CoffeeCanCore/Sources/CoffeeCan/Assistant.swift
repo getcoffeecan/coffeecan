@@ -107,6 +107,12 @@ final class AssistantLink: ObservableObject {
         return String(decoding: data, as: UTF8.self)
     }
 
+    /// The same in two parts, for an assistant whose settings ask for a command and its arguments: the app's
+    /// own executable, and the flag with the key. Apart, because the path has a space in it: on one line it
+    /// would have to be quoted, and a form with a box for each takes quotes as part of the name.
+    var setupPath: String { Bundle.main.executablePath ?? "/Applications/Coffee Can.app/Contents/MacOS/Coffee Can" }
+    var setupArguments: String { "--mcp \(secret)" }
+
     /// Answers one message. Everything that decides what may be said is read
     /// here, at the moment of asking: the switch, the lock, the levels.
     func answer(_ message: String) -> String? {
@@ -307,13 +313,17 @@ enum Relay {
 struct AssistantSettings: View {
     @ObservedObject private var link = AssistantLink.shared
     @EnvironmentObject private var model: AppModel
-    @State private var copied = false
+    /// What was copied a moment ago.
+    @State private var copied: String?
+    /// Whether the steps are shown, and for which assistant. COFFEECAN_VENDOR=Claude opens them on one, in development.
+    @State private var open = true
+    @State private var vendor: Vendor = (Device.development ? ProcessInfo.processInfo.environment["COFFEECAN_VENDOR"].flatMap(Vendor.init) : nil) ?? .lmStudio
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 5) {
-                Text("An assistant on this Mac, such as Claude, can read your portfolio to answer questions about it. It can read only what you allow below, and it can change nothing.")
-                Text("What it reads is sent to the company that runs that assistant, under their terms. That is between you and them. Coffee Can still sends nothing to us.")
+                Text("An assistant on this Mac, such as LM Studio or Claude, can read your portfolio to answer questions about it. It can read only what you allow below, and it can change nothing.")
+                Text("Unless the assistant runs its model on this Mac, what it reads is sent to the company that runs it, under their terms. That is between you and them. Coffee Can still sends nothing to us.")
             }
             .font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
 
@@ -342,39 +352,98 @@ struct AssistantSettings: View {
                         .font(.ui(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                 }
 
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Setting it up in Claude, once").font(.body13).foregroundStyle(Ink.text)
-                    VStack(alignment: .leading, spacing: 5) {
-                        step(1, "Choose above what each profile gives. Every profile starts at Nothing.")
-                        step(2, "Copy the lines below.")
-                        step(3, "In the Claude app, open Settings, then Desktop app, Extensions, Manage, Local MCP servers, Edit config. In the file that opens, put the \"coffee-can\" entry inside \"mcpServers\", beside any that are already there.")
-                        step(4, "Quit Claude and open it again. It reads these settings only when it starts, so nothing changes until you do.")
-                        step(5, "Keep Coffee Can open and unlocked. The assistant gets no answer while it is closed or locked.")
-                    }
-                    Text(link.setupLines)
-                        .font(.ui(size: 11, design: .monospaced)).foregroundStyle(Ink.text).textSelection(.enabled)
-                        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(Ink.surface))
-                    HStack(spacing: 2) {
-                        Button(copied ? "Copied" : "Copy") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(link.setupLines, forType: .string)
-                            copied = true
-                            // The word is an answer to the click, not a state: it goes back after a moment.
-                            Task {
-                                try? await Task.sleep(for: .seconds(2))
-                                copied = false
-                            }
+                VStack(alignment: .leading, spacing: 10) {
+                    // Closed once an assistant is connected: the steps are for the first time.
+                    Button { open.toggle() } label: {
+                        HStack(spacing: 8) {
+                            Text("Set it up in your assistant").font(.body13).foregroundStyle(Ink.text)
+                            Image(systemName: "chevron.right")
+                                .font(.ui(size: 9, weight: .bold)).foregroundStyle(Ink.faint)
+                                .rotationEffect(.degrees(open ? 90 : 0))
                         }
-                        .buttonStyle(QuietButtonStyle(tint: Ink.text))
-                        Button("Make a new key") { link.renewSecret(); copied = false }.buttonStyle(QuietButtonStyle())
-                            .help("Shuts out every assistant set up with the lines above until it is given the new ones")
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+                    if open {
+                        Tabs(options: Vendor.allCases.map { ($0, $0.rawValue) }, selection: $vendor).padding(.leading, -11)
+                        VStack(alignment: .leading, spacing: 5) {
+                            ForEach(Array(vendor.steps.enumerated()), id: \.offset) { index, text in step(index + 1, text) }
+                        }
+                        if vendor == .other {
+                            copyable("Command", link.setupPath)
+                            copyable("Arguments", link.setupArguments)
+                        } else {
+                            copyable("", link.setupLines)
+                        }
+                    }
+                }
+                .animation(.snappy(duration: 0.18), value: open)
+
+                Button("Make a new key") { link.renewSecret(); copied = nil }.buttonStyle(QuietButtonStyle())
+                    .help("Shuts out every assistant already set up, until it is given the new lines")
                     .padding(.leading, -10)
-                    Text("After making a new key, copy the lines into Claude again and restart it.")
-                        .font(.ui(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .onAppear { if !Device.development || ProcessInfo.processInfo.environment["COFFEECAN_VENDOR"] == nil { open = link.connected == 0 } }
+    }
+
+    /// The assistants the steps are written for. Any that can start a local MCP server works: the last covers the rest.
+    private enum Vendor: String, CaseIterable {
+        case lmStudio = "LM Studio"
+        case claude = "Claude"
+        case other = "Other"
+
+        var steps: [String] {
+            let first = "Choose above what each profile gives. Every profile starts at Nothing."
+            let last = "Keep Coffee Can open and unlocked. The assistant gets no answer while it is closed or locked."
+            switch self {
+            case .lmStudio:
+                return [
+                    first,
+                    "Copy the lines below.",
+                    "In LM Studio, open a chat, then the Program tab at the right, Install, Edit mcp.json. Put the \"coffee-can\" entry inside \"mcpServers\", beside any that are already there, and save.",
+                    "Turn on coffee-can under the message box, with a model that can use tools. LM Studio runs the model on this Mac, so what it reads stays here.",
+                    last,
+                ]
+            case .claude:
+                return [
+                    first,
+                    "Copy the lines below.",
+                    "In the Claude app, open Settings, then Desktop app, Extensions, Manage, Local MCP servers, Edit config. In the file that opens, put the \"coffee-can\" entry inside \"mcpServers\", beside any that are already there.",
+                    "Quit Claude and open it again. It reads these settings only when it starts, so nothing changes until you do.",
+                    last,
+                ]
+            case .other:
+                return [
+                    first,
+                    "Any assistant that can start a local MCP server on this Mac (stdio) works. Name the server coffee-can and give it the command and the arguments below.",
+                    "Where both go on one line, as in a terminal, put the command in quotes: its path has a space in it.",
+                    last,
+                ]
+            }
+        }
+    }
+
+    /// Lines to give an assistant, with a button that copies them.
+    private func copyable(_ label: String, _ lines: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if !label.isEmpty { Text(label).font(.ui(size: 12)).foregroundStyle(Ink.muted) }
+            Text(lines)
+                .font(.ui(size: 11, design: .monospaced)).foregroundStyle(Ink.text).textSelection(.enabled)
+                .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Ink.surface))
+            Button(copied == lines ? "Copied" : "Copy") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(lines, forType: .string)
+                copied = lines
+                // The word is an answer to the click, not a state: it goes back after a moment.
+                Task {
+                    try? await Task.sleep(for: .seconds(2))
+                    if copied == lines { copied = nil }
                 }
             }
+            .buttonStyle(QuietButtonStyle(tint: Ink.text))
+            .padding(.leading, -10)
         }
     }
 

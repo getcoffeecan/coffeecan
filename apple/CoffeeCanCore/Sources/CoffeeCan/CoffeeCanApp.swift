@@ -19,9 +19,14 @@ import AppKit
 @main
 enum Launch {
     static func main() {
-        let arguments = CommandLine.arguments
-        if let flag = arguments.firstIndex(of: "--mcp") {
-            Relay.run(secret: arguments.indices.contains(flag + 1) ? arguments[flag + 1] : "")
+        // Assistants' settings differ in how they pass arguments on: the flag and the key may come as two
+        // arguments, or as one ("--mcp key", "--mcp=key") where both were typed into a single box. Any of them
+        // is a relay: taken for the app, it would open a second copy of it beside the one that is running.
+        let arguments = CommandLine.arguments.dropFirst().map { $0.trimmingCharacters(in: .whitespaces) }
+        if let flag = arguments.firstIndex(where: { $0.hasPrefix("--mcp") }) {
+            let joined = arguments[flag].dropFirst("--mcp".count).trimmingCharacters(in: CharacterSet(charactersIn: "= \t\"'"))
+            let next = arguments.indices.contains(flag + 1) ? arguments[flag + 1] : ""
+            Relay.run(secret: (joined.isEmpty ? next : joined).trimmingCharacters(in: CharacterSet(charactersIn: "\"' ")))
         }
         CoffeeCanApp.main()
     }
