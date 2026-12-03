@@ -43,6 +43,9 @@ if (STORE / "site" / "mac-rebalance.png").exists():
 # Likewise the picture of Settings > Connect an AI assistant: one capture, with the parts of the page above the section left out.
 if (STORE / "site" / "mac-assistant.png").exists():
     cut(STORE / "site" / "mac-assistant.png", "mac-assistant", 1600)
+# And the household's Overview grouped by owner (COFFEECAN_SHOW=byowner on the demonstration profile), beside "Made for households".
+if (STORE / "site" / "mac-owners.png").exists():
+    cut(STORE / "site" / "mac-owners.png", "mac-owners", 1600)
 
 iphone = STORE / "iphone-6.3" / "raw"
 for shot, name in (("1-overview", "iphone-overview"), ("3-holding", "iphone-holding"), ("6-composition", "iphone-allocation"),

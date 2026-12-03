@@ -559,6 +559,7 @@ struct PortfolioScreen: View {
             case "owner": owner = model.view?.owners.first
             case "byaccount": grouping = .account
             case "byholding": grouping = .holding
+            case "byowner": grouping = .owner
             case "composition", "allocation", "nested", "targets", "targetsedit", "rebalance": section = .composition
             case "performance", "performanceopen", "performancelots": section = .performance
             case "income": section = .income
