@@ -557,6 +557,17 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     suspend fun closeLots(id: String, date: String, sales: List<uniffi.coffeecan.Sale>, note: String) =
         took(call { core, sheet -> core.closeLots(sheet, id, date, sales, note) })
 
+    /**
+     * Whether the holding was entered today: the app first logged it on the latest date of the history, or has not
+     * logged it yet. Deleted the same day, it was most likely a mistake, and its past is offered for removal.
+     */
+    fun enteredToday(id: String): Boolean {
+        val all = history ?: return false
+        val latest = all.dates.lastOrNull() ?: return false
+        val first = all.firstLogged.firstOrNull { it.holdingId == id } ?: return true
+        return first.date == latest
+    }
+
     /** `withHistory` also takes the holding's rows out of the history log: for something entered by mistake. */
     suspend fun deleteHolding(id: String, withHistory: Boolean = false) {
         took(call { core, sheet -> core.deleteHolding(sheet, id, withHistory) })

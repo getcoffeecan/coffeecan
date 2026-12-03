@@ -138,7 +138,11 @@ fun Editor(model: AppModel, target: HoldingView?) {
                                 QuietButton("Delete it and its lots", strong = true) { scope.launch { if (s.delete(deleteHistory)) close() } }
                                 QuietButton("Keep") { confirmingDelete = false; deleteHistory = false }
                             } else if (!s.saving) {
-                                QuietButton("Delete") { confirmingDelete = true }
+                                QuietButton("Delete") {
+                                    confirmingDelete = true
+                                    // Entered today and deleted today: most likely a mistake, so its past goes too unless kept.
+                                    deleteHistory = model.enteredToday(existing.id)
+                                }
                             }
                         }
                         if (s.saving) Text("Saving to your spreadsheet", color = Ink.muted, fontSize = 12.sp, modifier = Modifier.padding(start = 10.dp))

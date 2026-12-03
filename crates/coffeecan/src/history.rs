@@ -572,6 +572,19 @@ pub struct History {
     /// date, in the currency of its price. `None` where none was logged.
     #[serde(default)]
     pub unit_income: Vec<PriceSeries>,
+    /// For each holding, the first date the app logged it itself (not an
+    /// estimate of the time before). A holding first logged on the last date
+    /// was entered today: deleted today, it has no past worth keeping.
+    #[serde(default)]
+    pub first_logged: Vec<FirstLogged>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct FirstLogged {
+    pub holding_id: String,
+    /// `YYYY-MM-DD`.
+    pub date: String,
 }
 
 fn change(since: i64, now: f64, before: f64) -> Change {
@@ -836,7 +849,22 @@ pub fn build(log: &Log, view_currency: &str, view_to_usd_today: Option<f64>) -> 
         holdings_since_last = changes;
     }
 
+    let mut first_logged: BTreeMap<&str, i64> = BTreeMap::new();
+    for row in log.rows.iter().filter(|r| r.source != Source::Estimate) {
+        let first = first_logged
+            .entry(row.holding_id.as_str())
+            .or_insert(row.date);
+        *first = (*first).min(row.date);
+    }
+
     History {
+        first_logged: first_logged
+            .into_iter()
+            .map(|(id, day)| FirstLogged {
+                holding_id: id.to_string(),
+                date: dates::iso(day),
+            })
+            .collect(),
         view_currency: view_currency.to_string(),
         dates: days.iter().map(|d| dates::iso(*d)).collect(),
         net_worth,
@@ -1566,6 +1594,9 @@ mod tests {
             .collect();
         assert_eq!(totals, vec![20.0, 40.0, 20.0]);
         assert_eq!(totals, history.net_worth);
+        // The holding was first logged by the app on the first of the dates.
+        assert_eq!(history.first_logged.len(), 1);
+        assert_eq!(history.first_logged[0].date, "2026-11-27");
         assert!(days[&day("2026-11-29")][0].carried);
     }
 

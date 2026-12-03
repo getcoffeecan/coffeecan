@@ -1129,7 +1129,12 @@ struct HoldingEditor: View {
                         Button("Delete it and its lots") { delete() }.buttonStyle(QuietButtonStyle(tint: Ink.alert))
                         Button("Keep") { confirmingDelete = false; deleteHistory = false }.buttonStyle(QuietButtonStyle())
                     } else {
-                        Button("Delete") { confirmingDelete = true }.buttonStyle(QuietButtonStyle()).disabled(saving)
+                        Button("Delete") {
+                            confirmingDelete = true
+                            // Entered today and deleted today: most likely a mistake, so its past goes too unless kept.
+                            deleteHistory = existing.map { model.enteredToday($0.id) } ?? false
+                        }
+                        .buttonStyle(QuietButtonStyle()).disabled(saving)
                     }
                 }
                 Spacer()

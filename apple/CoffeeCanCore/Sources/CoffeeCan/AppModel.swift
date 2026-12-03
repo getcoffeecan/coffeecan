@@ -613,6 +613,14 @@ final class AppModel: ObservableObject {
         apply(try await call { core, sheet in try core.setTaxInputs(spreadsheetId: sheet, inputs: inputs) })
     }
 
+    /// Whether the holding was entered today: the app first logged it on the latest date of the history, or has not
+    /// logged it yet. Deleted the same day, it was most likely a mistake, and its past is offered for removal.
+    func enteredToday(_ id: String) -> Bool {
+        guard let history, let latest = history.dates.last else { return false }
+        guard let first = history.firstLogged.first(where: { $0.holdingId == id }) else { return true }
+        return first.date == latest
+    }
+
     /// `withHistory` also takes the holding's rows out of the history log: for something entered by mistake.
     func deleteHolding(id: String, withHistory: Bool = false) async throws {
         try requireWritable()
