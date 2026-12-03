@@ -441,6 +441,15 @@ final class AppModel: ObservableObject {
 
     // MARK: The portfolio
 
+    /// When what is on screen was read from the spreadsheet: "Updated 14:02", or with the day when it was not today.
+    var updatedText: String? {
+        guard let sheet = spreadsheet, let seconds = core?.cachedAt(spreadsheetId: sheet.id) else { return nil }
+        let read = Date(timeIntervalSince1970: TimeInterval(seconds))
+        let time = read.formatted(date: .omitted, time: .shortened)
+        if Calendar.current.isDateInToday(read) { return "Updated \(time)" }
+        return "Updated \(read.formatted(.dateTime.day().month(.abbreviated))), \(time)"
+    }
+
     func refresh(force: Bool = false) {
         guard let core, let sheet = spreadsheet else { return }
         // Something is still being read, perhaps for the profile just left: this read waits for it.

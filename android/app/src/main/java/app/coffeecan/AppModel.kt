@@ -433,6 +433,16 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     var owner by mutableStateOf<String?>(null)
         private set
 
+    /** When what is on screen was read from the spreadsheet: "Updated 14:02", or with the day when it was not today. */
+    fun updatedText(): String? {
+        val sheet = spreadsheet ?: return null
+        val seconds = runCatching { core?.cachedAt(sheet.id) }.getOrNull() ?: return null
+        val read = java.time.Instant.ofEpochSecond(seconds).atZone(java.time.ZoneId.systemDefault())
+        val time = read.format(java.time.format.DateTimeFormatter.ofLocalizedTime(java.time.format.FormatStyle.SHORT))
+        if (read.toLocalDate() == java.time.LocalDate.now()) return "Updated $time"
+        return "Updated ${read.format(java.time.format.DateTimeFormatter.ofPattern("d MMM"))}, $time"
+    }
+
     /** The history as the chosen owner's. */
     var shownHistory by mutableStateOf<History?>(null)
         private set

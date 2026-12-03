@@ -139,7 +139,12 @@ fun Overview(model: AppModel, view: PortfolioView) {
     var open by remember { mutableStateOf(setOf<String>()) }
 
     Screen(model, "Overview") {
-            Eyebrow("Net worth")
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Eyebrow("Net worth")
+                // How old the figures are: the last time the spreadsheet was read.
+                val updated = remember(view, model.working) { model.updatedText() }
+                if (updated != null) Text(updated, color = Ink.faint, fontSize = 12.sp)
+            }
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(Format.money(view.total.value), color = Ink.text, fontSize = 46.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-1.6).sp)
                 Text(view.viewCurrency, color = Ink.faint, fontSize = 18.sp, fontWeight = FontWeight.Medium,

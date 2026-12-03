@@ -520,6 +520,17 @@ impl Engine {
         }
     }
 
+    /// When the cached view was written, in seconds since 1970: the last time
+    /// the spreadsheet was read and valued, on this device.
+    pub fn cached_at(&self, spreadsheet_id: &str) -> Option<i64> {
+        let written = std::fs::metadata(self.cache_path(spreadsheet_id)?)
+            .ok()?
+            .modified()
+            .ok()?;
+        let since = written.duration_since(std::time::UNIX_EPOCH).ok()?;
+        Some(since.as_secs() as i64)
+    }
+
     /// The view from the last successful sync, if one was cached.
     pub fn cached_view(&self, spreadsheet_id: &str) -> Option<PortfolioView> {
         self.read_cache(spreadsheet_id).map(|cached| cached.view)
@@ -1691,10 +1702,18 @@ mod tests {
         let fake = Arc::new(FakeTransport::default());
         let engine = Engine::with_google(client(&fake)).with_cache_dir(&cache);
         assert!(engine.cached_view("s1").is_none());
+        assert_eq!(engine.cached_at("s1"), None);
 
         fake.push(200, &raw::testing::synced().to_string());
         let first = engine.sync("s1", false).unwrap();
         assert!(!first.nudged);
+        // The cache says when it was read: a moment ago.
+        let read = engine.cached_at("s1").expect("the cache has a time");
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        assert!((now - read).abs() < 60, "{read} against {now}");
         // Floats may differ in the last digit after a trip through JSON.
         let cached = engine
             .cached_view("s1")

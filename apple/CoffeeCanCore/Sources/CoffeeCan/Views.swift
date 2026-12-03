@@ -1408,11 +1408,18 @@ struct SettingsView: View {
 }
 
 struct Hero: View {
+    @EnvironmentObject private var model: AppModel
     let view: PortfolioView
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Eyebrow("Net worth")
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Eyebrow("Net worth")
+                // How old the figures are: the last time the spreadsheet was read.
+                if let updated = model.updatedText {
+                    Text(updated).font(.ui(size: 12)).foregroundStyle(Ink.faint)
+                }
+            }
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(Format.money(view.total.value))
                     .font(.ui(size: Device.phone ? 48 : 68, weight: .semibold))

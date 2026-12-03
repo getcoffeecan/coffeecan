@@ -653,6 +653,11 @@ impl CoffeeCan {
         self.engine.cached_view(&spreadsheet_id)
     }
 
+    /// When that view was read from the spreadsheet, in seconds since 1970.
+    pub fn cached_at(&self, spreadsheet_id: String) -> Option<i64> {
+        self.engine.cached_at(&spreadsheet_id)
+    }
+
     /// Reads the sheet, repairs it if needed, and values the portfolio.
     /// `force_refresh` asks for fresh quotes even if the sheet looks current.
     pub fn sync(&self, spreadsheet_id: String, force_refresh: bool) -> Result<SyncResult> {
