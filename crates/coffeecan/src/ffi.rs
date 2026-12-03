@@ -473,13 +473,20 @@ pub fn rebalance_sale(
     crate::allocation::sale(&view, &result, &picks, tax_rate_pct)
 }
 
-/// Each row of a plan after the changes in `amounts`. Pure.
+/// Each row of a plan after the changes in `amounts`, with `tax` paid out of it. Pure.
 #[uniffi::export]
 pub fn allocation_after(
     result: crate::allocation::Allocation,
     amounts: Vec<f64>,
+    tax: f64,
 ) -> Vec<crate::allocation::AllocationAfter> {
-    crate::allocation::after(&result, &amounts)
+    crate::allocation::after(&result, &amounts, tax)
+}
+
+/// What a plan holds once `tax` on the sales has been paid out of it. Pure.
+#[uniffi::export]
+pub fn allocation_total_after(result: crate::allocation::Allocation, tax: f64) -> f64 {
+    crate::allocation::total_after(&result, tax)
 }
 
 /// Where the holdings in `view` stand against a target allocation. Pure.

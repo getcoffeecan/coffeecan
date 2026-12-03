@@ -198,7 +198,7 @@ fun Note(text: String) {
 /** A row of a list: a name over a detail on the left, a figure over a smaller one on the right. */
 @Composable
 fun Entry(title: String, detail: String = "", figure: String = "", under: String = "", underColor: Color = Ink.muted,
-          inset: Boolean = false, strong: Boolean = false, open: (() -> Unit)? = null) {
+          inset: Boolean = false, strong: Boolean = false, was: String = "", open: (() -> Unit)? = null) {
     Row(Modifier.fillMaxWidth().then(if (open != null) Modifier.clickable(onClick = open) else Modifier)
             .padding(start = if (inset) 22.dp else 0.dp, top = 11.dp, bottom = 11.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = 12.dp)) {
@@ -208,6 +208,8 @@ fun Entry(title: String, detail: String = "", figure: String = "", under: String
         }
         Column(horizontalAlignment = Alignment.End) {
             if (figure.isNotEmpty()) Text(figure, color = Ink.text, fontSize = 15.sp, maxLines = 1)
+            // Under a figure that amounts typed on the page have changed: what it is today.
+            if (was.isNotEmpty()) Text(was, color = Ink.muted, fontSize = 12.sp, maxLines = 1)
             if (under.isNotEmpty()) Text(under, color = underColor, fontSize = 12.sp, maxLines = 1)
         }
     }

@@ -206,6 +206,7 @@ struct TargetsView: View {
         // What selling that much of it comes to: said beside the amount.
         let gain = lots.map(\.gain).reduce(0, +)
         let over = selling(position) > position.value + 0.5
+        let remaining = max(0, position.value - selling(position))
         let outcome = over ? "more than it holds"
             : lots.isEmpty ? ""
             : lots.contains { $0.cost == nil } ? "cost not recorded"
@@ -222,8 +223,12 @@ struct TargetsView: View {
                     }
                     .padding(.leading, 26)
                     Spacer(minLength: 12)
-                    Text(Format.money(position.value)).font(.ui(size: 14)).monospacedDigit().foregroundStyle(Ink.text)
-                        .frame(width: Device.phone ? nil : Column.value, alignment: .trailing)
+                    // What would be left of it.
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text(Format.money(remaining)).font(.ui(size: 14)).monospacedDigit().foregroundStyle(Ink.text)
+                        Was(position.value, now: remaining)
+                    }
+                    .frame(width: Device.phone ? nil : Column.value, alignment: .trailing)
                     if !Device.phone {
                         Text(outcome).font(.ui(size: 13)).monospacedDigit().foregroundStyle(over ? Ink.alert : Ink.muted)
                             .lineLimit(1).frame(width: Column.target + Column.actual + Column.drift, alignment: .trailing)
@@ -305,7 +310,7 @@ struct TargetsView: View {
                     Eyebrow("Actual").frame(width: Column.actual, alignment: .trailing)
                     Eyebrow("Drift").frame(width: Column.drift, alignment: .trailing)
                     if proposed != nil {
-                        // Actual and Drift are then as they would be with the amounts typed; the amount to target is an empty field's grey text.
+                        // Value, Actual and Drift are then as they would be with the amounts typed; the amount to target is an empty field's grey text.
                         Eyebrow("Proposed").frame(width: Column.proposed, alignment: .trailing)
                     } else {
                         Eyebrow("To rebalance").frame(width: Column.rebalance, alignment: .trailing)
@@ -318,14 +323,16 @@ struct TargetsView: View {
             let positions = proposed == nil ? [] : salePositions(view: view, result: result)
             let sold = sale(result, positions)
             let left = leftToPlace(result, positions, sold)
-            let afters = proposed == nil ? [] : allocationAfter(result: result, amounts: result.rows.map { change($0.group, positions) })
+            let afters = proposed == nil ? [] : allocationAfter(result: result, amounts: result.rows.map { change($0.group, positions) }, tax: sold.tax)
+            // What the plan holds once the tax on the sales has left it: the shares are of that.
+            let total = proposed == nil ? result.total : allocationTotalAfter(result: result, tax: sold.tax)
             ForEach(Array(result.rows.enumerated()), id: \.element.group) { index, row in
-                line(row, label: row.group, total: result.total, after: afters.indices.contains(index) ? afters[index] : nil, left: left,
+                line(row, label: row.group, total: total, after: afters.indices.contains(index) ? afters[index] : nil, left: left,
                      positions: positions, sold: sold)
                 Hairline()
             }
             if result.unassigned.value > 0 {
-                line(result.unassigned, label: "In no group", total: result.total, after: nil, left: 0, positions: [], sold: sold)
+                line(Self.sharing(result.unassigned, of: total), label: "In no group", total: total, after: nil, left: 0, positions: [], sold: sold)
                 Hairline()
             }
             HStack(spacing: 0) {
@@ -339,14 +346,18 @@ struct TargetsView: View {
                     .padding(.leading, 26)
                     Spacer()
                     VStack(alignment: .trailing, spacing: 3) {
-                        Text(Format.money(result.total)).font(.ui(size: 14, weight: .medium)).monospacedDigit()
+                        Text(Format.money(total)).font(.ui(size: 14, weight: .medium)).monospacedDigit()
+                        Was(result.total, now: total)
                         if proposed != nil { placing(left).font(.ui(size: 12)) }
                     }
                 } else {
                 Text("Total").font(.ui(size: 15, weight: .medium)).foregroundStyle(Ink.text)
                 Spacer()
-                Text(Format.money(result.total)).font(.ui(size: 14, weight: .medium)).monospacedDigit()
-                    .frame(width: Column.value, alignment: .trailing)
+                VStack(alignment: .trailing, spacing: 3) {
+                    Text(Format.money(total)).font(.ui(size: 14, weight: .medium)).monospacedDigit()
+                    Was(result.total, now: total)
+                }
+                .frame(width: Column.value, alignment: .trailing)
                 if proposed != nil {
                     placing(left).font(.ui(size: 14))
                         .frame(width: Column.target + Column.actual + Column.drift + Column.proposed, alignment: .trailing)
@@ -366,6 +377,13 @@ struct TargetsView: View {
 
     private func share(_ percent: Double) -> String {
         "\(percent.formatted(.number.precision(.fractionLength(0...1))))%"
+    }
+
+    /// A row that is not changed, with its share of another total.
+    private static func sharing(_ row: AllocationRow, of total: Double) -> AllocationRow {
+        var with = row
+        if total > 0 { with.actualPct = row.value / total * 100 }
+        return with
     }
 
     /// Whether the proposed changes add up to zero, and what is left if not.
@@ -425,22 +443,20 @@ struct TargetsView: View {
     private func line(_ row: AllocationRow, label: String, total: Double, after: AllocationAfter?, left: Double,
                       positions: [SalePosition], sold: SalePlan) -> some View {
         let isOpen = expanded.contains(label)
-        // While rebalancing the share and the drift are as they would be with the amounts typed,
+        // While rebalancing the value, the share and the drift are as they would be with the amounts typed,
         // and so is what the group still needs to be inside its band.
         let shown = after.map { then -> AllocationRow in
             var with = row
+            with.value = then.value
+            with.rebalance = row.targetPct / 100 * total - then.value
             with.actualPct = then.actualPct
             with.driftPct = then.driftPct
             with.outside = then.outside
             return with
         } ?? row
-        let still = after.map { then -> Double in
-            var with = shown
-            with.rebalance = row.rebalance - (then.value - row.value)
-            with.value = then.value
-            return leastMove(row: with, total: total)
-        } ?? 0
-        TargetLine(row: shown, label: label, isOpen: isOpen, proposing: proposed != nil, hasField: after != nil, least: still) {
+        let still = after == nil ? 0 : leastMove(row: shown, total: total)
+        TargetLine(row: shown, label: label, isOpen: isOpen, proposing: proposed != nil, hasField: after != nil, least: still,
+                   was: after == nil ? nil : row.value) {
             expanded.formSymmetricDifference([label])
         }
         // The field is not part of the row's button: it lies over the room the row leaves for it.
@@ -490,7 +506,7 @@ struct TargetsView: View {
     private func notes(_ result: Allocation) -> some View {
         var lines: [String] = []
         if proposed != nil {
-            lines.append("A calculation only: nothing is saved or traded. Groups beyond their band are brought back just inside it, none past its target, and nothing is bought that the sales do not pay for. Groups inside their band are left alone. Which positions to sell is yours to choose: open a group and enter amounts there. Actual and Drift are as they would be with the amounts typed. An empty field of a group shows, in grey, what would bring it to target.")
+            lines.append("A calculation only: nothing is saved or traded. Groups beyond their band are brought back just inside it, none past its target, and nothing is bought that the sales do not pay for. Groups inside their band are left alone. Which positions to sell is yours to choose: open a group and enter amounts there. Value, Actual and Drift are as they would be with the amounts typed, and the total is less the estimated tax. An empty field of a group shows, in grey, what would bring it to target.")
         }
         if abs(result.targetTotalPct - 100) >= 0.05 {
             lines.append("The targets add up to \(share(result.targetTotalPct)), not 100%. Edit the plan to fix that.")
@@ -729,6 +745,8 @@ private struct TargetLine: View {
     var hasField = false
     /// While rebalancing, the least it has to be bought or sold to be inside its band again; zero when it is.
     var least: Double = 0
+    /// While rebalancing, what it is worth today: shown under the value when the amounts typed change it.
+    var was: Double? = nil
     let action: () -> Void
     @State private var hovering = false
 
@@ -761,6 +779,7 @@ private struct TargetLine: View {
                     VStack(alignment: .trailing, spacing: 3) {
                         Text(Format.money(row.value)).font(.ui(size: 14, weight: .medium)).monospacedDigit()
                             .foregroundStyle(Ink.text).lineLimit(1)
+                        if let was { Was(was, now: row.value) }
                         drift.font(.ui(size: 12))
                     }
                 } else {
@@ -771,7 +790,10 @@ private struct TargetLine: View {
                         .font(.ui(size: 12)).foregroundStyle(Ink.muted)
                 }
                 Spacer(minLength: 12)
-                figure(Format.money(row.value), Ink.text, 110)
+                VStack(alignment: .trailing, spacing: 3) {
+                    figure(Format.money(row.value), Ink.text, 110)
+                    if let was { Was(was, now: row.value) }
+                }
                 figure(row.targetPct > 0 ? share(row.targetPct) : "–", Ink.muted, 70)
                 figure(share(row.actualPct), Ink.text, 70)
                 drift.frame(width: 132, alignment: .trailing)
@@ -796,8 +818,10 @@ private struct TargetLine: View {
     /// target and red when under.
     @ViewBuilder
     private var drift: some View {
-        if let value = row.driftPct {
-            let text = "\(value >= 0 ? "+" : "−")\(abs(value).formatted(.number.precision(.fractionLength(0...1))))%"
+        if let exact = row.driftPct {
+            // As it is shown, to one decimal: a drift that rounds to nothing has no sign.
+            let value = (exact * 10).rounded() / 10 + 0
+            let text = value == 0 ? "0%" : "\(value > 0 ? "+" : "−")\(abs(value).formatted(.number.precision(.fractionLength(0...1))))%"
             if row.outside {
                 Text(text)
                     .font(.ui(size: 14, weight: .semibold)).monospacedDigit()
@@ -824,6 +848,24 @@ private struct TargetLine: View {
     private func figure(_ text: String, _ color: Color, _ width: CGFloat) -> some View {
         Text(text).font(.ui(size: 14)).monospacedDigit().foregroundStyle(color)
             .lineLimit(1).fixedSize().frame(width: width, alignment: .trailing)
+    }
+}
+
+/// Under a figure that the amounts typed have changed: what it is today. Nothing when it is the same.
+private struct Was: View {
+    let value: Double
+    let now: Double
+
+    init(_ value: Double, now: Double) {
+        self.value = value
+        self.now = now
+    }
+
+    var body: some View {
+        if abs(value - now) >= 0.5 {
+            Text("was \(Format.money(value))").font(.ui(size: 12)).monospacedDigit().foregroundStyle(Ink.muted)
+                .lineLimit(1).fixedSize()
+        }
     }
 }
 

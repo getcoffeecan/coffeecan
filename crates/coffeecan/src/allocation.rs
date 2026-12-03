@@ -763,14 +763,15 @@ pub fn least_move(row: &AllocationRow, total: f64) -> f64 {
 }
 
 /// Each group of `result.rows` after buying or selling `amounts` of it (one
-/// for each row, in order; a missing one is no change). The shares are of
-/// the plan's total as it is: changes that do not yet add up to zero are
+/// for each row, in order; a missing one is no change), with `tax` paid out
+/// of the plan on what is sold. The shares are of the plan's total less that
+/// tax, whatever the amounts add up to: changes that do not yet add up are
 /// unfinished, and what is left to place will come from, or go to, the rest
 /// of the same plan. Counting the total with them would make every share
 /// look wrong until the last amount is typed.
-pub fn after(result: &Allocation, amounts: &[f64]) -> Vec<AllocationAfter> {
+pub fn after(result: &Allocation, amounts: &[f64], tax: f64) -> Vec<AllocationAfter> {
     let change = |index: usize| amounts.get(index).copied().unwrap_or(0.0);
-    let total = result.total;
+    let total = total_after(result, tax);
     result
         .rows
         .iter()
@@ -792,6 +793,11 @@ pub fn after(result: &Allocation, amounts: &[f64]) -> Vec<AllocationAfter> {
             }
         })
         .collect()
+}
+
+/// What the plan holds once `tax` on the sales has been paid out of it.
+pub fn total_after(result: &Allocation, tax: f64) -> f64 {
+    (result.total - tax.max(0.0)).max(0.0)
 }
 
 /// A plan to start from: a group for each asset type among the investable
@@ -1070,7 +1076,7 @@ mod tests {
         // and stays a little short of its band.
         assert_eq!(amounts[2], -70_000.0);
         assert_eq!(amounts[1], 70_000.0);
-        let then = after(&result, &amounts);
+        let then = after(&result, &amounts, 0.0);
         assert!(!then[2].outside);
         assert!(close(then[2].actual_pct, 10.0));
         assert!(then[1].outside);
@@ -1088,7 +1094,7 @@ mod tests {
         let amounts = propose(&result);
         // Each is 30,000 beyond its band and 90,000 from target: 30,001 moves, not 90,000.
         assert_eq!(amounts, vec![-30_001.0, 30_001.0, 0.0]);
-        assert!(after(&result, &amounts).iter().all(|a| !a.outside));
+        assert!(after(&result, &amounts, 0.0).iter().all(|a| !a.outside));
 
         // One needs more than the other: the larger need is what moves, and
         // the other goes further inside its band, towards its target.
@@ -1099,7 +1105,7 @@ mod tests {
         ]);
         let amounts = propose(&result);
         assert_eq!(amounts, vec![-60_001.0, 60_001.0, 0.0]);
-        assert!(after(&result, &amounts).iter().all(|a| !a.outside));
+        assert!(after(&result, &amounts, 0.0).iter().all(|a| !a.outside));
 
         // Nothing beyond its band: nothing is proposed, however uneven.
         let (_, result) = held(&[
@@ -1120,7 +1126,7 @@ mod tests {
         let amounts = propose(&result);
         // It is sold down to its band (48%): 20,001. What to buy with that is left to place.
         assert_eq!(amounts, vec![-20_001.0, 0.0, 0.0]);
-        assert!(!after(&result, &amounts)[0].outside);
+        assert!(!after(&result, &amounts, 0.0)[0].outside);
 
         // Only the first is beyond its band, under: nothing is sold to pay for it, so nothing is proposed.
         let (_, result) = held(&[
@@ -1131,9 +1137,23 @@ mod tests {
         assert!(result.rows[0].outside && !result.rows[1].outside);
         assert_eq!(propose(&result), vec![0.0, 0.0, 0.0]);
         // No change given: where it stands now.
-        let now = after(&result, &[]);
+        let now = after(&result, &[], 0.0);
         assert!(now[0].outside);
         assert!(close(now[0].actual_pct, result.rows[0].actual_pct));
+    }
+
+    #[test]
+    fn the_tax_on_a_sale_leaves_the_plan_and_the_shares_are_of_what_remains() {
+        let (_, result) = held(&[
+            ("A", 50.0, 20.0, 600_000.0, &[]),
+            ("B", 50.0, 20.0, 400_000.0, &[]),
+        ]);
+        // 100,000 sold, 20,000 of it tax, 80,000 bought: 980,000 remains.
+        let then = after(&result, &[-100_000.0, 80_000.0], 20_000.0);
+        assert!(close(total_after(&result, 20_000.0), 980_000.0));
+        assert!(close(then[0].value + then[1].value, 980_000.0));
+        assert!(close(then[0].actual_pct + then[1].actual_pct, 100.0));
+        assert!(close(then[0].actual_pct, 500_000.0 / 980_000.0 * 100.0));
     }
 
     #[test]
