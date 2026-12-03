@@ -1,7 +1,8 @@
 //! Turns the book into what the apps display: values in one currency,
 //! gains, day change, and totals by group. Pure arithmetic, no I/O.
 
-use crate::model::{Book, Holding, PriceSource};
+use crate::dates;
+use crate::model::{Book, Holding, Lot, PriceSource};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 
@@ -448,10 +449,48 @@ fn value_holding(
         (Some(value), Some(cost), false) => Some(value - cost),
         _ => None,
     };
-    let day_change = match (value.filter(|_| price_date.is_none()), holding.change, fx) {
-        (Some(_), Some(change), Some(fx)) => Some(change * scale * quantity * fx),
+    let cost_fx = convert(&holding.currency);
+    let unit_value = value.map(|_| price.unwrap_or(0.0) * fx.unwrap_or(0.0));
+    let unit_day = match (value.filter(|_| price_date.is_none()), holding.change, fx) {
+        (Some(_), Some(change), Some(fx)) => Some(change * scale * fx),
         _ => None,
     };
+    // The quote's change is from the last close. What was bought since then
+    // never stood at that close: its change for the day is from what was
+    // paid. The day is the quote's own (its last trade), which on a weekend
+    // is not today.
+    let quote_day = holding
+        .as_of
+        .as_deref()
+        .and_then(|at| at.get(..10))
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            dates::iso(
+                book.sheet_now
+                    .map_or_else(dates::today_utc, |now| now.floor() as i64),
+            )
+        });
+    let lot_day = |lot: &Lot| -> Option<f64> {
+        let quantity = lot.quantity.unwrap_or(0.0);
+        let by_quote = unit_day? * quantity;
+        let bought_since = lot
+            .purchase_date
+            .as_deref()
+            .is_some_and(|date| date >= quote_day.as_str());
+        match (bought_since && quantity > 0.0, lot.cost_basis, cost_fx) {
+            (true, Some(cost), Some(cost_fx)) => Some(unit_value? * quantity - cost * cost_fx),
+            _ => Some(by_quote),
+        }
+    };
+    let day_change = unit_day.map(|unit| {
+        // The holding's own quantity, corrected for the lots bought since.
+        let corrections: f64 = holding
+            .lots
+            .iter()
+            .filter_map(|lot| Some(lot_day(lot)? - unit * lot.quantity.unwrap_or(0.0)))
+            .sum();
+        unit * quantity + corrections
+    });
     let previous = value.zip(day_change).map(|(value, change)| value - change);
 
     let view = HoldingView {
@@ -550,9 +589,6 @@ fn value_holding(
     };
 
     // Split the holding by where its lots are held and who owns them.
-    let unit_value = value.map(|_| price.unwrap_or(0.0) * fx.unwrap_or(0.0));
-    let unit_day = day_change.and_then(|_| Some(holding.change? * scale * fx?));
-    let cost_fx = convert(&holding.currency);
     let mut positions: Vec<Position> = Vec::new();
     let mut complete_cost: Vec<bool> = Vec::new();
     for lot in &holding.lots {
@@ -582,6 +618,9 @@ fn value_holding(
             });
         let position = &mut positions[index];
         position.quantity += quantity;
+        if let Some(change) = lot_day(lot) {
+            position.day_change = Some(position.day_change.unwrap_or(0.0) + change);
+        }
         match (lot.cost_basis, cost_fx) {
             (Some(cost), Some(fx)) => position.cost = position.cost.map(|total| total + cost * fx),
             _ if quantity != 0.0 => complete_cost[index] = false,
@@ -602,7 +641,6 @@ fn value_holding(
             .zip(position.cost)
             .filter(|(_, cost)| *cost > 0.0)
             .map(|(gain, cost)| gain / cost * 100.0);
-        position.day_change = unit_day.map(|unit| unit * position.quantity);
         let before = position
             .value
             .zip(position.day_change)
@@ -984,6 +1022,35 @@ mod tests {
 
     fn close(a: f64, b: f64) -> bool {
         (a - b).abs() < 1e-6
+    }
+
+    #[test]
+    fn what_was_bought_today_changes_from_what_was_paid_not_from_the_last_close() {
+        // Bought at 74.40 on a day the quote is up 1.74 from the close: the
+        // buyer is down, not up.
+        let mut bought = lot(10.0, Some(744.0));
+        bought.purchase_date = Some("2026-12-04".into());
+        let mut fund = holding("GOLDX", "Gold", "USD", 74.15, vec![bought]);
+        fund.change = Some(1.74);
+        fund.as_of = Some("2026-12-04 13:05".into());
+        let view = value(&book("USD", vec![fund.clone()]));
+        let h = &view.holdings[0];
+        assert!(close(h.day_change.unwrap(), -2.5));
+        assert!(close(h.day_change_pct.unwrap(), -2.5 / 744.0 * 100.0));
+        assert!(close(view.positions[0].day_change.unwrap(), -2.5));
+        assert!(close(view.total.day_change.unwrap(), -2.5));
+
+        // With an older lot beside it, each counts its own way.
+        let mut old = lot(10.0, Some(600.0));
+        old.purchase_date = Some("2026-11-02".into());
+        fund.lots.push(old);
+        let view = value(&book("USD", vec![fund.clone()]));
+        assert!(close(view.holdings[0].day_change.unwrap(), -2.5 + 17.4));
+
+        // The next day the quote has moved on, and the lot goes by it.
+        fund.as_of = Some("2026-12-05 10:00".into());
+        let view = value(&book("USD", vec![fund]));
+        assert!(close(view.holdings[0].day_change.unwrap(), 34.8));
     }
 
     #[test]
