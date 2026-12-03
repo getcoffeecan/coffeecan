@@ -369,7 +369,7 @@ struct AssistantSettings: View {
                         VStack(alignment: .leading, spacing: 5) {
                             ForEach(Array(vendor.steps.enumerated()), id: \.offset) { index, text in step(index + 1, text) }
                         }
-                        if vendor == .other {
+                        if vendor != .claude {
                             copyable("Command", link.setupPath)
                             copyable("Arguments", link.setupArguments)
                         } else {
@@ -400,9 +400,10 @@ struct AssistantSettings: View {
             case .lmStudio:
                 return [
                     first,
-                    "Copy the lines below.",
-                    "In LM Studio, open a chat, then the Program tab at the right, Install, Edit mcp.json. Put the \"coffee-can\" entry inside \"mcpServers\", beside any that are already there, and save.",
-                    "Turn on coffee-can under the message box, with a model that can use tools. LM Studio runs the model on this Mac, so what it reads stays here.",
+                    "In Bionic, LM Studio's assistant app, open Settings, then Integrations, MCP, Add custom MCP.",
+                    "Name it Coffee Can, with a description such as Coffee Can: Net Worth Tracker, and paste the command below into Command.",
+                    "Open Show Advanced options, press Add Argument and paste the arguments below.",
+                    "With a model that runs on this Mac, what it reads stays on this Mac.",
                     last,
                 ]
             case .claude:
