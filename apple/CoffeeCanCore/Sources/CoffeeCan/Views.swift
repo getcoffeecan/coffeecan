@@ -475,6 +475,7 @@ struct PortfolioScreen: View {
         .onChange(of: section) { showingMenu = false }
         .onChange(of: owner) { showingMenu = false }
         .onChange(of: model.spreadsheet?.id) { showingMenu = false }
+        .onChange(of: model.overviewAsked) { section = .overview }
     }
 
     private var desk: some View {

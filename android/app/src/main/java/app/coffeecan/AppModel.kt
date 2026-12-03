@@ -181,6 +181,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 val sheet = withContext(Dispatchers.IO) { core.pickedSpreadsheet(id) }
                 settings.edit().putStringSet("shared_profiles", (settings.getStringSet("shared_profiles", emptySet()) ?: emptySet()) + sheet.id).apply()
                 open(sheet)
+                // To the portfolio itself, not the list it was chosen from.
+                show("Overview")
             } catch (error: uniffi.coffeecan.CoffeeCanException.InvalidInput) {
                 sharingProblem = "That is not a Coffee Can spreadsheet. Choose one that Coffee Can made."
             } catch (error: Exception) {

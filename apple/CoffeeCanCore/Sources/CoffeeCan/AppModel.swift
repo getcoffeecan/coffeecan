@@ -188,6 +188,9 @@ final class AppModel: ObservableObject {
 
     /// Why a shared spreadsheet could not be opened, for the Profiles part of Settings.
     @Published var sharingProblem: String?
+    /// Goes up each time the app should turn to the Overview: a portfolio has just been opened from Settings,
+    /// and the user wants to see it, not the list they chose it from.
+    @Published private(set) var overviewAsked = 0
 
     /// Opens a spreadsheet that somebody else shared with the user: Google's picker hands it to the app,
     /// which could not reach it otherwise. The picker comes with a new sign-in, which must be for the
@@ -220,6 +223,7 @@ final class AppModel: ObservableObject {
                         defaults.set(Array(Set((defaults.stringArray(forKey: sharedKey) ?? []) + [sheet.id])), forKey: sharedKey)
                     }
                     open(sheet)
+                    overviewAsked += 1
                 case .failure(CoffeeCanError.InvalidInput):
                     sharingProblem = "That is not a Coffee Can spreadsheet. Choose one that Coffee Can made."
                 case .failure(let error):
