@@ -583,6 +583,27 @@ fn change(since: i64, now: f64, before: f64) -> Change {
     }
 }
 
+/// Where one holding's rows are in the Snapshots tab, as stretches of rows
+/// (zero-based, the end not included), lowest in the sheet first: deleted in
+/// that order, no stretch moves one still to go.
+pub fn stretches_of(every: &[(usize, SnapshotRow)], holding_id: &str) -> Vec<(usize, usize)> {
+    let mut rows: Vec<usize> = every
+        .iter()
+        .filter(|(_, row)| row.holding_id == holding_id)
+        .map(|(number, _)| number - 1)
+        .collect();
+    rows.sort_unstable();
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    for row in rows {
+        match out.last_mut() {
+            Some((_, end)) if *end == row => *end = row + 1,
+            _ => out.push((row, row + 1)),
+        }
+    }
+    out.reverse();
+    out
+}
+
 /// A row as the chart counts it on its date.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Counted {
@@ -1504,6 +1525,24 @@ mod tests {
         );
         // And without even that, there is nothing to show.
         assert_eq!(build(&l, "CHF", None).net_worth, vec![0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn a_holdings_rows_are_found_as_stretches_from_the_bottom_up() {
+        let at = |number: usize, id: &str| (number, row("2026-11-27", id, "Stocks", 1.0, None));
+        // Sheet rows 2 to 8; the header is row 1.
+        let every = vec![
+            at(2, "h_a"),
+            at(3, "h_b"),
+            at(4, "h_b"),
+            at(5, "h_a"),
+            at(6, "h_b"),
+            at(7, "h_a"),
+            at(8, "h_a"),
+        ];
+        assert_eq!(stretches_of(&every, "h_b"), vec![(5, 6), (2, 4)]);
+        assert_eq!(stretches_of(&every, "h_a"), vec![(6, 8), (4, 5), (1, 2)]);
+        assert_eq!(stretches_of(&every, "h_none"), vec![]);
     }
 
     #[test]

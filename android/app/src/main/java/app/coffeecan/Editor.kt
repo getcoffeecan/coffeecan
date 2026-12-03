@@ -84,6 +84,8 @@ fun Editor(model: AppModel, target: HoldingView?) {
     val scope = rememberCoroutineScope()
     var confirmingClose by remember { mutableStateOf(false) }
     var confirmingDelete by remember { mutableStateOf(false) }
+    // Whether deleting also takes the holding out of the history. Kept unless asked for.
+    var deleteHistory by remember { mutableStateOf(false) }
     val close = { model.editor = null }
     // Closes the form, unless that would throw away something typed: then it asks first.
     val attemptClose = {
@@ -121,12 +123,20 @@ fun Editor(model: AppModel, target: HoldingView?) {
                     PrimaryButton("Keep editing") { confirmingClose = false }
                 }
             } else {
+                if (confirmingDelete && existing != null) {
+                    // Something really held stays in the chart after it is gone; something entered by mistake should not.
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Its past in the chart", color = Ink.text, fontSize = 13.sp)
+                        Chip("Keep", !deleteHistory) { deleteHistory = false }
+                        Chip("Remove too", deleteHistory) { deleteHistory = true }
+                    }
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Row(Modifier.weight(1f).offset(x = (-10).dp), verticalAlignment = Alignment.CenterVertically) {
                         if (existing != null) {
                             if (confirmingDelete) {
-                                QuietButton("Delete it and its lots", strong = true) { scope.launch { if (s.delete()) close() } }
-                                QuietButton("Keep") { confirmingDelete = false }
+                                QuietButton("Delete it and its lots", strong = true) { scope.launch { if (s.delete(deleteHistory)) close() } }
+                                QuietButton("Keep") { confirmingDelete = false; deleteHistory = false }
                             } else if (!s.saving) {
                                 QuietButton("Delete") { confirmingDelete = true }
                             }

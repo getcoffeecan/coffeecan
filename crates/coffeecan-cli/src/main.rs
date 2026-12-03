@@ -28,7 +28,7 @@ usage: coffeecan <command>
                                debt, manual, formula, ticker=true, yield, income, dividend, months, taxed, investable (false leaves it out of targets), commitment (a private fund), contract (the price of a property under construction),
                                counts (what a fund is made of: US stocks 55%; Bonds 20%),
                                secured (the key of what secures a debt; empty clears)
-  rm HOLDING-ID                delete a holding and its lots
+  rm HOLDING-ID [--history]    delete a holding and its lots; --history also takes its rows out of the log
   add-lot HOLDING-ID QTY [YYYY-MM-DD] [COST] [ACCOUNT] [OWNER] [fee]
   set-lot LOT-ID [quantity=Q] [date=YYYY-MM-DD] [cost=C] [account=A] [owner=O] [planned=true|false]
                                [pieces=COUNT,WEIGHT,UNIT,KARAT] [note=TEXT]
@@ -322,12 +322,16 @@ fn run(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         Some("rm") => {
-            let id = args.get(1).ok_or("usage: coffeecan rm HOLDING-ID")?;
-            print_brief(
-                &engine()
-                    .delete_holding(&current_or(None)?, id)
-                    .map_err(fail)?,
-            );
+            let id = args
+                .get(1)
+                .ok_or("usage: coffeecan rm HOLDING-ID [--history]")?;
+            let sheet = current_or(None)?;
+            let done = if args.iter().any(|a| a == "--history") {
+                engine().delete_holding_and_history(&sheet, id)
+            } else {
+                engine().delete_holding(&sheet, id)
+            };
+            print_brief(&done.map_err(fail)?);
             Ok(())
         }
         Some("add-lot") => {

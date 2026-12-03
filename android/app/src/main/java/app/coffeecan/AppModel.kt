@@ -557,8 +557,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     suspend fun closeLots(id: String, date: String, sales: List<uniffi.coffeecan.Sale>, note: String) =
         took(call { core, sheet -> core.closeLots(sheet, id, date, sales, note) })
 
-    suspend fun deleteHolding(id: String) {
-        took(call { core, sheet -> core.deleteHolding(sheet, id) })
+    /** `withHistory` also takes the holding's rows out of the history log: for something entered by mistake. */
+    suspend fun deleteHolding(id: String, withHistory: Boolean = false) {
+        took(call { core, sheet -> core.deleteHolding(sheet, id, withHistory) })
         if (holding == id) holding = null
     }
 

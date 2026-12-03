@@ -613,9 +613,11 @@ final class AppModel: ObservableObject {
         apply(try await call { core, sheet in try core.setTaxInputs(spreadsheetId: sheet, inputs: inputs) })
     }
 
-    func deleteHolding(id: String) async throws {
+    /// `withHistory` also takes the holding's rows out of the history log: for something entered by mistake.
+    func deleteHolding(id: String, withHistory: Bool = false) async throws {
         try requireWritable()
-        apply(try await call { core, sheet in try core.deleteHolding(spreadsheetId: sheet, holdingId: id) })
+        apply(try await call { core, sheet in try core.deleteHolding(spreadsheetId: sheet, holdingId: id, withHistory: withHistory) })
+
     }
 
     func addAccount(name: String, owner: String, taxTreatment: String) async throws {

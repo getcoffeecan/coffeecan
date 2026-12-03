@@ -1147,11 +1147,11 @@ class EditorState(private val model: AppModel, target: HoldingView?) {
         }
     }
 
-    suspend fun delete(): Boolean {
+    suspend fun delete(withHistory: Boolean = false): Boolean {
         val holding = existing ?: return false
         saving = true
         try {
-            model.deleteHolding(holding.id)
+            model.deleteHolding(holding.id, withHistory)
             return true
         } catch (error: Exception) {
             problem = words(error)

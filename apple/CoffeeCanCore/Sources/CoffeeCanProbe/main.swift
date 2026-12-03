@@ -75,13 +75,13 @@ do {
         print("saved \(after.key) [\(after.theme)]: quantity \(after.quantity), value \(money(after.value)), lots: " +
               after.lots.map { "\($0.quantity ?? 0) @ \($0.purchaseDate ?? "no date")" }.joined(separator: ", "))
 
-        let removed = try core.deleteHolding(spreadsheetId: sheet, holdingId: added.id)
+        let removed = try core.deleteHolding(spreadsheetId: sheet, holdingId: added.id, withHistory: false)
         print("deleted: \(removed.view.holdings.contains { $0.id == added.id } ? "STILL THERE" : "gone"), \(removed.view.holdings.count) holdings left")
     }
 
     // An error from the core arrives as a Swift error the UI can switch on.
     do {
-        _ = try core.deleteHolding(spreadsheetId: sheet, holdingId: "h_nope1")
+        _ = try core.deleteHolding(spreadsheetId: sheet, holdingId: "h_nope1", withHistory: false)
         print("expected an error")
     } catch CoffeeCanError.InvalidInput(let message) {
         print("rejected as expected: \(message)")

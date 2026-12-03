@@ -740,12 +740,21 @@ impl CoffeeCan {
             .into())
     }
 
-    /// Deletes a holding and all its lots.
-    pub fn delete_holding(&self, spreadsheet_id: String, holding_id: String) -> Result<SyncResult> {
-        Ok(self
-            .engine
-            .delete_holding(&spreadsheet_id, &holding_id)?
-            .into())
+    /// Deletes a holding and all its lots. `with_history` also takes its rows
+    /// out of the history log, for something that was entered by mistake.
+    pub fn delete_holding(
+        &self,
+        spreadsheet_id: String,
+        holding_id: String,
+        with_history: bool,
+    ) -> Result<SyncResult> {
+        let done = if with_history {
+            self.engine
+                .delete_holding_and_history(&spreadsheet_id, &holding_id)?
+        } else {
+            self.engine.delete_holding(&spreadsheet_id, &holding_id)?
+        };
+        Ok(done.into())
     }
 
     pub fn add_lot(

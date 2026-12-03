@@ -423,7 +423,10 @@ struct HoldingEditor: View {
     @State private var checking = false
     @State private var saving = false
     @State private var problem: String?
-    @State private var confirmingDelete = false
+    /// COFFEECAN_CONFIRM_DELETE=1 opens the form on the question, for a look at it.
+    @State private var confirmingDelete = ProcessInfo.processInfo.environment["COFFEECAN_CONFIRM_DELETE"] == "1"
+    /// Whether deleting also takes the holding out of the history. Kept unless asked for.
+    @State private var deleteHistory = false
 
     private let catalog = CoffeeCanCore.catalog()
 
@@ -1111,11 +1114,20 @@ struct HoldingEditor: View {
                 }
             }
             if !confirmingClose {
+            if confirmingDelete, existing != nil {
+                // Something really held stays in the chart after it is gone; something entered by mistake should not.
+                HStack(spacing: 8) {
+                    Text("Its past in the chart").font(.body13).foregroundStyle(Ink.text)
+                    Chip(title: "Keep", selected: !deleteHistory) { deleteHistory = false }
+                    Chip(title: "Remove too", selected: deleteHistory) { deleteHistory = true }
+                    Spacer()
+                }
+            }
             HStack(spacing: 4) {
                 if existing != nil {
                     if confirmingDelete {
                         Button("Delete it and its lots") { delete() }.buttonStyle(QuietButtonStyle(tint: Ink.alert))
-                        Button("Keep") { confirmingDelete = false }.buttonStyle(QuietButtonStyle())
+                        Button("Keep") { confirmingDelete = false; deleteHistory = false }.buttonStyle(QuietButtonStyle())
                     } else {
                         Button("Delete") { confirmingDelete = true }.buttonStyle(QuietButtonStyle()).disabled(saving)
                     }
@@ -2190,7 +2202,7 @@ struct HoldingEditor: View {
         saving = true
         Task {
             do {
-                try await model.deleteHolding(id: holding.id)
+                try await model.deleteHolding(id: holding.id, withHistory: deleteHistory)
                 dismiss()
             } catch {
                 problem = error.localizedDescription

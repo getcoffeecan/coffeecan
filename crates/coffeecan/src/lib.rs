@@ -465,9 +465,24 @@ impl Engine {
             if more_fx {
                 from.push((fx_id, log.fx.len().saturating_sub(1)));
             }
+            let kept_some = !(log.snapshots.is_empty() && log.fx.is_empty());
             let values =
-                self.google
-                    .values_of_sheets_from(spreadsheet_id, &from, LOG_ROWS_AT_A_TIME)?;
+                match self
+                    .google
+                    .values_of_sheets_from(spreadsheet_id, &from, LOG_ROWS_AT_A_TIME)
+                {
+                    // Rows were deleted from a tab since it was kept (a holding
+                    // taken out with its history, or by hand): the row to start
+                    // on is past the end of the sheet, which Google refuses.
+                    // Read it all again.
+                    Err(Error::Google { status: 400, .. }) if kept_some && restarts < 2 => {
+                        restarts += 1;
+                        log = empty();
+                        (more_snapshots, more_fx) = (true, true);
+                        continue;
+                    }
+                    other => other?,
+                };
             let before = (log.snapshots.len(), log.fx.len());
             let taken = (|| {
                 if more_snapshots {
@@ -1129,6 +1144,43 @@ impl Engine {
         self.edit(spreadsheet_id, |sheet, book| {
             edits::delete_holding(sheet, book, holding_id)
         })
+    }
+
+    /// Deletes a holding, its lots and every row the history log has of it:
+    /// for something entered by mistake, which should not stay in the chart
+    /// (Isaac, 2026-12-04). The one place the app takes rows out of the log.
+    /// The log's rows go first: if that fails the holding is still there to
+    /// try again with. What was sold or paid stays recorded.
+    pub fn delete_holding_and_history(
+        &self,
+        spreadsheet_id: &str,
+        holding_id: &str,
+    ) -> Result<Synced> {
+        if self.is_view_only(spreadsheet_id) {
+            return Err(Error::ViewOnly);
+        }
+        let (_, loaded) = self.load_with_sheet(spreadsheet_id)?;
+        let known = loaded.book.holdings.iter().any(|h| h.id == holding_id);
+        let found = self.read_layout(spreadsheet_id)?;
+        let tabs = found
+            .tab(layout::tab::SNAPSHOTS)
+            .zip(found.tab(layout::tab::FX_HISTORY));
+        if let (true, Some((snapshots, fx))) = (known, tabs) {
+            let (rows, _) = self.read_log(spreadsheet_id, snapshots.sheet_id, fx.sheet_id)?;
+            let every = history::every_row(&rows, snapshots);
+            // Rows are only ever added at the end, so these numbers hold
+            // even if another device logs in the meantime.
+            for part in history::stretches_of(&every, holding_id).chunks(500) {
+                let requests = part
+                    .iter()
+                    .map(|(start, end)| {
+                        layout::delete_rows_request(snapshots.sheet_id, *start, *end)
+                    })
+                    .collect();
+                self.write(spreadsheet_id, requests)?;
+            }
+        }
+        self.delete_holding(spreadsheet_id, holding_id)
     }
 
     /// Adds a lot to a holding. Returns the new lot's id.
