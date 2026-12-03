@@ -706,7 +706,7 @@ final class AppModel: ObservableObject {
             problem = "The spreadsheet can no longer be opened. It may have been deleted."
             findSpreadsheet()
         case CoffeeCanError.Network(let message):
-            problem = "Could not reach Google (\(message)). Showing the last saved view."
+            problem = "\(message) Showing what was last read."
         default:
             problem = error.localizedDescription
         }

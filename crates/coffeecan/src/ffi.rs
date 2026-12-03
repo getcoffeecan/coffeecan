@@ -44,12 +44,37 @@ pub enum CoffeeCanError {
     Other { message: String },
 }
 
+/// A failure to reach Google in words for a person. What the transport says
+/// is for a developer: the whole address asked for, with the spreadsheet's id
+/// in it (Isaac's Pixel, 2026-12-04: a screenful of it for a lost connection).
+fn plain_network(raw: &str) -> String {
+    let lower = raw.to_ascii_lowercase();
+    let has = |words: &[&str]| words.iter().any(|word| lower.contains(word));
+    if has(&["timed out", "timeout"]) {
+        "Google took too long to answer. Try again in a moment."
+    } else if has(&[
+        "dns",
+        "lookup",
+        "resolve",
+        "unreachable",
+        "connect",
+        "offline",
+    ]) {
+        "No connection to the internet just now."
+    } else {
+        "Google could not be reached just now."
+    }
+    .to_string()
+}
+
 impl From<Error> for CoffeeCanError {
     fn from(error: Error) -> Self {
         let message = error.to_string();
         match error {
             Error::Auth(_) => Self::Auth { message },
-            Error::Network(_) => Self::Network { message },
+            Error::Network(raw) => Self::Network {
+                message: plain_network(&raw),
+            },
             Error::SheetGone => Self::SheetGone,
             Error::AccessLost(_) => Self::AccessLost { message },
             Error::RateLimited => Self::RateLimited,
@@ -892,6 +917,15 @@ mod tests {
             let mapped = CoffeeCanError::from(error);
             assert!(format!("{mapped:?}").starts_with(kind), "{mapped:?}");
         }
+        // A lost connection is said in a line, without the address asked for.
+        let lost = CoffeeCanError::from(Error::Network(
+            "https://sheets.googleapis.com/v4/spreadsheets/abc:getByDataFilter: Dns Failed: resolve dns name: failed to lookup address information".into(),
+        ));
+        assert_eq!(lost.to_string(), "No connection to the internet just now.");
+        let slow = CoffeeCanError::from(Error::Network(
+            "https://x: timed out reading response".into(),
+        ));
+        assert!(slow.to_string().starts_with("Google took too long"));
         let invalid = CoffeeCanError::from(Error::InvalidInput(
             "a holding needs a symbol or a name".into(),
         ));
