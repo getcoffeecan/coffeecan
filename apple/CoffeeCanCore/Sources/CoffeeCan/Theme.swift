@@ -617,7 +617,8 @@ enum Format {
         if hidden { return "" }
         let size = abs(value)
         let short: (Double, String) -> String = { divided, unit in
-            "\(divided.formatted(.number.precision(.fractionLength(abs(divided) < 10 ? 0...1 : 0...0))))\(unit)"
+            // Two decimals under ten, so that neighbouring marks of a narrow scale differ: 1.25M, 1.3M.
+            "\(divided.formatted(.number.precision(.fractionLength(abs(divided) < 10 ? 0...2 : 0...0))))\(unit)"
         }
         if size >= 1_000_000 { return short(value / 1_000_000, "M") }
         if size >= 1_000 { return short(value / 1_000, "k") }

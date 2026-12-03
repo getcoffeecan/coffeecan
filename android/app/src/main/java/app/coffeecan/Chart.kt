@@ -9,6 +9,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -66,7 +68,8 @@ fun day(date: String?): String =
  * `figure` writes a value the way the page wants it read.
  */
 @Composable
-fun LineChart(points: List<Point>, range: String, pick: (String) -> Unit, figure: (Double) -> String = { Format.money(it) }) {
+fun LineChart(points: List<Point>, range: String, pick: (String) -> Unit, loading: Boolean = false, scale: Boolean = false,
+              figure: (Double) -> String = { Format.money(it) }) {
     val shown = points.inRange(range)
     var touched by remember(shown.size, range) { mutableStateOf<Int?>(null) }
     val at = shown.getOrNull(touched ?: (shown.size - 1))
@@ -74,13 +77,27 @@ fun LineChart(points: List<Point>, range: String, pick: (String) -> Unit, figure
     val faint = Ink.faint
     Column {
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(at?.let { figure(it.value) } ?: " ", color = Ink.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-            Text(day(at?.date), color = Ink.muted, fontSize = 13.sp)
+            Text(at?.takeIf { !loading }?.let { figure(it.value) } ?: " ", color = Ink.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Text(if (loading) "Reading the history" else day(at?.date), color = Ink.muted, fontSize = 13.sp)
         }
         Spacer(Modifier.height(14.dp))
-        if (shown.size < 2) {
+        if (loading) {
+            // The chart's place is kept while the history is read, so that the page does not jump when it arrives.
+            Spacer(Modifier.fillMaxWidth().height(170.dp))
+        } else if (shown.size < 2) {
             Text("The chart fills in as days go by.", color = Ink.muted, fontSize = 13.sp, modifier = Modifier.padding(vertical = 40.dp))
         } else {
+            val low = shown.minOf { it.value }
+            val high = shown.maxOf { it.value }
+            val marks = if (scale) scaleMarks(low, high) else emptyList()
+            val line = Ink.line
+            Box(Modifier.fillMaxWidth().height(170.dp)) {
+            // A quiet scale: a hairline and a short figure at each round amount in view.
+            for (mark in marks) {
+                val down = 170.0 * (1 - (mark - low) / ((high - low).takeIf { it > 0 } ?: 1.0))
+                Text(Format.scale(mark), color = Ink.faint, fontSize = 10.sp, maxLines = 1,
+                     modifier = Modifier.offset(y = (down - 14).dp))
+            }
             Canvas(
                 Modifier.fillMaxWidth().height(170.dp)
                     .pointerInput(shown.size) {
@@ -96,10 +113,12 @@ fun LineChart(points: List<Point>, range: String, pick: (String) -> Unit, figure
                         ) { change, _ -> touched = nearest(change.position.x, size.width.toFloat(), shown.size) }
                     },
             ) {
-                val low = shown.minOf { it.value }
-                val high = shown.maxOf { it.value }
                 val span = (high - low).takeIf { it > 0 } ?: 1.0
                 val step = size.width / (shown.size - 1)
+                for (mark in marks) {
+                    val y = (size.height * (1 - (mark - low) / span)).toFloat()
+                    drawLine(line, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.dp.toPx())
+                }
                 fun place(index: Int) = Offset(index * step, (size.height * (1 - (shown[index].value - low) / span)).toFloat())
                 val path = Path()
                 shown.indices.forEach { i -> place(i).let { if (i == 0) path.moveTo(it.x, it.y) else path.lineTo(it.x, it.y) } }
@@ -110,12 +129,24 @@ fun LineChart(points: List<Point>, range: String, pick: (String) -> Unit, figure
                     drawCircle(ink, radius = 4.dp.toPx(), center = spot)
                 }
             }
+            }
         }
         Spacer(Modifier.height(12.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
             for (name in Ranges) Pill(name, name == range) { pick(name) }
         }
     }
+}
+
+/** Up to three round amounts between `low` and `high`, for the hairlines of a chart's scale. */
+fun scaleMarks(low: Double, high: Double): List<Double> {
+    val span = high - low
+    if (span <= 0) return emptyList()
+    val rough = span / 3
+    val power = Math.pow(10.0, Math.floor(Math.log10(rough)))
+    val step = listOf(1.0, 2.0, 2.5, 5.0, 10.0).map { it * power }.first { it >= rough }
+    val first = Math.ceil(low / step) * step
+    return generateSequence(first) { it + step }.takeWhile { it <= high }.toList()
 }
 
 private fun nearest(x: Float, width: Float, count: Int): Int =

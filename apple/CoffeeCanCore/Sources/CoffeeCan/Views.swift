@@ -706,7 +706,11 @@ struct PortfolioScreen: View {
         Hero(view: view).padding(.top, pageTop)
 
         let compact = ["open", "byaccount", "byholding"].contains(ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] ?? "")
-        if let whole = model.history, whole.dates.count > 1, !compact {
+        if model.history == nil, !compact {
+            // Still being read: the chart's place is kept, so that the page does not jump when it arrives.
+            HistoryChart(history: nil, now: nil, range: $range).padding(.top, 30)
+            RecapStrip(recap: Recap(week: nil, month: nil, yearToDate: nil, year: nil)).padding(.top, 22)
+        } else if let whole = model.history, whole.dates.count > 1, !compact {
             let history = owner.map { historyForOwner(history: whole, owner: $0) } ?? whole
             if history.dates.count > 1 {
                 HistoryChart(history: history, now: view.total.value, range: $range).padding(.top, 30)
@@ -1489,9 +1493,10 @@ enum ChartRange: String, CaseIterable, Identifiable {
     }
 }
 
-/// Net worth over time: one flat line, no axes, no fill.
+/// Net worth over time: one flat line, no fill, and a quiet scale at the side (Isaac, 2026-12-04).
+/// Without a history it keeps its place, empty, while the history is read.
 struct HistoryChart: View {
-    let history: History
+    let history: History?
     /// The figure in the headline. The line ends at it: today's logged value
     /// is from the first look of the day.
     var now: Double?
@@ -1506,6 +1511,7 @@ struct HistoryChart: View {
     }
 
     private var points: [Point] {
+        guard let history else { return [] }
         var all: [Point] = zip(history.dates.indices, history.dates).compactMap { index, text in
             Dates.parse(text).map { Point(date: $0, value: history.netWorth[index], estimated: history.estimated[index]) }
         }
@@ -1529,12 +1535,16 @@ struct HistoryChart: View {
                     Text(point.date.formatted(.dateTime.day().month(.abbreviated).year()) + (point.estimated ? " · estimated" : ""))
                         .font(.ui(size: 12)).foregroundStyle(Ink.muted)
                 }
+                if history == nil {
+                    Text("Reading the history").font(.ui(size: 12)).foregroundStyle(Ink.muted)
+                }
                 Spacer()
                 if !Device.phone {
                     Tabs(options: ChartRange.allCases.map { ($0, $0.rawValue) }, selection: $range)
                 }
             }
             .lineLimit(1)
+            .frame(minHeight: 18)
             Chart {
                 ForEach(shown) { point in
                     LineMark(x: .value("Date", point.date), y: .value("Net worth", point.value))
@@ -1550,7 +1560,17 @@ struct HistoryChart: View {
                 }
             }
             .chartXAxis(.hidden)
-            .chartYAxis(.hidden)
+            // A quiet scale, as on the income charts. No figures while balances are hidden.
+            .chartYAxis {
+                AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { value in
+                    AxisGridLine(stroke: StrokeStyle(lineWidth: 1)).foregroundStyle(Ink.line)
+                    AxisValueLabel {
+                        if let amount = value.as(Double.self), history != nil {
+                            Text(Format.scale(amount)).font(.ui(size: 10)).monospacedDigit().foregroundStyle(Ink.faint)
+                        }
+                    }
+                }
+            }
             .chartLegend(.hidden)
             .chartYScale(domain: (low - pad)...(high + pad))
             .chartOverlay { proxy in

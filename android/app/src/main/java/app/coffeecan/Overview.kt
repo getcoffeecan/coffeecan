@@ -163,27 +163,27 @@ fun Overview(model: AppModel, view: PortfolioView) {
 
             Spacer(Modifier.height(26.dp))
             val history = model.shownHistory
-            if (history == null) {
-                Text(if (!model.historyMissing) "Reading the history"
-                     else if (model.historyProblem.isEmpty()) "The history could not be read just now."
+            if (history == null && model.historyMissing) {
+                Text(if (model.historyProblem.isEmpty()) "The history could not be read just now."
                      else "The history could not be read just now: ${model.historyProblem}", color = Ink.muted, fontSize = 13.sp, modifier = Modifier.padding(vertical = 40.dp))
             } else {
                 // The line ends at the figure in the headline: today's logged value is from the first look of the day.
                 val today = java.time.LocalDate.now().toString()
-                val logged = history.dates.zip(history.netWorth, ::Point)
+                val logged = history?.dates?.zip(history.netWorth, ::Point) ?: emptyList()
                 val points = logged.filter { it.date < today } + Point(today, view.total.value)
-                LineChart(points, range, { range = it; model.remember("range", it) })
+                // While the history is read the chart and the gains keep their place, empty: the page does not jump.
+                LineChart(points, range, { range = it; model.remember("range", it) }, loading = history == null, scale = true)
                 // What the assets gained, not how far net worth moved: money put in is no gain. Past prices
                 // are the same whoever owns the holding, so they come from the whole history.
                 val whole = model.history
-                val recap = remember(view, whole) { uniffi.coffeecan.gains(view, whole) }
-                if (listOfNotNull(recap.week, recap.month, recap.yearToDate, recap.year).isNotEmpty()) {
+                val recap = remember(view, whole) { if (history == null) null else uniffi.coffeecan.gains(view, whole) }
+                if (recap == null || listOfNotNull(recap.week, recap.month, recap.yearToDate, recap.year).isNotEmpty()) {
                     Spacer(Modifier.height(16.dp))
                     Hairline()
                     Spacer(Modifier.height(16.dp))
-                    Halves({ Moved("Gain, 1 week", recap.week, it) }, { Moved("Gain, 1 month", recap.month, it) })
+                    Halves({ Moved("Gain, 1 week", recap?.week, it) }, { Moved("Gain, 1 month", recap?.month, it) })
                     Spacer(Modifier.height(16.dp))
-                    Halves({ Moved("Gain, this year", recap.yearToDate, it) }, { Moved("Gain, 1 year", recap.year, it) })
+                    Halves({ Moved("Gain, this year", recap?.yearToDate, it) }, { Moved("Gain, 1 year", recap?.year, it) })
                     Spacer(Modifier.height(16.dp))
                     Hairline()
                 }

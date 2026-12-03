@@ -96,8 +96,19 @@ object Format {
     fun plain(value: Double): String =
         java.text.DecimalFormat(if (value == Math.floor(value)) "#,##0" else "#,##0.00", java.text.DecimalFormatSymbols(java.util.Locale.US)).format(value)
 
+    /** An amount short enough for a chart's scale: 850, 1.25k, 45k, 1.3M. Empty while balances are hidden. */
+    fun scale(value: Double): String {
+        if (hidden) return ""
+        fun short(divided: Double, unit: String): String =
+            NumberFormat.getNumberInstance().apply { maximumFractionDigits = if (Math.abs(divided) < 10) 2 else 0 }.format(divided) + unit
+        val size = Math.abs(value)
+        return if (size >= 1_000_000) short(value / 1_000_000, "M") else if (size >= 1_000) short(value / 1_000, "k")
+        else NumberFormat.getIntegerInstance().format(value.roundToLong())
+    }
+
     fun percent(value: Double?): String =
-        if (value == null) "" else (if (value > 0) "+" else "") + String.format("%.1f%%", value)
+        // Rounded first, so that what rounds to nothing has no sign: "0.0%", not "-0.0%".
+        if (value == null) "" else (Math.round(value * 10) / 10.0).let { (if (it > 0) "+" else "") + String.format("%.1f%%", if (it == 0.0) 0.0 else it) }
 }
 
 /** A small uppercase label above a figure or a section. */
