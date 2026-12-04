@@ -75,7 +75,11 @@ struct ImportView: View {
     @State private var proposals: [ImportProposal] = []
     @State private var extract: ImportExtract?
     @State private var ticked: Set<Int> = []
-    @State private var ownValue: Set<Int> = []
+    /// The kind each new holding comes in as, where the user has said: by its symbol, or its name without one.
+    /// Not said, it is what the row reads as (Isaac, 2026-12-04: a best guess, always open to being changed).
+    @State private var presets: [String: ImportPreset] = [:]
+    /// The row whose kinds are shown to choose from.
+    @State private var choosingKind: Int?
     /// Whether Google has a price for each new symbol, by proposal, once it has been asked.
     @State private var priced: [Int: Bool] = [:]
     /// The same answers by symbol, kept while the import is open: the list is worked out again more than once.
@@ -593,7 +597,7 @@ struct ImportView: View {
         proposals = importReconcile(view: view, account: accountName, extract: merged, statement: statement)
         // Ticked to start with: what adds. What takes away, or what the app has later news of, waits to be asked.
         ticked = Set(proposals.indices.filter { !proposals[$0].confirm && proposals[$0].change != .same })
-        ownValue = []
+        choosingKind = nil
         askAboutSymbols()
     }
 
@@ -802,14 +806,12 @@ struct ImportView: View {
             guard proposals[index].change == .add, let at = proposals[index].position,
                   extract.positions.indices.contains(Int(at)) else { return nil }
             let row = extract.positions[Int(at)]
-            return importHasTicker(row: row) ? (index, row.symbol) : nil
+            // Only what reads as followed by its symbol: a bond or a money market fund is not Google's to price.
+            return importPreset(row: row) == .market ? (index, row.symbol) : nil
         }
         // What was answered before stands.
         for (index, symbol) in wanted {
-            if let known = answered[symbol] {
-                priced[index] = known
-                if !known { ownValue.insert(index) }
-            }
+            if let known = answered[symbol] { priced[index] = known }
         }
         let toAsk = wanted.filter { answered[$0.1] == nil }
         asking = toAsk.count
@@ -831,7 +833,6 @@ struct ImportView: View {
                 if let found {
                     answered[symbol] = found.price != nil
                     priced[index] = found.price != nil
-                    if found.price == nil { ownValue.insert(index) }
                 }
                 asking -= 1
             }
@@ -924,7 +925,7 @@ struct ImportView: View {
         let on = ticked.contains(index)
         // A new holding with a symbol can be followed by it, or held at the price the file gives.
         let rowOfFile = proposal.position.flatMap { at in extract?.positions.indices.contains(Int(at)) == true ? extract?.positions[Int(at)] : nil }
-        let followable = proposal.change == .add && (rowOfFile.map { importHasTicker(row: $0) } ?? false)
+        let followable = proposal.change == .add && (rowOfFile.map { importPreset(row: $0) == .market } ?? false)
         return HStack(alignment: .top, spacing: 12) {
             Button {
                 if on { ticked.remove(index) } else { ticked.insert(index) }
@@ -950,26 +951,85 @@ struct ImportView: View {
                     Text(proposal.caution).font(.ui(size: 12)).foregroundStyle(proposal.confirm ? Ink.alert : Ink.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                if let rowOfFile, rowOfFile.bond, proposal.change != .gone {
-                    bondLine(rowOfFile)
-                }
-                if followable, priced[index] == nil, asking > 0 {
-                    Text("Asking Google whether it has a price for this").font(.ui(size: 12)).foregroundStyle(Ink.faint)
-                } else if followable, priced[index] == false {
-                    Text("Google has no price for this symbol, so it starts at the file's price, which you keep up by hand.")
-                        .font(.ui(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
-                }
-                if followable, on {
-                    HStack(spacing: 5) {
-                        Chip(title: "Follow its price by the symbol", selected: !ownValue.contains(index)) { ownValue.remove(index) }
-                        Chip(title: "Hold it at the file's price", selected: ownValue.contains(index)) { ownValue.insert(index) }
+                let chosen = kind(of: proposal)
+                if proposal.change == .add, let rowOfFile, let chosen {
+                    // What kind of holding it comes in as: the app's guess, to be changed with a click.
+                    VStack(alignment: .leading, spacing: 6) {
+                        Button { choosingKind = choosingKind == index ? nil : index } label: {
+                            HStack(spacing: 8) {
+                                Text("Comes in as").font(.ui(size: 12)).foregroundStyle(Ink.muted)
+                                HStack(spacing: 6) {
+                                    Text(Self.name(chosen)).font(.ui(size: 12, weight: .medium)).foregroundStyle(Ink.text)
+                                    Image(systemName: choosingKind == index ? "chevron.up" : "chevron.down")
+                                        .font(.ui(size: 8, weight: .bold)).foregroundStyle(Ink.muted)
+                                }
+                                .padding(.horizontal, 10).padding(.vertical, 5)
+                                .background(Capsule().fill(Ink.surface))
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        if choosingKind == index {
+                            Flow(spacing: 5) {
+                                ForEach(Self.kinds(for: rowOfFile), id: \.self) { kind in
+                                    Chip(title: Self.name(kind), selected: kind == chosen) {
+                                        presets[Self.key(rowOfFile)] = kind
+                                        choosingKind = nil
+                                    }
+                                }
+                            }
+                        }
                     }
                     .padding(.top, 2)
+                }
+                // A bond's or a deposit's terms: for a new one of that kind, and for one the app has that the file knows better.
+                if let rowOfFile, proposal.change != .gone,
+                   proposal.change == .add ? (chosen == .bond || chosen == .deposit) : rowOfFile.bond {
+                    bondLine(rowOfFile)
+                }
+                if followable, chosen == .market, priced[index] == nil, asking > 0 {
+                    Text("Asking Google whether it has a price for this").font(.ui(size: 12)).foregroundStyle(Ink.faint)
+                } else if followable, priced[index] == false, presets[rowOfFile.map(Self.key) ?? ""] == nil {
+                    Text("Google has no price for this symbol, so it starts as a plain value at the file's price, which you keep up by hand.")
+                        .font(.ui(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                 }
             }
             Spacer(minLength: 0)
         }
         .padding(.vertical, 12)
+    }
+
+    /// What a row of the file is known by in `presets`.
+    static func key(_ row: FileRow) -> String {
+        row.symbol.isEmpty ? row.name : row.symbol
+    }
+
+    /// The kind a proposal's new holding comes in as: what the user said, else what the row reads as; and one read
+    /// as followed by its symbol that Google has no price for is a plain value.
+    private func kind(of proposal: ImportProposal) -> ImportPreset? {
+        guard let extract, let at = proposal.position, extract.positions.indices.contains(Int(at)) else { return nil }
+        let row = extract.positions[Int(at)]
+        if let said = presets[Self.key(row)] { return said }
+        let read = importPreset(row: row)
+        return read == .market && answered[row.symbol] == false ? .plain : read
+    }
+
+    /// The kinds a row can come in as. Followed by a symbol only with one; an amount with no quantity is a bank's.
+    static func kinds(for row: FileRow) -> [ImportPreset] {
+        if row.quantity == nil { return [.bank] }
+        return (row.symbol.isEmpty ? [] : [ImportPreset.market]) + [.plain, .bond, .moneyMarket, .deposit, .bank]
+    }
+
+    /// As the editor names its presets.
+    static func name(_ preset: ImportPreset) -> String {
+        switch preset {
+        case .market: "Market price, by its symbol"
+        case .plain: "Plain value"
+        case .bond: "Bond or bill"
+        case .moneyMarket: "Money market fund"
+        case .bank: "Bank account"
+        case .deposit: "Deposit or CD"
+        }
     }
 
     /// A bond's terms on its row: what its description gave, to be corrected or filled in. With a day it matures
@@ -1074,7 +1134,7 @@ struct ImportView: View {
                             // Against the portfolio as it is now: each change is written before the next is worked out.
                             guard let now = model.view else { return }
                             let steps = importSteps(view: now, account: name, extract: extract, proposal: proposal,
-                                                    ownValue: ownValue.contains(index), statement: statement)
+                                                    preset: kind(of: proposal), statement: statement)
                             try await carryOut(steps)
                         }
                         taken += 1
@@ -1215,7 +1275,7 @@ struct ImportView: View {
         proposals = []
         extract = nil
         ticked = []
-        ownValue = []
+        presets = [:]
         taken = 0
         problem = nil
         stage = .file

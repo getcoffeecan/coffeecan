@@ -1683,16 +1683,90 @@ pub fn has_ticker(row: &FileRow) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || ".:-".contains(c))
 }
 
-/// What has to be done to take a proposal. `own_value` holds a new holding
-/// at the price the file gives, typed by hand, and not by a symbol Google
-/// follows. `statement` (`YYYY-MM-DD`) dates what the file gives no date.
+/// What kind of holding a row of a file is brought in as: the app's presets
+/// that a bank's or a broker's file can hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+pub enum ImportPreset {
+    /// Followed by its symbol: Google gives its price.
+    Market,
+    /// Held at a value typed by hand: the file's price.
+    Plain,
+    /// A bond, a note or a bill: face, a day it matures, a coupon.
+    Bond,
+    /// A money market fund: cash, in units worth one each.
+    MoneyMarket,
+    /// A bank account: an amount.
+    Bank,
+    /// A deposit or a CD: cash until a day.
+    Deposit,
+}
+
+/// The kind a row most likely is, from what the file calls it and how it
+/// prices it. The words are looked for in its description and its asset
+/// type (Isaac, 2026-12-04: "name matching on presets"). The user may say
+/// otherwise; and one taken for followed by its symbol still has to be one
+/// Google knows.
+pub fn preset_of(row: &FileRow) -> ImportPreset {
+    let text = format!(" {} {} {} ", row.name, row.label, row.asset_type).to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| text.contains(w));
+    if row.quantity.is_none() {
+        return ImportPreset::Bank;
+    }
+    let deposit = has(&[
+        "certificate of deposit",
+        " cd ",
+        " cds ",
+        "cert dep",
+        "time deposit",
+        "term deposit",
+    ]);
+    // Before the bonds: a money market fund of Treasuries has their name in its own.
+    let money = has(&[
+        "money market",
+        "money mkt",
+        " mmf",
+        "sweep",
+        "money fund",
+        " money ",
+    ]);
+    let bond_words = has(&[
+        " bond",
+        " note ",
+        " notes ",
+        " nt ",
+        " bill ",
+        " bills ",
+        "t-bill",
+        "treasur",
+        "debenture",
+        "muni ",
+        "municipal",
+        "fixed income",
+    ]) && !has(&[" etf", " fund", "index"]);
+    if deposit {
+        ImportPreset::Deposit
+    } else if money && !row.bond {
+        ImportPreset::MoneyMarket
+    } else if row.bond || bond_words {
+        ImportPreset::Bond
+    } else if has_ticker(row) {
+        ImportPreset::Market
+    } else {
+        ImportPreset::Plain
+    }
+}
+
+/// What has to be done to take a proposal. `preset` is the kind a new
+/// holding is to be, as the user chose; `None` leaves it to what the row
+/// reads as ([`preset_of`]). `statement` (`YYYY-MM-DD`) dates what the file gives no date.
 /// Nothing for a change of `Same`.
 pub fn steps(
     view: &PortfolioView,
     account: &str,
     extract: &ImportExtract,
     proposal: &ImportProposal,
-    own_value: bool,
+    preset: Option<ImportPreset>,
     statement: Option<&str>,
 ) -> Vec<ImportStep> {
     use crate::edits::{NewHolding, NewLot, PriceInput};
@@ -1742,11 +1816,27 @@ pub fn steps(
             let Some(first) = rows.first() else {
                 return out;
             };
-            let amount = rows.iter().all(|row| row.quantity.is_none());
-            // A bond whose terms are known is one: held at the file's price
-            // for a hundred, never followed by a symbol.
-            let bond = if amount { None } else { terms_of(first) };
-            let followed = !amount && !own_value && bond.is_none() && has_ticker(first);
+            let value: f64 = rows.iter().filter_map(|row| row.value).sum();
+            let quantity: f64 = rows.iter().filter_map(|row| row.quantity).sum();
+            let no_quantity = rows.iter().all(|row| row.quantity.is_none());
+            // What kind of holding it is to be: as the user said, else as the
+            // row reads. One that cannot be what was asked falls back: a row
+            // without a symbol is not followed, one without a quantity is an amount.
+            let preset = match preset.unwrap_or_else(|| preset_of(first)) {
+                ImportPreset::Market if no_quantity || first.symbol.is_empty() => {
+                    ImportPreset::Plain
+                }
+                _ if no_quantity => ImportPreset::Bank,
+                other => other,
+            };
+            let followed = preset == ImportPreset::Market;
+            // An amount: one unit, worth the lot of it.
+            let amount = preset == ImportPreset::Bank;
+            // A bond or a deposit with its day of maturity carries its terms;
+            // without one it is a plain value of that kind, to be completed.
+            let bond = matches!(preset, ImportPreset::Bond | ImportPreset::Deposit)
+                .then(|| terms_of(first))
+                .flatten();
             let named = if first.name.is_empty() {
                 first.label.clone()
             } else {
@@ -1754,7 +1844,7 @@ pub fn steps(
             };
             // A symbol Google follows is the key. Anything else goes by its
             // name, with the account's when another holding has it already.
-            let mut key = if followed || (!amount && !first.symbol.is_empty()) {
+            let mut key = if followed || (!no_quantity && !first.symbol.is_empty()) {
                 first.symbol.clone()
             } else {
                 named.clone()
@@ -1766,43 +1856,37 @@ pub fn steps(
             {
                 key = format!("{key} ({account})");
             }
-            let value: f64 = rows.iter().filter_map(|row| row.value).sum();
-            let quantity: f64 = rows.iter().filter_map(|row| row.quantity).sum();
+            let unit = first
+                .price
+                .or((quantity != 0.0 && value != 0.0).then(|| value / quantity))
+                .unwrap_or(0.0);
             let price = if followed {
                 PriceInput::Ticker
             } else if bond.is_some() {
                 PriceInput::Manual(price_for_hundred(&rows).unwrap_or(100.0))
             } else if amount {
-                PriceInput::Manual(value)
+                // With a quantity too (a fund's units, say): what it is worth in all.
+                PriceInput::Manual(if value != 0.0 { value } else { unit * quantity })
             } else {
-                PriceInput::Manual(
-                    first
-                        .price
-                        .or((quantity != 0.0 && value != 0.0).then(|| value / quantity))
-                        .unwrap_or(0.0),
-                )
+                PriceInput::Manual(unit)
             };
             let kind = asset_type(&first.asset_type);
+            let (asset, subtype) = match preset {
+                ImportPreset::Bond => ("Bonds", String::new()),
+                ImportPreset::Deposit => ("Cash", "CDs".to_string()),
+                ImportPreset::MoneyMarket => ("Cash", "Money market".to_string()),
+                ImportPreset::Bank => ("Cash", bank_kind(&first.asset_type).to_string()),
+                ImportPreset::Market | ImportPreset::Plain => {
+                    (if kind.is_empty() { "Stocks" } else { kind }, String::new())
+                }
+            };
             out.push(ImportStep::AddHolding {
                 holding: NewHolding {
                     key,
                     name: Some(named)
                         .filter(|n| !n.is_empty() && !followed || !first.name.is_empty()),
-                    asset_type: if bond.is_some() {
-                        "Bonds"
-                    } else if !kind.is_empty() {
-                        kind
-                    } else if amount {
-                        "Cash"
-                    } else {
-                        "Stocks"
-                    }
-                    .to_string(),
-                    subtype: if amount {
-                        bank_kind(&first.asset_type).to_string()
-                    } else {
-                        String::new()
-                    },
+                    asset_type: asset.to_string(),
+                    subtype,
                     theme: String::new(),
                     debt: false,
                     currency: first.currency.clone(),
@@ -2253,7 +2337,7 @@ DEBIT,11/28/2026,RENT,-1500.00,ACH_DEBIT,0.00,,\n";
                 .iter()
                 .find(|p| p.holding_id.as_deref() == id && p.title.starts_with(title))
                 .unwrap();
-            steps(&view, "Schwab", &got, proposal, false, Some("2026-12-04"))
+            steps(&view, "Schwab", &got, proposal, None, Some("2026-12-04"))
         };
         // Seven more of Apple: one lot, dated as the file, at what the file's cost leaves over.
         match &take(Some("h1"), "AAPL")[..] {
@@ -2299,7 +2383,15 @@ DEBIT,11/28/2026,RENT,-1500.00,ACH_DEBIT,0.00,,\n";
         let got = extract(&table, &suggest(&table));
         let view = view(serde_json::json!([]));
         let found = reconcile(&view, "Schwab", &got, None);
-        let price = |own: bool| match &steps(&view, "Schwab", &got, &found[0], own, None)[..] {
+        let price = |own: bool| match &steps(
+            &view,
+            "Schwab",
+            &got,
+            &found[0],
+            own.then_some(ImportPreset::Plain),
+            None,
+        )[..]
+        {
             [ImportStep::AddHolding { holding, lots }] => {
                 assert_eq!(holding.key, "NVDA");
                 assert_eq!((lots[0].quantity, lots[0].cost_basis), (5.0, Some(700.0)));
@@ -2389,7 +2481,7 @@ DEBIT,11/28/2026,RENT,-1500.00,ACH_DEBIT,0.00,,\n";
             (found[0].change, found[0].confirm),
             (ImportChange::Lots, false)
         );
-        let taken = steps(&view, "Schwab", &got, &found[0], false, None);
+        let taken = steps(&view, "Schwab", &got, &found[0], None, None);
         let added: Vec<_> = taken
             .iter()
             .filter_map(|s| match s {
@@ -2515,7 +2607,7 @@ AAPL,APPLE INC,17,346.85,141.18,\"$5,896.45\"\n";
         // New to the app, held at the file's price: worth what the file says.
         let none = view(serde_json::json!([]));
         let found = reconcile(&none, "Schwab", &got, None);
-        match &steps(&none, "Schwab", &got, &found[0], true, None)[..] {
+        match &steps(&none, "Schwab", &got, &found[0], None, None)[..] {
             [ImportStep::AddHolding { holding, lots }] => {
                 let crate::edits::PriceInput::Manual(price) = holding.price else {
                     panic!()
@@ -2537,7 +2629,7 @@ AAPL,APPLE INC,17,346.85,141.18,\"$5,896.45\"\n";
             .unwrap();
         assert_eq!(fix.change, ImportChange::SetValue);
         assert!((fix.from.unwrap() - 2_913_702.0).abs() < 1.0);
-        match &steps(&wrong, "Schwab", &got, &fix, false, None)[..] {
+        match &steps(&wrong, "Schwab", &got, &fix, None, None)[..] {
             [ImportStep::SetPrice { price, .. }] => {
                 assert!((price * 30_000.0 - 29_137.02).abs() < 0.01)
             }
@@ -2599,7 +2691,7 @@ AAPL,APPLE INC,17,346.85,141.18,\"$5,896.45\"\n";
             (found[0].change, found[0].title.as_str()),
             (ImportChange::Add, "Chase checking")
         );
-        match &steps(&none, "Chase", &got, &found[0], false, None)[..] {
+        match &steps(&none, "Chase", &got, &found[0], None, None)[..] {
             [ImportStep::AddHolding { holding, lots }] => {
                 assert_eq!(
                     (
@@ -2655,7 +2747,7 @@ VTI,VANGUARD TOTAL STOCK MARKET ETF,10,300,2100,3000,ETFs & Closed End Funds\n";
         // New to the app: a bond, its face as the quantity and its price for a hundred.
         let none = view(serde_json::json!([]));
         let found = reconcile(&none, "Schwab", &got, Some("2026-12-04"));
-        match &steps(&none, "Schwab", &got, &found[0], false, Some("2026-12-04"))[..] {
+        match &steps(&none, "Schwab", &got, &found[0], None, Some("2026-12-04"))[..] {
             [ImportStep::AddHolding { holding, lots }] => {
                 assert_eq!(
                     (holding.key.as_str(), holding.asset_type.as_str()),
@@ -2692,7 +2784,7 @@ VTI,VANGUARD TOTAL STOCK MARKET ETF,10,300,2100,3000,ETFs & Closed End Funds\n";
             .unwrap();
         assert_eq!((change.change, change.confirm), (ImportChange::Bond, false));
         assert!(change.caution.contains("2029-06-30"), "{}", change.caution);
-        match &steps(&plain, "Schwab", &got, change, false, None)[..] {
+        match &steps(&plain, "Schwab", &got, change, None, None)[..] {
             [ImportStep::MakeBond {
                 holding_id,
                 terms,
@@ -2704,6 +2796,89 @@ VTI,VANGUARD TOTAL STOCK MARKET ETF,10,300,2100,3000,ETFs & Closed End Funds\n";
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn a_rows_kind_is_guessed_from_its_words_and_can_be_said_otherwise() {
+        let text = "Symbol,Description,Qty (Quantity),Price,Mkt Val (Market Value),Asset Type\n\
+VTI,VANGUARD TOTAL STOCK MARKET ETF,10,300,3000,ETFs & Closed End Funds\n\
+VGSH,VANGUARD SHORT-TERM TREASURY INDEX FUND ETF SHARES,10,58,580,ETFs & Closed End Funds\n\
+MMFXX,SOME TREASURY MONEY FUND,\"12,000\",1,\"12,000\",Cash and Money Market\n\
+912828ZZ9,US TREASUR NT 3.5%06/29UST NOTE DUE 06/30/29,\"50,000\",99.51234,\"49,756.17\",Fixed Income\n\
+912797AB1,US TREASURY BILL,\"10,000\",98,\"9,800\",Fixed Income\n\
+3130ABCD1,ALLY BANK CD 4.5% DUE 06/30/27,\"5,000\",100,\"5,000\",Fixed Income\n\
+Cash & Cash Investments,--,--,--,\"1,234.56\",Cash and Money Market\n\
+,My partnership stake,1,50000,50000,Other\n";
+        let table = read(text.as_bytes());
+        let got = extract(&table, &suggest(&table));
+        let kinds: Vec<ImportPreset> = got.positions.iter().map(preset_of).collect();
+        use ImportPreset::*;
+        // A Treasury fund is a fund, not a bond; a row with an amount and no quantity is a bank's.
+        assert_eq!(
+            kinds,
+            vec![
+                Market,
+                Market,
+                MoneyMarket,
+                Bond,
+                Bond,
+                Deposit,
+                Bank,
+                Plain
+            ]
+        );
+
+        let none = view(serde_json::json!([]));
+        let found = reconcile(&none, "Schwab", &got, None);
+        let made = |row: usize, preset: Option<ImportPreset>| match &steps(
+            &none,
+            "Schwab",
+            &got,
+            &found[row],
+            preset,
+            None,
+        )[..]
+        {
+            [ImportStep::AddHolding { holding, lots }] => (holding.clone(), lots.clone()),
+            other => panic!("{other:?}"),
+        };
+        // The money market fund: cash, in its units, at the file's price.
+        let (fund, lots) = made(2, None);
+        assert_eq!(
+            (fund.asset_type.as_str(), fund.subtype.as_str()),
+            ("Cash", "Money market")
+        );
+        assert_eq!(
+            (fund.price.clone(), lots[0].quantity),
+            (crate::edits::PriceInput::Manual(1.0), 12_000.0)
+        );
+        // A bill has no day of maturity in its words: a plain value among the bonds, to be completed.
+        let (bill, _) = made(4, None);
+        assert_eq!(
+            (bill.asset_type.as_str(), bill.bond.is_none()),
+            ("Bonds", true)
+        );
+        // A CD with its day: cash until then.
+        let (cd, _) = made(5, None);
+        assert_eq!(
+            (cd.asset_type.as_str(), cd.subtype.as_str()),
+            ("Cash", "CDs")
+        );
+        assert_eq!(cd.bond.as_ref().unwrap().maturity_date, "2027-06-30");
+        // Said otherwise: the fund followed by its symbol, the ETF held at the file's price.
+        assert_eq!(
+            made(2, Some(Market)).0.price,
+            crate::edits::PriceInput::Ticker
+        );
+        assert_eq!(
+            made(0, Some(Plain)).0.price,
+            crate::edits::PriceInput::Manual(300.0)
+        );
+        // What cannot be followed is not: a row with no symbol asked to be is a plain value.
+        assert_eq!(
+            made(7, Some(Market)).0.price,
+            crate::edits::PriceInput::Manual(50_000.0)
+        );
     }
 
     #[test]

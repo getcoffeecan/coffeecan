@@ -500,7 +500,7 @@ pub fn import_steps(
     account: String,
     extract: crate::import::ImportExtract,
     proposal: crate::import::ImportProposal,
-    own_value: bool,
+    preset: Option<crate::import::ImportPreset>,
     statement: Option<String>,
 ) -> Vec<crate::import::ImportStep> {
     crate::import::steps(
@@ -508,9 +508,15 @@ pub fn import_steps(
         &account,
         &extract,
         &proposal,
-        own_value,
+        preset,
         statement.as_deref(),
     )
+}
+
+/// The kind of holding a row of a file most likely is.
+#[uniffi::export]
+pub fn import_preset(row: crate::import::FileRow) -> crate::import::ImportPreset {
+    crate::import::preset_of(&row)
 }
 
 /// Whether a row of a file can be followed by its symbol.
