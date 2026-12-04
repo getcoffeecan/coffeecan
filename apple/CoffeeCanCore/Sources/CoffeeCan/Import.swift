@@ -580,7 +580,14 @@ struct ImportView: View {
         if !named {
             mapping.subject = symbol ?? mapping.subject ?? self.symbol(in: url)
         }
-        let found = importExtract(table: table, mapping: mapping)
+        var found = importExtract(table: table, mapping: mapping)
+        if mapping.dayFirst == nil, found.positions.contains(where: { $0.bought == nil }) {
+            // Dates that read two ways and a file that does not say which (one lot bought on 03/07/2025): as the
+            // account's own file was read, else as dates are written where this Mac is set to.
+            let here = DateFormatter.dateFormat(fromTemplate: "Md", options: 0, locale: .current) ?? "M/d"
+            mapping.dayFirst = self.mapping?.dayFirst ?? here.hasPrefix("d")
+            found = importExtract(table: table, mapping: mapping)
+        }
         if let trouble = found.problems.first {
             return Attached(name: name, url: url, preview: preview, rows: [],
                             note: !named && mapping.subject == nil ? "does not say which holding it is of" : trouble)

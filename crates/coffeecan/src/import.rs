@@ -133,6 +133,12 @@ pub struct ImportTable {
     /// The day the file says it is of, read from a line above the header
     /// ("as of ..."), `YYYY-MM-DD`.
     pub statement_date: Option<String>,
+    /// Which way round the file's dates are, where it gives itself away:
+    /// by a date that can only be read one way, or by a time in a title
+    /// given in an American zone ("05:23 AM ET"). `None` when nothing says.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default = None))]
+    pub day_first: Option<bool>,
     /// A symbol a title above the headings begins with ("AAPL Lot Details
     /// ..."): a file of one holding's lots has no column for it.
     pub subject: Option<String>,
@@ -200,7 +206,18 @@ pub fn read(bytes: &[u8]) -> ImportTable {
     // A title's 12/04/2026 is read the way the file's own dates go, where
     // any of them says which way that is.
     let every: Vec<&str> = rows.iter().flatten().map(String::as_str).collect();
-    let order = day_first(&every);
+    // One lot bought on 03/07/2025 says nothing of which is the month. A
+    // time in a title given in an American zone does: month first.
+    let american = above.iter().flatten().any(|cell| {
+        cell.split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|word| {
+                [
+                    "ET", "EST", "EDT", "CT", "CST", "CDT", "MT", "MST", "MDT", "PT", "PST", "PDT",
+                ]
+                .contains(&word)
+            })
+    });
+    let order = day_first(&every).or(american.then_some(false));
     let statement_date = above
         .iter()
         .filter_map(|row| date_within(&row.join(" "), order))
@@ -209,18 +226,30 @@ pub fn read(bytes: &[u8]) -> ImportTable {
     ImportTable {
         columns: rows.iter().map(Vec::len).max().unwrap_or(0) as u32,
         header,
+        day_first: order,
         statement_date,
         subject: above
             .iter()
             .find(|row| row.iter().any(|c| !c.is_empty()))
             .and_then(|row| row.iter().find(|c| !c.is_empty()))
             .and_then(|title| title.split_whitespace().next())
+            // A symbol, or the nine characters a bond goes by (912828ZZ9):
+            // capitals and figures, with a capital among them.
             .filter(|word| {
-                word.len() <= 6
-                    && word.starts_with(|c: char| c.is_ascii_uppercase())
+                word.len() <= 12
+                    && word.chars().any(|c| c.is_ascii_uppercase())
                     && word
                         .chars()
                         .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || ".-".contains(c))
+                    && ![
+                        "LOT",
+                        "LOTS",
+                        "POSITIONS",
+                        "ACCOUNT",
+                        "HOLDINGS",
+                        "PORTFOLIO",
+                    ]
+                    .contains(word)
             })
             .map(str::to_string),
         rows,
@@ -686,6 +715,8 @@ pub fn setup_for(
             if !said(ImportField::Symbol) && !said(ImportField::Name) {
                 mapping.subject = table.subject.clone();
             }
+            // Kept as "told from the file": this file may tell.
+            mapping.day_first = mapping.day_first.or(table.day_first);
             mapping
         })
 }
@@ -795,6 +826,7 @@ pub fn suggest(table: &ImportTable) -> ImportMapping {
             .collect();
         mapping.day_first = day_first(&cells);
     }
+    mapping.day_first = mapping.day_first.or(table.day_first);
     mapping
 }
 
@@ -2342,6 +2374,31 @@ AAPL,APPLE INC,17,346.85,141.18,\"$5,896.45\"\n";
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn one_lot_on_a_day_that_reads_two_ways_goes_by_the_titles_zone() {
+        // A bond's lot details as a broker gives them (made up): one lot, bought on a
+        // day that is May 9 or 5 September, under a title with a bond's code and an American time.
+        let text = "\"912828ZZ9 Lot Details for  ...123 as of 09:15 AM ET, 12/04/2026\"\n\n\
+\"Open Date\",\"Quantity\",\"Price\",\"Cost/Share\",\"Market Value\",\"Cost Basis\",\"Gain/Loss ($)\",\"Gain/Loss (%)\",\"Holding Period\"\n\
+\"03/07/2025\",\"50,000\",\"$99.51234\",\"$98.25\",\"$49756.17\",\"$49125\",\"$631.17\",\"1.28%\",\"Long Term\"\n\
+\"Total\",\"50,000\",\"--\",\"$98.25\",\"$49756.17\",\"$49125\",\"$631.17\",\"1.28%\",\"--\"\n";
+        let table = read(text.as_bytes());
+        assert_eq!(table.subject.as_deref(), Some("912828ZZ9"));
+        assert_eq!(table.day_first, Some(false));
+        assert_eq!(table.statement_date.as_deref(), Some("2026-12-04"));
+        let mapping = suggest(&table);
+        assert_eq!(mapping.day_first, Some(false));
+        let got = extract(&table, &mapping);
+        assert_eq!(got.positions.len(), 1, "{:?}", got.skipped);
+        let lot = &got.positions[0];
+        assert_eq!(lot.symbol, "912828ZZ9");
+        assert_eq!(lot.bought.as_deref(), Some("2025-03-07"));
+        assert_eq!(lot.quantity, Some(50_000.0));
+        // The price and the cost of one are for a hundred; the cost in all is as the file has it.
+        assert_eq!(lot.cost, Some(49_125.0));
+        assert!((lot.price.unwrap() * 50_000.0 - 49_756.17).abs() < 0.01);
     }
 
     #[test]
