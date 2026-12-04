@@ -246,6 +246,17 @@ final class AppModel: ObservableObject {
     /// True while the import of a file has the page (the Mac only; Import.swift). COFFEECAN_SHOW=import opens on it.
     @Published var importing = false
 
+    /// Lot details files chosen for one holding from its editor: the import opens on them.
+    struct LotsRequest {
+        /// The holding's key.
+        let holding: String
+        /// The account the holding's lots are in, when they are all in one.
+        let account: String?
+        let files: [URL]
+    }
+
+    var lotsRequest: LotsRequest?
+
     // MARK: Launch and sign-in
 
     func start() {

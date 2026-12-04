@@ -442,6 +442,20 @@ struct HoldingEditor: View {
 
     private func dismiss() { close() }
 
+    #if os(macOS)
+    /// Asks for the lot details file, then hands it to the import with this holding named, and closes the form.
+    private func importLots(of holding: HoldingView) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.commaSeparatedText, .tabSeparatedText, .plainText]
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let accounts = Set(holding.lots.map(\.account).filter { !$0.isEmpty })
+        model.lotsRequest = AppModel.LotsRequest(holding: holding.key, account: accounts.count == 1 ? accounts.first : nil, files: [url])
+        model.importing = true
+        close()
+    }
+    #endif
+
     /// Everything typed into the form, as one string to compare.
     private var typed: String {
         let fields = [kind.rawValue, "\(preset)", symbol, name, value, formula, currency, assetType, subtype, theme,
@@ -1048,6 +1062,15 @@ struct HoldingEditor: View {
                     .buttonStyle(QuietButtonStyle(tint: Ink.text))
                     .padding(.leading, -10)
             }
+            #if os(macOS)
+            if let holding = existing, !simpleEntry, !isGold, !isPrivate, !isOffPlan, !isDebt {
+                // The lots as the broker has them, in place of typing each (Isaac, 2026-12-04): the import, opened on this holding.
+                Button("Import its lots from a file") { importLots(of: holding) }
+                    .buttonStyle(QuietButtonStyle())
+                    .padding(.leading, -10)
+                    .help("A file of this holding's lot details, as your broker lets you download it")
+            }
+            #endif
             if isOffPlan {
                 Text(scheduleSummary).font(.body13).monospacedDigit().foregroundStyle(scheduleTooMuch ? Ink.alert : Ink.muted)
                     .fixedSize(horizontal: false, vertical: true)

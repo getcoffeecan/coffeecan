@@ -120,7 +120,10 @@ struct ImportView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .onAppear(perform: startForDevelopment)
+        .onAppear {
+            startFromEditor()
+            startForDevelopment()
+        }
     }
 
     // MARK: 1. The account and the file
@@ -1218,6 +1221,24 @@ struct ImportView: View {
 
     private func label(_ text: String) -> some View {
         Text(text).font(.ui(size: 13, weight: .medium)).foregroundStyle(Ink.text)
+    }
+
+    /// Opened from a holding's editor with its lot details file already chosen: straight to the columns, the holding
+    /// named, its account picked where its lots are all in one.
+    private func startFromEditor() {
+        guard table == nil, let request = model.lotsRequest else { return }
+        model.lotsRequest = nil
+        if let known = request.account {
+            account = known
+            forLots = true
+        }
+        load(request.files)
+        guard table != nil else { return }
+        // Its rows are this holding's, whatever the file's title says, unless the file names its holdings itself.
+        if mapping?.columns.contains(where: { $0.field == .symbol || $0.field == .name }) == false {
+            mapping?.subject = request.holding
+        }
+        if !accountName.isEmpty { stage = .columns }
     }
 
     /// A development run can open on a file and a stage, for a look at the screens:
