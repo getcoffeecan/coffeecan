@@ -70,6 +70,8 @@ struct ImportView: View {
     /// For a bank's balance: the holding it is the balance of, or the name of a new one.
     @State private var balanceOf = ""
     @State private var newBalanceName = ""
+    /// For a new one: the kind of bank account it is.
+    @State private var bankKind = "Checking"
     @State private var proposals: [ImportProposal] = []
     @State private var extract: ImportExtract?
     @State private var ticked: Set<Int> = []
@@ -513,10 +515,23 @@ struct ImportView: View {
         problem = nil
         var found = found
         if mapping?.kind == .balance {
-            // The balance is one amount held in the account: an existing holding's, or a new one's.
+            // The balance is one amount held in the account: an existing holding's, or a new one's. Nothing said
+            // yet: the account's one such holding, else a new one named as the account, a checking account unless
+            // the names say savings (Isaac, 2026-12-04: with no name, nothing was offered at all).
+            if balanceOf.isEmpty, newBalanceName.trimmingCharacters(in: .whitespaces).isEmpty {
+                let own = balanceHoldings
+                if own.count == 1 {
+                    balanceOf = own[0].key
+                } else {
+                    newBalanceName = accountName
+                    bankKind = (accountName + " " + fileName).localizedCaseInsensitiveContains("sav") ? "Savings" : "Checking"
+                }
+            }
             let name = balanceOf.isEmpty ? newBalanceName.trimmingCharacters(in: .whitespaces) : balanceOf
             found.positions = [FileRow(line: 0, symbol: "", label: name, name: name, quantity: nil, cost: nil, bought: nil,
-                                       price: nil, value: found.balance, currency: mapping?.currency, assetType: "Cash", note: "")]
+                                       price: nil, value: found.balance, currency: mapping?.currency, assetType: "Cash, \(bankKind)", note: "")]
+            // A bank's list is of the day of its last row.
+            if let day = found.balanceDate { statement = day }
         }
         base = found
         stage = .review
@@ -838,11 +853,16 @@ struct ImportView: View {
         }
     }
 
-    /// For a bank's balance: which holding it is the balance of.
-    private var balanceTarget: some View {
-        let own = view.holdings.filter { holding in
+    /// The holdings in the account that are kept at a value typed by hand: what a balance could be the balance of.
+    private var balanceHoldings: [HoldingView] {
+        view.holdings.filter { holding in
             holding.priceSource == "manual" && holding.lots.contains { $0.account.caseInsensitiveCompare(accountName) == .orderedSame }
         }
+    }
+
+    /// For a bank's balance: which holding it is the balance of.
+    private var balanceTarget: some View {
+        let own = balanceHoldings
         return VStack(alignment: .leading, spacing: 10) {
             label("The balance is of")
             Flow(spacing: 5) {
@@ -863,6 +883,16 @@ struct ImportView: View {
                 }
                 .buttonStyle(QuietButtonStyle())
                 .disabled(newBalanceName.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            if balanceOf.isEmpty {
+                HStack(spacing: 5) {
+                    ForEach(["Checking", "Savings"], id: \.self) { kind in
+                        Chip(title: kind, selected: bankKind == kind) {
+                            bankKind = kind
+                            if let table, let mapping { review(reading(table, mapping)) }
+                        }
+                    }
+                }
             }
         }
     }

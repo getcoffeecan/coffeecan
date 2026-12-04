@@ -1661,7 +1661,11 @@ pub fn steps(
                         "Stocks"
                     }
                     .to_string(),
-                    subtype: String::new(),
+                    subtype: if amount {
+                        bank_kind(&first.asset_type).to_string()
+                    } else {
+                        String::new()
+                    },
                     theme: String::new(),
                     debt: false,
                     currency: first.currency.clone(),
@@ -1775,6 +1779,20 @@ pub fn steps(
         }
     }
     out
+}
+
+/// The kind of bank account in what a file, or the app for it, calls an
+/// amount of money: the app's own words for the subtype. Empty when it
+/// does not say.
+pub fn bank_kind(file_says: &str) -> &'static str {
+    let text = file_says.to_lowercase();
+    if text.contains("check") || text.contains("current account") {
+        "Checking"
+    } else if text.contains("saving") {
+        "Savings"
+    } else {
+        ""
+    }
 }
 
 /// The app's asset type for what a file calls a kind of security. Empty
@@ -2399,6 +2417,51 @@ AAPL,APPLE INC,17,346.85,141.18,\"$5,896.45\"\n";
         // The price and the cost of one are for a hundred; the cost in all is as the file has it.
         assert_eq!(lot.cost, Some(49_125.0));
         assert!((lot.price.unwrap() * 50_000.0 - 49_756.17).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_banks_balance_becomes_a_checking_account_by_the_name_given() {
+        // As the Mac puts a bank's latest balance to the core: one amount, named, of a kind.
+        let got = ImportExtract {
+            positions: vec![FileRow {
+                line: 0,
+                symbol: String::new(),
+                label: "Chase checking".into(),
+                name: "Chase checking".into(),
+                quantity: None,
+                cost: None,
+                bought: None,
+                price: None,
+                value: Some(1995.5),
+                currency: None,
+                asset_type: "Cash, checking".into(),
+                note: String::new(),
+            }],
+            ..ImportExtract::default()
+        };
+        let none = view(serde_json::json!([]));
+        let found = reconcile(&none, "Chase", &got, None);
+        assert_eq!(
+            (found[0].change, found[0].title.as_str()),
+            (ImportChange::Add, "Chase checking")
+        );
+        match &steps(&none, "Chase", &got, &found[0], false, None)[..] {
+            [ImportStep::AddHolding { holding, lots }] => {
+                assert_eq!(
+                    (
+                        holding.key.as_str(),
+                        holding.asset_type.as_str(),
+                        holding.subtype.as_str()
+                    ),
+                    ("Chase checking", "Cash", "Checking")
+                );
+                assert_eq!(holding.price, crate::edits::PriceInput::Manual(1995.5));
+                assert_eq!(lots[0].quantity, 1.0);
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(bank_kind("Savings account"), "Savings");
+        assert_eq!(bank_kind("Cash and Money Market"), "");
     }
 
     #[test]
