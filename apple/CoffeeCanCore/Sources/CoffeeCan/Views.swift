@@ -1271,71 +1271,8 @@ struct SettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 34) {
             Eyebrow("Settings")
-            part("Display") {
-                VStack(alignment: .leading, spacing: 8) {
-                    label("Appearance")
-                    HStack(spacing: 5) {
-                        ForEach(Appearance.allCases, id: \.self) { choice in
-                            Chip(title: choice.title, selected: appearance == choice) {
-                                appearance = choice
-                                UserDefaults.standard.set(choice.rawValue, forKey: Appearance.key)
-                                Appearance.apply(choice)
-                            }
-                        }
-                    }
-                }
-                // Kept in the spreadsheet, so not a viewer's to choose.
-                if !model.viewOnly {
-                    VStack(alignment: .leading, spacing: 8) {
-                        label("Show amounts in")
-                        Flow(spacing: 5) {
-                            ForEach(commonCurrencies, id: \.self) { code in
-                                Chip(title: code, selected: code == model.view?.viewCurrency) { model.setViewCurrency(code) }
-                            }
-                        }
-                    }
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                    label("Dates in the app")
-                    HStack(spacing: 5) {
-                        Chip(title: "2019-10-16", selected: !model.usDates) { model.usDates = false }
-                        Chip(title: "10/16/2019", selected: model.usDates) { model.usDates = true }
-                    }
-                }
-            }
-            part("Privacy") {
-                VStack(alignment: .leading, spacing: 8) {
-                    label("Lock the app")
-                    HStack(spacing: 5) {
-                        Chip(title: "Off", selected: !lock.enabled) { lock.setEnabled(false) }
-                        Chip(title: Device.phone ? "Face ID or passcode" : "Touch ID or password", selected: lock.enabled) { lock.setEnabled(true) }
-                        if lock.enabled {
-                            Button("Lock now") { lock.lock() }.buttonStyle(QuietButtonStyle())
-                        }
-                    }
-                    Text(Device.phone
-                         ? "Asked for when the app opens and after five minutes in the background."
-                         : "Asked for when the app opens, after five minutes in the background, and when the Mac sleeps.")
-                        .font(.ui(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
-                    if let problem = lock.problem {
-                        Text(problem).font(.ui(size: 12)).foregroundStyle(Ink.alert).fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            }
-            #if os(macOS)
-            if !model.sample { part("Connect an AI assistant") { AssistantSettings() } }
-            #endif
-            part("Review") {
-                VStack(alignment: .leading, spacing: 8) {
-                    label("Ask me about payments I have not recorded")
-                    HStack(spacing: 5) {
-                        Chip(title: "On", selected: model.paymentPrompts) { model.paymentPrompts = true }
-                        Chip(title: "Off", selected: !model.paymentPrompts) { model.paymentPrompts = false }
-                    }
-                    Text("The Review page asks what arrived of the dividends, interest and rent that were due. Where a holding's earlier payments come at a regular pace, it asks the day after the next one was due; otherwise once the month is over. The rest of the Review page is not affected.")
-                        .font(.ui(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
-                }
-            }
+            // In the order of what is changed most often (Isaac, 2026-12-05): the spreadsheets and what is in them
+            // first, how the app looks and behaves next, the account and help last.
             if model.sample {
                 part("Sample data") {
                     Text("This is a made-up portfolio that comes with the app, so that you can look around before signing in. Nothing in it can be changed, and nothing is sent anywhere.")
@@ -1394,6 +1331,14 @@ struct SettingsView: View {
                 }
             }
             }
+            if !model.viewOnly {
+                part("Accounts and owners") {
+                    Text("Where things are held, who owns them and how they are taxed.")
+                        .font(.body13).foregroundStyle(Ink.muted)
+                    Button("Manage accounts and owners", action: manageAccounts)
+                        .buttonStyle(QuietButtonStyle(tint: Ink.text)).padding(.leading, -10)
+                }
+            }
             #if os(macOS)
             if !model.viewOnly {
                 part("Import") {
@@ -1404,12 +1349,86 @@ struct SettingsView: View {
                 }
             }
             #endif
-            if !model.viewOnly {
-                part("Accounts and owners") {
-                    Text("Where things are held, who owns them and how they are taxed.")
-                        .font(.body13).foregroundStyle(Ink.muted)
-                    Button("Manage accounts and owners", action: manageAccounts)
-                        .buttonStyle(QuietButtonStyle(tint: Ink.text)).padding(.leading, -10)
+            part("Display") {
+                VStack(alignment: .leading, spacing: 8) {
+                    label("Appearance")
+                    HStack(spacing: 5) {
+                        ForEach(Appearance.allCases, id: \.self) { choice in
+                            Chip(title: choice.title, selected: appearance == choice) {
+                                appearance = choice
+                                UserDefaults.standard.set(choice.rawValue, forKey: Appearance.key)
+                                Appearance.apply(choice)
+                            }
+                        }
+                    }
+                }
+                // Kept in the spreadsheet, so not a viewer's to choose.
+                if !model.viewOnly {
+                    VStack(alignment: .leading, spacing: 8) {
+                        label("Show amounts in")
+                        Flow(spacing: 5) {
+                            ForEach(commonCurrencies, id: \.self) { code in
+                                Chip(title: code, selected: code == model.view?.viewCurrency) { model.setViewCurrency(code) }
+                            }
+                        }
+                    }
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    label("Dates in the app")
+                    HStack(spacing: 5) {
+                        Chip(title: "2019-10-16", selected: !model.usDates) { model.usDates = false }
+                        Chip(title: "10/16/2019", selected: model.usDates) { model.usDates = true }
+                    }
+                }
+            }
+            part("Privacy") {
+                VStack(alignment: .leading, spacing: 8) {
+                    label("Lock the app")
+                    HStack(spacing: 5) {
+                        Chip(title: "Off", selected: !lock.enabled) { lock.setEnabled(false) }
+                        Chip(title: Device.phone ? "Face ID or passcode" : "Touch ID or password", selected: lock.enabled) { lock.setEnabled(true) }
+                        if lock.enabled {
+                            Button("Lock now") { lock.lock() }.buttonStyle(QuietButtonStyle())
+                        }
+                    }
+                    Text(Device.phone
+                         ? "Asked for when the app opens and after five minutes in the background."
+                         : "Asked for when the app opens, after five minutes in the background, and when the Mac sleeps.")
+                        .font(.ui(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                    if let problem = lock.problem {
+                        Text(problem).font(.ui(size: 12)).foregroundStyle(Ink.alert).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            part("Review") {
+                VStack(alignment: .leading, spacing: 8) {
+                    label("Ask me about payments I have not recorded")
+                    HStack(spacing: 5) {
+                        Chip(title: "On", selected: model.paymentPrompts) { model.paymentPrompts = true }
+                        Chip(title: "Off", selected: !model.paymentPrompts) { model.paymentPrompts = false }
+                    }
+                    Text("The Review page asks what arrived of the dividends, interest and rent that were due. Where a holding's earlier payments come at a regular pace, it asks the day after the next one was due; otherwise once the month is over. The rest of the Review page is not affected.")
+                        .font(.ui(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            #if os(macOS)
+            if !model.sample { part("Connect an AI assistant") { AssistantSettings() } }
+            #endif
+            if license.state != .unlocked, license.state != .loading {
+                part("Purchase") {
+                    Text(license.readOnly
+                         ? "Your free trial has ended. The app is read-only until it is unlocked with a one-time purchase."
+                         : "You are on the free trial. A one-time purchase unlocks the app for good, on the iPhone, the iPad and the Mac.")
+                        .font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                    Flow(spacing: 2) {
+                        Button("Unlock Coffee Can") { license.offering = true }.buttonStyle(QuietButtonStyle(tint: Ink.text))
+                        Button("Restore purchase") { Task { await license.restore() } }.buttonStyle(QuietButtonStyle())
+                        Button("Redeem a code") { license.redeemCode() }.buttonStyle(QuietButtonStyle())
+                    }
+                    .padding(.leading, -10)
+                    if let problem = license.problem, !license.offering {
+                        Text(problem).font(.ui(size: 12)).foregroundStyle(Ink.alert).fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
             if !model.sample {
@@ -1428,23 +1447,6 @@ struct SettingsView: View {
                         .buttonStyle(QuietButtonStyle()).padding(.leading, -10)
                 }
             }
-            }
-            if license.state != .unlocked, license.state != .loading {
-                part("Purchase") {
-                    Text(license.readOnly
-                         ? "Your free trial has ended. The app is read-only until it is unlocked with a one-time purchase."
-                         : "You are on the free trial. A one-time purchase unlocks the app for good, on the iPhone, the iPad and the Mac.")
-                        .font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
-                    Flow(spacing: 2) {
-                        Button("Unlock Coffee Can") { license.offering = true }.buttonStyle(QuietButtonStyle(tint: Ink.text))
-                        Button("Restore purchase") { Task { await license.restore() } }.buttonStyle(QuietButtonStyle())
-                        Button("Redeem a code") { license.redeemCode() }.buttonStyle(QuietButtonStyle())
-                    }
-                    .padding(.leading, -10)
-                    if let problem = license.problem, !license.offering {
-                        Text(problem).font(.ui(size: 12)).foregroundStyle(Ink.alert).fixedSize(horizontal: false, vertical: true)
-                    }
-                }
             }
             part("Help") {
                 Text("Found something wrong, or missing something? The support page says where to report a bug, ask for a feature or write to us. It opens in your browser; nothing from your spreadsheet is sent.")
@@ -1471,7 +1473,10 @@ struct SettingsView: View {
 
     /// One part of the page: its name, a rule, and what is in it.
     private func part<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        // A line above each section (Isaac, 2026-12-05: the page was "too white" and a click could land in the
+        // wrong section).
         VStack(alignment: .leading, spacing: 14) {
+            Hairline().padding(.bottom, 14)
             Text(title).font(.ui(size: 20, weight: .semibold)).tracking(-0.3).foregroundStyle(Ink.text)
             content()
         }

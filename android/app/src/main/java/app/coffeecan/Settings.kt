@@ -56,7 +56,10 @@ fun ProfileTile(sheet: SpreadsheetRef?, size: Dp) {
 
 @Composable
 private fun Part(title: String, content: @Composable () -> Unit) {
+    // A line above each section, so that one is told from the next (Isaac, 2026-12-05).
     Column(Modifier.padding(bottom = 34.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Hairline()
+        Spacer(Modifier.height(6.dp))
         Text(title, color = Ink.text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.3).sp)
         content()
     }
@@ -75,43 +78,10 @@ fun SettingsPage(model: AppModel, view: PortfolioView) {
     val visit = { address: String -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(address))) }; Unit }
 
     Screen(model, "Settings") {
-        Part("Display") {
-            Label("Appearance")
-            Chips { for ((key, title) in Appearance.choices) Chip(title, key == Appearance.choice) { Appearance.set(key, context) } }
-            // Kept in the spreadsheet, so not a viewer's to choose.
-            if (!model.viewOnly) {
-                Label("Show amounts in")
-                Chips { for (code in CommonCurrencies) Chip(code, code == view.viewCurrency) { model.setViewCurrency(code) } }
-            }
-            Label("Dates in the app")
-            Chips {
-                Chip("2019-10-16", !model.usDates) { model.setDates(false) }
-                Chip("10/16/2019", model.usDates) { model.setDates(true) }
-            }
-            Label("Balances")
-            Chips {
-                Chip("Shown", !model.hideBalances) { model.hideBalances = false }
-                Chip("Hidden", model.hideBalances) { model.hideBalances = true }
-            }
-            Words("Hidden, amounts and quantities are written as dots; percentages stay.")
-        }
-        Part("Privacy") {
-            Label("Lock the app")
-            Chips {
-                Chip("Off", !Lock.enabled) { Lock.set(false, context) }
-                Chip("Fingerprint, face or screen lock", Lock.enabled) { Lock.set(true, context) }
-            }
-            if (Lock.enabled) Aside("Lock now", strong = false) { Lock.lock() }
-            Words("Asked for when the app opens and after five minutes in the background.")
-            Lock.problem?.let { Text(it, color = Ink.alert, fontSize = 12.sp) }
-        }
-        Part("Review") {
-            Label("Ask me about payments I have not recorded")
-            Chips {
-                Chip("On", model.paymentPrompts) { model.setPrompts(true) }
-                Chip("Off", !model.paymentPrompts) { model.setPrompts(false) }
-            }
-            Words("The Review page asks what arrived of the dividends, interest and rent that were due. Where a holding's earlier payments come at a regular pace, it asks the day after the next one was due; otherwise once the month is over. The rest of the Review page is not affected.")
+        // In the order of what is changed most often, as on the Mac (Isaac, 2026-12-05).
+        if (model.sample) Part("Sample data") {
+            Words("This is a made-up portfolio that comes with the app, so that you can look around before signing in. Nothing in it can be changed, and nothing is sent anywhere.")
+            Aside("Sign in with Google to start your own") { model.leaveSample() }
         }
         if (!model.sample) Part("Profiles") {
             Words("Each profile is its own spreadsheet in your Google Drive, with its own holdings and history. To share one, share its spreadsheet in Google Sheets: as an editor to let somebody change it, as a viewer to let them only look.")
@@ -153,9 +123,55 @@ fun SettingsPage(model: AppModel, view: PortfolioView) {
             Words("Where things are held, who owns them and how they are taxed.")
             Aside("Manage accounts and owners") { model.show("Accounts") }
         }
-        if (model.sample) Part("Sample data") {
-            Words("This is a made-up portfolio that comes with the app, so that you can look around before signing in. Nothing in it can be changed, and nothing is sent anywhere.")
-            Aside("Sign in with Google to start your own") { model.leaveSample() }
+        Part("Display") {
+            Label("Appearance")
+            Chips { for ((key, title) in Appearance.choices) Chip(title, key == Appearance.choice) { Appearance.set(key, context) } }
+            // Kept in the spreadsheet, so not a viewer's to choose.
+            if (!model.viewOnly) {
+                Label("Show amounts in")
+                Chips { for (code in CommonCurrencies) Chip(code, code == view.viewCurrency) { model.setViewCurrency(code) } }
+            }
+            Label("Dates in the app")
+            Chips {
+                Chip("2019-10-16", !model.usDates) { model.setDates(false) }
+                Chip("10/16/2019", model.usDates) { model.setDates(true) }
+            }
+            Label("Balances")
+            Chips {
+                Chip("Shown", !model.hideBalances) { model.hideBalances = false }
+                Chip("Hidden", model.hideBalances) { model.hideBalances = true }
+            }
+            Words("Hidden, amounts and quantities are written as dots; percentages stay.")
+        }
+        Part("Privacy") {
+            Label("Lock the app")
+            Chips {
+                Chip("Off", !Lock.enabled) { Lock.set(false, context) }
+                Chip("Fingerprint, face or screen lock", Lock.enabled) { Lock.set(true, context) }
+            }
+            if (Lock.enabled) Aside("Lock now", strong = false) { Lock.lock() }
+            Words("Asked for when the app opens and after five minutes in the background.")
+            Lock.problem?.let { Text(it, color = Ink.alert, fontSize = 12.sp) }
+        }
+        Part("Review") {
+            Label("Ask me about payments I have not recorded")
+            Chips {
+                Chip("On", model.paymentPrompts) { model.setPrompts(true) }
+                Chip("Off", !model.paymentPrompts) { model.setPrompts(false) }
+            }
+            Words("The Review page asks what arrived of the dividends, interest and rent that were due. Where a holding's earlier payments come at a regular pace, it asks the day after the next one was due; otherwise once the month is over. The rest of the Review page is not affected.")
+        }
+        if (License.state is LicenseState.Trial || License.state == LicenseState.Expired) {
+            Part("Purchase") {
+                Words(if (License.readOnly) "Your free trial has ended. The app is read-only until it is unlocked with a one-time purchase."
+                      else "You are on the free trial. A one-time purchase unlocks the app for good, on every Android device on your Google account.")
+                Row(Modifier.offset(x = (-10).dp)) {
+                    QuietButton("Unlock Coffee Can", strong = true) { License.offering = true }
+                    QuietButton("Restore purchase") { License.restore() }
+                    QuietButton("Redeem a code") { License.redeemCode(context) }
+                }
+                License.problem?.let { if (!License.offering) Text(it, color = Ink.alert, fontSize = 12.sp) }
+            }
         }
         if (!model.sample) Part("Google account") {
             Words(if (model.development) "A development run, on the command line tool's sign-in." else "Signed in with your Google account.")
@@ -169,18 +185,6 @@ fun SettingsPage(model: AppModel, view: PortfolioView) {
                 } else {
                     Aside("Sign out", strong = false) { confirmingSignOut = true }
                 }
-            }
-        }
-        if (License.state is LicenseState.Trial || License.state == LicenseState.Expired) {
-            Part("Purchase") {
-                Words(if (License.readOnly) "Your free trial has ended. The app is read-only until it is unlocked with a one-time purchase."
-                      else "You are on the free trial. A one-time purchase unlocks the app for good, on every Android device on your Google account.")
-                Row(Modifier.offset(x = (-10).dp)) {
-                    QuietButton("Unlock Coffee Can", strong = true) { License.offering = true }
-                    QuietButton("Restore purchase") { License.restore() }
-                    QuietButton("Redeem a code") { License.redeemCode(context) }
-                }
-                License.problem?.let { if (!License.offering) Text(it, color = Ink.alert, fontSize = 12.sp) }
             }
         }
         Part("Help") {
