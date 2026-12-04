@@ -243,6 +243,9 @@ final class AppModel: ObservableObject {
         return base.appendingPathComponent("CoffeeCan/cache").path
     }
 
+    /// True while the import of a file has the page (the Mac only; Import.swift). COFFEECAN_SHOW=import opens on it.
+    @Published var importing = false
+
     // MARK: Launch and sign-in
 
     func start() {

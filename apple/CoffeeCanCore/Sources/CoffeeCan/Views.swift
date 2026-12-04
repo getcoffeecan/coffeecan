@@ -481,6 +481,8 @@ struct PortfolioScreen: View {
         .onChange(of: owner) { showingMenu = false }
         .onChange(of: model.spreadsheet?.id) { showingMenu = false }
         .onChange(of: model.overviewAsked) { section = .overview }
+        // Going to another page leaves the import of a file.
+        .onChange(of: section) { model.importing = false }
     }
 
     private var desk: some View {
@@ -573,7 +575,8 @@ struct PortfolioScreen: View {
             case "private": section = .privateFunds
             case "privatefund": editing = model.view?.holdings.first { $0.commitment != nil }.map(EditorTarget.existing)
             case "review": section = .review
-            case "settings", "import": section = .settings
+            case "settings": section = .settings
+            case "import": model.importing = true
             case "stock": editing = model.view?.holdings.first { $0.priceSource == "ticker" && $0.key != goldSymbol && $0.assetType == "Stocks" }.map(EditorTarget.existing)
             case "new": model.startNewSpreadsheet()
             case "switch": model.findSpreadsheet(alwaysChoose: true)
@@ -633,6 +636,16 @@ struct PortfolioScreen: View {
         }
     }
 
+    /// The import of a file, which has the page while it is open (the Mac only).
+    @ViewBuilder
+    private func importPage(_ whole: PortfolioView) -> some View {
+        #if os(macOS)
+        ImportView(view: whole) { model.importing = false }
+        #else
+        EmptyView()
+        #endif
+    }
+
     private var sectionPage: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
@@ -641,6 +654,9 @@ struct PortfolioScreen: View {
                 if let whole = model.view {
                     // Everything below shows one owner's part when one is picked.
                     let view = owner.map { scopeToOwner(view: whole, owner: $0) } ?? whole
+                    if model.importing {
+                        importPage(whole).padding(.top, pageTop)
+                    } else {
                     switch section {
                     // Redrawn when balances are hidden or shown.
                     case .overview: Group { content(view) }.id("\(model.hideBalances) \(model.usDates)")
@@ -658,6 +674,7 @@ struct PortfolioScreen: View {
                             showingAccounts = true
                         }
                         .padding(.top, pageTop)
+                    }
                     }
                 } else {
                     Group {
@@ -973,6 +990,15 @@ struct TopBar: View {
                 .overlay(Capsule().strokeBorder(Ink.line, lineWidth: 1))
                 .help("This spreadsheet is shared with you to view. Its owner can make you an editor in Google Sheets.")
         } else {
+            #if os(macOS)
+            // Beside Add (Isaac, 2026-12-04: it should be where it is seen): a whole account at a time, from a file.
+            if !Device.phone, !model.importing {
+                Button("Import") { model.importing = true }
+                    .buttonStyle(QuietButtonStyle(tint: Ink.text))
+                    .disabled(model.view == nil)
+                    .help("Bring an account up to date from a file your bank or broker lets you download")
+            }
+            #endif
             Button("Add", action: add)
                 .buttonStyle(PrimaryButtonStyle())
                 .disabled(model.view == nil)
@@ -1222,22 +1248,8 @@ struct SettingsView: View {
     let manageAccounts: () -> Void
     @State private var confirmingSignOut = false
     @State private var appearance = Appearance.saved
-    /// The import of a file takes the page over while it is open (the Mac only).
-    @State private var importing = ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] == "import"
 
     var body: some View {
-        #if os(macOS)
-        if importing, let whole = model.view {
-            ImportView(view: whole) { importing = false }
-        } else {
-            settings
-        }
-        #else
-        settings
-        #endif
-    }
-
-    private var settings: some View {
         VStack(alignment: .leading, spacing: 34) {
             Eyebrow("Settings")
             part("Display") {
@@ -1368,7 +1380,7 @@ struct SettingsView: View {
                 part("Import") {
                     Text("Bring an account up to date from a file your bank or broker lets you download. You say once which column is what; every change is shown before it is made.")
                         .font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
-                    Button("Import from a CSV file") { importing = true }
+                    Button("Import from a CSV file") { model.importing = true }
                         .buttonStyle(QuietButtonStyle(tint: Ink.text)).padding(.leading, -10)
                 }
             }
