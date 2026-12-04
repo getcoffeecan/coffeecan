@@ -110,6 +110,9 @@ struct ImportView: View {
     }
     /// How many symbols are still to be asked about. Nothing is taken until all are.
     @State private var asking = 0
+    /// The changes still waiting for Google's word on their symbol: not listed until it comes (Isaac, 2026-12-05:
+    /// the whole list at once was distracting, and the line that said it was being asked was hard to find).
+    @State private var waiting: Set<Int> = []
     /// Goes up with every new list of changes, so that answers to an old one are dropped.
     @State private var round = 0
     @State private var progress = ""
@@ -1046,6 +1049,7 @@ struct ImportView: View {
         round += 1
         let this = round
         priced = [:]
+        waiting = []
         guard let extract else { return }
         let wanted: [(Int, String)] = proposals.indices.compactMap { index in
             guard proposals[index].change == .add, let at = proposals[index].position,
@@ -1063,6 +1067,7 @@ struct ImportView: View {
         }
         if let (symbol, google) = likely.first {
             asking = 1
+            waiting = Set(wanted.filter { answered[$0.1] == nil }.map(\.0))
             Task {
                 let found = try? await model.checkSymbol(google)
                 guard this == round else { return }
@@ -1090,6 +1095,7 @@ struct ImportView: View {
         }
         let toAsk = wanted.filter { answered[$0.1] == nil }
         asking = toAsk.count
+        waiting = Set(toAsk.map(\.0))
         guard !toAsk.isEmpty else { return }
         Task {
             for (index, symbol) in toAsk {
@@ -1110,6 +1116,7 @@ struct ImportView: View {
                     priced[index] = found.price != nil
                 }
                 asking -= 1
+                waiting.remove(index)
             }
         }
     }
@@ -1125,9 +1132,14 @@ struct ImportView: View {
                  ? "The file and the app agree: there is nothing to change in \(accountName)."
                  : "This is what taking the file would change in \(accountName). Untick what you do not want. What takes something away is never ticked for you.")
                 .font(.body14).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+            if !waiting.isEmpty {
+                // Said where the list is, and each holding joins the list as Google answers for it.
+                Text("Checking symbols with Google: \(waiting.count) to go. Each holding appears here once it is checked.")
+                    .font(.ui(size: 14, weight: .medium)).foregroundStyle(Ink.text)
+            }
             VStack(alignment: .leading, spacing: 0) {
                 Hairline()
-                ForEach(changes, id: \.self) { index in
+                ForEach(changes.filter { !waiting.contains($0) }, id: \.self) { index in
                     row(index)
                     Hairline()
                 }
@@ -1135,8 +1147,9 @@ struct ImportView: View {
             if same > 0 {
                 Text("\(same) the same in both.").font(.body13).foregroundStyle(Ink.muted)
             }
-            if !forLots { undatedBox }
-            notes(extract?.notes ?? [])
+            // What is asked about the whole list waits until the list is whole.
+            if !forLots, waiting.isEmpty { undatedBox }
+            if waiting.isEmpty { notes(extract?.notes ?? []) }
             leftOut(extract?.skipped ?? [])
             HStack(spacing: 8) {
                 Button("Back") { stage = .columns }.buttonStyle(QuietButtonStyle())
