@@ -727,11 +727,12 @@ struct ImportView: View {
                 .font(.ui(size: 17, weight: .medium)).foregroundStyle(Ink.text)
             Text("The next file with the same columns for this account will be read the same way.")
                 .font(.body13).foregroundStyle(Ink.muted)
-            if mapping?.kind == .holdings, mapping?.columns.contains(where: { $0.field == .symbol || $0.field == .name }) == true {
-                // After the positions: their lots, where the broker gives those a file to each holding.
-                Text("Does your broker give each holding's lots as a file of its own? Give them all together and each holding gets its lots, with their days and costs.")
+            if mapping?.kind == .holdings, mapping?.columns.contains(where: { $0.field == .symbol || $0.field == .name }) == true,
+               mapping?.columns.contains(where: { $0.field == .purchaseDate }) == false {
+                // After positions that came without their days: the lots, where the broker gives those a file to each holding.
+                Text("For returns that count from the day each lot was bought, and gains worked out lot by lot, add each holding's lot details as well: this file had no dates of purchase. Brokers often give them as a separate export for each holding; give those files all together.")
                     .font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 620, alignment: .leading)
-                Button("Add the lots from files") { again() }.buttonStyle(QuietButtonStyle(tint: Ink.text)).padding(.leading, -10)
+                Button("Add the lot details from files") { again() }.buttonStyle(QuietButtonStyle(tint: Ink.text)).padding(.leading, -10)
             }
             Button("Done", action: close).buttonStyle(PrimaryButtonStyle())
         }
