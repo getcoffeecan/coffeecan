@@ -39,6 +39,9 @@ struct ImportView: View {
 
     private struct Attached {
         let name: String
+        var url: URL?
+        /// Its first lines, to know it by when its name and title do not say what it is of.
+        var preview: [String] = []
         var rows: [FileRow]
         /// Why it is not used, or what it gave, in a line.
         var note = ""
@@ -558,27 +561,51 @@ struct ImportView: View {
     /// Reads lot details files as they come, with no screen of columns: what the headings say, or a setup kept before.
     private func attach(_ urls: [URL]) {
         for url in urls.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
-            let name = url.lastPathComponent
-            attached.removeAll { $0.name == name }
-            guard let data = try? Data(contentsOf: url), data.count < 20_000_000 else {
-                attached.append(Attached(name: name, rows: [], note: "could not be opened"))
-                continue
-            }
-            let table = importRead(bytes: data)
-            var mapping = importSetupFor(kept: view.importSetups, account: accountName, table: table) ?? importSuggest(table: table)
-            let named = mapping.columns.contains { $0.field == .symbol || $0.field == .name }
-            if !named, mapping.subject == nil { mapping.subject = symbol(in: url) }
-            let read = importExtract(table: table, mapping: mapping)
-            if let trouble = read.problems.first {
-                attached.append(Attached(name: name, rows: [], note: !named && mapping.subject == nil
-                                         ? "does not say which holding it is of: begin its name with the symbol" : trouble))
-            } else if read.positions.contains(where: { $0.bought == nil }) {
-                attached.append(Attached(name: name, rows: [], note: "has no dates of purchase, so it is not lot details"))
-            } else {
-                attached.append(Attached(name: name, rows: read.positions))
-            }
+            attached.removeAll { $0.name == url.lastPathComponent }
+            attached.append(read(url, as: nil))
         }
         settleChanges()
+    }
+
+    /// One lot details file read. `symbol` says which holding it is of, when the user has; else its title or name does.
+    private func read(_ url: URL, as symbol: String?) -> Attached {
+        let name = url.lastPathComponent
+        guard let data = try? Data(contentsOf: url), data.count < 20_000_000 else {
+            return Attached(name: name, url: url, rows: [], note: "could not be opened")
+        }
+        let table = importRead(bytes: data)
+        let preview = table.rows.filter { !$0.isEmpty }.prefix(4).map { $0.joined(separator: "   ") }
+        var mapping = importSetupFor(kept: view.importSetups, account: accountName, table: table) ?? importSuggest(table: table)
+        let named = mapping.columns.contains { $0.field == .symbol || $0.field == .name }
+        if !named {
+            mapping.subject = symbol ?? mapping.subject ?? self.symbol(in: url)
+        }
+        let found = importExtract(table: table, mapping: mapping)
+        if let trouble = found.problems.first {
+            return Attached(name: name, url: url, preview: preview, rows: [],
+                            note: !named && mapping.subject == nil ? "does not say which holding it is of" : trouble)
+        }
+        if found.positions.contains(where: { $0.bought == nil }) {
+            return Attached(name: name, url: url, preview: preview, rows: [], note: "has no dates of purchase, so it is not lot details")
+        }
+        return Attached(name: name, url: url, preview: preview, rows: found.positions)
+    }
+
+    /// The user says which holding a file is the lots of.
+    private func assign(_ index: Int, to symbol: String) {
+        guard attached.indices.contains(index), let url = attached[index].url else { return }
+        attached[index] = read(url, as: symbol)
+        settleChanges()
+    }
+
+    /// The positions that have no lot details yet: what a file not placed could be the lots of.
+    private var unplaced: [String] {
+        let placed = Set(extract?.positions.filter { $0.bought != nil }.map(\.symbol) ?? [])
+        var seen = Set<String>()
+        return (base?.positions ?? [])
+            .filter { $0.quantity != nil && !$0.symbol.isEmpty && !placed.contains($0.symbol) }
+            .map(\.symbol)
+            .filter { seen.insert($0).inserted }
     }
 
     /// On the list of changes, under it: where to give lot details, and what each file given came to.
@@ -616,11 +643,31 @@ struct ImportView: View {
             }
             ForEach(attached.indices, id: \.self) { index in
                 let file = attached[index]
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(file.name).font(.ui(size: 12, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
-                    Text(file.note).font(.ui(size: 12)).foregroundStyle(file.used ? Ink.muted : Ink.alert)
-                        .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(file.name).font(.ui(size: 12, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
+                        Text(file.note).font(.ui(size: 12)).foregroundStyle(file.used ? Ink.muted : Ink.alert)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if !file.used, file.url != nil, !file.preview.isEmpty {
+                        // Not placed: its first lines to know it by, and the holdings it could be the lots of.
+                        VStack(alignment: .leading, spacing: 2) {
+                            ForEach(Array(file.preview.enumerated()), id: \.offset) { _, line in
+                                Text(line).font(.ui(size: 11, design: .monospaced)).foregroundStyle(Ink.faint).lineLimit(1)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text("It is the lots of").font(.ui(size: 12)).foregroundStyle(Ink.muted)
+                            Flow(spacing: 5) {
+                                ForEach(unplaced, id: \.self) { symbol in
+                                    Chip(title: symbol, selected: false) { assign(index, to: symbol) }
+                                }
+                            }
+                        }
+                    }
                 }
+                .padding(.top, 2)
             }
         }
     }
