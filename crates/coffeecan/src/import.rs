@@ -1062,6 +1062,25 @@ pub struct ImportExtract {
     #[serde(default)]
     #[cfg_attr(feature = "ffi", uniffi(default = []))]
     pub notes: Vec<String>,
+    /// Dividends, interest and the like that the transactions list.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default = []))]
+    pub payments: Vec<Paid>,
+}
+
+/// A payment received, as a file of transactions lists it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct Paid {
+    pub line: u32,
+    /// Upper case; empty for interest on the account's cash.
+    pub symbol: String,
+    /// `YYYY-MM-DD`.
+    pub date: String,
+    /// What arrived, after any tax the file lists as withheld from it.
+    pub amount: f64,
+    /// `Dividend`, `Interest` or `Capital gain`.
+    pub kind: String,
 }
 
 /// Reads the table's rows as the mapping says.
@@ -1316,6 +1335,12 @@ pub struct Trade {
     pub price: Option<f64>,
     pub currency: Option<String>,
     pub asset_type: String,
+    /// Moved in or out with no money for it (a transfer, shares journaled
+    /// in). What comes in this way has no day of purchase and no cost: it
+    /// was bought somewhere else.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default = false))]
+    pub moved: bool,
 }
 
 /// Reads a table's rows as purchases and sales. A table of transactions
@@ -1386,7 +1411,21 @@ pub fn trades(table: &ImportTable, mapping: &ImportMapping) -> (Vec<Trade>, Vec<
         let says = |words: &[&str]| words.iter().any(|w| action.contains(w));
         let sold = says(&["sell", "sold", "sale", "redeem", "redemption"]);
         let bought = says(&["buy", "bought", "purchase", "reinvest", "acquire"]);
-        if !lots && !action.is_empty() && !sold && !bought {
+        // Shares moved in or out with no money for them (a transfer to
+        // another account, shares journaled in, a change of name): which
+        // way is the sign of the quantity.
+        let moved = !sold
+            && !bought
+            && says(&[
+                "journal",
+                "transfer",
+                "name change",
+                "deliver",
+                "receiv",
+                "exchange",
+                "conversion",
+            ]);
+        if !lots && !action.is_empty() && !sold && !bought && !moved {
             skip(&format!(
                 "not a purchase or a sale ({})",
                 cell(row, ImportField::Action)
@@ -1428,6 +1467,10 @@ pub fn trades(table: &ImportTable, mapping: &ImportMapping) -> (Vec<Trade>, Vec<
         // share priced in pounds): the price is what it cost, in its own.
         let at_price = price.map(|p| p.abs() * quantity.abs()).filter(|v| *v > 0.0);
         let cost = match (cost, at_price) {
+            // A bond's price is for a hundred of face: its money is right.
+            (Some(cost), Some(at_price)) if (at_price / cost / 100.0 - 1.0).abs() <= 0.05 => {
+                Some(cost)
+            }
             (Some(cost), Some(at_price)) if (cost / at_price - 1.0).abs() > 0.05 => Some(at_price),
             (cost, _) => cost,
         };
@@ -1440,12 +1483,19 @@ pub fn trades(table: &ImportTable, mapping: &ImportMapping) -> (Vec<Trade>, Vec<
             name: cell(row, ImportField::Name),
             date: day,
             quantity,
-            amount: if quantity > 0.0 { cost } else { proceeds },
+            amount: if moved {
+                None
+            } else if quantity > 0.0 {
+                cost
+            } else {
+                proceeds
+            },
             price,
             currency: Some(cell(row, ImportField::Currency).to_uppercase())
                 .filter(|c| c.len() == 3 && c.bytes().all(|b| b.is_ascii_alphabetic()))
                 .or(mapping.currency.clone()),
             asset_type: kind,
+            moved,
         });
     }
     (out, skipped)
@@ -1485,7 +1535,7 @@ pub fn open_lots(trades: &[Trade]) -> std::collections::BTreeMap<String, Vec<Ope
         let lots = out.entry(trade.symbol.clone()).or_default();
         if trade.quantity > 0.0 {
             lots.push(OpenLot {
-                date: trade.date.clone(),
+                date: trade.date.clone().filter(|_| !trade.moved),
                 quantity: trade.quantity,
                 cost: trade.amount,
             });
@@ -2007,6 +2057,7 @@ pub fn assemble(
     let mut all: Vec<Trade> = Vec::new();
     let mut skipped: Vec<SkippedRow> = Vec::new();
     let mut problems: Vec<String> = Vec::new();
+    let mut paid: Vec<Paid> = Vec::new();
     for ImportActivity { table, mapping } in activity {
         let missing = mapping.missing();
         if mapping.kind == ImportKind::Balance || !missing.is_empty() {
@@ -2018,6 +2069,7 @@ pub fn assemble(
             );
             continue;
         }
+        paid.extend(payments(table, mapping));
         let (found, left) = trades(table, mapping);
         // Each file's rows keep their place among the others'.
         let base = all.len() as u32 * 100_000;
@@ -2042,6 +2094,7 @@ pub fn assemble(
         ));
     }
     out.problems.extend(problems);
+    out.payments = paid;
     out
 }
 
@@ -2226,6 +2279,251 @@ pub fn merge(
     };
     keep_better(view, account, &mut out);
     out
+}
+
+// MARK: Income in the transactions
+
+/// The payments a table of transactions lists: rows whose action says
+/// dividend, interest, distribution, coupon or capital gain, with money
+/// coming in. A row of tax withheld on the same day from the same thing is
+/// taken off its payment. Interest paid out (on a margin loan) is no income.
+pub fn payments(table: &ImportTable, mapping: &ImportMapping) -> Vec<Paid> {
+    if mapping.kind != ImportKind::Activity || mapping.column(ImportField::Action).is_none() {
+        return Vec::new();
+    }
+    let cell = |row: &Vec<String>, field: ImportField| -> String {
+        mapping
+            .column(field)
+            .and_then(|c| row.get(c))
+            .map(|c| c.trim().to_string())
+            .unwrap_or_default()
+    };
+    let mut out: Vec<Paid> = Vec::new();
+    let mut taxes: Vec<(String, String, f64)> = Vec::new();
+    for (line, row) in data_rows(table, mapping.header) {
+        let action = cell(row, ImportField::Action).to_lowercase();
+        let says = |words: &[&str]| words.iter().any(|w| action.contains(w));
+        let Some(amount) = number(&cell(row, ImportField::Amount), mapping.decimal_comma) else {
+            continue;
+        };
+        let Some(day) = date(&cell(row, ImportField::Date), mapping.day_first).map(dates::iso)
+        else {
+            continue;
+        };
+        let symbol = normalize_key(&cell(row, ImportField::Symbol));
+        if says(&["tax", "withh"]) {
+            taxes.push((symbol, day, amount.abs()));
+            continue;
+        }
+        // "Reinvest Shares" is the purchase; "Reinvest Dividend" the payment.
+        if says(&["reinvest shares", "buy", "sell", "sold", "bought"]) || amount <= 0.0 {
+            continue;
+        }
+        let kind = if says(&["cap gain", "capital gain"]) {
+            "Capital gain"
+        } else if says(&["dividend", "distribution"]) {
+            "Dividend"
+        } else if says(&["interest", "coupon"]) {
+            "Interest"
+        } else {
+            continue;
+        };
+        out.push(Paid {
+            line,
+            symbol,
+            date: day,
+            amount,
+            kind: kind.to_string(),
+        });
+    }
+    for (symbol, day, tax) in taxes {
+        if let Some(paid) = out
+            .iter_mut()
+            .find(|p| p.symbol == symbol && p.date == day && p.amount > tax)
+        {
+            paid.amount -= tax;
+        }
+    }
+    out
+}
+
+/// What the transactions' payments would add to one holding.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct ImportIncome {
+    pub holding_id: String,
+    pub title: String,
+    /// Every payment of the holding once these are added: what is recorded
+    /// already and the new ones, ready to be saved.
+    pub payments: Vec<crate::valuation::Distribution>,
+    /// How many of them are new, and what they come to.
+    pub added: u32,
+    pub total: f64,
+    /// What one unit pays over a year, worked out from the last year's
+    /// dividends, where the holding has no estimate of its own yet.
+    pub dividend: Option<f64>,
+    /// The months those dividends came in; empty for every month.
+    pub pay_months: Vec<u32>,
+}
+
+/// The payments of an import, holding by holding, and how many could not be
+/// placed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct ImportIncomeFound {
+    pub holdings: Vec<ImportIncome>,
+    /// Payments for something the app does not hold (sold since, or not
+    /// taken in), or interest with nowhere to go.
+    pub left_out: u32,
+}
+
+/// Fits the payments the transactions list to the app's holdings. One the
+/// app has already (the same day and amount) is not added again. Interest
+/// with no symbol goes to the account's cash, where the account has just one
+/// holding of cash. Where a holding has no estimate of its income and the
+/// payments cover most of a year, what one unit pays in a year is worked out
+/// from the last twelve months of dividends, leaving out any that stands
+/// far above the others (a special dividend), over what is held now.
+pub fn income(view: &PortfolioView, account: &str, extract: &ImportExtract) -> ImportIncomeFound {
+    let here = |h: &&HoldingView| {
+        h.lots
+            .iter()
+            .any(|l| l.account.trim().eq_ignore_ascii_case(account.trim()))
+    };
+    let cash: Vec<&HoldingView> = view
+        .holdings
+        .iter()
+        .filter(here)
+        .filter(|h| h.asset_type.eq_ignore_ascii_case("cash") && !h.debt)
+        .collect();
+    // What the file calls it, and what the app keeps it under where a row of
+    // the import says (a symbol put right for Google).
+    let known_as = |symbol: &str| -> Vec<String> {
+        let mut names = vec![symbol.to_string()];
+        names.extend(
+            extract
+                .positions
+                .iter()
+                .filter(|row| row.label == symbol || row.symbol == symbol)
+                .flat_map(|row| [Some(row.symbol.clone()), row.google.clone()])
+                .flatten(),
+        );
+        names
+    };
+    let holding_of = |paid: &Paid| -> Option<&HoldingView> {
+        if paid.symbol.is_empty() {
+            return (cash.len() == 1).then(|| cash[0]);
+        }
+        let names = known_as(&paid.symbol);
+        let same = |h: &&HoldingView| names.iter().any(|n| normalize_key(&h.key) == *n);
+        let near = |h: &&HoldingView| names.iter().any(|n| bare(&h.key) == bare(n));
+        view.holdings
+            .iter()
+            .filter(here)
+            .find(same)
+            .or_else(|| view.holdings.iter().filter(here).find(near))
+    };
+    let mut found: Vec<ImportIncome> = Vec::new();
+    let mut left_out = 0;
+    for paid in &extract.payments {
+        let Some(holding) = holding_of(paid) else {
+            left_out += 1;
+            continue;
+        };
+        let at = match found.iter().position(|f| f.holding_id == holding.id) {
+            Some(at) => at,
+            None => {
+                found.push(ImportIncome {
+                    holding_id: holding.id.clone(),
+                    title: if holding.name.is_empty() {
+                        holding.key.clone()
+                    } else {
+                        holding.name.clone()
+                    },
+                    payments: holding.distributions.clone(),
+                    added: 0,
+                    total: 0.0,
+                    dividend: None,
+                    pay_months: Vec::new(),
+                });
+                found.len() - 1
+            }
+        };
+        let entry = &mut found[at];
+        let there = entry
+            .payments
+            .iter()
+            .any(|d| d.date == paid.date && (d.amount - paid.amount).abs() < 0.005);
+        if there {
+            continue;
+        }
+        entry.payments.push(crate::valuation::Distribution {
+            date: paid.date.clone(),
+            amount: paid.amount,
+            kind: paid.kind.clone(),
+            note: account.to_string(),
+        });
+        entry.added += 1;
+        entry.total += paid.amount;
+    }
+    found.retain(|f| f.added > 0);
+    for entry in &mut found {
+        entry.payments.sort_by(|a, b| a.date.cmp(&b.date));
+        let Some(holding) = view.holdings.iter().find(|h| h.id == entry.holding_id) else {
+            continue;
+        };
+        let estimated = holding.dividend.is_some()
+            || holding.yield_pct.is_some()
+            || holding.income_monthly.is_some()
+            || holding.bond.is_some();
+        if estimated || holding.quantity <= 0.0 || holding.price_source.as_deref() != Some("ticker")
+        {
+            continue;
+        }
+        let dividends: Vec<(i64, f64)> = entry
+            .payments
+            .iter()
+            .filter(|d| d.kind.eq_ignore_ascii_case("dividend"))
+            .filter_map(|d| Some((dates::parse_iso(&d.date)?, d.amount)))
+            .collect();
+        let (Some(first), Some(last)) = (
+            dividends.iter().map(|d| d.0).min(),
+            dividends.iter().map(|d| d.0).max(),
+        ) else {
+            continue;
+        };
+        // Most of a year of them, or there is no saying what a year pays.
+        if last - first < 240 {
+            continue;
+        }
+        let mut year: Vec<(i64, f64)> = dividends
+            .iter()
+            .filter(|d| d.0 > last - 365)
+            .copied()
+            .collect();
+        let mut sizes: Vec<f64> = year.iter().map(|d| d.1).collect();
+        sizes.sort_by(|a, b| a.total_cmp(b));
+        let median = sizes[sizes.len() / 2];
+        year.retain(|d| d.1 <= median * 3.0);
+        let paid: f64 = year.iter().map(|d| d.1).sum();
+        if paid <= 0.0 {
+            continue;
+        }
+        entry.dividend = Some((paid / holding.quantity * 10_000.0).round() / 10_000.0);
+        let mut months: Vec<u32> = year
+            .iter()
+            .filter_map(|d| dates::iso(d.0).get(5..7)?.parse().ok())
+            .collect();
+        months.sort_unstable();
+        months.dedup();
+        if months.len() < 12 {
+            entry.pay_months = months;
+        }
+    }
+    ImportIncomeFound {
+        holdings: found,
+        left_out,
+    }
 }
 
 // MARK: What would change
@@ -4321,6 +4619,74 @@ Financial Instrument Information,Data,Stocks,ABCl,SOME LONDON COMPANY,2,GB000,AB
         // Into an account that has nothing, what the transactions leave is offered as new.
         let fresh = merge(&app, "Another", None, &one, &[]);
         assert!((fresh.positions[0].quantity.unwrap() - 20.5).abs() < 1e-9);
+
+        // Shares transferred out are no longer held; shares journaled in are, with no day or cost.
+        let moves = read(
+            "Date,Action,Symbol,Description,Quantity,Price,Fees & Comm,Amount\n\
+09/15/2026,Security Transfer,91282CAA1,US TREASURY BILL,\"-5,000\",,,\n\
+08/20/2026,Journaled Shares,KO,COCA COLA CO,12,,,\n\
+07/25/2026,Buy,91282CAA1,US TREASURY BILL,\"5,000\",$98.00,,\"-$4,900.00\"\n"
+                .as_bytes(),
+        );
+        let (moved, _) = trades(&moves, &suggest(&moves));
+        assert_eq!(moved.len(), 3);
+        let left = open_lots(&moved);
+        // Priced for a hundred of face: what it cost is the money of the row.
+        assert_eq!(
+            moved.iter().find(|t| t.quantity == 5000.0).unwrap().amount,
+            Some(4900.0)
+        );
+        assert!(!left.contains_key("91282CAA1"));
+        assert_eq!(
+            (
+                left["KO"][0].date.clone(),
+                left["KO"][0].quantity,
+                left["KO"][0].cost
+            ),
+            (None, 12.0, None)
+        );
+
+        // Dividends and interest in the transactions become payments of the holdings the app has.
+        let paying = read(
+            "Date,Action,Symbol,Description,Quantity,Price,Fees & Comm,Amount\n\
+11/20/2026,Qualified Dividend,VTI,VANGUARD,,,,$90.00\n\
+11/20/2026,Foreign Tax Paid,VTI,VANGUARD,,,,-$5.00\n\
+08/20/2026,Qualified Dividend,VTI,VANGUARD,,,,$80.00\n\
+05/20/2026,Qualified Dividend,VTI,VANGUARD,,,,$80.00\n\
+02/20/2026,Qualified Dividend,VTI,VANGUARD,,,,$75.00\n\
+02/25/2026,Special Dividend,VTI,VANGUARD,,,,$900.00\n\
+10/30/2026,Credit Interest,,SCHWAB1 INT,,,,$1.25\n\
+10/30/2026,Margin Interest,,DEBIT,,,,-$3.00\n\
+09/15/2026,Cash Dividend,GONE,SOLD SINCE,,,,$7.00\n\
+06/01/2026,Buy,VTI,VANGUARD,30,$290.00,,\"-$8,700.00\"\n"
+                .as_bytes(),
+        );
+        let with_income = [ImportActivity {
+            mapping: suggest(&paying),
+            table: paying,
+        }];
+        let holds = view(serde_json::json!([
+            {"id": "h1", "key": "VTI", "name": "", "reviewed": null, "price_source": "ticker", "quantity": 100.0,
+             "dividend": null, "yield_pct": null, "income_monthly": null, "bond": null, "asset_type": "Stocks", "debt": false,
+             "distributions": [{"date": "2026-05-20", "amount": 80.0, "kind": "Dividend", "note": ""}],
+             "lots": [{"id": "l1", "quantity": 100.0, "purchase_date": null, "cost_basis": 25000.0, "account": "Schwab"}]},
+        ]));
+        let read_in = merge(&holds, "Schwab", None, &with_income, &[]);
+        assert_eq!(read_in.payments.len(), 7);
+        let got = income(&holds, "Schwab", &read_in);
+        // The one sold since and the interest with no cash holding to go to are left out.
+        assert_eq!(got.left_out, 2);
+        let vti = &got.holdings[0];
+        // May's is there already; November's is what arrived after the tax.
+        assert_eq!((vti.added, vti.total), (4, 85.0 + 80.0 + 75.0 + 900.0));
+        assert_eq!(vti.payments.len(), 5);
+        // A year's dividends over what is held, the special one left out of the estimate.
+        assert_eq!(vti.dividend, Some((85.0 + 80.0 + 80.0 + 75.0) / 100.0));
+        assert_eq!(vti.pay_months, vec![2, 5, 8, 11]);
+        // Importing again adds nothing.
+        let mut after = holds.clone();
+        after.holdings[0].distributions = vti.payments.clone();
+        assert!(income(&after, "Schwab", &read_in).holdings.is_empty());
 
         // A file given as transactions is read as transactions, whatever its headings.
         assert_eq!(

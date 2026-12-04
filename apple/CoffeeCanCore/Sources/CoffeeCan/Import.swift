@@ -118,6 +118,10 @@ struct ImportView: View {
     @State private var progress = ""
     @State private var problem: String?
     @State private var taken = 0
+    /// Whether the dividends and interest in the transactions are recorded too, and what was: payments, the
+    /// holdings they went to, and those with nowhere to go.
+    @State private var withIncome = true
+    @State private var recorded = (payments: 0, holdings: 0, leftOut: 0)
     @State private var dropping = false
     @State private var droppingActivity = false
     /// The positions file, when one was given, and what it is called.
@@ -506,6 +510,35 @@ struct ImportView: View {
                 // By their place in the list: two files may each leave out their row 6.
                 ForEach(Array(skipped.enumerated()), id: \.offset) { _, row in
                     Text("Row \(row.line), \(row.reason): \(row.text)").font(.ui(size: 12)).foregroundStyle(Ink.faint).lineLimit(1)
+                }
+            }
+        }
+    }
+
+    /// The dividends and interest the transactions list (Isaac, 2026-12-05: so that they need not be typed), as
+    /// one thing to take or leave. They are recorded once the changes are in, so that a holding new in this
+    /// import can have its own.
+    @ViewBuilder
+    private var incomeBox: some View {
+        let paid = extract?.payments ?? []
+        if !paid.isEmpty {
+            HStack(alignment: .top, spacing: 12) {
+                Button { withIncome.toggle() } label: {
+                    RoundedRectangle(cornerRadius: 4)
+                        .fill(withIncome ? Ink.text : .clear)
+                        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(withIncome ? Ink.text : Ink.muted, lineWidth: 1.2))
+                        .overlay(Image(systemName: "checkmark").font(.ui(size: 9, weight: .bold)).foregroundStyle(Ink.background).opacity(withIncome ? 1 : 0))
+                        .frame(width: 16, height: 16)
+                        .padding(.top, 2)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                VStack(alignment: .leading, spacing: 5) {
+                    let held = Set(paid.map(\.symbol)).count
+                    Text("Income: \(paid.count) payment\(paid.count == 1 ? "" : "s") of dividends and interest, \(Format.money(paid.map(\.amount).reduce(0, +))) in all")
+                        .font(.ui(size: 14, weight: .medium)).foregroundStyle(Ink.text)
+                    Text("From \(held) holding\(held == 1 ? "" : "s"). Recorded on the holdings this account has; one already recorded is not added twice.")
+                        .font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 620, alignment: .leading)
                 }
             }
         }
@@ -1162,12 +1195,16 @@ struct ImportView: View {
             // What is asked about the whole list waits until the list is whole.
             if !forLots, waiting.isEmpty { undatedBox }
             if waiting.isEmpty { notes(extract?.notes ?? []) }
+            if waiting.isEmpty { incomeBox }
             leftOut(extract?.skipped ?? [])
             HStack(spacing: 8) {
                 Button("Back") { stage = .columns }.buttonStyle(QuietButtonStyle())
-                Button(asking > 0 ? "Checking symbols" : ticked.isEmpty ? "Nothing to take" : "Take \(ticked.count) change\(ticked.count == 1 ? "" : "s")") { take() }
+                let paying = withIncome ? (extract?.payments.count ?? 0) : 0
+                Button(asking > 0 ? "Checking symbols"
+                       : !ticked.isEmpty ? "Take \(ticked.count) change\(ticked.count == 1 ? "" : "s")"
+                       : paying > 0 ? "Record the income" : "Nothing to take") { take() }
                     .buttonStyle(PrimaryButtonStyle())
-                    .disabled(ticked.isEmpty || asking > 0)
+                    .disabled((ticked.isEmpty && paying == 0) || asking > 0)
                 if changes.isEmpty {
                     Button("Keep this setup and finish") { finish() }.buttonStyle(QuietButtonStyle(tint: Ink.text))
                 }
@@ -1542,6 +1579,29 @@ struct ImportView: View {
                             try await Task.sleep(for: .seconds(Self.pace))
                         }
                     }
+                    // The income, against the portfolio as the changes left it.
+                    if withIncome, !extract.payments.isEmpty {
+                        try await model.reread()
+                        if let now = model.view {
+                            let found = importIncome(view: now, account: name, extract: extract)
+                            recorded.leftOut = Int(found.leftOut)
+                            for (done, income) in found.holdings.enumerated() {
+                                try await Task.sleep(for: .seconds(Self.pace))
+                                try await patiently("Income, \(done + 1) of \(found.holdings.count): \(income.title)") { _ in
+                                    // The whole list of the holding's payments is written: doing it twice changes nothing.
+                                    try await model.saveDistributions(holdingId: income.holdingId, payments: income.payments)
+                                    if let dividend = income.dividend {
+                                        var changes = HoldingChanges()
+                                        changes.dividend = dividend
+                                        changes.payMonths = income.payMonths
+                                        try await model.saveHolding(id: income.holdingId, changes: changes, lotEdits: [], newLots: [], deleted: [])
+                                    }
+                                }
+                                recorded.payments += Int(income.added)
+                                recorded.holdings += 1
+                            }
+                        }
+                    }
                     try await patiently("Keeping this setup for next time") { _ in try await keepSetup() }
                 }
                 stage = .done
@@ -1641,6 +1701,11 @@ struct ImportView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text(taken == 0 ? "Nothing was changed." : "\(taken) change\(taken == 1 ? "" : "s") made in \(accountName).")
                 .font(.ui(size: 17, weight: .medium)).foregroundStyle(Ink.text)
+            if recorded.payments > 0 || recorded.leftOut > 0 {
+                Text("\(recorded.payments) payment\(recorded.payments == 1 ? "" : "s") of income recorded for \(recorded.holdings) holding\(recorded.holdings == 1 ? "" : "s")."
+                     + (recorded.leftOut > 0 ? " \(recorded.leftOut) left out: for something this account does not hold in the app, or interest with no one cash holding to go to." : ""))
+                    .font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 620, alignment: .leading)
+            }
             Text("The next file with the same columns for this account will be read the same way.")
                 .font(.body13).foregroundStyle(Ink.muted)
             if mapping?.kind == .holdings, mapping?.columns.contains(where: { $0.field == .symbol || $0.field == .name }) == true,
@@ -1687,6 +1752,8 @@ struct ImportView: View {
         symbolNote = [:]
         assetTypes = [:]
         taken = 0
+        withIncome = true
+        recorded = (0, 0, 0)
         problem = nil
         stage = .file
     }

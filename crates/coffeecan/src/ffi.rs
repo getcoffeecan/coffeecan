@@ -554,6 +554,16 @@ pub fn import_suggest_as(
     crate::import::suggest_as(&table, Some(kind))
 }
 
+/// The payments the transactions list, fitted to the app's holdings.
+#[uniffi::export]
+pub fn import_income(
+    view: PortfolioView,
+    account: String,
+    extract: crate::import::ImportExtract,
+) -> crate::import::ImportIncomeFound {
+    crate::import::income(&view, &account, &extract)
+}
+
 /// The kind of holding a row of a file most likely is.
 #[uniffi::export]
 pub fn import_preset(row: crate::import::FileRow) -> crate::import::ImportPreset {
