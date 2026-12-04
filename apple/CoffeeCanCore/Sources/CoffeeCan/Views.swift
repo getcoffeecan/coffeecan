@@ -401,6 +401,8 @@ struct PortfolioScreen: View {
     @EnvironmentObject private var model: AppModel
     /// Remembered between launches.
     @AppStorage("overviewGrouping") private var grouping = Grouping.type
+    /// What is typed to find holdings by. While there is something, the holdings that match are listed, ungrouped.
+    @State private var search = ProcessInfo.processInfo.environment["COFFEECAN_SEARCH"] ?? ""
     @State private var expanded: Set<String> = []
     @State private var editing: EditorTarget?
     @State private var showingAccount = false
@@ -746,8 +748,20 @@ struct PortfolioScreen: View {
             }
         }
 
-        GroupBy(options: Grouping.allCases.map { ($0, $0.rawValue) }, selection: $grouping)
-            .padding(.top, Device.phone ? 30 : 40)
+        if Device.phone {
+            VStack(alignment: .leading, spacing: 12) {
+                SearchBox(text: $search)
+                GroupBy(options: Grouping.allCases.map { ($0, $0.rawValue) }, selection: $grouping)
+            }
+            .padding(.top, 30)
+        } else {
+            HStack(alignment: .top) {
+                GroupBy(options: Grouping.allCases.map { ($0, $0.rawValue) }, selection: $grouping)
+                Spacer()
+                SearchBox(text: $search)
+            }
+            .padding(.top, 40)
+        }
 
         if view.holdings.isEmpty {
             VStack(spacing: 14) {
@@ -866,16 +880,21 @@ struct PortfolioScreen: View {
                 .padding(.bottom, 10)
             }
             Hairline()
-            if grouping == .holding {
-                // Everything on its own row, in the order picked.
-                let all = sort.ordered(view.holdings.filter { $0.value != nil }.sorted { $0.name < $1.name },
+            let searching = !search.trimmingCharacters(in: .whitespaces).isEmpty
+            if grouping == .holding || searching {
+                // Everything on its own row, in the order picked; while searching, what matches.
+                let all = sort.ordered(view.holdings.filter { $0.value != nil && $0.matches(search) }.sorted { $0.name < $1.name },
                                        ascending: ascending, holdingFigure)
                 ForEach(all, id: \.id) { holding in
                     HoldingRow(holding: holding, among: view, indent: 0, today: showToday) { edit(holding.id) }
                     Hairline()
                 }
+                if all.isEmpty, searching {
+                    Text("Nothing matches \(search.trimmingCharacters(in: .whitespaces)).").font(.body13).foregroundStyle(Ink.muted)
+                        .padding(.vertical, 14).padding(.horizontal, Column.edge)
+                }
             }
-            ForEach(lines, id: \.label) { line in
+            ForEach(searching ? [] : lines, id: \.label) { line in
                 let key = "\(grouping.rawValue)/\(line.label)"
                 let isOpen = expanded.contains(key)
                 GroupRow(line: line, name: line.label.isEmpty ? grouping.unlabelled : line.label,

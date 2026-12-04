@@ -97,6 +97,8 @@ struct PerformanceView: View {
     @State private var sort = PerformanceColumn.value
     @State private var ascending = false
     @State private var expanded: Set<String> = []
+    /// What is typed to find holdings by: the page is then of the holdings that match, figures and chart too.
+    @State private var search = ProcessInfo.processInfo.environment["COFFEECAN_SEARCH"] ?? ""
     /// Holdings whose lots are shown, by group and holding.
     @State private var openLots: Set<String> = []
     /// On a phone: whether the columns to sort by are offered.
@@ -113,7 +115,8 @@ struct PerformanceView: View {
             })
         // Prices over time come from the whole history: they are the same
         // whoever owns the holding.
-        let result = performance(view: view, history: model.history, query: query)
+        let searching = !search.trimmingCharacters(in: .whitespaces).isEmpty
+        let result = performance(view: searching ? narrowed : view, history: model.history, query: query)
 
         VStack(alignment: .leading, spacing: 0) {
             if Device.phone {
@@ -282,7 +285,16 @@ struct PerformanceView: View {
         let withLots = lotKeys(result)
         let allOpen = !withLots.isEmpty && withLots.allSatisfy(openLots.contains)
         return VStack(alignment: .leading, spacing: 12) {
-            GroupBy(options: (Dimension.primary + [.holding]).map { ($0, $0.rawValue) }, selection: $by)
+            if Device.phone {
+                SearchBox(text: $search)
+                GroupBy(options: (Dimension.primary + [.holding]).map { ($0, $0.rawValue) }, selection: $by)
+            } else {
+                HStack(alignment: .top) {
+                    GroupBy(options: (Dimension.primary + [.holding]).map { ($0, $0.rawValue) }, selection: $by)
+                    Spacer()
+                    SearchBox(text: $search)
+                }
+            }
             FacetFilter(labels: Atom.labels(of: everything), facets: $facets, open: $filtering) {
                 if !withLots.isEmpty {
                     Button(allOpen ? "Hide lots" : "Show all lots") {
@@ -298,6 +310,13 @@ struct PerformanceView: View {
                 }
             }
         }
+    }
+
+    /// The portfolio with only the holdings that match what is typed.
+    private var narrowed: PortfolioView {
+        var some = view
+        some.holdings = view.holdings.filter { $0.matches(search) }
+        return some
     }
 
     // MARK: Table
@@ -358,7 +377,8 @@ struct PerformanceView: View {
             ForEach(groups, id: \.label) { group in
                 // Grouped by holding, a group is one holding: nothing to open.
                 let single = by == .holding
-                let isOpen = expanded.contains(group.label)
+                // While searching, the groups stand open on what was found.
+                let isOpen = expanded.contains(group.label) || !search.trimmingCharacters(in: .whitespaces).isEmpty
                 if single, let row = group.holdings.first {
                     let key = lotKey(group, row)
                     let lotsOpen = openLots.contains(key)

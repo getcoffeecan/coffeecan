@@ -289,6 +289,27 @@ struct Chip: View {
 }
 
 /// A row of text tabs; the selected one sits on a flat pill.
+/// A box to find holdings by: a name, a symbol, an account, an owner, a kind (Isaac, 2026-12-04: on the Overview
+/// and on Performance).
+struct SearchBox: View {
+    @Binding var text: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Field(label: "", text: $text, prompt: "Search holdings")
+            if !text.isEmpty {
+                Button { text = "" } label: {
+                    Image(systemName: "xmark").font(.ui(size: 10, weight: .bold)).foregroundStyle(Ink.muted)
+                        .frame(width: 24, height: 24).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Clear the search")
+            }
+        }
+        .frame(maxWidth: Device.phone ? .infinity : 260)
+    }
+}
+
 /// What the rows are grouped by: the choice made, and the others one tap away (Isaac, 2026-12-04: a row of seven
 /// was too long on a phone and need not be on show all the time; the same on every page and every device).
 struct GroupBy<Value: Hashable>: View {

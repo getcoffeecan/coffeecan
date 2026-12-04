@@ -177,6 +177,14 @@ fun GroupBy(options: List<String>, chosen: String, pick: (String) -> Unit) {
     }
 }
 
+/** Whether every word typed is somewhere in the holding: its name, symbol, kind, theme, accounts or owners. */
+fun uniffi.coffeecan.HoldingView.matches(search: String): Boolean {
+    val words = search.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    if (words.isEmpty()) return true
+    val own = (listOf(name, key, assetType, subtype, theme) + lots.flatMap { listOf(it.account, it.owner) }).joinToString(" ").lowercase()
+    return words.all { it in own }
+}
+
 /** One of a row of choices; the chosen one sits on a pill. */
 @Composable
 fun Pill(title: String, chosen: Boolean, action: () -> Unit) {

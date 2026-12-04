@@ -137,6 +137,7 @@ fun Overview(model: AppModel, view: PortfolioView) {
     var grouping by remember { mutableStateOf(model.remembered("grouping", "Asset type")) }
     var sort by remember { mutableStateOf(model.remembered("sort", "Value")) }
     var open by remember { mutableStateOf(setOf<String>()) }
+    var search by remember { mutableStateOf("") }
 
     Screen(model, "Overview") {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -190,6 +191,9 @@ fun Overview(model: AppModel, view: PortfolioView) {
             }
 
             Spacer(Modifier.height(18.dp))
+            // What is typed to find holdings by. While there is something, the holdings that match are listed, ungrouped.
+            Field("", search, "Search holdings") { search = it }
+            Spacer(Modifier.height(12.dp))
             GroupBy(Groupings, grouping) { name -> grouping = name; open = setOf(); model.remember("grouping", name) }
             Spacer(Modifier.height(10.dp))
             Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -202,11 +206,13 @@ fun Overview(model: AppModel, view: PortfolioView) {
             }
             Hairline()
 
-            if (grouping == "Holding") {
-                for (row in view.holdings.map(::entry).ordered(sort, { it.value }, { it.gain }, { it.today })) {
+            if (grouping == "Holding" || search.isNotBlank()) {
+                val found = view.holdings.filter { it.matches(search) }
+                for (row in found.map(::entry).ordered(sort, { it.value }, { it.gain }, { it.today })) {
                     HoldingRow(row, sort) { model.holding = row.holding.id }
                     Hairline()
                 }
+                if (found.isEmpty()) Text("Nothing matches ${search.trim()}.", color = Ink.muted, fontSize = 13.sp, modifier = Modifier.padding(vertical = 14.dp))
             } else {
                 for (line in lines(view, grouping).ordered(sort, { it.value }, { it.gain }, { it.dayChange })) {
                     val shown = line.label in open

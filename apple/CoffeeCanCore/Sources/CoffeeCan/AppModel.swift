@@ -840,3 +840,13 @@ func plainWords(_ error: Error) -> String {
     case .ViewOnly: return "This spreadsheet is shared with you to view. Ask its owner to make you an editor to change it."
     }
 }
+
+extension HoldingView {
+    /// Whether every word typed is somewhere in the holding: its name, symbol, kind, theme, accounts or owners.
+    func matches(_ search: String) -> Bool {
+        let words = search.lowercased().split(whereSeparator: \.isWhitespace)
+        guard !words.isEmpty else { return true }
+        let own = ([name, key, assetType, subtype, theme] + lots.flatMap { [$0.account, $0.owner] }).joined(separator: " ").lowercased()
+        return words.allSatisfy { own.contains($0) }
+    }
+}
