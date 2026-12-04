@@ -54,6 +54,12 @@ usage: coffeecan <command>
                                save the figures given, then print the tax estimate
   history                      log today's snapshot if needed and print the history
   mcp [percentages]            serve the current sheet to an AI assistant over stdin and stdout (development)
+  import FILE [account=NAME] [sheet=ID] [kind=holdings|balance] [header=N|none] [dayfirst=true|false]
+         [FIELD=COLUMN]...     read a bank's or broker's CSV and say what taking it would change. Changes nothing.
+                               Without account= only the file is read. COLUMN is a heading or a number from 1;
+                               FIELD is symbol, name, quantity, cost, unitcost, bought, price, value, currency,
+                               type, note, date or balance. With account=, sheet= names the spreadsheet (the
+                               current one otherwise), which is read and not written to.
   explain-day SPREADSHEET-ID [YYYY-MM-DD]
                                why a day of the history reads as it does: without a date, the days
                                net worth moved most; with one, what each holding added that day,
@@ -769,6 +775,185 @@ fn run(args: &[String]) -> Result<(), String> {
                 t.effective_pct.unwrap_or(0.0),
                 t.marginal_pct
             );
+            Ok(())
+        }
+        Some("import") => {
+            use coffeecan::import::{self, ColumnUse, ImportField, ImportKind};
+            let path = args
+                .get(1)
+                .ok_or("usage: coffeecan import FILE [account=NAME] ...")?;
+            let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+            let table = import::read(&bytes);
+            let mut mapping = import::suggest(&table);
+            let mut account = None;
+            let mut sheet = None;
+            for arg in &args[2..] {
+                let (key, value) = arg
+                    .split_once('=')
+                    .ok_or_else(|| format!("\"{arg}\" is not KEY=VALUE"))?;
+                let field = match key {
+                    "account" => {
+                        account = Some(value.to_string());
+                        continue;
+                    }
+                    "sheet" => {
+                        sheet = Some(value.to_string());
+                        continue;
+                    }
+                    "kind" => {
+                        mapping.kind = if value == "balance" {
+                            ImportKind::Balance
+                        } else {
+                            ImportKind::Holdings
+                        };
+                        mapping.columns.clear();
+                        continue;
+                    }
+                    "header" => {
+                        mapping.header = value.parse::<u32>().ok().map(|n| n.saturating_sub(1));
+                        mapping.headings = import::headings(&table, mapping.header);
+                        continue;
+                    }
+                    "dayfirst" => {
+                        mapping.day_first = Some(value == "true");
+                        continue;
+                    }
+                    "symbol" => ImportField::Symbol,
+                    "name" => ImportField::Name,
+                    "quantity" => ImportField::Quantity,
+                    "cost" => ImportField::Cost,
+                    "unitcost" => ImportField::UnitCost,
+                    "bought" => ImportField::PurchaseDate,
+                    "price" => ImportField::Price,
+                    "value" => ImportField::Value,
+                    "currency" => ImportField::Currency,
+                    "type" => ImportField::AssetType,
+                    "note" => ImportField::Note,
+                    "date" => ImportField::Date,
+                    "balance" => ImportField::Balance,
+                    other => return Err(format!("\"{other}\" is not a field")),
+                };
+                let column = match value.parse::<u32>() {
+                    Ok(n) if n >= 1 => n - 1,
+                    _ => mapping
+                        .headings
+                        .iter()
+                        .position(|h| h.eq_ignore_ascii_case(value.trim()))
+                        .ok_or_else(|| format!("the file has no column headed \"{value}\""))?
+                        as u32,
+                };
+                mapping
+                    .columns
+                    .retain(|c| c.field != field && c.column != column);
+                mapping.columns.push(ColumnUse { column, field });
+            }
+
+            println!(
+                "{} rows, {} columns. Headings on row {}. The file is of {}.",
+                table.rows.len(),
+                table.columns,
+                mapping
+                    .header
+                    .map_or("none".to_string(), |h| (h + 1).to_string()),
+                table.statement_date.as_deref().unwrap_or("no day it names")
+            );
+            println!(
+                "Read as {}:",
+                if mapping.kind == ImportKind::Balance {
+                    "a bank's list with a balance"
+                } else {
+                    "holdings"
+                }
+            );
+            let mut uses = mapping.columns.clone();
+            uses.sort_by_key(|c| c.column);
+            for used in &uses {
+                println!(
+                    "  column {:<3} {:<34} -> {:?}",
+                    used.column + 1,
+                    mapping
+                        .headings
+                        .get(used.column as usize)
+                        .map_or("", String::as_str),
+                    used.field
+                );
+            }
+            let unused: Vec<String> = mapping
+                .headings
+                .iter()
+                .enumerate()
+                .filter(|(i, h)| !h.is_empty() && !uses.iter().any(|u| u.column as usize == *i))
+                .map(|(_, h)| h.clone())
+                .collect();
+            if !unused.is_empty() {
+                println!("  not used: {}", unused.join(", "));
+            }
+            let read = import::extract(&table, &mapping);
+            for problem in &read.problems {
+                println!("PROBLEM: {problem}");
+            }
+            if let Some(balance) = read.balance {
+                println!(
+                    "\nLatest balance {balance:.2} on {}",
+                    read.balance_date
+                        .as_deref()
+                        .unwrap_or("a day the file does not give")
+                );
+            }
+            if !read.positions.is_empty() {
+                println!(
+                    "\n{:<5} {:<12} {:<30} {:>12} {:>12} {:>12} {:<10} type",
+                    "line", "symbol", "name", "quantity", "cost", "value", "bought"
+                );
+            }
+            let show = |n: Option<f64>| n.map_or("-".to_string(), |n| format!("{n:.2}"));
+            for p in &read.positions {
+                println!(
+                    "{:<5} {:<12.12} {:<30.30} {:>12} {:>12} {:>12} {:<10} {}",
+                    p.line,
+                    p.symbol,
+                    p.name,
+                    p.quantity.map_or("-".to_string(), |q| q.to_string()),
+                    show(p.cost),
+                    show(p.value),
+                    p.bought.as_deref().unwrap_or("-"),
+                    p.asset_type
+                );
+            }
+            for skipped in &read.skipped {
+                println!(
+                    "line {:<4} left out ({}): {}",
+                    skipped.line, skipped.reason, skipped.text
+                );
+            }
+            let Some(account) = account else {
+                println!("\nGive account=NAME to see what taking this would change in an account.");
+                return Ok(());
+            };
+            // Read only, and nothing kept: no cache folder.
+            let reader = Engine::new(Arc::new(UreqTransport::new()), Arc::new(auth::FileTokens));
+            let id = current_or(sheet.as_ref())?;
+            let view = reader.look(&id).map_err(fail)?;
+            let proposals =
+                import::reconcile(&view, &account, &read, table.statement_date.as_deref());
+            println!("\nIn the account \"{account}\", taking it would:");
+            for p in &proposals {
+                let figures = match (p.from, p.to) {
+                    (Some(a), Some(b)) => format!("{a} -> {b}"),
+                    (None, Some(b)) => format!("{b}"),
+                    _ => String::new(),
+                };
+                println!(
+                    "  {:<8} {:<44.44} {}{}",
+                    format!("{:?}", p.change),
+                    p.title,
+                    figures,
+                    if p.confirm { "   [to confirm]" } else { "" }
+                );
+                if !p.caution.is_empty() {
+                    println!("           {}", p.caution);
+                }
+            }
             Ok(())
         }
         Some("explain-day") => {

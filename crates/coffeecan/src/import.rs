@@ -1,0 +1,1488 @@
+//! Bringing an account in line with a file from a bank or a broker.
+//!
+//! No institution is known by name here. The file is read as a table, the
+//! user says which column is what (the app suggests, and remembers), and the
+//! rows are compared with what the account holds: nothing is changed until
+//! the user has seen each change and agreed to it.
+//!
+//! Two kinds of file are read. A *holdings* file lists what an account holds
+//! (a broker's positions or tax lots). A *balance* file is a bank's list of
+//! transactions with a running balance, of which only the latest balance is
+//! taken. A list of buys and sells is not read: see notes/roadmap.md.
+//!
+//! Everything here is pure: the file's bytes in, proposals out.
+
+use crate::dates;
+use crate::model::normalize_key;
+use crate::valuation::{HoldingView, PortfolioView};
+use serde::{Deserialize, Serialize};
+
+// MARK: Reading the file as a table
+
+/// The file's text, whatever it was saved as: UTF-8 with or without a mark,
+/// or UTF-16 (which some banks' exports are).
+pub fn decode(bytes: &[u8]) -> String {
+    let utf16 = |little: bool, body: &[u8]| {
+        let units: Vec<u16> = body
+            .chunks_exact(2)
+            .map(|pair| {
+                if little {
+                    u16::from_le_bytes([pair[0], pair[1]])
+                } else {
+                    u16::from_be_bytes([pair[0], pair[1]])
+                }
+            })
+            .collect();
+        String::from_utf16_lossy(&units)
+    };
+    match bytes {
+        [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
+        [0xFF, 0xFE, rest @ ..] => utf16(true, rest),
+        [0xFE, 0xFF, rest @ ..] => utf16(false, rest),
+        // No mark, and every other byte nothing: UTF-16 all the same.
+        _ if bytes.len() >= 4 && bytes[1] == 0 && bytes[3] == 0 => utf16(true, bytes),
+        _ => String::from_utf8_lossy(bytes).into_owned(),
+    }
+}
+
+/// Splits text into rows of cells. Quotes may hold the separator, line
+/// breaks and doubled quotes; a quote in the middle of a bare cell is kept
+/// as it is.
+pub fn cells(text: &str, separator: char) -> Vec<Vec<String>> {
+    let mut rows = Vec::new();
+    let mut row: Vec<String> = Vec::new();
+    let mut cell = String::new();
+    let mut quoted = false;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if quoted {
+            match c {
+                '"' if chars.peek() == Some(&'"') => {
+                    chars.next();
+                    cell.push('"');
+                }
+                '"' => quoted = false,
+                _ => cell.push(c),
+            }
+        } else if c == '"' && cell.trim().is_empty() {
+            cell.clear();
+            quoted = true;
+        } else if c == separator {
+            row.push(std::mem::take(&mut cell));
+        } else if c == '\n' || c == '\r' {
+            if c == '\r' && chars.peek() == Some(&'\n') {
+                chars.next();
+            }
+            row.push(std::mem::take(&mut cell));
+            rows.push(std::mem::take(&mut row));
+        } else {
+            cell.push(c);
+        }
+    }
+    if !cell.is_empty() || !row.is_empty() {
+        row.push(cell);
+        rows.push(row);
+    }
+    for row in &mut rows {
+        for cell in row.iter_mut() {
+            *cell = cell.trim().to_string();
+        }
+        // A separator at the end of every line leaves an empty last cell.
+        while row.last().is_some_and(String::is_empty) {
+            row.pop();
+        }
+    }
+    rows
+}
+
+/// The separator the file uses: the one that cuts the most lines into the
+/// same number of cells, more than one.
+pub fn separator(text: &str) -> char {
+    let sample: String = text.lines().take(60).collect::<Vec<_>>().join("\n");
+    let score = |separator: char| {
+        let widths: Vec<usize> = cells(&sample, separator)
+            .iter()
+            .map(Vec::len)
+            .filter(|w| *w > 1)
+            .collect();
+        let most = widths
+            .iter()
+            .map(|w| widths.iter().filter(|x| *x == w).count())
+            .max()
+            .unwrap_or(0);
+        (most, widths.iter().max().copied().unwrap_or(0))
+    };
+    [',', ';', '\t', '|']
+        .into_iter()
+        .max_by_key(|s| score(*s))
+        .unwrap_or(',')
+}
+
+/// A file read as rows of cells, before anything is said about its columns.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct ImportTable {
+    /// Every row of the file, blank ones too, so that a row's place here is
+    /// its line in the file as a spreadsheet would show it.
+    pub rows: Vec<Vec<String>>,
+    /// The row that names the columns, as far as it can be told. Rows above
+    /// it are titles and the like. `None` when the file seems to have none.
+    pub header: Option<u32>,
+    /// The widest row.
+    pub columns: u32,
+    /// The day the file says it is of, read from a line above the header
+    /// ("as of ..."), `YYYY-MM-DD`.
+    pub statement_date: Option<String>,
+}
+
+fn looks_numeric(text: &str) -> bool {
+    number(text, None).is_some() || date(text, None).is_some()
+}
+
+/// The row that names the columns: the first one, among the rows as wide as
+/// the table's body, whose cells are words and not figures.
+fn header_of(rows: &[Vec<String>]) -> Option<u32> {
+    let filled = |row: &Vec<String>| row.iter().filter(|c| !c.is_empty()).count();
+    // How wide the body is: the commonest width among rows of two cells or more.
+    let widths: Vec<usize> = rows.iter().map(filled).filter(|w| *w >= 2).collect();
+    let body = widths
+        .iter()
+        .copied()
+        .max_by_key(|w| (widths.iter().filter(|x| *x == w).count(), *w))?;
+    let wide_enough = |row: &Vec<String>| filled(row) * 10 >= body * 6 && filled(row) >= 2;
+    let index = rows.iter().position(wide_enough)?;
+    let words = rows[index]
+        .iter()
+        .filter(|c| !c.is_empty())
+        .all(|c| !looks_numeric(c));
+    // A first row of words above rows with figures is a header. All words
+    // all the way down, or figures in the first row, means there is none.
+    let figures_below = rows[index + 1..]
+        .iter()
+        .filter(|row| wide_enough(row))
+        .take(5)
+        .any(|row| row.iter().any(|c| !c.is_empty() && looks_numeric(c)));
+    (words && figures_below).then_some(index as u32)
+}
+
+/// A date written anywhere in a line of title, such as "as of 03:15 PM ET,
+/// 2026/12/04" or "Positions as of Dec 4, 2026".
+fn date_within(line: &str) -> Option<i64> {
+    let words: Vec<&str> = line
+        .split(|c: char| c.is_whitespace() || c == ',' || c == ';')
+        .filter(|w| !w.is_empty())
+        .collect();
+    // One word (2026/12/04), then three together (Dec 4 2026, 4 Dec 2026).
+    words
+        .iter()
+        .find_map(|w| date(w.trim_matches(|c: char| !c.is_ascii_alphanumeric()), None))
+        .or_else(|| {
+            words
+                .windows(3)
+                .find_map(|three| date(&three.join(" "), None))
+        })
+}
+
+/// Reads a file's bytes as a table.
+pub fn read(bytes: &[u8]) -> ImportTable {
+    let text = decode(bytes);
+    let rows = cells(&text, separator(&text));
+    let header = header_of(&rows);
+    let above = &rows[..header.map_or(rows.len().min(8), |h| h as usize)];
+    let statement_date = above
+        .iter()
+        .filter_map(|row| date_within(&row.join(" ")))
+        .next_back()
+        .map(dates::iso);
+    ImportTable {
+        columns: rows.iter().map(Vec::len).max().unwrap_or(0) as u32,
+        header,
+        statement_date,
+        rows,
+    }
+}
+
+// MARK: Figures and dates as files write them
+
+/// A figure as banks write them: `$1,234.56`, `(123.45)` for a negative,
+/// `1.234,56`, `12.5%`, `1,234.56 CR`. `None` for an empty cell, `--`, `N/A`
+/// and anything that is not a figure. `decimal_comma` says which of `.` and
+/// `,` is the decimal mark; `None` tells from the figure itself.
+pub fn number(text: &str, decimal_comma: Option<bool>) -> Option<f64> {
+    let mut body = text.trim().to_string();
+    let lower = body.to_lowercase();
+    if body.is_empty() || ["--", "-", "n/a", "na", "null", "none"].contains(&lower.as_str()) {
+        return None;
+    }
+    let mut negative = false;
+    if body.starts_with('(') && body.ends_with(')') {
+        negative = true;
+        body = body[1..body.len() - 1].to_string();
+    }
+    for (suffix, minus) in [("dr", true), ("cr", false), ("db", true)] {
+        if lower.ends_with(suffix) && body.len() > 2 {
+            let cut = body.len() - 2;
+            if body[..cut]
+                .trim_end()
+                .ends_with(|c: char| c.is_ascii_digit())
+            {
+                negative ^= minus;
+                body = body[..cut].to_string();
+            }
+        }
+    }
+    // Figures may be in several pieces (1 234,50) and stand beside a short
+    // word (USD 7,200.00). A piece that mixes letters and figures (AB12), or
+    // a longer word, makes it no figure.
+    let mut digits = String::new();
+    for piece in body.split_whitespace() {
+        if piece.chars().all(char::is_alphabetic) {
+            if piece.chars().count() > 3 {
+                return None;
+            }
+            continue;
+        }
+        for c in piece.chars() {
+            match c {
+                '0'..='9' | '.' | ',' => digits.push(c),
+                '-' | '−' => negative = !negative,
+                '+' | '%' | '\'' | '_' => {}
+                c if "$€£¥₹₪₩₺₽".contains(c) => {}
+                _ => return None,
+            }
+        }
+    }
+    if !digits.chars().any(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let (dots, commas) = (digits.matches('.').count(), digits.matches(',').count());
+    let comma_is_decimal = decimal_comma.unwrap_or_else(|| {
+        match (dots, commas) {
+            // Both: the one that comes last is the decimal mark.
+            (1.., 1..) => digits.rfind(',') > digits.rfind('.'),
+            // One comma not followed by exactly three digits: 12,5.
+            (0, 1) => digits.len() - digits.rfind(',').unwrap_or(0) - 1 != 3,
+            _ => false,
+        }
+    });
+    let plain: String = if comma_is_decimal {
+        digits.replace('.', "").replace(',', ".")
+    } else {
+        digits.replace(',', "")
+    };
+    let value: f64 = plain.parse().ok()?;
+    Some(if negative { -value } else { value })
+}
+
+const MONTHS: [&str; 12] = [
+    "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+];
+
+fn day_of(year: i64, month: i64, day: i64) -> Option<i64> {
+    let year = if year < 100 { 2000 + year } else { year };
+    if !(1900..=2200).contains(&year) || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let serial = dates::serial_from_ymd(year, month, day);
+    // The thirty-first of a short month is no date.
+    (dates::ymd(serial) == (year, month, day)).then_some(serial)
+}
+
+/// A date as files write them, as a date serial: `2026-11-19`, `2026/11/19`,
+/// `11/19/2026`, `19.11.2026`, `19 Nov 2026`, `Nov 19, 2026`, `19-Nov-26`,
+/// each with or without a time or other words after it. For `03/04/2026`
+/// `day_first` decides; `None` reads it only when it can be only one of the
+/// two.
+pub fn date(text: &str, day_first: Option<bool>) -> Option<i64> {
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let lower = text.to_lowercase();
+    let month_named = |word: &str| {
+        MONTHS
+            .iter()
+            .position(|m| word.starts_with(m) && word.len() >= 3)
+    };
+    let parts: Vec<&str> = lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|p| !p.is_empty())
+        .collect();
+    if parts.len() < 3 {
+        // 20261119
+        let only = parts.first()?;
+        if parts.len() == 1 && only.len() == 8 && only.bytes().all(|b| b.is_ascii_digit()) {
+            let n: i64 = only.parse().ok()?;
+            return day_of(n / 10_000, n / 100 % 100, n % 100);
+        }
+        return None;
+    }
+    let figure = |part: &str| -> Option<i64> {
+        // "19th", and "19t15" of a date with its time run on.
+        let digits: String = part.chars().take_while(char::is_ascii_digit).collect();
+        (!digits.is_empty() && digits.len() <= 4)
+            .then(|| digits.parse().ok())
+            .flatten()
+    };
+    let (a, b, c) = (parts[0], parts[1], parts[2]);
+    // A month by name: 19 Nov 2026, Nov 19 2026.
+    if let Some(month) = month_named(b) {
+        return day_of(figure(c)?, month as i64 + 1, figure(a)?);
+    }
+    if let Some(month) = month_named(a) {
+        return day_of(figure(c)?, month as i64 + 1, figure(b)?);
+    }
+    let (x, y, z) = (figure(a)?, figure(b)?, figure(c)?);
+    // The year first.
+    if a.len() == 4 {
+        return day_of(x, y, z);
+    }
+    // Only as figures separated by marks, never three loose words of figures.
+    if !text.contains(['/', '-', '.']) {
+        return None;
+    }
+    match day_first {
+        Some(true) => day_of(z, y, x),
+        Some(false) => day_of(z, x, y),
+        None => match (x > 12, y > 12) {
+            (true, false) => day_of(z, y, x),
+            (false, true) => day_of(z, x, y),
+            _ => None,
+        },
+    }
+}
+
+/// Whether a column's dates put the day first, when its cells can tell:
+/// `Some(true)` if any has a first figure over twelve, `Some(false)` if any
+/// has a second one over twelve, `None` if none settles it or the cells are
+/// not of that kind.
+pub fn day_first(cells: &[&str]) -> Option<bool> {
+    let mut answer = None;
+    for cell in cells {
+        let parts: Vec<i64> = cell
+            .split(['/', '-', '.'])
+            .take(2)
+            .filter_map(|p| p.trim().parse().ok())
+            .collect();
+        if let [x, y] = parts[..] {
+            if x > 12 && y <= 12 {
+                answer = Some(true);
+            } else if y > 12 && x <= 12 {
+                answer = Some(false);
+            }
+        }
+    }
+    answer
+}
+
+// MARK: Which column is what
+
+/// What a file is a list of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+pub enum ImportKind {
+    /// What an account holds: a row for each holding, or each lot of one.
+    Holdings,
+    /// A bank's transactions with a running balance.
+    Balance,
+}
+
+/// What a column of the file holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+pub enum ImportField {
+    Symbol,
+    Name,
+    Quantity,
+    /// What the whole row cost.
+    Cost,
+    /// What one unit cost.
+    UnitCost,
+    PurchaseDate,
+    /// What one unit is worth.
+    Price,
+    /// What the whole row is worth.
+    Value,
+    Currency,
+    AssetType,
+    Note,
+    /// A balance file: the day of the row.
+    Date,
+    /// A balance file: the balance after the row.
+    Balance,
+}
+
+impl ImportField {
+    /// The fields a file of this kind can have, in the order they are offered.
+    pub fn of(kind: ImportKind) -> Vec<ImportField> {
+        use ImportField::*;
+        match kind {
+            ImportKind::Holdings => vec![
+                Symbol,
+                Name,
+                Quantity,
+                Cost,
+                UnitCost,
+                PurchaseDate,
+                Price,
+                Value,
+                Currency,
+                AssetType,
+                Note,
+            ],
+            ImportKind::Balance => vec![Date, Balance],
+        }
+    }
+
+    /// The words a column's heading is recognised by, most telling first.
+    fn names(self) -> &'static [&'static str] {
+        use ImportField::*;
+        match self {
+            Symbol => &["symbol", "ticker", "isin", "cusip", "security id"],
+            Name => &[
+                "description",
+                "security name",
+                "name",
+                "security",
+                "investment",
+                "holding",
+                "instrument",
+                "asset",
+            ],
+            Quantity => &["quantity", "qty", "shares", "units", "nominal"],
+            Cost => &[
+                "cost basis total",
+                "total cost",
+                "cost basis",
+                "book value",
+                "book cost",
+                "amount invested",
+                "cost",
+            ],
+            UnitCost => &[
+                "average cost",
+                "avg cost",
+                "cost per share",
+                "cost/share",
+                "unit cost",
+                "average price",
+                "avg price",
+                "purchase price",
+            ],
+            PurchaseDate => &[
+                "date acquired",
+                "acquired",
+                "open date",
+                "purchase date",
+                "trade date",
+                "date opened",
+                "opened",
+            ],
+            Price => &[
+                "last price",
+                "current price",
+                "price",
+                "close",
+                "quote",
+                "nav",
+            ],
+            Value => &[
+                "market value",
+                "mkt val",
+                "current value",
+                "total value",
+                "value",
+                "ending value",
+            ],
+            Currency => &["currency", "ccy"],
+            AssetType => &[
+                "security type",
+                "asset class",
+                "asset type",
+                "type",
+                "category",
+            ],
+            Note => &["note", "notes", "memo", "comment"],
+            Date => &[
+                "posting date",
+                "post date",
+                "transaction date",
+                "value date",
+                "date",
+            ],
+            Balance => &["running balance", "running bal", "balance", "bal"],
+        }
+    }
+}
+
+/// One column put to use.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct ColumnUse {
+    /// Counted from nothing.
+    pub column: u32,
+    pub field: ImportField,
+}
+
+/// How a file is to be read. This is what is kept for the next file of the
+/// same shape, so it says nothing of what any file held: only where things
+/// are.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct ImportMapping {
+    pub kind: ImportKind,
+    /// The row that names the columns. `None` when the file has none, and
+    /// every row is taken for data.
+    pub header: Option<u32>,
+    pub columns: Vec<ColumnUse>,
+    /// For dates written as two figures and a year. `None` reads them only
+    /// where a file leaves no doubt.
+    pub day_first: Option<bool>,
+    /// `Some(true)` when `1.234,56` is how the file writes figures.
+    pub decimal_comma: Option<bool>,
+    /// The currency of everything in the file, when it has no column for it.
+    pub currency: Option<String>,
+    /// The headings of the file this was made for, as they were. A file with
+    /// the same headings is read the same way without asking.
+    pub headings: Vec<String>,
+}
+
+impl ImportMapping {
+    pub fn column(&self, field: ImportField) -> Option<usize> {
+        self.columns
+            .iter()
+            .find(|c| c.field == field)
+            .map(|c| c.column as usize)
+    }
+
+    /// What still has to be said before the file can be read, in words for
+    /// the user. Empty when it can.
+    pub fn missing(&self) -> Vec<String> {
+        let has = |field| self.column(field).is_some();
+        let mut out = Vec::new();
+        match self.kind {
+            ImportKind::Holdings => {
+                if !has(ImportField::Symbol) && !has(ImportField::Name) {
+                    out.push("Say which column has the symbol, or the name.".to_string());
+                }
+                if !has(ImportField::Quantity) && !has(ImportField::Value) {
+                    out.push("Say which column has the quantity, or the value.".to_string());
+                }
+            }
+            ImportKind::Balance => {
+                if !has(ImportField::Balance) {
+                    out.push("Say which column has the balance.".to_string());
+                }
+            }
+        }
+        out
+    }
+}
+
+/// The headings of a table, lowered and squeezed, for telling two files of
+/// the same shape.
+pub fn headings(table: &ImportTable, header: Option<u32>) -> Vec<String> {
+    header
+        .and_then(|h| table.rows.get(h as usize))
+        .map(|row| row.iter().map(|c| squeezed(c)).collect())
+        .unwrap_or_default()
+}
+
+fn squeezed(text: &str) -> String {
+    text.to_lowercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// A first reading of a table: its kind, and a use for each column whose
+/// heading says what it is. The user corrects it from there.
+pub fn suggest(table: &ImportTable) -> ImportMapping {
+    let names = headings(table, table.header);
+    let pick = |kind: ImportKind| -> Vec<ColumnUse> {
+        use ImportField::*;
+        // Not the order they are offered in: a field whose words are part of
+        // another's ("cost" in "cost per share", "security" in "security
+        // type") waits until the other has had its pick.
+        let order = match kind {
+            ImportKind::Holdings => vec![
+                Symbol,
+                Quantity,
+                UnitCost,
+                Cost,
+                PurchaseDate,
+                Value,
+                Price,
+                AssetType,
+                Currency,
+                Note,
+                Name,
+            ],
+            ImportKind::Balance => vec![Balance, Date],
+        };
+        let mut uses: Vec<ColumnUse> = Vec::new();
+        for field in order {
+            let free = |column: usize, uses: &[ColumnUse]| {
+                !uses.iter().any(|u| u.column as usize == column)
+            };
+            // The most telling word first, and the first free column that has it.
+            let found = field.names().iter().find_map(|word| {
+                names
+                    .iter()
+                    .enumerate()
+                    .find(|(column, name)| free(*column, &uses) && has_word(name, word))
+                    .map(|(column, _)| column)
+            });
+            if let Some(column) = found {
+                uses.push(ColumnUse {
+                    column: column as u32,
+                    field,
+                });
+            }
+        }
+        uses
+    };
+    let holdings = pick(ImportKind::Holdings);
+    let balance = pick(ImportKind::Balance);
+    let is = |uses: &[ColumnUse], field| uses.iter().any(|u| u.field == field);
+    // A balance and no quantity: a bank's list. Otherwise holdings.
+    let kind = if is(&balance, ImportField::Balance) && !is(&holdings, ImportField::Quantity) {
+        ImportKind::Balance
+    } else {
+        ImportKind::Holdings
+    };
+    let columns = if kind == ImportKind::Balance {
+        balance
+    } else {
+        holdings
+    };
+    let mut mapping = ImportMapping {
+        kind,
+        header: table.header,
+        columns,
+        day_first: None,
+        decimal_comma: None,
+        currency: None,
+        headings: names,
+    };
+    // Dates that say which way round they are settle it for the file.
+    let dated = mapping
+        .column(ImportField::Date)
+        .or(mapping.column(ImportField::PurchaseDate));
+    if let Some(column) = dated {
+        let cells: Vec<&str> = data_rows(table, mapping.header)
+            .filter_map(|(_, row)| row.get(column).map(String::as_str))
+            .collect();
+        mapping.day_first = day_first(&cells);
+    }
+    mapping
+}
+
+/// Whether a heading has a word, as a word: "price" is in "last price" and
+/// in "price ($)", "cost" is not in "costco".
+fn has_word(heading: &str, word: &str) -> bool {
+    let mut from = 0;
+    while let Some(at) = heading[from..].find(word) {
+        let (start, end) = (from + at, from + at + word.len());
+        let edge = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
+        if edge(heading[..start].chars().next_back()) && edge(heading[end..].chars().next()) {
+            return true;
+        }
+        from = end;
+    }
+    false
+}
+
+/// The rows under the header, each with its line in the file (counted from
+/// one). Blank rows and a header written again further down are left out.
+fn data_rows(
+    table: &ImportTable,
+    header: Option<u32>,
+) -> impl Iterator<Item = (u32, &Vec<String>)> {
+    let first = header.map_or(0, |h| h as usize + 1);
+    let heading = header.and_then(|h| table.rows.get(h as usize));
+    table
+        .rows
+        .iter()
+        .enumerate()
+        .skip(first)
+        .filter(move |(_, row)| row.iter().any(|c| !c.is_empty()) && Some(*row) != heading)
+        .map(|(index, row)| (index as u32 + 1, row))
+}
+
+// MARK: What the file says
+
+/// One row of a holdings file, read.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct FileRow {
+    /// Its line in the file, counted from one.
+    pub line: u32,
+    /// Upper case. Empty when the row has none.
+    pub symbol: String,
+    pub name: String,
+    /// `None` for a row with a value and no quantity: money, held as an amount.
+    pub quantity: Option<f64>,
+    /// For the whole row.
+    pub cost: Option<f64>,
+    /// `YYYY-MM-DD`.
+    pub bought: Option<String>,
+    /// Of one unit.
+    pub price: Option<f64>,
+    /// Of the whole row.
+    pub value: Option<f64>,
+    pub currency: Option<String>,
+    /// As the file has it.
+    pub asset_type: String,
+    pub note: String,
+}
+
+/// A row that was not taken, and why.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct SkippedRow {
+    pub line: u32,
+    /// The row's first cells, to know it by.
+    pub text: String,
+    pub reason: String,
+}
+
+/// A file read with a mapping.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct ImportExtract {
+    pub positions: Vec<FileRow>,
+    /// A balance file: the latest balance and its day (`YYYY-MM-DD`, if the
+    /// rows are dated).
+    pub balance: Option<f64>,
+    pub balance_date: Option<String>,
+    pub skipped: Vec<SkippedRow>,
+    /// What stops the file from being read at all, in words for the user.
+    pub problems: Vec<String>,
+}
+
+/// Reads the table's rows as the mapping says.
+pub fn extract(table: &ImportTable, mapping: &ImportMapping) -> ImportExtract {
+    let mut out = ImportExtract {
+        problems: mapping.missing(),
+        ..ImportExtract::default()
+    };
+    if !out.problems.is_empty() {
+        return out;
+    }
+    let cell = |row: &Vec<String>, field: ImportField| -> String {
+        mapping
+            .column(field)
+            .and_then(|c| row.get(c))
+            .map(|c| c.trim().to_string())
+            .filter(|c| !["--", "-", "n/a", "N/A"].contains(&c.as_str()))
+            .unwrap_or_default()
+    };
+    let figure =
+        |row: &Vec<String>, field: ImportField| number(&cell(row, field), mapping.decimal_comma);
+    let known_by = |row: &Vec<String>| -> String {
+        row.iter()
+            .filter(|c| !c.is_empty())
+            .take(3)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+
+    if mapping.kind == ImportKind::Balance {
+        // The latest row: by its date, and among rows of the same day the
+        // one at the newer end of the file.
+        let mut rows: Vec<(Option<i64>, f64)> = Vec::new();
+        for (line, row) in data_rows(table, mapping.header) {
+            match figure(row, ImportField::Balance) {
+                Some(balance) => rows.push((
+                    date(&cell(row, ImportField::Date), mapping.day_first),
+                    balance,
+                )),
+                None => out.skipped.push(SkippedRow {
+                    line,
+                    text: known_by(row),
+                    reason: "no balance".into(),
+                }),
+            }
+        }
+        let days: Vec<i64> = rows.iter().filter_map(|r| r.0).collect();
+        let newest_first = days.first() > days.last();
+        let latest = match days.iter().max() {
+            Some(day) => {
+                let mut of_day = rows.iter().filter(|r| r.0 == Some(*day));
+                if newest_first {
+                    of_day.next()
+                } else {
+                    of_day.next_back()
+                }
+            }
+            // No dates: the file's last row, as a statement runs.
+            None => rows.last(),
+        };
+        match latest {
+            Some((day, balance)) => {
+                out.balance = Some(*balance);
+                out.balance_date = day.map(dates::iso);
+            }
+            None => out
+                .problems
+                .push("No row of the file has a balance.".into()),
+        }
+        if mapping.column(ImportField::Date).is_some() && days.is_empty() && !rows.is_empty() {
+            out.problems.push(
+                "The dates could not be read. Say whether the day or the month comes first.".into(),
+            );
+        }
+        return out;
+    }
+
+    for (line, row) in data_rows(table, mapping.header) {
+        let symbol = normalize_key(&cell(row, ImportField::Symbol));
+        let name = cell(row, ImportField::Name);
+        let skip = |reason: &str, out: &mut ImportExtract| {
+            out.skipped.push(SkippedRow {
+                line,
+                text: known_by(row),
+                reason: reason.to_string(),
+            })
+        };
+        if symbol.is_empty() && name.is_empty() {
+            skip("no symbol or name", &mut out);
+            continue;
+        }
+        let quantity = figure(row, ImportField::Quantity);
+        let value = figure(row, ImportField::Value);
+        // A line that adds up the ones above it: named a total, and with no
+        // quantity of its own (a fund may have "Total" in its name).
+        let label = format!("{symbol} {name}").trim().to_lowercase();
+        let adds_up = label.starts_with("total")
+            || label.ends_with(" total")
+            || [
+                "account total",
+                "grand total",
+                "subtotal",
+                "sub total",
+                "sub-total",
+            ]
+            .iter()
+            .any(|w| label.contains(w));
+        if adds_up && quantity.is_none() {
+            skip("a total", &mut out);
+            continue;
+        }
+        if quantity.is_none() && value.is_none() {
+            skip("no quantity or value", &mut out);
+            continue;
+        }
+        if quantity == Some(0.0) {
+            skip("a quantity of nothing", &mut out);
+            continue;
+        }
+        let cost = figure(row, ImportField::Cost)
+            .or_else(|| Some(figure(row, ImportField::UnitCost)? * quantity?.abs()));
+        let bought_text = cell(row, ImportField::PurchaseDate);
+        let bought = date(&bought_text, mapping.day_first).map(dates::iso);
+        let currency = Some(cell(row, ImportField::Currency).to_uppercase())
+            .filter(|c| c.len() == 3 && c.bytes().all(|b| b.is_ascii_alphabetic()))
+            .or(mapping.currency.clone());
+        out.positions.push(FileRow {
+            line,
+            symbol,
+            name,
+            quantity,
+            cost: cost.filter(|c| *c > 0.0),
+            bought,
+            price: figure(row, ImportField::Price),
+            value,
+            currency,
+            asset_type: cell(row, ImportField::AssetType),
+            note: cell(row, ImportField::Note),
+        });
+    }
+    if out.positions.is_empty() {
+        out.problems
+            .push("No row of the file could be read as a holding.".into());
+    }
+    out
+}
+
+// MARK: What would change
+
+/// What taking a row of the file would do to the account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+pub enum ImportChange {
+    /// Something the app does not have: a new holding.
+    Add,
+    /// The app has the holding, and not in this account: a first lot here.
+    AddHere,
+    /// More of it than the app has in this account: a lot for the difference.
+    More,
+    /// Less of it than the app has: something was sold, and the file cannot
+    /// say which lot or for how much. Always confirmed by the user.
+    Less,
+    /// In the app's account and not in the file: sold out, or held somewhere
+    /// the file does not cover. Always confirmed by the user.
+    Gone,
+    /// An amount held as a value (cash): the value is set.
+    SetValue,
+    /// The same in both.
+    Same,
+}
+
+/// One change put to the user.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct ImportProposal {
+    pub change: ImportChange,
+    /// The row of the file it comes from, by its place in `ImportExtract.positions`.
+    /// `None` for `Gone`, which comes from no row.
+    pub position: Option<u32>,
+    /// The holding in the app it is about. `None` for `Add`.
+    pub holding_id: Option<String>,
+    /// What to call it on the list.
+    pub title: String,
+    /// The quantity, or for `SetValue` the value, the app has in the account.
+    pub from: Option<f64>,
+    /// And what the file has.
+    pub to: Option<f64>,
+    /// True when the change must be agreed to row by row and is not ticked
+    /// to start with: anything that takes away, and anything the app has
+    /// news of that is later than the file.
+    pub confirm: bool,
+    /// Why, in a line for the user. Empty when there is nothing to say.
+    pub caution: String,
+}
+
+/// A symbol as it is compared: without the exchange a spreadsheet or a
+/// broker may put before or after it (`NASDAQ:AAPL`, `AAPL.O` is left as it
+/// is: a dot may be part of a symbol).
+fn bare(symbol: &str) -> String {
+    let upper = normalize_key(symbol);
+    upper.rsplit(':').next().unwrap_or(&upper).to_string()
+}
+
+/// The quantity, cost and latest news the app has of a holding in an
+/// account. The news is its latest purchase there, or the day its value was
+/// last confirmed, whichever is later.
+fn held(holding: &HoldingView, account: &str) -> (f64, Option<f64>, Option<i64>) {
+    let lots: Vec<_> = holding
+        .lots
+        .iter()
+        .filter(|l| l.account.trim().eq_ignore_ascii_case(account.trim()))
+        .collect();
+    let quantity = lots.iter().filter_map(|l| l.quantity).sum();
+    let cost = lots
+        .iter()
+        .all(|l| l.cost_basis.is_some())
+        .then(|| lots.iter().filter_map(|l| l.cost_basis).sum());
+    let news = lots
+        .iter()
+        .filter_map(|l| l.purchase_date.as_deref().and_then(dates::parse_iso))
+        .chain(holding.reviewed.as_deref().and_then(dates::parse_iso))
+        .max();
+    (quantity, cost, news)
+}
+
+fn differs(a: f64, b: f64) -> bool {
+    (a - b).abs() > 1e-6 * a.abs().max(b.abs()).max(1.0)
+}
+
+/// Compares a holdings file with what the app has in `account` and says
+/// what taking it would change. `statement` is the day the file is of (from
+/// the file, or as the user said), `YYYY-MM-DD`: where the app has later
+/// news of a holding than that, the change is flagged and left unticked.
+///
+/// Rows of the file with the same symbol are lots of one holding and are
+/// compared together.
+pub fn reconcile(
+    view: &PortfolioView,
+    account: &str,
+    extract: &ImportExtract,
+    statement: Option<&str>,
+) -> Vec<ImportProposal> {
+    let statement = statement.and_then(dates::parse_iso);
+    let in_account = |holding: &HoldingView| {
+        holding
+            .lots
+            .iter()
+            .any(|l| l.account.trim().eq_ignore_ascii_case(account.trim()))
+    };
+    // Which holding of the app a row is: by symbol, else by name.
+    let find = |position: &FileRow| -> Option<&HoldingView> {
+        let by = |text: &str, exact: bool| {
+            let wanted = if exact {
+                normalize_key(text)
+            } else {
+                bare(text)
+            };
+            (!wanted.is_empty())
+                .then(|| {
+                    let matches = |h: &&HoldingView| {
+                        let same = |own: &str| {
+                            (if exact { normalize_key(own) } else { bare(own) }) == wanted
+                        };
+                        same(&h.key) || (exact && same(&h.name))
+                    };
+                    // One in this account before one elsewhere.
+                    view.holdings
+                        .iter()
+                        .filter(matches)
+                        .find(|h| in_account(h))
+                        .or_else(|| view.holdings.iter().find(matches))
+                })
+                .flatten()
+        };
+        by(&position.symbol, false).or_else(|| by(&position.name, true))
+    };
+    let stale = |news: Option<i64>| -> Option<String> {
+        let (news, statement) = (news?, statement?);
+        (news > statement).then(|| {
+            format!(
+                "The app has news of this from {}, after the file's {}.",
+                dates::iso(news),
+                dates::iso(statement)
+            )
+        })
+    };
+
+    let mut out: Vec<ImportProposal> = Vec::new();
+    let mut seen: Vec<&str> = Vec::new();
+    let mut done: Vec<usize> = Vec::new();
+    for (index, position) in extract.positions.iter().enumerate() {
+        if done.contains(&index) {
+            continue;
+        }
+        // The other rows of the same thing: its lots.
+        let same = |other: &FileRow| {
+            if position.symbol.is_empty() {
+                other.symbol.is_empty() && other.name.eq_ignore_ascii_case(&position.name)
+            } else {
+                other.symbol == position.symbol
+            }
+        };
+        let rows: Vec<usize> = (index..extract.positions.len())
+            .filter(|i| same(&extract.positions[*i]))
+            .collect();
+        done.extend(&rows);
+        let title = if position.symbol.is_empty() {
+            position.name.clone()
+        } else if position.name.is_empty() {
+            position.symbol.clone()
+        } else {
+            format!("{} · {}", position.symbol, position.name)
+        };
+        let total = |pick: fn(&FileRow) -> Option<f64>| -> Option<f64> {
+            let found: Vec<f64> = rows
+                .iter()
+                .filter_map(|i| pick(&extract.positions[*i]))
+                .collect();
+            (!found.is_empty()).then(|| found.iter().sum())
+        };
+        let quantity = total(|p| p.quantity);
+        let value = total(|p| p.value);
+        let found = find(position);
+        if let Some(holding) = found {
+            seen.push(holding.id.as_str());
+        }
+        let mut proposal = ImportProposal {
+            change: ImportChange::Add,
+            position: Some(index as u32),
+            holding_id: found.map(|h| h.id.clone()),
+            title,
+            from: None,
+            to: quantity,
+            confirm: false,
+            caution: String::new(),
+        };
+        match (found, quantity) {
+            (None, _) => {
+                proposal.to = quantity.or(value);
+            }
+            // Held as an amount: the value is what is compared.
+            (Some(holding), None) => {
+                let now = holding.value;
+                proposal.from = now;
+                proposal.to = value;
+                proposal.change = match (now, value) {
+                    (Some(a), Some(b)) if !differs(a, b) => ImportChange::Same,
+                    _ => ImportChange::SetValue,
+                };
+                if proposal.change == ImportChange::SetValue {
+                    if let Some(why) = stale(held(holding, account).2) {
+                        proposal.confirm = true;
+                        proposal.caution = why;
+                    }
+                }
+            }
+            (Some(holding), Some(quantity)) => {
+                let (have, _, news) = held(holding, account);
+                // Nothing here yet is no figure to show.
+                proposal.from = in_account(holding).then_some(have);
+                proposal.change = if !in_account(holding) {
+                    ImportChange::AddHere
+                } else if !differs(have, quantity) {
+                    ImportChange::Same
+                } else if quantity > have {
+                    ImportChange::More
+                } else {
+                    ImportChange::Less
+                };
+                if proposal.change == ImportChange::Less {
+                    proposal.confirm = true;
+                    proposal.caution = "The file has less than the app. It cannot say which lot was sold or for how much: taking it shortens the oldest lots and records no sale.".into();
+                }
+                if !matches!(proposal.change, ImportChange::Same) {
+                    if let Some(why) = stale(news) {
+                        proposal.confirm = true;
+                        proposal.caution = if proposal.caution.is_empty() {
+                            why
+                        } else {
+                            format!("{why} {}", proposal.caution)
+                        };
+                    }
+                }
+            }
+        }
+        out.push(proposal);
+    }
+    // What the app has in the account and the file does not mention.
+    for holding in view.holdings.iter().filter(|h| in_account(h)) {
+        if seen.contains(&holding.id.as_str()) {
+            continue;
+        }
+        let (have, _, news) = held(holding, account);
+        if have == 0.0 {
+            continue;
+        }
+        let name = if holding.name.trim().is_empty() || holding.name == holding.key {
+            holding.key.clone()
+        } else {
+            format!("{} · {}", holding.key, holding.name)
+        };
+        let mut caution =
+            "It is in this account in the app and not in the file. Taking this removes it from the account and records no sale.".to_string();
+        if let Some(why) = stale(news) {
+            caution = format!("{why} {caution}");
+        }
+        out.push(ImportProposal {
+            change: ImportChange::Gone,
+            position: None,
+            holding_id: Some(holding.id.clone()),
+            title: name,
+            from: Some(have),
+            to: Some(0.0),
+            confirm: true,
+            caution,
+        });
+    }
+    out
+}
+
+/// The app's asset type for what a file calls a kind of security. Empty
+/// when the file's word says nothing the app knows.
+pub fn asset_type(file_says: &str) -> &'static str {
+    let text = file_says.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| text.contains(w));
+    if has(&["crypto", "digital asset"]) {
+        "Crypto"
+    } else if has(&["cash", "money market", "sweep", "deposit"]) {
+        "Cash"
+    } else if has(&["bond", "fixed income", "treasur", "note", "bill", "cd"]) {
+        "Bonds"
+    } else if has(&["equity", "stock", "etf", "fund", "adr", "share"]) {
+        "Stocks"
+    } else {
+        ""
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn day(text: &str) -> i64 {
+        dates::parse_iso(text).unwrap()
+    }
+
+    #[test]
+    fn figures_are_read_as_banks_write_them() {
+        let cases = [
+            ("$1,234.56", Some(1234.56)),
+            ("(123.45)", Some(-123.45)),
+            ("-$5.00", Some(-5.0)),
+            ("1.234,56", Some(1234.56)),
+            ("12,5", Some(12.5)),
+            ("1,234", Some(1234.0)),
+            ("12.5%", Some(12.5)),
+            ("1,234.56 CR", Some(1234.56)),
+            ("1,234.56 DR", Some(-1234.56)),
+            ("€ 1 234,50", Some(1234.5)),
+            ("17", Some(17.0)),
+            ("0.0001", Some(0.0001)),
+            ("--", None),
+            ("N/A", None),
+            ("", None),
+            ("APPLE INC", None),
+            ("AB12", None),
+        ];
+        for (text, expected) in cases {
+            assert_eq!(number(text, None), expected, "{text}");
+        }
+        // Said outright, a lone comma before three digits is the decimal mark.
+        assert_eq!(number("1,234", Some(true)), Some(1.234));
+    }
+
+    #[test]
+    fn dates_are_read_as_files_write_them() {
+        let d = day("2026-11-19");
+        for text in [
+            "2026-11-19",
+            "2026/11/19",
+            "11/19/2026",
+            "19/11/2026",
+            "19.11.2026",
+            "19 Nov 2026",
+            "Nov 19, 2026",
+            "19-Nov-26",
+            "November 19, 2026",
+            "11/19/2026 as of 11/18/2026",
+            "2026-11-19T15:02:36.329Z",
+            "20261119",
+        ] {
+            assert_eq!(date(text, None), Some(d), "{text}");
+        }
+        // Either way round: only when told.
+        assert_eq!(date("03/04/2026", None), None);
+        assert_eq!(date("03/04/2026", Some(false)), Some(day("2026-03-04")));
+        assert_eq!(date("03/04/2026", Some(true)), Some(day("2026-04-03")));
+        // Not dates.
+        for text in [
+            "",
+            "APPLE INC",
+            "17",
+            "1,234.56",
+            "31/02/2026",
+            "Card No 4033",
+        ] {
+            assert_eq!(date(text, None), None, "{text}");
+        }
+        assert_eq!(day_first(&["03/04/2026", "19/04/2026"]), Some(true));
+        assert_eq!(day_first(&["03/04/2026", "04/19/2026"]), Some(false));
+        assert_eq!(day_first(&["03/04/2026"]), None);
+    }
+
+    #[test]
+    fn cells_keep_what_quotes_hold() {
+        let rows = cells(
+            "a,\"b, with a comma\",\"said \"\"so\"\"\"\r\n\"two\nlines\",2,\n\nlast",
+            ',',
+        );
+        assert_eq!(rows[0], vec!["a", "b, with a comma", "said \"so\""]);
+        assert_eq!(rows[1], vec!["two\nlines", "2"]);
+        assert!(rows[2].is_empty());
+        assert_eq!(rows[3], vec!["last"]);
+        assert_eq!(separator("a;b;c\n1;2;3\n4;5;6"), ';');
+        assert_eq!(separator("a\tb\n1\t2"), '\t');
+        assert_eq!(separator("\"Positions, as of today\"\na,b,c\n1,2,3"), ',');
+        // A mark at the start, and UTF-16.
+        assert_eq!(decode(&[0xEF, 0xBB, 0xBF, b'a']), "a");
+        assert_eq!(decode(&[0xFF, 0xFE, b'a', 0, b'b', 0]), "ab");
+    }
+
+    /// A broker's positions as they come: a title with the day, a blank
+    /// line, headings in mixed case, a row of cash and a total.
+    const POSITIONS: &str = "\"Positions for account Individual ...123 as of 03:15 PM ET, 2026/12/04\"\n\
+\n\
+\"Symbol\",\"Description\",\"Qty (Quantity)\",\"Price\",\"Mkt Val (Market Value)\",\"Cost Basis\",\"Security Type\"\n\
+\"AAPL\",\"APPLE INC\",\"17\",\"$346.85\",\"$5,896.45\",\"$2,400.00\",\"Equity\"\n\
+\"VTI\",\"VANGUARD TOTAL STOCK MARKET ETF\",\"100.5\",\"$300.00\",\"$30,150.00\",\"$21,000.00\",\"ETFs & Closed End Funds\"\n\
+\"Cash & Cash Investments\",\"--\",\"--\",\"--\",\"$1,234.56\",\"--\",\"Cash and Money Market\"\n\
+\"Account Total\",\"--\",\"--\",\"--\",\"$37,281.01\",\"$23,400.00\",\"--\"\n";
+
+    #[test]
+    fn a_brokers_positions_are_read_without_being_told_how() {
+        let table = read(POSITIONS.as_bytes());
+        assert_eq!(table.header, Some(2));
+        assert_eq!(table.statement_date.as_deref(), Some("2026-12-04"));
+        let mapping = suggest(&table);
+        assert_eq!(mapping.kind, ImportKind::Holdings);
+        let at = |field| mapping.column(field);
+        assert_eq!(
+            (
+                at(ImportField::Symbol),
+                at(ImportField::Name),
+                at(ImportField::Quantity),
+                at(ImportField::Price),
+                at(ImportField::Value),
+                at(ImportField::Cost),
+                at(ImportField::AssetType)
+            ),
+            (
+                Some(0),
+                Some(1),
+                Some(2),
+                Some(3),
+                Some(4),
+                Some(5),
+                Some(6)
+            )
+        );
+        assert!(mapping.missing().is_empty());
+
+        let got = extract(&table, &mapping);
+        assert!(got.problems.is_empty(), "{:?}", got.problems);
+        assert_eq!(got.positions.len(), 3);
+        let apple = &got.positions[0];
+        assert_eq!((apple.symbol.as_str(), apple.line), ("AAPL", 4));
+        assert_eq!(apple.quantity, Some(17.0));
+        assert_eq!(apple.cost, Some(2400.0));
+        assert_eq!(apple.price, Some(346.85));
+        // Cash has a value and no quantity; the total is left out and said so.
+        let cash = &got.positions[2];
+        assert_eq!((cash.quantity, cash.value), (None, Some(1234.56)));
+        assert_eq!(asset_type(&cash.asset_type), "Cash");
+        assert_eq!(got.skipped.len(), 1);
+        assert_eq!(got.skipped[0].reason, "a total");
+    }
+
+    #[test]
+    fn a_banks_list_gives_its_latest_balance() {
+        // Newest first, two rows on the latest day: the upper one is the later.
+        let text = "Details,Posting Date,Description,Amount,Type,Balance,Check or Slip #\n\
+DEBIT,12/03/2026,COFFEE,-4.50,DEBIT_CARD,1995.50,,\n\
+CREDIT,12/03/2026,PAYROLL,2000.00,ACH_CREDIT,2000.00,,\n\
+DEBIT,11/28/2026,RENT,-1500.00,ACH_DEBIT,0.00,,\n";
+        let table = read(text.as_bytes());
+        let mapping = suggest(&table);
+        assert_eq!(mapping.kind, ImportKind::Balance);
+        assert_eq!(mapping.day_first, Some(false));
+        let got = extract(&table, &mapping);
+        assert_eq!(got.balance, Some(1995.5));
+        assert_eq!(got.balance_date.as_deref(), Some("2026-12-03"));
+
+        // Oldest first: the lower one.
+        let text = "Date;Text;Balance\n28.11.2026;Rent;0,00\n03.12.2026;Pay;2.000,00\n03.12.2026;Coffee;1.995,50\n";
+        let table = read(text.as_bytes());
+        let got = extract(&table, &suggest(&table));
+        assert_eq!(got.balance, Some(1995.5));
+        assert_eq!(got.balance_date.as_deref(), Some("2026-12-03"));
+    }
+
+    #[test]
+    fn a_file_without_headings_waits_to_be_told() {
+        let table = read("AAPL,17,2400\nVTI,100,21000\n".as_bytes());
+        assert_eq!(table.header, None);
+        let mut mapping = suggest(&table);
+        assert!(!mapping.missing().is_empty());
+        assert!(!extract(&table, &mapping).problems.is_empty());
+        mapping.columns = vec![
+            ColumnUse {
+                column: 0,
+                field: ImportField::Symbol,
+            },
+            ColumnUse {
+                column: 1,
+                field: ImportField::Quantity,
+            },
+        ];
+        assert_eq!(extract(&table, &mapping).positions.len(), 2);
+    }
+
+    fn view(holdings: serde_json::Value) -> PortfolioView {
+        // The sample's shape, emptied, with these holdings.
+        let (mut view, _) = crate::sample::sample(day("2026-12-04")).unwrap();
+        let template = serde_json::to_value(&view.holdings[0]).unwrap();
+        view.holdings = holdings
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| {
+                let mut made = template.clone();
+                for (key, value) in h.as_object().unwrap() {
+                    made[key] = value.clone();
+                }
+                serde_json::from_value(made).unwrap()
+            })
+            .collect();
+        view
+    }
+
+    fn lot(quantity: f64, bought: &str, account: &str) -> serde_json::Value {
+        serde_json::json!({
+            "id": "l", "quantity": quantity, "purchase_date": bought, "cost_basis": 100.0,
+            "account": account, "owner": "", "tax_treatment": "", "pieces": null, "note": "",
+            "planned": false, "fee": false,
+        })
+    }
+
+    #[test]
+    fn a_file_is_compared_with_the_account_and_nothing_is_taken_away_unasked() {
+        let table = read(POSITIONS.as_bytes());
+        let got = extract(&table, &suggest(&table));
+        let view = view(serde_json::json!([
+            // The same as the file.
+            {"id": "h1", "key": "AAPL", "name": "Apple Inc", "reviewed": null,
+             "lots": [lot(10.0, "2020-01-02", "Schwab"), lot(7.0, "2021-01-02", "Schwab")]},
+            // More in the app than in the file, and bought after the file's day.
+            {"id": "h2", "key": "NYSEARCA:VTI", "name": "", "reviewed": null,
+             "lots": [lot(120.0, "2026-12-05", "Schwab")]},
+            // In the account, and not in the file.
+            {"id": "h3", "key": "MSFT", "name": "Microsoft", "reviewed": null,
+             "lots": [lot(5.0, "2022-01-02", "Schwab")]},
+            // Elsewhere: none of the file's business.
+            {"id": "h4", "key": "BND", "name": "Bonds", "reviewed": null,
+             "lots": [lot(50.0, "2022-01-02", "Fidelity")]},
+        ]));
+        let found = reconcile(&view, "schwab", &got, table.statement_date.as_deref());
+        let of = |id: &str| found.iter().find(|p| p.holding_id.as_deref() == Some(id));
+
+        let apple = of("h1").unwrap();
+        assert_eq!((apple.change, apple.confirm), (ImportChange::Same, false));
+
+        let vti = of("h2").unwrap();
+        assert_eq!(vti.change, ImportChange::Less);
+        assert_eq!((vti.from, vti.to), (Some(120.0), Some(100.5)));
+        assert!(vti.confirm);
+        assert!(vti.caution.contains("2026-12-05"), "{}", vti.caution);
+
+        let gone = of("h3").unwrap();
+        assert_eq!((gone.change, gone.confirm), (ImportChange::Gone, true));
+        assert!(of("h4").is_none());
+
+        // The cash is new to the app.
+        let cash = found.iter().find(|p| p.title.starts_with("CASH")).unwrap();
+        assert_eq!((cash.change, cash.to), (ImportChange::Add, Some(1234.56)));
+        assert_eq!(found.len(), 4);
+
+        // The same file again, once it has been taken, changes nothing.
+        let view = self::view(serde_json::json!([
+            {"id": "h1", "key": "AAPL", "name": "", "reviewed": null, "lots": [lot(17.0, "2020-01-02", "Schwab")]},
+            {"id": "h2", "key": "VTI", "name": "", "reviewed": null, "lots": [lot(100.5, "2020-01-02", "Schwab")]},
+            {"id": "h5", "key": "Cash & Cash Investments", "name": "", "value": 1234.56, "reviewed": null,
+             "lots": [lot(1.0, "2020-01-02", "Schwab")]},
+        ]));
+        let again = reconcile(&view, "Schwab", &got, table.statement_date.as_deref());
+        assert!(
+            again.iter().all(|p| p.change == ImportChange::Same),
+            "{again:?}"
+        );
+    }
+
+    #[test]
+    fn several_rows_of_one_symbol_are_its_lots() {
+        let text = "Symbol,Quantity,Date Acquired,Cost Per Share\nAAPL,10,01/02/2020,100\nAAPL,7,03/15/2021,200\n";
+        let table = read(text.as_bytes());
+        let got = extract(&table, &suggest(&table));
+        assert_eq!(got.positions[1].bought.as_deref(), Some("2021-03-15"));
+        assert_eq!(got.positions[1].cost, Some(1400.0));
+        let view = view(serde_json::json!([
+            {"id": "h1", "key": "AAPL", "name": "", "reviewed": null, "lots": [lot(10.0, "2020-01-02", "Schwab")]},
+        ]));
+        let found = reconcile(&view, "Schwab", &got, None);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].change, ImportChange::More);
+        assert_eq!((found[0].from, found[0].to), (Some(10.0), Some(17.0)));
+    }
+}

@@ -17,6 +17,7 @@ pub mod ffi;
 pub mod formulas;
 pub mod google;
 pub mod history;
+pub mod import;
 pub mod income;
 pub mod layout;
 pub mod mcp;
@@ -325,6 +326,19 @@ impl Engine {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .contains(spreadsheet_id)
+    }
+
+    /// The portfolio as it stands, read without anything being repaired,
+    /// refreshed or written: for looking at what a change would do before
+    /// it is made. The spreadsheet is treated as view only while it is read.
+    pub fn look(&self, spreadsheet_id: &str) -> Result<PortfolioView> {
+        let was = self.is_view_only(spreadsheet_id);
+        self.mark_view_only(spreadsheet_id, true);
+        let read = self.sync(spreadsheet_id, false);
+        if spreadsheet_id != sample::SAMPLE_ID {
+            self.mark_view_only(spreadsheet_id, was);
+        }
+        read.map(|synced| synced.view)
     }
 
     /// Every write to a spreadsheet goes through here or `write_returning`.
