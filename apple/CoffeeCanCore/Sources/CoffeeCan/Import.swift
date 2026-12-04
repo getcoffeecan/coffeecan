@@ -506,16 +506,16 @@ struct ImportView: View {
         }
     }
 
-    /// What was made of the transactions, a line for each holding.
+    /// Of what was made of the transactions, only what is said nowhere else on the page (Isaac, 2026-12-05: the
+    /// list shows what was found and the section above what is missing): more bought than is held, and lots that
+    /// have no positions file to be checked against.
     @ViewBuilder
     private func notes(_ lines: [String]) -> some View {
-        if !lines.isEmpty {
+        let warnings = lines.filter { $0.contains("more than the") || $0.contains("Check that against") }
+        if !warnings.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
-                Text("From the transactions").font(.ui(size: 12, weight: .medium)).foregroundStyle(Ink.muted)
-                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                    // What the transactions did not explain stands out; the rest is quiet.
-                    let short = line.contains("nothing in the transactions") || line.contains("The rest is one lot") || line.contains("more than the")
-                    Text(line).font(.ui(size: 12)).foregroundStyle(short ? Ink.alert : Ink.faint).fixedSize(horizontal: false, vertical: true)
+                ForEach(Array(warnings.enumerated()), id: \.offset) { _, line in
+                    Text(line).font(.ui(size: 12)).foregroundStyle(Ink.alert).fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
