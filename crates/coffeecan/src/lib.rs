@@ -1348,6 +1348,23 @@ impl Engine {
         })
     }
 
+    /// Keeps how a file from a bank or broker was read, for the next file of
+    /// the same shape for the same account: in a Settings row of the
+    /// spreadsheet, so that it is there on any Mac. It says where the columns
+    /// are and nothing of what a file held.
+    pub fn save_import_setup(
+        &self,
+        spreadsheet_id: &str,
+        setup: &import::ImportSetup,
+    ) -> Result<Synced> {
+        self.edit(spreadsheet_id, |sheet, book| {
+            let kept = import::with_setup(&book.import_setups, setup);
+            let text = serde_json::to_string(&kept)
+                .map_err(|e| Error::Unexpected(format!("the setup could not be written: {e}")))?;
+            edits::set_setting(sheet, import::SETTING, layout::Cell::Text(&text))
+        })
+    }
+
     /// Changes the currency every amount is shown in.
     pub fn set_view_currency(&self, spreadsheet_id: &str, code: &str) -> Result<Synced> {
         self.edit(spreadsheet_id, |sheet, _| {

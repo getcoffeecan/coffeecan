@@ -1693,6 +1693,47 @@ pub fn set_tax_inputs(sheet: &Spreadsheet, inputs: &crate::tax::TaxInputs) -> Re
     Ok(requests)
 }
 
+/// Writes one Settings row, adding it when it is not there.
+pub fn set_setting(sheet: &Spreadsheet, name: &str, value: Cell) -> Result<Vec<Value>> {
+    let settings = the_tab(sheet, tab::SETTINGS)?;
+    let missing = || Error::Unexpected("the Settings tab has lost its columns".into());
+    let (key_column, value_column) = (
+        settings.column("key").ok_or_else(missing)?,
+        settings.column("value").ok_or_else(missing)?,
+    );
+    let mut requests = Vec::new();
+    let found = settings
+        .data_rows()
+        .find(|r| r.cell(key_column).text().as_deref() == Some(name))
+        .map(|r| r.index);
+    let row = match found {
+        Some(row) => row,
+        None => {
+            let next = settings.rows.iter().map(|r| r.index + 1).max().unwrap_or(1);
+            if next + 1 > settings.row_count {
+                requests.push(layout::append_rows_request(
+                    settings.sheet_id,
+                    next + 1 - settings.row_count,
+                ));
+            }
+            requests.push(layout::set_cells_request(
+                settings.sheet_id,
+                next,
+                key_column,
+                &[Cell::Text(name)],
+            ));
+            next
+        }
+    };
+    requests.push(layout::set_cells_request(
+        settings.sheet_id,
+        row,
+        value_column,
+        &[value],
+    ));
+    Ok(requests)
+}
+
 /// Changes the currency everything is shown in. The exchange-rate row for a
 /// new currency is added by upkeep at the sync that follows.
 pub fn set_view_currency(sheet: &Spreadsheet, code: &str) -> Result<Vec<Value>> {

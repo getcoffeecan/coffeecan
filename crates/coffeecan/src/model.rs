@@ -205,6 +205,9 @@ pub struct Book {
     pub tax: crate::tax::TaxInputs,
     /// Target allocations, from the Targets tab.
     pub plans: Vec<crate::allocation::TargetPlan>,
+    /// How files from banks and brokers were read before, from a Settings
+    /// row: where their columns are, never what they held.
+    pub import_setups: Vec<crate::import::ImportSetup>,
     /// Income received, from the Distributions tab, in the order of its
     /// rows. Includes payments by holdings that are gone.
     pub distributions: Vec<DistributionRow>,
@@ -1172,6 +1175,12 @@ pub fn build(
             view_currency,
             history_estimated,
             tax: tax_inputs(&settings),
+            import_setups: settings
+                .iter()
+                .find(|(key, _)| key == crate::import::SETTING)
+                .and_then(|(_, value)| value.text())
+                .map(|text| crate::import::setups_from(&text))
+                .unwrap_or_default(),
             plans: build_plans(sheet),
             distributions: build_distributions(sheet),
             closed: build_closed(sheet),

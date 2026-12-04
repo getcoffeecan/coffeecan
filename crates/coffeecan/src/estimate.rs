@@ -550,6 +550,7 @@ mod tests {
         vod.quote_currency = Some("GBX".into());
         vod.currency = "GBP".into();
         let book = Book {
+            import_setups: Vec::new(),
             sheet_now: None,
             view_currency: "EUR".into(),
             history_estimated: false,

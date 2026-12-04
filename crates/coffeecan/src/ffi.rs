@@ -436,6 +436,89 @@ pub fn gains(view: PortfolioView, history: Option<History>) -> crate::history::R
     crate::performance::gains(&view, history.as_ref(), crate::dates::today_utc())
 }
 
+// MARK: Importing a file from a bank or broker (import.rs). All pure.
+
+/// Reads a file's bytes as a table.
+#[uniffi::export]
+pub fn import_read(bytes: Vec<u8>) -> crate::import::ImportTable {
+    crate::import::read(&bytes)
+}
+
+/// A first reading of the table: what kind of file it is and which column
+/// is what, from its headings.
+#[uniffi::export]
+pub fn import_suggest(table: crate::import::ImportTable) -> crate::import::ImportMapping {
+    crate::import::suggest(&table)
+}
+
+/// The setup kept before that fits this file and account, if there is one.
+#[uniffi::export]
+pub fn import_setup_for(
+    kept: Vec<crate::import::ImportSetup>,
+    account: String,
+    table: crate::import::ImportTable,
+) -> Option<crate::import::ImportMapping> {
+    crate::import::setup_for(&kept, &account, &table)
+}
+
+/// The fields a file of a kind can have, in the order they are offered.
+#[uniffi::export]
+pub fn import_fields(kind: crate::import::ImportKind) -> Vec<crate::import::ImportField> {
+    crate::import::ImportField::of(kind)
+}
+
+/// The headings of the table's row `header`, as a setup keeps them.
+#[uniffi::export]
+pub fn import_headings(table: crate::import::ImportTable, header: Option<u32>) -> Vec<String> {
+    crate::import::headings(&table, header)
+}
+
+/// Reads the table's rows as the mapping says.
+#[uniffi::export]
+pub fn import_extract(
+    table: crate::import::ImportTable,
+    mapping: crate::import::ImportMapping,
+) -> crate::import::ImportExtract {
+    crate::import::extract(&table, &mapping)
+}
+
+/// What taking the file would change in the account.
+#[uniffi::export]
+pub fn import_reconcile(
+    view: PortfolioView,
+    account: String,
+    extract: crate::import::ImportExtract,
+    statement: Option<String>,
+) -> Vec<crate::import::ImportProposal> {
+    crate::import::reconcile(&view, &account, &extract, statement.as_deref())
+}
+
+/// What has to be done to take one proposal.
+#[uniffi::export]
+pub fn import_steps(
+    view: PortfolioView,
+    account: String,
+    extract: crate::import::ImportExtract,
+    proposal: crate::import::ImportProposal,
+    own_value: bool,
+    statement: Option<String>,
+) -> Vec<crate::import::ImportStep> {
+    crate::import::steps(
+        &view,
+        &account,
+        &extract,
+        &proposal,
+        own_value,
+        statement.as_deref(),
+    )
+}
+
+/// Whether a row of a file can be followed by its symbol.
+#[uniffi::export]
+pub fn import_has_ticker(row: crate::import::FileRow) -> bool {
+    crate::import::has_ticker(&row)
+}
+
 /// What the holdings in `view` are expected to pay, month by month. Pure;
 /// does not touch the network.
 #[uniffi::export]
@@ -881,6 +964,19 @@ impl CoffeeCan {
         inputs: crate::tax::TaxInputs,
     ) -> Result<SyncResult> {
         Ok(self.engine.set_tax_inputs(&spreadsheet_id, &inputs)?.into())
+    }
+
+    /// Keeps how a file from a bank or broker was read, in the spreadsheet,
+    /// for the next file of the same shape.
+    pub fn save_import_setup(
+        &self,
+        spreadsheet_id: String,
+        setup: crate::import::ImportSetup,
+    ) -> Result<SyncResult> {
+        Ok(self
+            .engine
+            .save_import_setup(&spreadsheet_id, &setup)?
+            .into())
     }
 
     /// Changes the currency every amount is shown in.

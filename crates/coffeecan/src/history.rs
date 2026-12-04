@@ -1159,6 +1159,7 @@ mod tests {
         broken.price = None;
         broken.price_error = Some("refused".into());
         Book {
+            import_setups: Vec::new(),
             sheet_now: Some(46355.4),
             view_currency: "EUR".into(),
             history_estimated: false,

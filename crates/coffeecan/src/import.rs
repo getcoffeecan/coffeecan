@@ -579,6 +579,73 @@ impl ImportMapping {
     }
 }
 
+/// A mapping kept for an account.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct ImportSetup {
+    /// The account's name, as it was when the setup was kept.
+    pub account: String,
+    pub mapping: ImportMapping,
+}
+
+/// The Settings row the setups are kept in, as one piece of JSON.
+pub const SETTING: &str = "import_setups";
+
+/// The setups a Settings cell holds. Text that cannot be read, such as one
+/// written by a later version, is as good as none.
+pub fn setups_from(text: &str) -> Vec<ImportSetup> {
+    serde_json::from_str(text).unwrap_or_default()
+}
+
+/// The setups with one more: it takes the place of the one for the same
+/// account and the same kind of file. The newest come last; no more than
+/// forty are kept.
+pub fn with_setup(kept: &[ImportSetup], setup: &ImportSetup) -> Vec<ImportSetup> {
+    let mut out: Vec<ImportSetup> = kept
+        .iter()
+        .filter(|s| {
+            !(s.account.trim().eq_ignore_ascii_case(setup.account.trim())
+                && s.mapping.kind == setup.mapping.kind)
+        })
+        .cloned()
+        .collect();
+    out.push(setup.clone());
+    let extra = out.len().saturating_sub(40);
+    out.drain(..extra);
+    out
+}
+
+/// The setup to read a table with, if one was kept that fits: the one for
+/// this account when the file has the same headings, else one for another
+/// account whose file had them (two accounts at one bank).
+pub fn setup_for(
+    kept: &[ImportSetup],
+    account: &str,
+    table: &ImportTable,
+) -> Option<ImportMapping> {
+    let fits = |setup: &&ImportSetup| {
+        let m = &setup.mapping;
+        match m.header {
+            Some(_) => table.header.is_some() && headings(table, table.header) == m.headings,
+            // Kept for a file without headings: all there is to go by is its width.
+            None => table.header.is_none(),
+        }
+    };
+    let own = |setup: &&ImportSetup| setup.account.trim().eq_ignore_ascii_case(account.trim());
+    kept.iter()
+        .rev()
+        .filter(fits)
+        .find(own)
+        .or_else(|| kept.iter().rev().find(fits))
+        .map(|setup| {
+            // The headings are where they are in this file, which may have
+            // one title line more or fewer than the last.
+            let mut mapping = setup.mapping.clone();
+            mapping.header = table.header;
+            mapping
+        })
+}
+
 /// The headings of a table, lowered and squeezed, for telling two files of
 /// the same shape.
 pub fn headings(table: &ImportTable, header: Option<u32>) -> Vec<String> {
@@ -720,6 +787,9 @@ pub struct FileRow {
     pub line: u32,
     /// Upper case. Empty when the row has none.
     pub symbol: String,
+    /// The symbol's cell as the file wrote it, for naming what has no
+    /// symbol proper ("Cash & Cash Investments").
+    pub label: String,
     pub name: String,
     /// `None` for a row with a value and no quantity: money, held as an amount.
     pub quantity: Option<f64>,
@@ -888,6 +958,7 @@ pub fn extract(table: &ImportTable, mapping: &ImportMapping) -> ImportExtract {
             .or(mapping.currency.clone());
         out.positions.push(FileRow {
             line,
+            label: cell(row, ImportField::Symbol),
             symbol,
             name,
             quantity,
@@ -1102,7 +1173,8 @@ pub fn reconcile(
             }
             // Held as an amount: the value is what is compared.
             (Some(holding), None) => {
-                let now = holding.value;
+                // In its own currency, as the file has it.
+                let now = holding.price.map(|price| price * holding.quantity);
                 proposal.from = now;
                 proposal.to = value;
                 proposal.change = match (now, value) {
@@ -1176,6 +1248,270 @@ pub fn reconcile(
             confirm: true,
             caution,
         });
+    }
+    out
+}
+
+// MARK: Taking a change
+
+/// One thing done to the spreadsheet to take a change. The app does them in
+/// order, with the calls it has for a holding and its lots.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+// Boxing the larger variant would not pass through the bindings.
+#[allow(clippy::large_enum_variant)]
+pub enum ImportStep {
+    AddHolding {
+        holding: crate::edits::NewHolding,
+        lots: Vec<crate::edits::NewLot>,
+    },
+    AddLot {
+        holding_id: String,
+        lot: crate::edits::NewLot,
+    },
+    /// What is left of a lot part of which was sold, and what that part cost.
+    ShortenLot {
+        lot_id: String,
+        quantity: f64,
+        cost: Option<f64>,
+    },
+    DeleteLot {
+        lot_id: String,
+    },
+    /// An amount held as a value: the value of one unit, typed by hand.
+    SetPrice {
+        holding_id: String,
+        price: f64,
+    },
+}
+
+/// The rows of the file a proposal stands for: the one it names and the
+/// others of the same thing.
+fn rows_of<'a>(extract: &'a ImportExtract, proposal: &ImportProposal) -> Vec<&'a FileRow> {
+    let Some(first) = proposal
+        .position
+        .and_then(|i| extract.positions.get(i as usize))
+    else {
+        return Vec::new();
+    };
+    extract
+        .positions
+        .iter()
+        .filter(|other| {
+            if first.symbol.is_empty() {
+                other.symbol.is_empty() && other.name.eq_ignore_ascii_case(&first.name)
+            } else {
+                other.symbol == first.symbol
+            }
+        })
+        .collect()
+}
+
+/// Whether a row can be followed by its symbol: one word of letters and
+/// figures, as an exchange lists things. Anything else (a row of cash, a
+/// fund known by a long name) is held at the value the file gives.
+pub fn has_ticker(row: &FileRow) -> bool {
+    let symbol = row.symbol.as_str();
+    row.quantity.is_some()
+        && !symbol.is_empty()
+        && symbol.len() <= 12
+        && symbol
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || ".:-".contains(c))
+}
+
+/// What has to be done to take a proposal. `own_value` holds a new holding
+/// at the price the file gives, typed by hand, and not by a symbol Google
+/// follows. `statement` (`YYYY-MM-DD`) dates what the file gives no date.
+/// Nothing for a change of `Same`.
+pub fn steps(
+    view: &PortfolioView,
+    account: &str,
+    extract: &ImportExtract,
+    proposal: &ImportProposal,
+    own_value: bool,
+    statement: Option<&str>,
+) -> Vec<ImportStep> {
+    use crate::edits::{NewHolding, NewLot, PriceInput};
+    let rows = rows_of(extract, proposal);
+    let holding = proposal
+        .holding_id
+        .as_deref()
+        .and_then(|id| view.holdings.iter().find(|h| h.id == id));
+    let here =
+        |lot: &&crate::valuation::LotView| lot.account.trim().eq_ignore_ascii_case(account.trim());
+    let lot = |quantity: f64, bought: Option<String>, cost: Option<f64>| NewLot {
+        quantity,
+        purchase_date: bought.or(statement.map(str::to_string)),
+        cost_basis: cost.filter(|c| *c > 0.0),
+        account: Some(account.to_string()),
+        owner: None,
+        pieces: None,
+        note: None,
+        planned: false,
+        fee: false,
+    };
+    let lots_of_file = || -> Vec<NewLot> {
+        rows.iter()
+            .filter_map(|row| Some(lot(row.quantity?, row.bought.clone(), row.cost)))
+            .collect()
+    };
+    let mut out = Vec::new();
+    match proposal.change {
+        ImportChange::Same => {}
+        ImportChange::Add => {
+            let Some(first) = rows.first() else {
+                return out;
+            };
+            let amount = rows.iter().all(|row| row.quantity.is_none());
+            let followed = !amount && !own_value && has_ticker(first);
+            let named = if first.name.is_empty() {
+                first.label.clone()
+            } else {
+                first.name.clone()
+            };
+            // A symbol Google follows is the key. Anything else goes by its
+            // name, with the account's when another holding has it already.
+            let mut key = if followed || (!amount && !first.symbol.is_empty()) {
+                first.symbol.clone()
+            } else {
+                named.clone()
+            };
+            if view
+                .holdings
+                .iter()
+                .any(|h| normalize_key(&h.key) == normalize_key(&key))
+            {
+                key = format!("{key} ({account})");
+            }
+            let value: f64 = rows.iter().filter_map(|row| row.value).sum();
+            let quantity: f64 = rows.iter().filter_map(|row| row.quantity).sum();
+            let price = if followed {
+                PriceInput::Ticker
+            } else if amount {
+                PriceInput::Manual(value)
+            } else {
+                PriceInput::Manual(
+                    first
+                        .price
+                        .or((quantity != 0.0 && value != 0.0).then(|| value / quantity))
+                        .unwrap_or(0.0),
+                )
+            };
+            let kind = asset_type(&first.asset_type);
+            out.push(ImportStep::AddHolding {
+                holding: NewHolding {
+                    key,
+                    name: Some(named)
+                        .filter(|n| !n.is_empty() && !followed || !first.name.is_empty()),
+                    asset_type: if !kind.is_empty() {
+                        kind
+                    } else if amount {
+                        "Cash"
+                    } else {
+                        "Stocks"
+                    }
+                    .to_string(),
+                    subtype: String::new(),
+                    theme: String::new(),
+                    debt: false,
+                    currency: first.currency.clone(),
+                    price,
+                    yield_pct: None,
+                    income_monthly: None,
+                    dividend: None,
+                    pay_months: Vec::new(),
+                    tax_kind: None,
+                    not_investable: false,
+                    commitment: None,
+                    contract_price: None,
+                    counts_as: Vec::new(),
+                    bond: None,
+                    secured_by: None,
+                },
+                lots: if amount {
+                    // One unit, worth the amount.
+                    vec![lot(1.0, None, None)]
+                } else {
+                    lots_of_file()
+                },
+            });
+        }
+        ImportChange::AddHere | ImportChange::More => {
+            let Some(holding) = holding else { return out };
+            let have: f64 = holding
+                .lots
+                .iter()
+                .filter(here)
+                .filter_map(|l| l.quantity)
+                .sum();
+            let cost_here: Option<f64> = holding
+                .lots
+                .iter()
+                .filter(here)
+                .map(|l| l.cost_basis)
+                .sum::<Option<f64>>();
+            let file_cost: Option<f64> = rows.iter().map(|row| row.cost).sum::<Option<f64>>();
+            let dated = rows.iter().any(|row| row.bought.is_some());
+            if have == 0.0 && (dated || rows.len() > 1) {
+                // Nothing here yet and the file has the lots: as they are.
+                for lot in lots_of_file() {
+                    out.push(ImportStep::AddLot {
+                        holding_id: holding.id.clone(),
+                        lot,
+                    });
+                }
+            } else if let Some(to) = proposal.to {
+                // One lot for the difference, at what the file's cost leaves
+                // over the app's.
+                let cost = file_cost
+                    .zip(cost_here.or((have == 0.0).then_some(0.0)))
+                    .map(|(file, app)| file - app);
+                out.push(ImportStep::AddLot {
+                    holding_id: holding.id.clone(),
+                    lot: lot(to - have, None, cost),
+                });
+            }
+        }
+        ImportChange::Less | ImportChange::Gone => {
+            let Some(holding) = holding else { return out };
+            let mut lots: Vec<_> = holding.lots.iter().filter(here).collect();
+            // The oldest first; one with no date counts as the oldest.
+            lots.sort_by(|a, b| a.purchase_date.cmp(&b.purchase_date));
+            let have: f64 = lots.iter().filter_map(|l| l.quantity).sum();
+            let mut to_go = have - proposal.to.unwrap_or(0.0);
+            for lot in lots {
+                let quantity = lot.quantity.unwrap_or(0.0);
+                if to_go <= 1e-9 || quantity <= 0.0 {
+                    continue;
+                }
+                if quantity <= to_go + 1e-9 {
+                    out.push(ImportStep::DeleteLot {
+                        lot_id: lot.id.clone(),
+                    });
+                    to_go -= quantity;
+                } else {
+                    let left = quantity - to_go;
+                    out.push(ImportStep::ShortenLot {
+                        lot_id: lot.id.clone(),
+                        quantity: left,
+                        cost: lot.cost_basis.map(|cost| cost * left / quantity),
+                    });
+                    to_go = 0.0;
+                }
+            }
+        }
+        ImportChange::SetValue => {
+            let (Some(holding), Some(to)) = (holding, proposal.to) else {
+                return out;
+            };
+            if holding.quantity != 0.0 {
+                out.push(ImportStep::SetPrice {
+                    holding_id: holding.id.clone(),
+                    price: to / holding.quantity,
+                });
+            }
+        }
     }
     out
 }
@@ -1460,7 +1796,7 @@ DEBIT,11/28/2026,RENT,-1500.00,ACH_DEBIT,0.00,,\n";
         let view = self::view(serde_json::json!([
             {"id": "h1", "key": "AAPL", "name": "", "reviewed": null, "lots": [lot(17.0, "2020-01-02", "Schwab")]},
             {"id": "h2", "key": "VTI", "name": "", "reviewed": null, "lots": [lot(100.5, "2020-01-02", "Schwab")]},
-            {"id": "h5", "key": "Cash & Cash Investments", "name": "", "value": 1234.56, "reviewed": null,
+            {"id": "h5", "key": "Cash & Cash Investments", "name": "", "price": 1234.56, "quantity": 1.0, "reviewed": null,
              "lots": [lot(1.0, "2020-01-02", "Schwab")]},
         ]));
         let again = reconcile(&view, "Schwab", &got, table.statement_date.as_deref());
@@ -1468,6 +1804,120 @@ DEBIT,11/28/2026,RENT,-1500.00,ACH_DEBIT,0.00,,\n";
             again.iter().all(|p| p.change == ImportChange::Same),
             "{again:?}"
         );
+    }
+
+    #[test]
+    fn taking_a_change_is_spelt_out_step_by_step() {
+        let table = read(POSITIONS.as_bytes());
+        let got = extract(&table, &suggest(&table));
+        let view = view(serde_json::json!([
+            {"id": "h1", "key": "AAPL", "name": "", "reviewed": null,
+             "lots": [lot(10.0, "2020-01-02", "Schwab")]},
+            {"id": "h2", "key": "VTI", "name": "", "reviewed": null,
+             "lots": [lot(100.0, "2020-01-02", "Schwab"), lot(50.0, "2021-01-02", "Schwab"), lot(9.0, "2021-01-02", "Other")]},
+            {"id": "h3", "key": "MSFT", "name": "", "reviewed": null, "lots": [lot(5.0, "2022-01-02", "Schwab")]},
+        ]));
+        let found = reconcile(&view, "Schwab", &got, Some("2026-12-04"));
+        let take = |id: Option<&str>, title: &str| {
+            let proposal = found
+                .iter()
+                .find(|p| p.holding_id.as_deref() == id && p.title.starts_with(title))
+                .unwrap();
+            steps(&view, "Schwab", &got, proposal, false, Some("2026-12-04"))
+        };
+        // Seven more of Apple: one lot, dated as the file, at what the file's cost leaves over.
+        match &take(Some("h1"), "AAPL")[..] {
+            [ImportStep::AddLot { holding_id, lot }] => {
+                assert_eq!(holding_id, "h1");
+                assert_eq!(lot.quantity, 7.0);
+                assert_eq!(lot.purchase_date.as_deref(), Some("2026-12-04"));
+                assert_eq!(lot.cost_basis, Some(2300.0));
+                assert_eq!(lot.account.as_deref(), Some("Schwab"));
+            }
+            other => panic!("{other:?}"),
+        }
+        // 150 here down to 100.5: the oldest lot is shortened, the other one here untouched,
+        // and the one elsewhere is none of the file's business.
+        match &take(Some("h2"), "VTI")[..] {
+            [ImportStep::ShortenLot { quantity, cost, .. }] => {
+                assert!((quantity - 50.5).abs() < 1e-9);
+                assert!((cost.unwrap() - 50.5).abs() < 1e-9);
+            }
+            other => panic!("{other:?}"),
+        }
+        // Gone from the account: its lots there are deleted.
+        assert!(matches!(
+            &take(Some("h3"), "MSFT")[..],
+            [ImportStep::DeleteLot { .. }]
+        ));
+        // The cash is a new holding of one unit worth the amount, by its name.
+        match &take(None, "CASH")[..] {
+            [ImportStep::AddHolding { holding, lots }] => {
+                assert_eq!(holding.key, "Cash & Cash Investments");
+                assert_eq!(holding.asset_type, "Cash");
+                assert_eq!(holding.price, crate::edits::PriceInput::Manual(1234.56));
+                assert_eq!(lots[0].quantity, 1.0);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_new_symbol_is_followed_unless_it_is_to_be_held_at_the_files_price() {
+        let text = "Symbol,Description,Quantity,Price,Cost Basis\nNVDA,NVIDIA CORP,5,200,700\n";
+        let table = read(text.as_bytes());
+        let got = extract(&table, &suggest(&table));
+        let view = view(serde_json::json!([]));
+        let found = reconcile(&view, "Schwab", &got, None);
+        let price = |own: bool| match &steps(&view, "Schwab", &got, &found[0], own, None)[..] {
+            [ImportStep::AddHolding { holding, lots }] => {
+                assert_eq!(holding.key, "NVDA");
+                assert_eq!((lots[0].quantity, lots[0].cost_basis), (5.0, Some(700.0)));
+                holding.price.clone()
+            }
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(price(false), crate::edits::PriceInput::Ticker);
+        assert_eq!(price(true), crate::edits::PriceInput::Manual(200.0));
+    }
+
+    #[test]
+    fn a_setup_is_kept_and_found_again_by_the_files_headings() {
+        let table = read(POSITIONS.as_bytes());
+        let mut mapping = suggest(&table);
+        mapping.currency = Some("USD".into());
+        let kept = with_setup(
+            &[],
+            &ImportSetup {
+                account: "Schwab".into(),
+                mapping: mapping.clone(),
+            },
+        );
+        // Through the spreadsheet's cell and back.
+        let kept = setups_from(&serde_json::to_string(&kept).unwrap());
+        assert_eq!(setup_for(&kept, "schwab", &table), Some(mapping.clone()));
+        // Another account whose file has the same headings is read the same way.
+        assert_eq!(setup_for(&kept, "Roth", &table), Some(mapping.clone()));
+        // A file with one title line fewer: the headings are found where they are.
+        let shorter = POSITIONS.splitn(3, '\n').nth(2).unwrap();
+        let other = read(shorter.as_bytes());
+        assert_eq!(setup_for(&kept, "Schwab", &other).unwrap().header, Some(0));
+        // Other headings: nothing kept fits.
+        let different = read("Ticker,Units\nAAPL,5\n".as_bytes());
+        assert_eq!(setup_for(&kept, "Schwab", &different), None);
+        // Keeping again for the same account replaces.
+        assert_eq!(
+            with_setup(
+                &kept,
+                &ImportSetup {
+                    account: "SCHWAB".into(),
+                    mapping
+                }
+            )
+            .len(),
+            1
+        );
+        assert!(setups_from("not json").is_empty());
     }
 
     #[test]

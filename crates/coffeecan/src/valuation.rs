@@ -316,6 +316,9 @@ pub struct PortfolioView {
     /// Target allocations, from the Targets tab.
     #[serde(default)]
     pub plans: Vec<crate::allocation::TargetPlan>,
+    /// How files from banks and brokers were read before (CSV import).
+    #[serde(default)]
+    pub import_setups: Vec<crate::import::ImportSetup>,
     /// What has been sold, from the Closed tab. Not narrowed to an owner.
     #[serde(default)]
     pub closed: Vec<crate::closed::ClosedLot>,
@@ -790,6 +793,7 @@ fn assemble(
         owners,
         tax_inputs: Default::default(),
         plans: Vec::new(),
+        import_setups: Vec::new(),
         closed: Vec::new(),
         holdings,
     }
@@ -835,6 +839,7 @@ pub fn value_with(book: &Book, last: &LastPrices) -> PortfolioView {
     let mut view = assemble(&book.view_currency, holdings, positions, accounts);
     view.tax_inputs = book.tax.clone();
     view.plans = book.plans.clone();
+    view.import_setups = book.import_setups.clone();
     view.closed = book
         .closed
         .iter()
@@ -931,6 +936,7 @@ pub fn scope_to_owner(view: &PortfolioView, owner: &str) -> PortfolioView {
     scoped.owners = view.owners.clone();
     scoped.tax_inputs = view.tax_inputs.clone();
     scoped.plans = view.plans.clone();
+    scoped.import_setups = view.import_setups.clone();
     scoped.closed = view.closed.clone();
     scoped
 }
@@ -993,6 +999,7 @@ mod tests {
 
     fn book(view: &str, holdings: Vec<Holding>) -> Book {
         Book {
+            import_setups: Vec::new(),
             sheet_now: None,
             view_currency: view.into(),
             history_estimated: false,
