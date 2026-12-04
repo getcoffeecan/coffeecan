@@ -128,6 +128,10 @@ struct SignInView: View {
             GoogleButton(waiting: model.stage == .signingIn) { model.signIn() }
                 .padding(.top, 4)
             BrowserWait()
+            if model.stage == .signedOut {
+                // A look at the app before giving Google's permission: a made-up portfolio carried in the app.
+                Button("Look around with sample data") { model.openSample() }.buttonStyle(QuietButtonStyle(tint: Ink.text))
+            }
             Text("One permission is requested: to use the spreadsheet Coffee Can creates. It cannot see anything else in your Drive.")
                 .font(.ui(size: 12))
                 .lineSpacing(2)
@@ -957,7 +961,12 @@ struct TopBar: View {
         .buttonStyle(QuietButtonStyle(tint: model.hideBalances ? Ink.text : Ink.muted))
         .help(model.hideBalances ? "Show balances" : "Hide balances")
 
-        if model.viewOnly {
+        if model.sample {
+            // In place of Add: the way from the sample to one's own.
+            Button(Device.phone ? "Start yours" : "Sample data · Start yours") { model.leaveSample() }
+                .buttonStyle(PrimaryButtonStyle())
+                .help("This is a made-up portfolio. Sign in with Google to start your own.")
+        } else if model.viewOnly {
             // In place of Add: what the user may do with this profile.
             Text("View only").font(.ui(size: 13, weight: .medium)).foregroundStyle(Ink.muted)
                 .padding(.horizontal, 12).padding(.vertical, 7)
@@ -1151,8 +1160,13 @@ struct ProfileMenu: View {
                 }
             }
             Hairline()
-            Button("Manage profiles", action: manage)
-                .buttonStyle(QuietButtonStyle()).padding(.leading, -10)
+            if model.sample {
+                Button("Sign in to start your own") { close(); model.leaveSample() }
+                    .buttonStyle(QuietButtonStyle(tint: Ink.text)).padding(.leading, -10)
+            } else {
+                Button("Manage profiles", action: manage)
+                    .buttonStyle(QuietButtonStyle()).padding(.leading, -10)
+            }
             // Opens the support page in the browser, which says where bugs and
             // requests go; nothing from the spreadsheet goes with it.
             Button("Help and support") { visit("https://getcoffeecan.com/support") }
@@ -1264,7 +1278,7 @@ struct SettingsView: View {
                 }
             }
             #if os(macOS)
-            part("Connect an AI assistant") { AssistantSettings() }
+            if !model.sample { part("Connect an AI assistant") { AssistantSettings() } }
             #endif
             part("Review") {
                 VStack(alignment: .leading, spacing: 8) {
@@ -1277,6 +1291,15 @@ struct SettingsView: View {
                         .font(.ui(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                 }
             }
+            if model.sample {
+                part("Sample data") {
+                    Text("This is a made-up portfolio that comes with the app, so that you can look around before signing in. Nothing in it can be changed, and nothing is sent anywhere.")
+                        .font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                    Button("Sign in with Google to start your own") { model.leaveSample() }
+                        .buttonStyle(QuietButtonStyle(tint: Ink.text)).padding(.leading, -10)
+                }
+            }
+            if !model.sample {
             part("Profiles") {
                 Text("Each profile is its own spreadsheet in your Google Drive, with its own holdings and history. To share one, share its spreadsheet in Google Sheets: as an editor to let somebody change it, as a viewer to let them only look.")
                     .font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
@@ -1325,6 +1348,7 @@ struct SettingsView: View {
                     }
                 }
             }
+            }
             if !model.viewOnly {
                 part("Accounts and owners") {
                     Text("Where things are held, who owns them and how they are taxed.")
@@ -1333,6 +1357,7 @@ struct SettingsView: View {
                         .buttonStyle(QuietButtonStyle(tint: Ink.text)).padding(.leading, -10)
                 }
             }
+            if !model.sample {
             part("Google account") {
                 Text("Signed in as \(model.account ?? "your Google account").").font(.body13).foregroundStyle(Ink.muted)
                 if confirmingSignOut {
@@ -1347,6 +1372,7 @@ struct SettingsView: View {
                     Button("Sign out") { confirmingSignOut = true }
                         .buttonStyle(QuietButtonStyle()).padding(.leading, -10)
                 }
+            }
             }
             if license.state != .unlocked, license.state != .loading {
                 part("Purchase") {

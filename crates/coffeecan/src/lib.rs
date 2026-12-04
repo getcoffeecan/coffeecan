@@ -26,6 +26,7 @@ pub mod private;
 pub mod raw;
 pub mod repair;
 pub mod review;
+pub mod sample;
 pub mod tax;
 pub mod transport;
 pub mod upkeep;
@@ -299,6 +300,9 @@ impl Engine {
     /// before anything is sent. Asked at each sync by the apps, since the
     /// owner can change the sharing at any time.
     pub fn check_access(&self, spreadsheet_id: &str) -> Result<bool> {
+        if spreadsheet_id == sample::SAMPLE_ID {
+            return Ok(true);
+        }
         let view_only = !self.google.can_edit(spreadsheet_id)?;
         self.mark_view_only(spreadsheet_id, view_only);
         Ok(view_only)
@@ -314,10 +318,13 @@ impl Engine {
     }
 
     pub fn is_view_only(&self, spreadsheet_id: &str) -> bool {
-        self.view_only
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .contains(spreadsheet_id)
+        // The sample is nobody's to change.
+        spreadsheet_id == sample::SAMPLE_ID
+            || self
+                .view_only
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains(spreadsheet_id)
     }
 
     /// Every write to a spreadsheet goes through here or `write_returning`.
@@ -548,6 +555,9 @@ impl Engine {
 
     /// The view from the last successful sync, if one was cached.
     pub fn cached_view(&self, spreadsheet_id: &str) -> Option<PortfolioView> {
+        if spreadsheet_id == sample::SAMPLE_ID {
+            return sample::sample(dates::today_utc()).map(|(view, _)| view);
+        }
         self.read_cache(spreadsheet_id).map(|cached| cached.view)
     }
 
@@ -562,6 +572,18 @@ impl Engine {
     /// `now` cell tells the two apart: if it has not moved since the last
     /// sync, or `force_refresh` is set, the app writes one cell and reads again.
     pub fn sync(&self, spreadsheet_id: &str, force_refresh: bool) -> Result<Synced> {
+        // The sample portfolio is carried in the app: Google is not asked.
+        if spreadsheet_id == sample::SAMPLE_ID {
+            let (view, _) = sample::sample(dates::today_utc())
+                .ok_or_else(|| Error::Unexpected("the sample portfolio cannot be read".into()))?;
+            return Ok(Synced {
+                view,
+                view_only: true,
+                repairs: Vec::new(),
+                notices: Vec::new(),
+                nudged: false,
+            });
+        }
         match self.sync_once(spreadsheet_id, force_refresh) {
             // Google refused a write of the upkeep: the spreadsheet is now
             // known to be view only, and is read again as one.
@@ -737,6 +759,20 @@ impl Engine {
     /// sheet's clock, so a user who travels does not get two snapshots for
     /// one day or none.
     pub fn update_history(&self, spreadsheet_id: &str) -> Result<HistoryUpdate> {
+        if spreadsheet_id == sample::SAMPLE_ID {
+            let (view, history) = sample::sample(dates::today_utc())
+                .ok_or_else(|| Error::Unexpected("the sample portfolio cannot be read".into()))?;
+            return Ok(HistoryUpdate {
+                history,
+                rows_logged: 0,
+                tabs_recreated: false,
+                dates_filled: 0,
+                series_missing: Vec::new(),
+                view,
+                dates_estimated: 0,
+                backfill_error: None,
+            });
+        }
         match self.history_once(spreadsheet_id) {
             // As in `sync`: found to be view only on the way, read again as one.
             Err(Error::ViewOnly) => self.history_once(spreadsheet_id),

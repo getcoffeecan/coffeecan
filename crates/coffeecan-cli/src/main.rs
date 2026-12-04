@@ -788,6 +788,29 @@ fn run(args: &[String]) -> Result<(), String> {
             explain_day(&every, &log, date);
             Ok(())
         }
+        // Writes a spreadsheet's portfolio and history as the sample the apps carry (crates/coffeecan/sample).
+        // For the demonstration sheet only: what it writes goes into the public repository.
+        Some("sample-export") => {
+            let (Some(id), Some(out)) = (args.get(1), args.get(2)) else {
+                return Err("usage: coffeecan sample-export SPREADSHEET-ID FILE".into());
+            };
+            let reader = Engine::new(Arc::new(UreqTransport::new()), Arc::new(auth::FileTokens));
+            reader.sync(id, true).map_err(fail)?;
+            let update = reader.update_history(id).map_err(fail)?;
+            let sample = json!({
+                "taken": coffeecan::dates::iso(coffeecan::dates::today_utc()),
+                "view": update.view,
+                "history": update.history,
+            });
+            std::fs::write(out, sample.to_string()).map_err(|e| e.to_string())?;
+            println!(
+                "{} holdings, {} dates, net worth {:.0}",
+                update.view.holdings.len(),
+                update.history.dates.len(),
+                update.view.total.value
+            );
+            Ok(())
+        }
         Some("history") => {
             let update = engine().update_history(&current_or(None)?).map_err(fail)?;
             print_history(&update);

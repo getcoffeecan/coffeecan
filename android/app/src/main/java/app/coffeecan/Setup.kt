@@ -91,6 +91,8 @@ fun SignInScreen(model: AppModel) {
             color = Ink.muted, fontSize = 15.sp, lineHeight = 22.sp, textAlign = TextAlign.Center,
         )
         GoogleButton(waiting = model.stage == Stage.SigningIn) { model.signIn() }
+        // A look at the app before giving Google's permission: a made-up portfolio carried in the app.
+        if (model.stage == Stage.SignedOut) QuietButton("Look around with sample data", strong = true) { model.openSample() }
         Text(
             "One permission is requested: to use the spreadsheet Coffee Can creates. It cannot see anything else in your Drive.",
             color = Ink.faint, fontSize = 12.sp, lineHeight = 17.sp, textAlign = TextAlign.Center,

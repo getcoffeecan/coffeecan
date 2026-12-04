@@ -135,7 +135,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     private fun noteAccess(viewOnly: Boolean, id: String) {
         val known = settings.getStringSet("view_only_profiles", emptySet()) ?: emptySet()
-        if (!development) settings.edit().putStringSet("view_only_profiles", if (viewOnly) known + id else known - id).apply()
+        if (!development && !sample) settings.edit().putStringSet("view_only_profiles", if (viewOnly) known + id else known - id).apply()
         if (id == spreadsheet?.id) this.viewOnly = viewOnly
     }
 
@@ -239,7 +239,54 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         core = CoffeeCan(cache.path, tokens)
     }
 
+    // MARK: The sample portfolio
+
+    /**
+     * True while the sample portfolio is on screen: a made-up household carried in the app, shown before anybody signs
+     * in (Isaac, 2026-12-04, for people who want a look before they give Google's permission). Nothing is asked of
+     * Google for it, nothing is kept, and nothing in it can be changed.
+     */
+    var sample by mutableStateOf(false)
+        private set
+
+    fun openSample() {
+        if (stage != Stage.SignedOut) return
+        problem = null
+        sample = true
+        val cache = File(context.cacheDir, "core-sample")
+        cache.mkdirs()
+        core = CoffeeCan(cache.path, object : AccessTokens {
+            override fun accessToken(): String = throw uniffi.coffeecan.CoffeeCanException.Auth("The sample portfolio is not signed in to Google.")
+        })
+        val sheet = SpreadsheetRef("sample", "Sample portfolio", "")
+        // In memory only: it is not one of the user's profiles.
+        profiles = listOf(sheet)
+        open(sheet, remember = false)
+    }
+
+    /** Back to the sign-in screen, where the user's own begins. */
+    fun leaveSample() {
+        if (!sample) return
+        sample = false
+        core = null
+        view = null
+        history = null
+        shownHistory = null
+        owner = null
+        holding = null
+        editor = null
+        spreadsheet = null
+        viewOnly = false
+        menu = false
+        problem = null
+        page = "Overview"
+        loadProfiles()
+        stage = Stage.SignedOut
+    }
+
     fun signOut() {
+        // The sample has no sign-in to end, and nothing of the user's may be cleared for it.
+        if (sample) return leaveSample()
         viewModelScope.launch(Dispatchers.IO) { google.signOut() }
         // What was last read from the spreadsheets goes with the sign-in.
         File(context.cacheDir, "core").deleteRecursively()
@@ -288,14 +335,14 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             owner = null
         }
         spreadsheet = sheet
-        rememberProfile(sheet)
+        if (!sample) rememberProfile(sheet)
         menu = false
         if (remember && !development) {
             settings.edit().putString("sheet_id", sheet.id).putString("sheet_name", sheet.name)
                 .putString("sheet_url", sheet.url).apply()
         }
         stage = Stage.Ready
-        viewOnly = sheet.id in (settings.getStringSet("view_only_profiles", emptySet()) ?: emptySet())
+        viewOnly = sample || sheet.id in (settings.getStringSet("view_only_profiles", emptySet()) ?: emptySet())
         // What was read last time shows at once; the fresh read replaces it.
         view = runCatching { core.cachedView(sheet.id) }.getOrNull()
         openAsked()

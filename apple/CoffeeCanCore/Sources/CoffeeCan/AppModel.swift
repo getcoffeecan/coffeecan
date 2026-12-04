@@ -266,6 +266,10 @@ final class AppModel: ObservableObject {
         switch environment["COFFEECAN_STAGE"] {
         case "signin":
             return true
+        case "sample":
+            // As if "Look around with sample data" had been pressed on the sign-in screen.
+            openSample()
+            return true
         case "setup":
             account = "you@example.com"
             stage = .needsSpreadsheet
@@ -318,7 +322,41 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // MARK: The sample portfolio
+
+    /// True while the sample portfolio is on screen: a made-up household carried in the app, shown before
+    /// anybody signs in (Isaac, 2026-12-04, for people who want a look before they give Google's permission).
+    /// Nothing is asked of Google for it, nothing is kept, and nothing in it can be changed.
+    @Published private(set) var sample = false
+
+    func openSample() {
+        guard stage == .signedOut, session == nil else { return }
+        problem = nil
+        sample = true
+        core = CoffeeCan(cacheDir: cacheDirectory + "-sample", tokens: NoTokens())
+        let sheet = SpreadsheetRef(id: "sample", name: "Sample portfolio", url: "")
+        // In memory only: it is not one of the user's profiles.
+        profiles = [sheet]
+        open(sheet, remember: false)
+    }
+
+    /// Back to the sign-in screen, where the user's own begins.
+    func leaveSample() {
+        guard sample else { return }
+        sample = false
+        core = nil
+        spreadsheet = nil
+        profiles = []
+        viewOnly = false
+        view = nil
+        history = nil
+        notices = []
+        problem = nil
+        stage = .signedOut
+    }
+
     func signOut() {
+        if sample { return leaveSample() }
         // See `handle`: nothing of a development run's is the installed app's to lose.
         guard !development else { return }
         session?.signOut()
@@ -409,8 +447,8 @@ final class AppModel: ObservableObject {
             repairs = []
         }
         spreadsheet = sheet
-        viewOnly = pretendViewOnly || (defaults.stringArray(forKey: viewOnlyKey) ?? []).contains(sheet.id)
-        rememberProfile(sheet)
+        viewOnly = sample || pretendViewOnly || (defaults.stringArray(forKey: viewOnlyKey) ?? []).contains(sheet.id)
+        if !sample { rememberProfile(sheet) }
         if remember && !development {
             defaults.set(["id": sheet.id, "name": sheet.name, "url": sheet.url], forKey: spreadsheetKey)
         }
@@ -537,12 +575,13 @@ final class AppModel: ObservableObject {
         let viewOnly = viewOnly || pretendViewOnly
         var known = Set(defaults.stringArray(forKey: viewOnlyKey) ?? [])
         if viewOnly { known.insert(id) } else { known.remove(id) }
-        if !development { defaults.set(Array(known), forKey: viewOnlyKey) }
+        if !development, !sample { defaults.set(Array(known), forKey: viewOnlyKey) }
         if id == spreadsheet?.id { self.viewOnly = viewOnly }
     }
 
     /// Before anything that changes the spreadsheet: not one that is only to view, and not past the free trial.
     private func requireWritable() throws {
+        if sample { throw CoffeeCanError.Other(message: "This is sample data, which cannot be changed. Sign in with Google to start your own.") }
         if viewOnly { throw CoffeeCanError.ViewOnly }
         try License.shared.requireUnlocked()
     }
@@ -732,5 +771,12 @@ final class AppModel: ObservableObject {
         if stage == .finding {
             stage = spreadsheet == nil ? .needsSpreadsheet : .ready
         }
+    }
+}
+
+/// The sample portfolio needs no sign-in: nothing is asked of Google while it is open.
+private final class NoTokens: AccessTokens, @unchecked Sendable {
+    func accessToken() throws -> String {
+        throw CoffeeCanError.Auth(message: "The sample portfolio is not signed in to Google.")
     }
 }

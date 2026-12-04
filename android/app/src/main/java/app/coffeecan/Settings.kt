@@ -113,7 +113,7 @@ fun SettingsPage(model: AppModel, view: PortfolioView) {
             }
             Words("The Review page asks what arrived of the dividends, interest and rent that were due. Where a holding's earlier payments come at a regular pace, it asks the day after the next one was due; otherwise once the month is over. The rest of the Review page is not affected.")
         }
-        Part("Profiles") {
+        if (!model.sample) Part("Profiles") {
             Words("Each profile is its own spreadsheet in your Google Drive, with its own holdings and history. To share one, share its spreadsheet in Google Sheets: as an editor to let somebody change it, as a viewer to let them only look.")
             Column {
                 Hairline()
@@ -153,7 +153,11 @@ fun SettingsPage(model: AppModel, view: PortfolioView) {
             Words("Where things are held, who owns them and how they are taxed.")
             Aside("Manage accounts and owners") { model.show("Accounts") }
         }
-        Part("Google account") {
+        if (model.sample) Part("Sample data") {
+            Words("This is a made-up portfolio that comes with the app, so that you can look around before signing in. Nothing in it can be changed, and nothing is sent anywhere.")
+            Aside("Sign in with Google to start your own") { model.leaveSample() }
+        }
+        if (!model.sample) Part("Google account") {
             Words(if (model.development) "A development run, on the command line tool's sign-in." else "Signed in with your Google account.")
             if (!model.development) {
                 if (confirmingSignOut) {
