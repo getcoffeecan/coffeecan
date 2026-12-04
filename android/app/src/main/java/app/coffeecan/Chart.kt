@@ -138,11 +138,11 @@ fun LineChart(points: List<Point>, range: String, pick: (String) -> Unit, loadin
     }
 }
 
-/** Up to three round amounts between `low` and `high`, for the hairlines of a chart's scale. */
+/** Three or four round amounts between `low` and `high`, for the hairlines of a chart's scale. */
 fun scaleMarks(low: Double, high: Double): List<Double> {
     val span = high - low
     if (span <= 0) return emptyList()
-    val rough = span / 3
+    val rough = span / 4
     val power = Math.pow(10.0, Math.floor(Math.log10(rough)))
     val step = listOf(1.0, 2.0, 2.5, 5.0, 10.0).map { it * power }.first { it >= rough }
     val first = Math.ceil(low / step) * step

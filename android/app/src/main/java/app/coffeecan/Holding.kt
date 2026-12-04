@@ -150,7 +150,7 @@ fun HoldingPage(model: AppModel, view: PortfolioView, holding: HoldingView) {
                         }
                         Spacer(Modifier.height(10.dp))
                         Bars(amounts, month, ahead) { month = if (month == it) null else it }
-                        Row(Modifier.fillMaxWidth()) {
+                        Row(Modifier.fillMaxWidth().padding(start = BarsMargin)) {
                             months.months.forEachIndexed { index, name ->
                                 Text(if (index % 3 == 0) monthName(name, year = false) else "", color = Ink.faint, fontSize = 10.sp, textAlign = TextAlign.Center,
                                      maxLines = 1, softWrap = false, modifier = Modifier.weight(1f))

@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -95,7 +97,7 @@ fun IncomePage(model: AppModel, view: PortfolioView) {
         }
         Spacer(Modifier.height(10.dp))
         Bars(result.amounts, picked, if (shift < 0) minOf(12, -shift) else 0) { picked = if (picked == it) null else it }
-        Row(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().padding(start = BarsMargin)) {
             for (month in result.months) {
                 Text(monthName(month, year = false).take(1), color = Ink.faint, fontSize = 11.sp, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
             }
@@ -154,19 +156,36 @@ fun IncomePage(model: AppModel, view: PortfolioView) {
 }
 
 /** A bar a month; a tap picks one. Months from `ahead` on are still to come and are drawn fainter than what was received. */
+/** The margin at the start of [Bars] where its scale stands; what is written under the bars starts after it. */
+val BarsMargin = 30.dp
+
 @Composable
 fun Bars(amounts: List<Double>, picked: Int?, ahead: Int = 0, pick: (Int) -> Unit) {
     val ink = Ink.text
     val muted = Ink.muted
     val faint = Ink.faint
     val line = Ink.line
-    Canvas(Modifier.fillMaxWidth().height(140.dp).pointerInput(amounts.size) {
+    val high = amounts.maxOrNull()?.takeIf { it > 0 } ?: 1.0
+    // A quiet scale, as on the line charts: a hairline and a short figure at each round amount.
+    val marks = scaleMarks(0.0, high).filter { it > 0 }
+    Row(Modifier.fillMaxWidth().height(140.dp)) {
+    // The figures stand in a margin of their own: over the bars they could not be read.
+    androidx.compose.foundation.layout.Box(Modifier.width(BarsMargin).height(140.dp)) {
+        for (level in marks) {
+            Text(Format.scale(level), color = faint, fontSize = 10.sp, maxLines = 1,
+                 modifier = Modifier.offset(y = (140.0 * (1 - level / high) - 7).dp))
+        }
+    }
+    Canvas(Modifier.weight(1f).height(140.dp).pointerInput(amounts.size) {
         detectTapGestures { place -> pick((place.x / size.width * amounts.size).toInt().coerceIn(0, amounts.size - 1)) }
     }) {
-        val high = amounts.maxOrNull()?.takeIf { it > 0 } ?: 1.0
         val slot = size.width / amounts.size
         val width = slot * 0.56f
         drawLine(line, Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = 1.dp.toPx())
+        for (level in marks) {
+            val y = (size.height * (1 - level / high)).toFloat()
+            drawLine(line, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.dp.toPx())
+        }
         amounts.forEachIndexed { i, amount ->
             val tall = (size.height * (amount.coerceAtLeast(0.0) / high)).toFloat().coerceAtLeast(if (amount > 0) 2.dp.toPx() else 0f)
             val color = when {
@@ -177,5 +196,6 @@ fun Bars(amounts: List<Double>, picked: Int?, ahead: Int = 0, pick: (Int) -> Uni
             }
             drawRoundRect(color, Offset(i * slot + (slot - width) / 2, size.height - tall), Size(width, tall), CornerRadius(3.dp.toPx()))
         }
+    }
     }
 }
