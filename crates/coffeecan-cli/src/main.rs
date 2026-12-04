@@ -54,7 +54,7 @@ usage: coffeecan <command>
                                save the figures given, then print the tax estimate
   history                      log today's snapshot if needed and print the history
   mcp [percentages]            serve the current sheet to an AI assistant over stdin and stdout (development)
-  import FILE [account=NAME] [sheet=ID] [kind=holdings|balance] [header=N|none] [dayfirst=true|false]
+  import FILE [account=NAME] [sheet=ID] [kind=holdings|balance] [header=N|none] [dayfirst=true|false] [holding=SYMBOL]
          [FIELD=COLUMN]...     read a bank's or broker's CSV and say what taking it would change. Changes nothing.
                                Without account= only the file is read. COLUMN is a heading or a number from 1;
                                FIELD is symbol, name, quantity, cost, unitcost, bought, price, value, currency,
@@ -814,6 +814,11 @@ fn run(args: &[String]) -> Result<(), String> {
                         mapping.headings = import::headings(&table, mapping.header);
                         continue;
                     }
+                    // A file that is all one holding's lots, with no column for what it is.
+                    "holding" => {
+                        mapping.subject = Some(value.to_string());
+                        continue;
+                    }
                     "dayfirst" => {
                         mapping.day_first = Some(value == "true");
                         continue;
@@ -887,6 +892,9 @@ fn run(args: &[String]) -> Result<(), String> {
                 .collect();
             if !unused.is_empty() {
                 println!("  not used: {}", unused.join(", "));
+            }
+            if let Some(subject) = &mapping.subject {
+                println!("  every row is a lot of: {subject}   (holding=SYMBOL says another)");
             }
             let read = import::extract(&table, &mapping);
             for problem in &read.problems {

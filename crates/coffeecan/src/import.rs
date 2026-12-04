@@ -133,6 +133,9 @@ pub struct ImportTable {
     /// The day the file says it is of, read from a line above the header
     /// ("as of ..."), `YYYY-MM-DD`.
     pub statement_date: Option<String>,
+    /// A symbol a title above the headings begins with ("AAPL Lot Details
+    /// ..."): a file of one holding's lots has no column for it.
+    pub subject: Option<String>,
 }
 
 fn looks_numeric(text: &str) -> bool {
@@ -167,7 +170,7 @@ fn header_of(rows: &[Vec<String>]) -> Option<u32> {
 
 /// A date written anywhere in a line of title, such as "as of 03:15 PM ET,
 /// 2026/12/04" or "Positions as of Dec 4, 2026".
-fn date_within(line: &str) -> Option<i64> {
+fn date_within(line: &str, day_first: Option<bool>) -> Option<i64> {
     let words: Vec<&str> = line
         .split(|c: char| c.is_whitespace() || c == ',' || c == ';')
         .filter(|w| !w.is_empty())
@@ -175,11 +178,16 @@ fn date_within(line: &str) -> Option<i64> {
     // One word (2026/12/04), then three together (Dec 4 2026, 4 Dec 2026).
     words
         .iter()
-        .find_map(|w| date(w.trim_matches(|c: char| !c.is_ascii_alphanumeric()), None))
+        .find_map(|w| {
+            date(
+                w.trim_matches(|c: char| !c.is_ascii_alphanumeric()),
+                day_first,
+            )
+        })
         .or_else(|| {
             words
                 .windows(3)
-                .find_map(|three| date(&three.join(" "), None))
+                .find_map(|three| date(&three.join(" "), day_first))
         })
 }
 
@@ -189,15 +197,32 @@ pub fn read(bytes: &[u8]) -> ImportTable {
     let rows = cells(&text, separator(&text));
     let header = header_of(&rows);
     let above = &rows[..header.map_or(rows.len().min(8), |h| h as usize)];
+    // A title's 12/04/2026 is read the way the file's own dates go, where
+    // any of them says which way that is.
+    let every: Vec<&str> = rows.iter().flatten().map(String::as_str).collect();
+    let order = day_first(&every);
     let statement_date = above
         .iter()
-        .filter_map(|row| date_within(&row.join(" ")))
+        .filter_map(|row| date_within(&row.join(" "), order))
         .next_back()
         .map(dates::iso);
     ImportTable {
         columns: rows.iter().map(Vec::len).max().unwrap_or(0) as u32,
         header,
         statement_date,
+        subject: above
+            .iter()
+            .find(|row| row.iter().any(|c| !c.is_empty()))
+            .and_then(|row| row.iter().find(|c| !c.is_empty()))
+            .and_then(|title| title.split_whitespace().next())
+            .filter(|word| {
+                word.len() <= 6
+                    && word.starts_with(|c: char| c.is_ascii_uppercase())
+                    && word
+                        .chars()
+                        .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || ".-".contains(c))
+            })
+            .map(str::to_string),
         rows,
     }
 }
@@ -445,7 +470,6 @@ impl ImportField {
                 "name",
                 "security",
                 "investment",
-                "holding",
                 "instrument",
                 "asset",
             ],
@@ -545,6 +569,11 @@ pub struct ImportMapping {
     /// The headings of the file this was made for, as they were. A file with
     /// the same headings is read the same way without asking.
     pub headings: Vec<String>,
+    /// For a file that is all one holding's lots and has no column for what
+    /// it is: its symbol, or its name. Said for each file, never kept.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default = None))]
+    pub subject: Option<String>,
 }
 
 impl ImportMapping {
@@ -562,8 +591,15 @@ impl ImportMapping {
         let mut out = Vec::new();
         match self.kind {
             ImportKind::Holdings => {
-                if !has(ImportField::Symbol) && !has(ImportField::Name) {
-                    out.push("Say which column has the symbol, or the name.".to_string());
+                let one = self
+                    .subject
+                    .as_deref()
+                    .is_some_and(|s| !s.trim().is_empty());
+                if !has(ImportField::Symbol) && !has(ImportField::Name) && !one {
+                    out.push(
+                        "Say which column has the symbol or the name, or which one holding the whole file is of."
+                            .to_string(),
+                    );
                 }
                 if !has(ImportField::Quantity) && !has(ImportField::Value) {
                     out.push("Say which column has the quantity, or the value.".to_string());
@@ -598,18 +634,22 @@ pub fn setups_from(text: &str) -> Vec<ImportSetup> {
 }
 
 /// The setups with one more: it takes the place of the one for the same
-/// account and the same kind of file. The newest come last; no more than
+/// account and a file of the same headings (an account may have one for
+/// its positions and another for the lots of one of them). The newest come last; no more than
 /// forty are kept.
 pub fn with_setup(kept: &[ImportSetup], setup: &ImportSetup) -> Vec<ImportSetup> {
     let mut out: Vec<ImportSetup> = kept
         .iter()
         .filter(|s| {
             !(s.account.trim().eq_ignore_ascii_case(setup.account.trim())
-                && s.mapping.kind == setup.mapping.kind)
+                && s.mapping.kind == setup.mapping.kind
+                && s.mapping.headings == setup.mapping.headings)
         })
         .cloned()
         .collect();
-    out.push(setup.clone());
+    let mut kept = setup.clone();
+    kept.mapping.subject = None;
+    out.push(kept);
     let extra = out.len().saturating_sub(40);
     out.drain(..extra);
     out
@@ -642,6 +682,10 @@ pub fn setup_for(
             // one title line more or fewer than the last.
             let mut mapping = setup.mapping.clone();
             mapping.header = table.header;
+            let said = |field| mapping.column(field).is_some();
+            if !said(ImportField::Symbol) && !said(ImportField::Name) {
+                mapping.subject = table.subject.clone();
+            }
             mapping
         })
 }
@@ -731,7 +775,16 @@ pub fn suggest(table: &ImportTable) -> ImportMapping {
         decimal_comma: None,
         currency: None,
         headings: names,
+        subject: None,
     };
+    // No column says what each row is: the file is one holding's lots, and
+    // its title may say whose.
+    if mapping.kind == ImportKind::Holdings
+        && mapping.column(ImportField::Symbol).is_none()
+        && mapping.column(ImportField::Name).is_none()
+    {
+        mapping.subject = table.subject.clone();
+    }
     // Dates that say which way round they are settle it for the file.
     let dated = mapping
         .column(ImportField::Date)
@@ -908,7 +961,18 @@ pub fn extract(table: &ImportTable, mapping: &ImportMapping) -> ImportExtract {
     }
 
     for (line, row) in data_rows(table, mapping.header) {
-        let symbol = normalize_key(&cell(row, ImportField::Symbol));
+        // A file of one holding's lots: every row is that holding's.
+        let one = mapping
+            .subject
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .filter(|_| {
+                mapping.column(ImportField::Symbol).is_none()
+                    && mapping.column(ImportField::Name).is_none()
+            });
+        let said = one.map_or_else(|| cell(row, ImportField::Symbol), str::to_string);
+        let symbol = normalize_key(&said);
         let name = cell(row, ImportField::Name);
         let skip = |reason: &str, out: &mut ImportExtract| {
             out.skipped.push(SkippedRow {
@@ -937,7 +1001,13 @@ pub fn extract(table: &ImportTable, mapping: &ImportMapping) -> ImportExtract {
             ]
             .iter()
             .any(|w| label.contains(w));
-        if adds_up && quantity.is_none() {
+        // Or a row one of whose cells is the word, as under a list of lots,
+        // where the total has a quantity too.
+        let says_total = row.iter().any(|c| {
+            ["total", "totals", "account total", "grand total"]
+                .contains(&c.trim().to_lowercase().as_str())
+        });
+        if (adds_up && quantity.is_none()) || says_total {
             skip("a total", &mut out);
             continue;
         }
@@ -958,7 +1028,7 @@ pub fn extract(table: &ImportTable, mapping: &ImportMapping) -> ImportExtract {
             .or(mapping.currency.clone());
         out.positions.push(FileRow {
             line,
-            label: cell(row, ImportField::Symbol),
+            label: said,
             symbol,
             name,
             quantity,
@@ -998,6 +1068,10 @@ pub enum ImportChange {
     Gone,
     /// An amount held as a value (cash): the value is set.
     SetValue,
+    /// The file has the holding's lots, each with its day, and they are not
+    /// the lots the app has: the app's lots in this account are replaced by
+    /// the file's.
+    Lots,
     /// The same in both.
     Same,
 }
@@ -1197,8 +1271,36 @@ pub fn reconcile(
                 let (have, _, news) = held(holding, account);
                 // Nothing here yet is no figure to show.
                 proposal.from = in_account(holding).then_some(have);
+                // Rows with their days are the holding's lots in full. Where
+                // the app's lots here are not those, they are replaced.
+                let dated = rows.iter().all(|i| extract.positions[*i].bought.is_some());
+                let mut in_file: Vec<(String, i64)> = rows
+                    .iter()
+                    .map(|i| &extract.positions[*i])
+                    .map(|p| {
+                        (
+                            p.bought.clone().unwrap_or_default(),
+                            (p.quantity.unwrap_or(0.0) * 1e6).round() as i64,
+                        )
+                    })
+                    .collect();
+                let mut in_app: Vec<(String, i64)> = holding
+                    .lots
+                    .iter()
+                    .filter(|l| l.account.trim().eq_ignore_ascii_case(account.trim()))
+                    .map(|l| {
+                        (
+                            l.purchase_date.clone().unwrap_or_default(),
+                            (l.quantity.unwrap_or(0.0) * 1e6).round() as i64,
+                        )
+                    })
+                    .collect();
+                in_file.sort();
+                in_app.sort();
                 proposal.change = if !in_account(holding) {
                     ImportChange::AddHere
+                } else if dated && in_file != in_app {
+                    ImportChange::Lots
                 } else if !differs(have, quantity) {
                     ImportChange::Same
                 } else if quantity > have {
@@ -1206,6 +1308,20 @@ pub fn reconcile(
                 } else {
                     ImportChange::Less
                 };
+                if proposal.change == ImportChange::Lots {
+                    let (was, now) = (in_app.len(), in_file.len());
+                    proposal.caution = format!(
+                        "The app has {was} lot{} of this here and the file {now}, each with its day and cost: taking it puts the file's in their place.",
+                        if was == 1 { "" } else { "s" }
+                    );
+                    // Less in all than the app has is asked about, as ever.
+                    if quantity < have && differs(have, quantity) {
+                        proposal.confirm = true;
+                        proposal
+                            .caution
+                            .push_str(" The file has less in all, and no sale is recorded.");
+                    }
+                }
                 if proposal.change == ImportChange::Less {
                     proposal.confirm = true;
                     proposal.caution = "The file has less than the app. It cannot say which lot was sold or for how much: taking it shortens the oldest lots and records no sale.".into();
@@ -1224,8 +1340,21 @@ pub fn reconcile(
         }
         out.push(proposal);
     }
+    // A file of one holding's lots says nothing of the others in the account.
+    let symbols: std::collections::BTreeSet<&str> = extract
+        .positions
+        .iter()
+        .map(|p| p.symbol.as_str())
+        .collect();
+    let one_holding = symbols.len() == 1
+        && extract.positions.iter().all(|p| p.bought.is_some())
+        && !extract.positions.is_empty();
     // What the app has in the account and the file does not mention.
-    for holding in view.holdings.iter().filter(|h| in_account(h)) {
+    for holding in view
+        .holdings
+        .iter()
+        .filter(|h| in_account(h) && !one_holding)
+    {
         if seen.contains(&holding.id.as_str()) {
             continue;
         }
@@ -1364,6 +1493,21 @@ pub fn steps(
     let mut out = Vec::new();
     match proposal.change {
         ImportChange::Same => {}
+        ImportChange::Lots => {
+            let Some(holding) = holding else { return out };
+            // The file's lots in, the app's lots here out: one save of the holding.
+            for lot in lots_of_file() {
+                out.push(ImportStep::AddLot {
+                    holding_id: holding.id.clone(),
+                    lot,
+                });
+            }
+            for lot in holding.lots.iter().filter(here) {
+                out.push(ImportStep::DeleteLot {
+                    lot_id: lot.id.clone(),
+                });
+            }
+        }
         ImportChange::Add => {
             let Some(first) = rows.first() else {
                 return out;
@@ -1925,6 +2069,115 @@ DEBIT,11/28/2026,RENT,-1500.00,ACH_DEBIT,0.00,,\n";
         assert!(setups_from("not json").is_empty());
     }
 
+    /// One holding's lots as a broker gives them: its symbol only in the
+    /// title, a row for each lot, and a total with a quantity of its own.
+    const LOTS: &str = "\"AAPL Lot Details for Individual ...123 as of 03:15 PM ET, 12/04/2026\"\n\n\
+\"Open Date\",\"Quantity\",\"Price\",\"Cost/Share\",\"Market Value\",\"Cost Basis\",\"Gain/Loss $\",\"Holding Period\"\n\
+\"01/02/2020\",\"10\",\"$346.85\",\"$100.00\",\"$3,468.50\",\"$1,000.00\",\"$2,468.50\",\"Long Term\"\n\
+\"03/15/2021\",\"7\",\"$346.85\",\"$200.00\",\"$2,427.95\",\"$1,400.00\",\"$1,027.95\",\"Long Term\"\n\
+\"Total\",\"17\",\"--\",\"--\",\"$5,896.45\",\"$2,400.00\",\"$3,496.45\",\"--\"\n";
+
+    #[test]
+    fn a_file_of_one_holdings_lots_replaces_the_apps_lots_and_touches_nothing_else() {
+        let table = read(LOTS.as_bytes());
+        assert_eq!(table.subject.as_deref(), Some("AAPL"));
+        assert_eq!(table.statement_date.as_deref(), Some("2026-12-04"));
+        let mapping = suggest(&table);
+        // No column for the symbol: the title's is taken, and the user may say another.
+        assert_eq!(mapping.subject.as_deref(), Some("AAPL"));
+        assert!(mapping.missing().is_empty());
+        let got = extract(&table, &mapping);
+        assert_eq!(got.positions.len(), 2, "{:?}", got.skipped);
+        assert_eq!(got.skipped[0].reason, "a total");
+        let first = &got.positions[0];
+        assert_eq!(
+            (first.symbol.as_str(), first.bought.as_deref()),
+            ("AAPL", Some("2020-01-02"))
+        );
+        assert_eq!((first.quantity, first.cost), (Some(10.0), Some(1000.0)));
+
+        // The app has the 17 as one lot, as a positions file left it, and something else beside.
+        let view = view(serde_json::json!([
+            {"id": "h1", "key": "AAPL", "name": "", "reviewed": null, "lots": [lot(17.0, "2026-11-01", "Schwab")]},
+            {"id": "h2", "key": "VTI", "name": "", "reviewed": null, "lots": [lot(5.0, "2022-01-02", "Schwab")]},
+        ]));
+        let found = reconcile(&view, "Schwab", &got, table.statement_date.as_deref());
+        // Only Apple: the other holding is not said to be gone.
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            (found[0].change, found[0].confirm),
+            (ImportChange::Lots, false)
+        );
+        let taken = steps(&view, "Schwab", &got, &found[0], false, None);
+        let added: Vec<_> = taken
+            .iter()
+            .filter_map(|s| match s {
+                ImportStep::AddLot { lot, .. } => {
+                    Some((lot.quantity, lot.purchase_date.clone(), lot.cost_basis))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            added,
+            vec![
+                (10.0, Some("2020-01-02".to_string()), Some(1000.0)),
+                (7.0, Some("2021-03-15".to_string()), Some(1400.0))
+            ]
+        );
+        assert_eq!(
+            taken
+                .iter()
+                .filter(|s| matches!(s, ImportStep::DeleteLot { .. }))
+                .count(),
+            1
+        );
+
+        // Once taken, the same file changes nothing.
+        let view = self::view(serde_json::json!([
+            {"id": "h1", "key": "AAPL", "name": "", "reviewed": null,
+             "lots": [lot(10.0, "2020-01-02", "Schwab"), lot(7.0, "2021-03-15", "Schwab")]},
+        ]));
+        assert_eq!(
+            reconcile(&view, "Schwab", &got, None)[0].change,
+            ImportChange::Same
+        );
+
+        // Less in all than the app has: asked about.
+        let view = self::view(serde_json::json!([
+            {"id": "h1", "key": "AAPL", "name": "", "reviewed": null, "lots": [lot(30.0, "2019-01-02", "Schwab")]},
+        ]));
+        let less = &reconcile(&view, "Schwab", &got, None)[0];
+        assert_eq!((less.change, less.confirm), (ImportChange::Lots, true));
+
+        // The setup for the lots does not take the place of the one for the positions.
+        let positions = suggest(&read(POSITIONS.as_bytes()));
+        let kept = with_setup(
+            &[],
+            &ImportSetup {
+                account: "Schwab".into(),
+                mapping: positions,
+            },
+        );
+        let kept = with_setup(
+            &kept,
+            &ImportSetup {
+                account: "Schwab".into(),
+                mapping: mapping.clone(),
+            },
+        );
+        assert_eq!(kept.len(), 2);
+        // And what a file was of is not kept: the next one says its own.
+        assert_eq!(kept[1].mapping.subject, None);
+        assert_eq!(
+            setup_for(&kept, "Schwab", &table)
+                .unwrap()
+                .subject
+                .as_deref(),
+            Some("AAPL")
+        );
+    }
+
     #[test]
     fn several_rows_of_one_symbol_are_its_lots() {
         let text = "Symbol,Quantity,Date Acquired,Cost Per Share\nAAPL,10,01/02/2020,100\nAAPL,7,03/15/2021,200\n";
@@ -1937,7 +2190,8 @@ DEBIT,11/28/2026,RENT,-1500.00,ACH_DEBIT,0.00,,\n";
         ]));
         let found = reconcile(&view, "Schwab", &got, None);
         assert_eq!(found.len(), 1);
-        assert_eq!(found[0].change, ImportChange::More);
+        // Rows with their days are the lots in full: the app's one lot gives way to the file's two.
+        assert_eq!(found[0].change, ImportChange::Lots);
         assert_eq!((found[0].from, found[0].to), (Some(10.0), Some(17.0)));
     }
 }

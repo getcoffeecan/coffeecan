@@ -201,6 +201,22 @@ struct ImportView: View {
                         }
                     }
                 }
+                if mapping.kind == .holdings, !mapping.columns.contains(where: { $0.field == .symbol || $0.field == .name }) {
+                    // A file of one holding's lots has no column for what it is: the user says.
+                    VStack(alignment: .leading, spacing: 10) {
+                        label("No column says what each row is. The whole file is the lots of")
+                        Flow(spacing: 5) {
+                            ForEach(view.holdings.filter { holding in holding.lots.contains { $0.account.caseInsensitiveCompare(accountName) == .orderedSame } }, id: \.id) { holding in
+                                Chip(title: holding.key, selected: (mapping.subject ?? "").caseInsensitiveCompare(holding.key) == .orderedSame) {
+                                    self.mapping?.subject = holding.key
+                                }
+                            }
+                        }
+                        Field(label: "", text: Binding(get: { self.mapping?.subject ?? "" }, set: { self.mapping?.subject = $0.isEmpty ? nil : $0 }),
+                              prompt: "Or its symbol", uppercase: true)
+                            .frame(maxWidth: 220)
+                    }
+                }
                 if dated(mapping) {
                     VStack(alignment: .leading, spacing: 10) {
                         label("A date like 03/04/2026 is")
@@ -485,6 +501,7 @@ struct ImportView: View {
         case .less: return "\(figure(proposal.from)) in the app, \(figure(proposal.to)) in the file"
         case .gone: return "\(figure(proposal.from)) in the app, none in the file"
         case .setValue: return "\(figure(proposal.from)) in the app, \(figure(proposal.to)) in the file"
+        case .lots: return "\(figure(proposal.to)) in the file, lot by lot"
         case .same: return "The same in both"
         }
     }
