@@ -792,7 +792,7 @@ private struct PriceChart: View {
                         .symbolSize(36).foregroundStyle(Ink.text)
                 }
             }
-            .chartXAxis(.hidden)
+            .dateAxis(from: points.first?.date, to: points.last?.date)
             // A quiet scale, as on the other charts. A price is shown whether or not balances are hidden.
             .chartYAxis {
                 AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { value in

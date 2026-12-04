@@ -776,7 +776,7 @@ struct PerformanceChartView: View {
                         .foregroundStyle(Ink.text)
                 }
             }
-            .chartXAxis(.hidden)
+            .dateAxis(from: shown.first?.date, to: shown.last?.date)
             // A quiet scale, as on the Overview's chart. No figures while balances are hidden.
             .chartYAxis {
                 AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { value in

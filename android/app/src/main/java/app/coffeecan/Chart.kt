@@ -130,11 +130,36 @@ fun LineChart(points: List<Point>, range: String, pick: (String) -> Unit, loadin
                 }
             }
             }
+            DateMarks(shown.map { it.date })
         }
         Spacer(Modifier.height(12.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
             for (name in Ranges) Pill(name, name == range) { pick(name) }
         }
+    }
+}
+
+/**
+ * A few days along the foot of a chart whose points stand evenly from the first day to the last: the first, the
+ * middle and the last (Isaac, 2026-12-05: sparse, so that they do not distract). Written by how long the chart is:
+ * "3 Dec" within about two months, "Dec 2026" within about three years, the year beyond.
+ */
+@Composable
+fun DateMarks(dates: List<String>) {
+    if (dates.size < 2) return
+    val days = dates.map { runCatching { LocalDate.parse(it.take(10)) }.getOrNull() }
+    val first = days.first() ?: return
+    val last = days.last() ?: return
+    val span = java.time.temporal.ChronoUnit.DAYS.between(first, last)
+    val pattern = when {
+        span <= 62 -> "d MMM"
+        span <= 1100 -> "MMM yyyy"
+        else -> "yyyy"
+    }
+    val write = java.time.format.DateTimeFormatter.ofPattern(pattern)
+    val picked = listOf(0, dates.size / 2, dates.size - 1).distinct().mapNotNull { days[it]?.format(write) }
+    Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        for (label in picked) Text(label, color = Ink.faint, fontSize = 10.sp, maxLines = 1)
     }
 }
 

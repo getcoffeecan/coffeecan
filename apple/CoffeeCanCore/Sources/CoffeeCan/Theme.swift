@@ -2,6 +2,7 @@
 // gradients, no materials, and none of the stock macOS controls.
 
 import SwiftUI
+import Charts
 #if os(macOS)
 import AppKit
 #else
@@ -672,6 +673,14 @@ enum Format {
         return value.formatted(.number.precision(.fractionLength(0...6)))
     }
 
+    /// A day short enough for the foot of a chart, by how long the chart is: "3 Dec" within about two months,
+    /// "Dec 2026" within about three years, "2026" beyond.
+    static func axisDate(_ date: Date, days: Double) -> String {
+        if days <= 62 { return date.formatted(.dateTime.day().month(.abbreviated)) }
+        if days <= 1100 { return date.formatted(.dateTime.month(.abbreviated).year()) }
+        return date.formatted(.dateTime.year())
+    }
+
     /// An amount short enough for a chart's scale: 850, 1.2k, 45k, 1.3M.
     /// Empty while balances are hidden.
     static func scale(_ value: Double) -> String {
@@ -811,5 +820,22 @@ struct GoogleMark: View {
             }
         }
         return path
+    }
+}
+
+extension View {
+    /// A few days along the foot of a chart of days (Isaac, 2026-12-05: sparse, so that they do not distract):
+    /// three on a phone, four elsewhere, faint, with no lines of their own.
+    func dateAxis(from first: Date?, to last: Date?) -> some View {
+        let days = (last ?? Date()).timeIntervalSince(first ?? Date()) / 86_400
+        return chartXAxis {
+            AxisMarks(preset: .aligned, values: .automatic(desiredCount: Device.phone ? 3 : 4)) { value in
+                AxisValueLabel {
+                    if let date = value.as(Date.self) {
+                        Text(Format.axisDate(date, days: days)).font(.ui(size: 10)).foregroundStyle(Ink.faint)
+                    }
+                }
+            }
+        }
     }
 }

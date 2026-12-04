@@ -254,6 +254,7 @@ fun ValueChart(chart: PerformanceChart) {
             }
         }
         }
+        DateMarks(chart.dates)
     }
 }
 
