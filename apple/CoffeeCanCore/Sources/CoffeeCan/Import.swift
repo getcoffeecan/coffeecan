@@ -599,7 +599,9 @@ struct ImportView: View {
         var mapping = importSetupFor(kept: view.importSetups, account: accountName, table: table) ?? importSuggest(table: table)
         let named = mapping.columns.contains { $0.field == .symbol || $0.field == .name }
         if !named {
-            mapping.subject = symbol ?? mapping.subject ?? self.symbol(in: url)
+            // Said by the user; else a symbol of the positions found in the file's title lines or its name; else
+            // what the title or the name begins with.
+            mapping.subject = symbol ?? position(namedIn: table, url) ?? mapping.subject ?? self.symbol(in: url)
         }
         // Dates that read two ways, and none in the file that says which is the month (one lot bought on
         // 03/07/2025): the user is asked, once for all the files, and until then the file waits (Isaac, 2026-12-04:
@@ -656,6 +658,20 @@ struct ImportView: View {
             if let url = attached[index].url { attached[index] = read(url, as: nil) }
         }
         settleChanges()
+    }
+
+    /// The one position whose symbol stands, as a word of its own, in the lines above the file's headings or in its
+    /// name ("Lot Details for VTI", "lots-vti-2026.csv"). None when no symbol is there, or more than one is.
+    private func position(namedIn table: ImportTable, _ url: URL) -> String? {
+        let above = table.rows.prefix(Int(table.header ?? 0)).map { $0.joined(separator: " ") }
+        let text = (above + [url.deletingPathExtension().lastPathComponent]).joined(separator: " ").uppercased()
+        let words = Set(text.split(whereSeparator: { !($0.isLetter || $0.isNumber || $0 == ".") }).map(String.init))
+        let found = Set((base?.positions ?? []).map(\.symbol).filter { symbol in
+            // A symbol kept with its exchange (NASDAQ:AAPL) is looked for without it.
+            let bare = symbol.split(separator: ":").last.map(String.init) ?? symbol
+            return bare.count >= 2 && words.contains(bare)
+        })
+        return found.count == 1 ? found.first : nil
     }
 
     /// The user says which holding a file is the lots of.
