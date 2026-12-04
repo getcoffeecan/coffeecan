@@ -882,12 +882,25 @@ pub struct ImportExtract {
     pub skipped: Vec<SkippedRow>,
     /// What stops the file from being read at all, in words for the user.
     pub problems: Vec<String>,
+    /// True when the file is of some holdings' lots and not of the whole
+    /// account (it was read with a subject): nothing it leaves out is gone.
+    /// Several such files may be put together into one of these.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default = false))]
+    pub partial: bool,
 }
 
 /// Reads the table's rows as the mapping says.
 pub fn extract(table: &ImportTable, mapping: &ImportMapping) -> ImportExtract {
     let mut out = ImportExtract {
         problems: mapping.missing(),
+        partial: mapping.kind == ImportKind::Holdings
+            && mapping
+                .subject
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+            && mapping.column(ImportField::Symbol).is_none()
+            && mapping.column(ImportField::Name).is_none(),
         ..ImportExtract::default()
     };
     if !out.problems.is_empty() {
@@ -1346,9 +1359,10 @@ pub fn reconcile(
         .iter()
         .map(|p| p.symbol.as_str())
         .collect();
-    let one_holding = symbols.len() == 1
-        && extract.positions.iter().all(|p| p.bought.is_some())
-        && !extract.positions.is_empty();
+    let one_holding = extract.partial
+        || (symbols.len() == 1
+            && extract.positions.iter().all(|p| p.bought.is_some())
+            && !extract.positions.is_empty());
     // What the app has in the account and the file does not mention.
     for holding in view
         .holdings
@@ -2131,6 +2145,30 @@ DEBIT,11/28/2026,RENT,-1500.00,ACH_DEBIT,0.00,,\n";
                 .filter(|s| matches!(s, ImportStep::DeleteLot { .. }))
                 .count(),
             1
+        );
+
+        // Two such files put together, as the app does with several dropped at once: each
+        // holding's lots are replaced, and the third holding in the account is still not gone.
+        let mut second = mapping.clone();
+        second.subject = Some("VTI".into());
+        let mut both = got.clone();
+        both.positions.extend(extract(&table, &second).positions);
+        assert!(both.partial);
+        let three = self::view(serde_json::json!([
+            {"id": "h1", "key": "AAPL", "name": "", "reviewed": null, "lots": [lot(17.0, "2026-11-01", "Schwab")]},
+            {"id": "h2", "key": "VTI", "name": "", "reviewed": null, "lots": [lot(17.0, "2022-01-02", "Schwab")]},
+            {"id": "h3", "key": "MSFT", "name": "", "reviewed": null, "lots": [lot(5.0, "2022-01-02", "Schwab")]},
+        ]));
+        let changes: Vec<_> = reconcile(&three, "Schwab", &both, None)
+            .iter()
+            .map(|p| (p.holding_id.clone().unwrap(), p.change))
+            .collect();
+        assert_eq!(
+            changes,
+            vec![
+                ("h1".to_string(), ImportChange::Lots),
+                ("h2".to_string(), ImportChange::Lots)
+            ]
         );
 
         // Once taken, the same file changes nothing.

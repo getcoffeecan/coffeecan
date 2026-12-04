@@ -28,6 +28,15 @@ struct ImportView: View {
     @State private var fileName = ""
     @State private var table: ImportTable?
     @State private var mapping: ImportMapping?
+    /// The other files, when several were given at once: each one holding's lots, read with the first one's columns.
+    @State private var more: [Extra] = []
+
+    private struct Extra {
+        let name: String
+        let table: ImportTable
+        /// The holding the file is the lots of.
+        var subject: String
+    }
     /// True when the columns came from a setup kept earlier, not from a guess.
     @State private var remembered = false
     /// The day the file is of, `YYYY-MM-DD`: from the file when it says, else the day the file was saved.
@@ -103,9 +112,10 @@ struct ImportView: View {
                 label("The file")
                 Button(action: choose) {
                     VStack(spacing: 6) {
-                        Text(fileName.isEmpty ? "Choose a file, or drop one here" : fileName)
+                        Text(fileName.isEmpty ? "Choose a file, or drop one here" : fileName + (more.isEmpty ? "" : " and \(more.count) more"))
                             .font(.ui(size: 14, weight: .medium)).foregroundStyle(Ink.text)
-                        Text("CSV, as downloaded. Nothing has to be tidied first.").font(.ui(size: 12)).foregroundStyle(Ink.muted)
+                        Text("CSV, as downloaded. Nothing has to be tidied first. The lots of several holdings, a file each, can be given together.")
+                            .font(.ui(size: 12)).foregroundStyle(Ink.muted)
                     }
                     .frame(maxWidth: 620, minHeight: 110)
                     .background(RoundedRectangle(cornerRadius: 10).fill(dropping ? Ink.surface : .clear))
@@ -114,9 +124,17 @@ struct ImportView: View {
                 }
                 .buttonStyle(.plain)
                 .onDrop(of: [.fileURL], isTargeted: $dropping) { providers in
-                    _ = providers.first?.loadObject(ofClass: URL.self) { url, _ in
-                        if let url { Task { @MainActor in load(url) } }
+                    // Every file dropped, once each has said where it is.
+                    let group = DispatchGroup()
+                    let found = Dropped()
+                    for provider in providers {
+                        group.enter()
+                        _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                            if let url { found.add(url) }
+                            group.leave()
+                        }
                     }
+                    group.notify(queue: .main) { load(found.urls) }
                     return true
                 }
             }
@@ -129,31 +147,84 @@ struct ImportView: View {
     private func choose() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.commaSeparatedText, .tabSeparatedText, .plainText]
-        panel.allowsMultipleSelection = false
-        if panel.runModal() == .OK, let url = panel.url { load(url) }
+        panel.allowsMultipleSelection = true
+        if panel.runModal() == .OK { load(panel.urls) }
     }
 
-    private func load(_ url: URL) {
+    /// One file, or several that are each one holding's lots and have the same columns.
+    private func load(_ urls: [URL]) {
         problem = nil
-        guard let data = try? Data(contentsOf: url) else {
-            problem = "The file could not be opened."
-            return
+        var read: [(URL, ImportTable)] = []
+        for url in urls.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+            guard let data = try? Data(contentsOf: url) else {
+                problem = "\(url.lastPathComponent) could not be opened."
+                return
+            }
+            guard data.count < 20_000_000 else {
+                problem = "\(url.lastPathComponent) is larger than a list of holdings would be. Choose the export of one account."
+                return
+            }
+            let table = importRead(bytes: data)
+            guard table.rows.contains(where: { $0.count > 1 }) else {
+                problem = "\(url.lastPathComponent) has no columns to read. It should be a CSV, as the bank or broker gives it."
+                return
+            }
+            read.append((url, table))
         }
-        guard data.count < 20_000_000 else {
-            problem = "The file is larger than a list of holdings would be. Choose the export of one account."
-            return
+        guard let (first, table) = read.first else { return }
+        let rest = Array(read.dropFirst())
+        if !rest.isEmpty {
+            // Together only when they are the same kind of file: lots, one holding each.
+            let headings = importHeadings(table: table, header: table.header)
+            let lots = importSuggest(table: table).columns.allSatisfy { $0.field != .symbol && $0.field != .name }
+            guard lots, rest.allSatisfy({ importHeadings(table: $0.1, header: $0.1.header) == headings }) else {
+                problem = "Several files can be given together when each is one holding's lots, all with the same columns. Import these one at a time."
+                return
+            }
         }
-        let read = importRead(bytes: data)
-        guard read.rows.contains(where: { $0.count > 1 }) else {
-            problem = "The file has no columns to read. It should be a CSV, as the bank or broker gives it."
-            return
-        }
-        fileName = url.lastPathComponent
-        table = read
+        fileName = first.lastPathComponent
+        self.table = table
+        more = rest.map { Extra(name: $0.0.lastPathComponent, table: $0.1, subject: $0.1.subject ?? symbol(in: $0.0) ?? "") }
         column = nil
-        let saved = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-        statement = read.statementDate ?? saved.map(Dates.iso) ?? Dates.iso(Date())
+        let saved = (try? first.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        statement = table.statementDate ?? saved.map(Dates.iso) ?? Dates.iso(Date())
         settle()
+        // The first file's holding, from its name where its title does not say.
+        if mapping?.subject == nil, mapping?.columns.contains(where: { $0.field == .symbol || $0.field == .name }) == false {
+            mapping?.subject = symbol(in: first)
+        }
+    }
+
+    /// A symbol a file's name begins with: one of the account's holdings, or a word all in capitals.
+    private func symbol(in url: URL) -> String? {
+        let stem = url.deletingPathExtension().lastPathComponent
+        guard let word = stem.split(whereSeparator: { !($0.isLetter || $0.isNumber || $0 == ".") }).first.map(String.init) else { return nil }
+        let held = view.holdings.contains { holding in
+            holding.key.caseInsensitiveCompare(word) == .orderedSame
+                || holding.key.uppercased().hasSuffix(":" + word.uppercased())
+        }
+        let capitals = word.count <= 6 && word == word.uppercased() && word.contains(where: \.isLetter)
+        return held || capitals ? word.uppercased() : nil
+    }
+
+    /// The first file read with the columns as they are said, and every other file read the same way and put with it.
+    private func reading(_ table: ImportTable, _ mapping: ImportMapping) -> ImportExtract {
+        var all = importExtract(table: table, mapping: mapping)
+        if !more.isEmpty {
+            // With several files, each row left out says which file it is of.
+            all.skipped = all.skipped.map { SkippedRow(line: $0.line, text: "\(fileName): \($0.text)", reason: $0.reason) }
+        }
+        for extra in more {
+            var own = mapping
+            own.header = extra.table.header
+            own.subject = extra.subject.trimmingCharacters(in: .whitespaces).isEmpty ? nil : extra.subject
+            let part = importExtract(table: extra.table, mapping: own)
+            all.positions += part.positions
+            all.skipped += part.skipped.map { SkippedRow(line: $0.line, text: "\(extra.name): \($0.text)", reason: $0.reason) }
+            all.problems += part.problems.map { "\(extra.name): \($0)" }
+            all.partial = all.partial && part.partial
+        }
+        return all
     }
 
     /// The columns for this file and account: as kept before, or else as the headings suggest.
@@ -208,19 +279,22 @@ struct ImportView: View {
                     }
                 }
                 if mapping.kind == .holdings, !mapping.columns.contains(where: { $0.field == .symbol || $0.field == .name }) {
-                    // A file of one holding's lots has no column for what it is: the user says.
+                    // A file of one holding's lots has no column for what it is: the user says, for each file.
                     VStack(alignment: .leading, spacing: 10) {
-                        label("No column says what each row is. The whole file is the lots of")
-                        Flow(spacing: 5) {
-                            ForEach(view.holdings.filter { holding in holding.lots.contains { $0.account.caseInsensitiveCompare(accountName) == .orderedSame } }, id: \.id) { holding in
-                                Chip(title: holding.key, selected: (mapping.subject ?? "").caseInsensitiveCompare(holding.key) == .orderedSame) {
-                                    self.mapping?.subject = holding.key
+                        label(more.isEmpty ? "No column says what each row is. The whole file is the lots of" : "Each file is the lots of")
+                        if more.isEmpty {
+                            Flow(spacing: 5) {
+                                ForEach(view.holdings.filter { holding in holding.lots.contains { $0.account.caseInsensitiveCompare(accountName) == .orderedSame } }, id: \.id) { holding in
+                                    Chip(title: holding.key, selected: (mapping.subject ?? "").caseInsensitiveCompare(holding.key) == .orderedSame) {
+                                        self.mapping?.subject = holding.key
+                                    }
                                 }
                             }
                         }
-                        Field(label: "", text: Binding(get: { self.mapping?.subject ?? "" }, set: { self.mapping?.subject = $0.isEmpty ? nil : $0 }),
-                              prompt: "Or its symbol", uppercase: true)
-                            .frame(maxWidth: 220)
+                        subject(fileName, Binding(get: { self.mapping?.subject ?? "" }, set: { self.mapping?.subject = $0.isEmpty ? nil : $0 }))
+                        ForEach(more.indices, id: \.self) { index in
+                            subject(more[index].name, Binding(get: { more[index].subject }, set: { more[index].subject = $0 }))
+                        }
                     }
                 }
                 if dated(mapping) {
@@ -243,7 +317,7 @@ struct ImportView: View {
                 }
                 Field(label: "The file is of (year-month-day)", text: $statement, prompt: "2026-12-04", monospaced: true)
                     .frame(maxWidth: 220)
-                let found = importExtract(table: table, mapping: mapping)
+                let found = reading(table, mapping)
                 ForEach(found.problems, id: \.self) { text in
                     Text(text).font(.body13).foregroundStyle(Ink.alert)
                 }
@@ -312,6 +386,16 @@ struct ImportView: View {
             }
         }
         .scrollIndicators(.visible)
+    }
+
+    /// One file and the symbol of the holding it is the lots of.
+    private func subject(_ file: String, _ symbol: Binding<String>) -> some View {
+        HStack(spacing: 12) {
+            Field(label: "", text: symbol, prompt: "Its symbol", uppercase: true).frame(width: 150)
+            if !more.isEmpty {
+                Text(file).font(.ui(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
+            }
+        }
     }
 
     private func heading(_ column: Int) -> String {
@@ -444,7 +528,8 @@ struct ImportView: View {
             if let skipped = extract?.skipped, !skipped.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Left out of the file").font(.ui(size: 12, weight: .medium)).foregroundStyle(Ink.muted)
-                    ForEach(skipped, id: \.line) { row in
+                    // By their place in the list: two files may each leave out their row 6.
+                    ForEach(Array(skipped.enumerated()), id: \.offset) { _, row in
                         Text("Row \(row.line), \(row.reason): \(row.text)").font(.ui(size: 12)).foregroundStyle(Ink.faint).lineLimit(1)
                     }
                 }
@@ -473,7 +558,7 @@ struct ImportView: View {
                     Chip(title: holding.name.isEmpty ? holding.key : holding.name, selected: balanceOf == holding.key) {
                         balanceOf = holding.key
                         newBalanceName = ""
-                        if let table, let mapping { review(importExtract(table: table, mapping: mapping)) }
+                        if let table, let mapping { review(reading(table, mapping)) }
                     }
                 }
             }
@@ -482,7 +567,7 @@ struct ImportView: View {
                     .frame(maxWidth: 300)
                 Button("Use this name") {
                     balanceOf = ""
-                    if let table, let mapping { review(importExtract(table: table, mapping: mapping)) }
+                    if let table, let mapping { review(reading(table, mapping)) }
                 }
                 .buttonStyle(QuietButtonStyle())
                 .disabled(newBalanceName.trimmingCharacters(in: .whitespaces).isEmpty)
@@ -543,7 +628,7 @@ struct ImportView: View {
         case .less: return "\(figure(proposal.from)) in the app, \(figure(proposal.to)) in the file"
         case .gone: return "\(figure(proposal.from)) in the app, none in the file"
         case .setValue: return "\(figure(proposal.from)) in the app, \(figure(proposal.to)) in the file"
-        case .lots: return "\(figure(proposal.to)) in the file, lot by lot"
+        case .lots: return "\(figure(proposal.from)) in the app, \(figure(proposal.to)) in the file, lot by lot"
         case .same: return "The same in both"
         }
     }
@@ -642,8 +727,29 @@ struct ImportView: View {
                 .font(.ui(size: 17, weight: .medium)).foregroundStyle(Ink.text)
             Text("The next file with the same columns for this account will be read the same way.")
                 .font(.body13).foregroundStyle(Ink.muted)
+            if mapping?.kind == .holdings, mapping?.columns.contains(where: { $0.field == .symbol || $0.field == .name }) == true {
+                // After the positions: their lots, where the broker gives those a file to each holding.
+                Text("Does your broker give each holding's lots as a file of its own? Give them all together and each holding gets its lots, with their days and costs.")
+                    .font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 620, alignment: .leading)
+                Button("Add the lots from files") { again() }.buttonStyle(QuietButtonStyle(tint: Ink.text)).padding(.leading, -10)
+            }
             Button("Done", action: close).buttonStyle(PrimaryButtonStyle())
         }
+    }
+
+    /// Back to the start for more files of the same account.
+    private func again() {
+        table = nil
+        mapping = nil
+        more = []
+        fileName = ""
+        proposals = []
+        extract = nil
+        ticked = []
+        ownValue = []
+        taken = 0
+        problem = nil
+        stage = .file
     }
 
     private func label(_ text: String) -> some View {
@@ -660,18 +766,37 @@ struct ImportView: View {
             account = newAccount
             newAccount = ""
         }
-        load(URL(fileURLWithPath: path))
+        // Several paths, with colons between them, are several files given together.
+        load(path.split(separator: ":").map { URL(fileURLWithPath: String($0)) })
         guard let table, let mapping else { return }
         column = 0
         switch environment["COFFEECAN_IMPORT_STAGE"] {
         case "columns": stage = .columns
-        case "review": review(importExtract(table: table, mapping: mapping))
+        case "review": review(reading(table, mapping))
         // Takes what is ticked without being asked (the dev sheet only: a development run is never the user's own).
         case "take":
-            review(importExtract(table: table, mapping: mapping))
+            review(reading(table, mapping))
             take()
         default: break
         }
+    }
+}
+
+/// The files of one drop, gathered as each says where it is.
+private final class Dropped: @unchecked Sendable {
+    private let lock = NSLock()
+    private var found: [URL] = []
+
+    func add(_ url: URL) {
+        lock.lock()
+        found.append(url)
+        lock.unlock()
+    }
+
+    var urls: [URL] {
+        lock.lock()
+        defer { lock.unlock() }
+        return found
     }
 }
 #endif
