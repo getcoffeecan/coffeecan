@@ -1353,16 +1353,13 @@ pub fn reconcile(
         }
         out.push(proposal);
     }
-    // A file of one holding's lots says nothing of the others in the account.
-    let symbols: std::collections::BTreeSet<&str> = extract
-        .positions
-        .iter()
-        .map(|p| p.symbol.as_str())
-        .collect();
+    // Lots say nothing of what is not among them. A file of lots (every row
+    // has its day), or one read for a holding by name, adds detail to the
+    // holdings it has: one it leaves out keeps what the account's own file
+    // gave it, and is never put up as gone (Isaac, 2026-12-04). Only a file
+    // of positions, a row to each holding without days, is the whole account.
     let one_holding = extract.partial
-        || (symbols.len() == 1
-            && extract.positions.iter().all(|p| p.bought.is_some())
-            && !extract.positions.is_empty());
+        || (!extract.positions.is_empty() && extract.positions.iter().all(|p| p.bought.is_some()));
     // What the app has in the account and the file does not mention.
     for holding in view
         .holdings
@@ -2170,6 +2167,17 @@ DEBIT,11/28/2026,RENT,-1500.00,ACH_DEBIT,0.00,,\n";
                 ("h2".to_string(), ImportChange::Lots)
             ]
         );
+
+        // A lots file that names its holdings in a column, and has only some of the account's:
+        // the others are left as they are.
+        let named = read("Symbol,Open Date,Quantity,Cost Basis\nAAPL,01/02/2020,10,1000\nAAPL,03/15/2021,7,1400\n".as_bytes());
+        let named = extract(&named, &suggest(&named));
+        assert!(!named.partial);
+        let seen: Vec<_> = reconcile(&three, "Schwab", &named, None)
+            .iter()
+            .map(|p| p.change)
+            .collect();
+        assert_eq!(seen, vec![ImportChange::Lots]);
 
         // Once taken, the same file changes nothing.
         let view = self::view(serde_json::json!([

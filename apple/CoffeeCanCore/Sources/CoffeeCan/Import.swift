@@ -233,6 +233,10 @@ struct ImportView: View {
             all.problems += part.problems.map { "\(extra.name): \($0)" }
             all.partial = all.partial && part.partial
         }
+        // Lot details add to what the account's own file brought in. They are never the whole account, whatever
+        // their columns: a holding with no lot details file keeps its one lot at the total and its cost (Isaac,
+        // 2026-12-04: it must not be put up as gone).
+        if forLots || !more.isEmpty { all.partial = true }
         return all
     }
 
