@@ -793,7 +793,17 @@ private struct PriceChart: View {
                 }
             }
             .chartXAxis(.hidden)
-            .chartYAxis(.hidden)
+            // A quiet scale, as on the other charts. A price is shown whether or not balances are hidden.
+            .chartYAxis {
+                AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { value in
+                    AxisGridLine(stroke: StrokeStyle(lineWidth: 1)).foregroundStyle(Ink.line)
+                    AxisValueLabel {
+                        if let amount = value.as(Double.self) {
+                            Text(Format.openScale(amount)).font(.ui(size: 10)).monospacedDigit().foregroundStyle(Ink.faint)
+                        }
+                    }
+                }
+            }
             .chartLegend(.hidden)
             .chartYScale(domain: (low - pad)...(high + pad))
             .chartOverlay { proxy in

@@ -69,7 +69,7 @@ fun day(date: String?): String =
  */
 @Composable
 fun LineChart(points: List<Point>, range: String, pick: (String) -> Unit, loading: Boolean = false, scale: Boolean = false,
-              figure: (Double) -> String = { Format.money(it) }) {
+              mark: (Double) -> String = { Format.scale(it) }, figure: (Double) -> String = { Format.money(it) }) {
     val shown = points.inRange(range)
     var touched by remember(shown.size, range) { mutableStateOf<Int?>(null) }
     val at = shown.getOrNull(touched ?: (shown.size - 1))
@@ -93,9 +93,9 @@ fun LineChart(points: List<Point>, range: String, pick: (String) -> Unit, loadin
             val line = Ink.line
             Box(Modifier.fillMaxWidth().height(170.dp)) {
             // A quiet scale: a hairline and a short figure at each round amount in view.
-            for (mark in marks) {
-                val down = 170.0 * (1 - (mark - low) / ((high - low).takeIf { it > 0 } ?: 1.0))
-                Text(Format.scale(mark), color = Ink.faint, fontSize = 10.sp, maxLines = 1,
+            for (level in marks) {
+                val down = 170.0 * (1 - (level - low) / ((high - low).takeIf { it > 0 } ?: 1.0))
+                Text(mark(level), color = Ink.faint, fontSize = 10.sp, maxLines = 1,
                      modifier = Modifier.offset(y = (down - 14).dp))
             }
             Canvas(
@@ -115,8 +115,8 @@ fun LineChart(points: List<Point>, range: String, pick: (String) -> Unit, loadin
             ) {
                 val span = (high - low).takeIf { it > 0 } ?: 1.0
                 val step = size.width / (shown.size - 1)
-                for (mark in marks) {
-                    val y = (size.height * (1 - (mark - low) / span)).toFloat()
+                for (level in marks) {
+                    val y = (size.height * (1 - (level - low) / span)).toFloat()
                     drawLine(line, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.dp.toPx())
                 }
                 fun place(index: Int) = Offset(index * step, (size.height * (1 - (shown[index].value - low) / span)).toFloat())

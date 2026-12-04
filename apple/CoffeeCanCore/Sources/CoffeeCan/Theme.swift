@@ -655,6 +655,12 @@ enum Format {
     /// Empty while balances are hidden.
     static func scale(_ value: Double) -> String {
         if hidden { return "" }
+        return openScale(value)
+    }
+
+    /// The same for a price, which is nobody's secret: shown even while balances are hidden, and with its
+    /// decimals when it is small (74.5, 1.05).
+    static func openScale(_ value: Double) -> String {
         let size = abs(value)
         let short: (Double, String) -> String = { divided, unit in
             // Two decimals under ten, so that neighbouring marks of a narrow scale differ: 1.25M, 1.3M.
@@ -662,7 +668,7 @@ enum Format {
         }
         if size >= 1_000_000 { return short(value / 1_000_000, "M") }
         if size >= 1_000 { return short(value / 1_000, "k") }
-        return value.formatted(.number.precision(.fractionLength(0)))
+        return value.formatted(.number.precision(.fractionLength(0...2)))
     }
 
     static func price(_ value: Double?, _ currency: String) -> String {

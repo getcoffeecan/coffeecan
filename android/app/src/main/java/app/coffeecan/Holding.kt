@@ -140,7 +140,7 @@ fun HoldingPage(model: AppModel, view: PortfolioView, holding: HoldingView) {
                         Spacer(Modifier.height(10.dp))
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) { for (name in Ranges) Pill(name, name == range) { range = name } }
                     }
-                    "Price" -> LineChart(prices, range, { range = it }) { "${Format.open(it)} ${if (holding.bond != null) "per 100" else holding.priceCurrency}" }
+                    "Price" -> LineChart(prices, range, { range = it }, scale = true, mark = { Format.openScale(it) }) { "${Format.open(it)} ${if (holding.bond != null) "per 100" else holding.priceCurrency}" }
                     else -> if (months != null) {
                         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             val at = month
