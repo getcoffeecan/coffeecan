@@ -168,10 +168,7 @@ struct IncomeView: View {
 
     private func controls(_ first: Int) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                Text("By").font(.body13).foregroundStyle(Ink.faint)
-                Tabs(options: ([.holding] + Dimension.primary).map { ($0, $0.rawValue) }, selection: $by)
-            }
+            GroupBy(options: ([.holding] + Dimension.primary).map { ($0, $0.rawValue) }, selection: $by)
             HStack(spacing: 4) {
                 step("chevron.left", "Six months earlier: what you recorded as received", enabled: offset > -120) { offset -= 6 }
                 Text("\(Months.long(first)) to \(Months.long(first + shown - 1))")

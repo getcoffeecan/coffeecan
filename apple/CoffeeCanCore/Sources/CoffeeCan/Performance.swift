@@ -282,10 +282,7 @@ struct PerformanceView: View {
         let withLots = lotKeys(result)
         let allOpen = !withLots.isEmpty && withLots.allSatisfy(openLots.contains)
         return VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                Text("By").font(.body13).foregroundStyle(Ink.faint)
-                Tabs(options: (Dimension.primary + [.holding]).map { ($0, $0.rawValue) }, selection: $by)
-            }
+            GroupBy(options: (Dimension.primary + [.holding]).map { ($0, $0.rawValue) }, selection: $by)
             FacetFilter(labels: Atom.labels(of: everything), facets: $facets, open: $filtering) {
                 if !withLots.isEmpty {
                     Button(allOpen ? "Hide lots" : "Show all lots") {

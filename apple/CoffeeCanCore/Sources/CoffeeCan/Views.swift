@@ -725,23 +725,8 @@ struct PortfolioScreen: View {
             }
         }
 
-        if Device.phone {
-            // Six groupings are wider than a phone: the row slides.
-            ScrollView(.horizontal) {
-                Tabs(options: Grouping.allCases.map { ($0, $0.rawValue) }, selection: $grouping)
-                    .padding(.horizontal, Device.gutter - 11)
-            }
-            .scrollIndicators(.never)
-            .padding(.horizontal, -Device.gutter)
-            .padding(.top, 30)
-        } else {
-            HStack {
-                Tabs(options: Grouping.allCases.map { ($0, $0.rawValue) }, selection: $grouping)
-                Spacer()
-            }
-            .padding(.top, 40)
-            .padding(.leading, -11)
-        }
+        GroupBy(options: Grouping.allCases.map { ($0, $0.rawValue) }, selection: $grouping)
+            .padding(.top, Device.phone ? 30 : 40)
 
         if view.holdings.isEmpty {
             VStack(spacing: 14) {

@@ -309,10 +309,7 @@ fun ClosedPage(model: AppModel, view: PortfolioView) {
         Spacer(Modifier.height(18.dp))
         Field("", search, "Search: a name, an account, a year") { search = it }
         Spacer(Modifier.height(10.dp))
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-            Text("By", color = Ink.faint, fontSize = 14.sp, modifier = Modifier.padding(end = 6.dp))
-            for ((name, _) in ClosedCuts) Pill(name, name == by) { by = name; open = setOf(); model.remember("closed_by", name) }
-        }
+        GroupBy(ClosedCuts.map { it.first }, by) { name -> by = name; open = setOf(); model.remember("closed_by", name) }
         Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             Eyebrow(by)

@@ -133,10 +133,7 @@ fun PerformancePage(model: AppModel, view: PortfolioView) {
         }
 
         Spacer(Modifier.height(20.dp))
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-            Text("By", color = Ink.faint, fontSize = 14.sp, modifier = Modifier.padding(end = 6.dp))
-            for ((name, _) in Cuts) Pill(name, name == by) { by = name; open = setOf(); model.remember("performance_by", name) }
-        }
+        GroupBy(Cuts.map { it.first }, by) { name -> by = name; open = setOf(); model.remember("performance_by", name) }
         FacetFilter(labels, facets) { facets = it }
         Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {

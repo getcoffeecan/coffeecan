@@ -190,9 +190,7 @@ fun Overview(model: AppModel, view: PortfolioView) {
             }
 
             Spacer(Modifier.height(18.dp))
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-                for (name in Groupings) Pill(name, name == grouping) { grouping = name; open = setOf(); model.remember("grouping", name) }
-            }
+            GroupBy(Groupings, grouping) { name -> grouping = name; open = setOf(); model.remember("grouping", name) }
             Spacer(Modifier.height(10.dp))
             Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Eyebrow(grouping)

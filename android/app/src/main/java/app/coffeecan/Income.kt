@@ -108,10 +108,7 @@ fun IncomePage(model: AppModel, view: PortfolioView) {
             if (shift != 0) QuietButton("Now") { shift = 0; picked = null }
         }
         Spacer(Modifier.height(14.dp))
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-            Text("By", color = Ink.faint, fontSize = 14.sp, modifier = Modifier.padding(end = 6.dp))
-            for ((name, _) in Cuts) Pill(name, name == by) { by = name; open = setOf(); model.remember("income_by", name) }
-        }
+        GroupBy(Cuts.map { it.first }, by) { name -> by = name; open = setOf(); model.remember("income_by", name) }
         Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             Eyebrow(by)

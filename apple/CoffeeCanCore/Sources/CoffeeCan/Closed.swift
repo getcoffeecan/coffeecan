@@ -99,10 +99,7 @@ struct ClosedView: View {
         VStack(alignment: .leading, spacing: 12) {
             Field(label: "", text: $search, prompt: Device.phone ? "Search: a name, an account, a year" : "Search: a name, an account, an owner, a year, a word from a note")
                 .frame(maxWidth: 460)
-            HStack(spacing: 10) {
-                Text("By").font(.body13).foregroundStyle(Ink.faint)
-                Tabs(options: Self.cuts, selection: $by)
-            }
+            GroupBy(options: Self.cuts, selection: $by)
         }
     }
 

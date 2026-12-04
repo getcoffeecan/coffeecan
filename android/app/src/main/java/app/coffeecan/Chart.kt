@@ -152,6 +152,31 @@ fun scaleMarks(low: Double, high: Double): List<Double> {
 private fun nearest(x: Float, width: Float, count: Int): Int =
     if (width <= 0f) 0 else ((x / width) * (count - 1)).let { Math.round(it) }.coerceIn(0, count - 1)
 
+/**
+ * What the rows are grouped by: the choice made, and the others one tap away (Isaac, 2026-12-04: a row of seven was
+ * too long on a phone and need not be on show all the time; the same on every page).
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+fun GroupBy(options: List<String>, chosen: String, pick: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.clickable { open = !open }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Grouped by", color = Ink.faint, fontSize = 14.sp)
+            Row(Modifier.clip(RoundedCornerShape(50)).background(Ink.surface).padding(horizontal = 13.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(chosen, color = Ink.text, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                Text(if (open) "⌃" else "⌄", color = Ink.muted, fontSize = 14.sp)
+            }
+        }
+        if (open) {
+            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (name in options) Chip(name, name == chosen) { pick(name); open = false }
+            }
+        }
+    }
+}
+
 /** One of a row of choices; the chosen one sits on a pill. */
 @Composable
 fun Pill(title: String, chosen: Boolean, action: () -> Unit) {

@@ -289,6 +289,46 @@ struct Chip: View {
 }
 
 /// A row of text tabs; the selected one sits on a flat pill.
+/// What the rows are grouped by: the choice made, and the others one tap away (Isaac, 2026-12-04: a row of seven
+/// was too long on a phone and need not be on show all the time; the same on every page and every device).
+struct GroupBy<Value: Hashable>: View {
+    let options: [(Value, String)]
+    @Binding var selection: Value
+    /// COFFEECAN_GROUPBY=open shows the choices from the start, for a look at them.
+    @State private var open = ProcessInfo.processInfo.environment["COFFEECAN_GROUPBY"] == "open"
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button { open.toggle() } label: {
+                HStack(spacing: 8) {
+                    Text("Grouped by").font(.body13).foregroundStyle(Ink.faint)
+                    HStack(spacing: 6) {
+                        Text(options.first { $0.0 == selection }?.1 ?? "")
+                            .font(.ui(size: 13, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
+                        Image(systemName: open ? "chevron.up" : "chevron.down")
+                            .font(.ui(size: 9, weight: .bold)).foregroundStyle(Ink.muted)
+                    }
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(Ink.surface))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if open {
+                Flow(spacing: 5) {
+                    ForEach(options, id: \.0) { value, title in
+                        Chip(title: title, selected: value == selection) {
+                            selection = value
+                            open = false
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 struct Tabs<Value: Hashable>: View {
     let options: [(Value, String)]
     @Binding var selection: Value
