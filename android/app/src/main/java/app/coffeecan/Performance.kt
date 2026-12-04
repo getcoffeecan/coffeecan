@@ -198,6 +198,19 @@ fun ValueChart(chart: PerformanceChart) {
             Text(day(chart.dates[at]), color = Ink.muted, fontSize = 13.sp)
         }
         Spacer(Modifier.height(14.dp))
+        val top = chart.value.indices.map { chart.value[it] + if (withIncome) chart.income[it] else 0.0 }
+        val all = chart.value + chart.moneyIn + top
+        val low = all.min()
+        val high = all.max()
+        val span = (high - low).takeIf { it > 0 } ?: 1.0
+        // A quiet scale, as on the Overview's chart: a hairline and a short figure at each round amount in view.
+        val marks = scaleMarks(low, high)
+        val rule = Ink.line
+        androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().height(180.dp)) {
+        for (mark in marks) {
+            Text(Format.scale(mark), color = Ink.faint, fontSize = 10.sp, maxLines = 1,
+                 modifier = Modifier.offset(y = (180.0 * (1 - (mark - low) / span) - 14).dp))
+        }
         Canvas(
             Modifier.fillMaxWidth().height(180.dp)
                 .pointerInput(count) {
@@ -213,11 +226,11 @@ fun ValueChart(chart: PerformanceChart) {
                     }
                 },
         ) {
-            val top = chart.value.indices.map { chart.value[it] + if (withIncome) chart.income[it] else 0.0 }
-            val all = chart.value + chart.moneyIn + top
-            val low = all.min()
-            val span = (all.max() - low).takeIf { it > 0 } ?: 1.0
             val step = size.width / (count - 1)
+            for (mark in marks) {
+                val y = (size.height * (1 - (mark - low) / span)).toFloat()
+                drawLine(rule, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.dp.toPx())
+            }
             fun place(index: Int, value: Double) = Offset(index * step, (size.height * (1 - (value - low) / span)).toFloat())
             fun line(values: List<Double>, color: Color, width: Float, dashed: Boolean = false) {
                 val path = Path()
@@ -233,6 +246,7 @@ fun ValueChart(chart: PerformanceChart) {
                 drawLine(faint, Offset(spot.x, 0f), Offset(spot.x, size.height), strokeWidth = 1.dp.toPx())
                 drawCircle(ink, radius = 4.dp.toPx(), center = spot)
             }
+        }
         }
     }
 }
