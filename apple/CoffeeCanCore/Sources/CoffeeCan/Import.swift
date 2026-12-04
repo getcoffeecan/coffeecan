@@ -78,6 +78,15 @@ struct ImportView: View {
     @State private var ownValue: Set<Int> = []
     /// Whether Google has a price for each new symbol, by proposal, once it has been asked.
     @State private var priced: [Int: Bool] = [:]
+    /// The same answers by symbol, kept while the import is open: the list is worked out again more than once.
+    @State private var answered: [String: Bool] = [:]
+    /// What the user typed for a bond's maturity and coupon, by its symbol.
+    @State private var bondText: [String: BondText] = [:]
+
+    private struct BondText {
+        var maturity: String
+        var coupon: String
+    }
     /// How many symbols are still to be asked about. Nothing is taken until all are.
     @State private var asking = 0
     /// Goes up with every new list of changes, so that answers to an old one are dropped.
@@ -569,7 +578,8 @@ struct ImportView: View {
                     // The position's name and kind, the lot's day, quantity and cost.
                     FileRow(line: position.line, symbol: position.symbol, label: position.label, name: position.name,
                             quantity: lot.quantity, cost: lot.cost, bought: lot.bought, price: position.price, value: nil,
-                            currency: position.currency, assetType: position.assetType, note: lot.note)
+                            currency: position.currency, assetType: position.assetType, note: lot.note,
+                            bond: position.bond, maturity: position.maturity, coupon: position.coupon)
                 }
                 notes.append("\(symbol): \(lots.count) lot\(lots.count == 1 ? "" : "s")")
                 attached[index].used = true
@@ -791,13 +801,21 @@ struct ImportView: View {
             let row = extract.positions[Int(at)]
             return importHasTicker(row: row) ? (index, row.symbol) : nil
         }
-        asking = wanted.count
-        guard !wanted.isEmpty else { return }
+        // What was answered before stands.
+        for (index, symbol) in wanted {
+            if let known = answered[symbol] {
+                priced[index] = known
+                if !known { ownValue.insert(index) }
+            }
+        }
+        let toAsk = wanted.filter { answered[$0.1] == nil }
+        asking = toAsk.count
+        guard !toAsk.isEmpty else { return }
         Task {
-            for (index, symbol) in wanted {
+            for (index, symbol) in toAsk {
                 // No answer (no connection, say) leaves it to be followed, as before: the user can still change it.
                 // One at a time and unhurried: each asking is several requests of Google's sixty a minute.
-                if symbol != wanted.first?.1 { try? await Task.sleep(for: .seconds(Self.pace)) }
+                if symbol != toAsk.first?.1 { try? await Task.sleep(for: .seconds(Self.pace)) }
                 guard this == round else { return }
                 var found = try? await model.checkSymbol(symbol)
                 if found == nil {
@@ -808,6 +826,7 @@ struct ImportView: View {
                 }
                 guard this == round else { return }
                 if let found {
+                    answered[symbol] = found.price != nil
                     priced[index] = found.price != nil
                     if found.price == nil { ownValue.insert(index) }
                 }
@@ -928,6 +947,9 @@ struct ImportView: View {
                     Text(proposal.caution).font(.ui(size: 12)).foregroundStyle(proposal.confirm ? Ink.alert : Ink.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                if let rowOfFile, rowOfFile.bond, proposal.change != .gone {
+                    bondLine(rowOfFile)
+                }
                 if followable, priced[index] == nil, asking > 0 {
                     Text("Asking Google whether it has a price for this").font(.ui(size: 12)).foregroundStyle(Ink.faint)
                 } else if followable, priced[index] == false {
@@ -945,6 +967,50 @@ struct ImportView: View {
             Spacer(minLength: 0)
         }
         .padding(.vertical, 12)
+    }
+
+    /// A bond's terms on its row: what its description gave, to be corrected or filled in. With a day it matures
+    /// the holding comes in as a bond; without, as a plain value to be completed later.
+    private func bondLine(_ row: FileRow) -> some View {
+        let key = row.symbol.isEmpty ? row.name : row.symbol
+        let typed = bondText[key] ?? BondText(maturity: row.maturity.map(Dates.show) ?? "",
+                                              coupon: row.coupon.map { $0.formatted(.number.precision(.fractionLength(0...4))) } ?? "")
+        let maturity = Binding(get: { typed.maturity }, set: { bondText[key] = BondText(maturity: $0, coupon: typed.coupon) })
+        let coupon = Binding(get: { typed.coupon }, set: { bondText[key] = BondText(maturity: typed.maturity, coupon: $0) })
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text("Bond. Matures").font(.ui(size: 12)).foregroundStyle(Ink.muted)
+            Field(label: "", text: maturity, prompt: Dates.show("2030-05-15"), monospaced: true, onSubmit: { sayTerms(key) }).frame(width: 120)
+            Text("coupon").font(.ui(size: 12)).foregroundStyle(Ink.muted)
+            Field(label: "", text: coupon, prompt: "none", monospaced: true, onSubmit: { sayTerms(key) }).frame(width: 70)
+            Text("% a year").font(.ui(size: 12)).foregroundStyle(Ink.muted)
+            if bondText[key] != nil {
+                Button("Use") { sayTerms(key) }.buttonStyle(QuietButtonStyle(tint: Ink.text))
+            }
+            if row.maturity == nil, bondText[key] == nil {
+                Text("Without a date it comes in as a plain value.").font(.ui(size: 12)).foregroundStyle(Ink.faint)
+            }
+        }
+        .padding(.top, 2)
+    }
+
+    /// Takes what was typed for a bond into the file as read, and works the changes out again.
+    private func sayTerms(_ key: String) {
+        guard let typed = bondText[key], var read = base else { return }
+        let maturity = typed.maturity.trimmingCharacters(in: .whitespaces)
+        let day = maturity.isEmpty ? nil : Dates.normal(maturity)
+        if !maturity.isEmpty, day == nil {
+            problem = "\(maturity) is not a date. Write it like \(Dates.show("2030-05-15"))."
+            return
+        }
+        problem = nil
+        let coupon = Double(typed.coupon.replacingOccurrences(of: "%", with: "").trimmingCharacters(in: .whitespaces))
+        for index in read.positions.indices where (read.positions[index].symbol.isEmpty ? read.positions[index].name : read.positions[index].symbol) == key {
+            read.positions[index].maturity = day
+            read.positions[index].coupon = coupon
+        }
+        base = read
+        bondText[key] = nil
+        settleChanges()
     }
 
     /// A proposal's lots as lines: "10 bought 2020-01-02 for 1,000". None when its rows have no days.
@@ -971,6 +1037,7 @@ struct ImportView: View {
         case .setValue:
             let money: (Double?) -> String = { $0.map { $0.formatted(.number.precision(.fractionLength(0...2))) } ?? "–" }
             return "Worth \(money(proposal.from)) in the app, \(money(proposal.to)) in the file: its price is brought up to date"
+        case .bond: return "\(figure(proposal.to)) in both: recorded as a bond"
         case .lots: return "\(figure(proposal.from)) in the app, \(figure(proposal.to)) in the file, lot by lot"
         case .same: return "The same in both"
         }
@@ -1074,6 +1141,13 @@ struct ImportView: View {
                 holding = id
                 valued = id
                 changes.price = .manual(price)
+            case .makeBond(let id, let terms, let price):
+                // A plain value becomes a bond: its terms, its kind, and its price for a hundred of face.
+                holding = id
+                valued = id
+                changes.bond = terms
+                changes.assetType = "Bonds"
+                if let price { changes.price = .manual(price) }
             }
         }
         // A lot's holding, where no step named it.
@@ -1125,6 +1199,7 @@ struct ImportView: View {
     /// Back to the start for more files of the same account.
     private func again(lots: Bool) {
         forLots = lots
+        bondText = [:]
         saidDayFirst = nil
         attached = []
         base = nil

@@ -890,6 +890,60 @@ pub struct FileRow {
     /// As the file has it.
     pub asset_type: String,
     pub note: String,
+    /// True when the row is a bond, a note, a bill or the like: the file
+    /// says so, or prices it for a hundred of face.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default = false))]
+    pub bond: bool,
+    /// For a bond: the day it matures (`YYYY-MM-DD`) and the coupon it pays
+    /// a year, as a percent of face, where its description gives them
+    /// ("UST NOTE 3.5% DUE 06/30/29"). The user may say them where it does
+    /// not.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default = None))]
+    pub maturity: Option<String>,
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default = None))]
+    pub coupon: Option<f64>,
+}
+
+/// What a bond's description says of its terms: the day it matures and its
+/// coupon. Brokers write "US TREASUR NT 3.5%06/29UST NOTE DUE 06/30/29":
+/// the coupon is the figure before the percent sign, the maturity the date
+/// after DUE (or MATURES), else the last full date in the text.
+pub fn bond_terms(description: &str, day_first: Option<bool>) -> (Option<String>, Option<f64>) {
+    let coupon = description.find('%').and_then(|at| {
+        let figure: String = description[..at]
+            .chars()
+            .rev()
+            .take_while(|c| c.is_ascii_digit() || *c == '.')
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        figure
+            .parse::<f64>()
+            .ok()
+            .filter(|c| (0.0..30.0).contains(c))
+    });
+    let words: Vec<&str> = description.split_whitespace().collect();
+    let dated = |word: &str| -> Option<i64> {
+        let word = word.trim_matches(|c: char| !c.is_ascii_alphanumeric());
+        // A full date: three figures with marks between.
+        (word.split(['/', '-', '.']).count() == 3)
+            .then(|| date(word, day_first))
+            .flatten()
+    };
+    let after_due = words.windows(2).find_map(|pair| {
+        ["DUE", "MATURES", "MATURITY", "MAT"]
+            .contains(&pair[0].to_uppercase().as_str())
+            .then(|| dated(pair[1]))
+            .flatten()
+    });
+    let maturity = after_due
+        .or_else(|| words.iter().rev().find_map(|word| dated(word)))
+        .map(dates::iso);
+    (maturity, coupon)
 }
 
 /// A row that was not taken, and why.
@@ -1091,6 +1145,14 @@ pub fn extract(table: &ImportTable, mapping: &ImportMapping) -> ImportExtract {
             let whole = unit_cost? * quantity?.abs();
             Some(if per_hundred { whole / 100.0 } else { whole })
         });
+        // A bond, by what the file calls it or by how it prices it; and its
+        // terms, where its description has them.
+        let bond = per_hundred || asset_type(&cell(row, ImportField::AssetType)) == "Bonds";
+        let terms = if bond {
+            bond_terms(&name, mapping.day_first)
+        } else {
+            (None, None)
+        };
         let bought_text = cell(row, ImportField::PurchaseDate);
         let bought = date(&bought_text, mapping.day_first).map(dates::iso);
         let currency = Some(cell(row, ImportField::Currency).to_uppercase())
@@ -1125,6 +1187,9 @@ pub fn extract(table: &ImportTable, mapping: &ImportMapping) -> ImportExtract {
                 }
             },
             note: cell(row, ImportField::Note),
+            bond,
+            maturity: terms.0,
+            coupon: terms.1,
         });
     }
     if out.positions.is_empty() {
@@ -1158,6 +1223,9 @@ pub enum ImportChange {
     /// the lots the app has: the app's lots in this account are replaced by
     /// the file's.
     Lots,
+    /// The same quantity, and the file says what the app does not know: it
+    /// is a bond, with a day it matures. Taking it records that.
+    Bond,
     /// The same in both.
     Same,
 }
@@ -1410,12 +1478,32 @@ pub fn reconcile(
                         }
                     }
                 }
+                // What the app holds as a plain value and the file knows for a
+                // bond: said on the row, whatever else changes, and a change
+                // of its own where nothing else does.
+                if let (None, Some(terms)) = (&holding.bond, terms_of(position)) {
+                    let says = format!(
+                        "The file says it is a bond that matures on {}{}: taking this records it, so the app knows when it matures and what it pays.",
+                        terms.maturity_date,
+                        terms
+                            .coupon_pct
+                            .map_or(String::new(), |c| format!(" and pays {c}% a year"))
+                    );
+                    if matches!(proposal.change, ImportChange::Same | ImportChange::SetValue) {
+                        proposal.change = ImportChange::Bond;
+                    }
+                    proposal.caution = says;
+                }
                 if proposal.change == ImportChange::Lots {
                     let (was, now) = (in_app.len(), in_file.len());
+                    let before = std::mem::take(&mut proposal.caution);
                     proposal.caution = format!(
                         "The app has {was} lot{} of this here and the file {now}, each with its day and cost: taking it puts the file's in their place.",
                         if was == 1 { "" } else { "s" }
                     );
+                    if !before.is_empty() {
+                        proposal.caution = format!("{} {before}", proposal.caution);
+                    }
                     // Less in all than the app has is asked about, as ever.
                     if quantity < have && differs(have, quantity) {
                         proposal.confirm = true;
@@ -1517,6 +1605,46 @@ pub enum ImportStep {
         holding_id: String,
         price: f64,
     },
+    /// A holding the app has as a plain value is a bond: its terms, and its
+    /// price for a hundred of face where the file gives one.
+    MakeBond {
+        holding_id: String,
+        terms: crate::edits::BondTerms,
+        price: Option<f64>,
+    },
+}
+
+/// A row's terms as the app keeps a bond's. `None` without a day it matures.
+/// A coupon is taken to be paid twice a year, as Treasuries and most bonds do.
+fn terms_of(row: &FileRow) -> Option<crate::edits::BondTerms> {
+    let coupon = row.coupon.filter(|c| *c > 0.0);
+    Some(crate::edits::BondTerms {
+        maturity_date: row.maturity.clone()?,
+        coupon_pct: coupon,
+        coupon_frequency: coupon.map(|_| 2.0),
+        identifier: if has_code(&row.symbol) {
+            row.symbol.clone()
+        } else {
+            String::new()
+        },
+    })
+}
+
+/// Whether a symbol is a bond's code (nine characters, or twelve), not a name.
+fn has_code(symbol: &str) -> bool {
+    matches!(symbol.len(), 9 | 12) && symbol.chars().all(|c| c.is_ascii_alphanumeric())
+}
+
+/// A bond's price for a hundred of face, from rows of the file: what they
+/// are worth over their face.
+fn price_for_hundred(rows: &[&FileRow]) -> Option<f64> {
+    let face: f64 = rows.iter().filter_map(|row| row.quantity).sum();
+    let value: f64 = rows.iter().filter_map(|row| row.value).sum();
+    if face != 0.0 && value != 0.0 {
+        Some(value / face * 100.0)
+    } else {
+        rows.first()?.price.map(|price| price * 100.0)
+    }
 }
 
 /// The rows of the file a proposal stands for: the one it names and the
@@ -1547,6 +1675,7 @@ fn rows_of<'a>(extract: &'a ImportExtract, proposal: &ImportProposal) -> Vec<&'a
 pub fn has_ticker(row: &FileRow) -> bool {
     let symbol = row.symbol.as_str();
     row.quantity.is_some()
+        && row.maturity.is_none()
         && !symbol.is_empty()
         && symbol.len() <= 12
         && symbol
@@ -1592,7 +1721,8 @@ pub fn steps(
     };
     let mut out = Vec::new();
     match proposal.change {
-        ImportChange::Same => {}
+        // A bond's terms alone: recorded at the end, as for any change.
+        ImportChange::Same | ImportChange::Bond => {}
         ImportChange::Lots => {
             let Some(holding) = holding else { return out };
             // The file's lots in, the app's lots here out: one save of the holding.
@@ -1613,7 +1743,10 @@ pub fn steps(
                 return out;
             };
             let amount = rows.iter().all(|row| row.quantity.is_none());
-            let followed = !amount && !own_value && has_ticker(first);
+            // A bond whose terms are known is one: held at the file's price
+            // for a hundred, never followed by a symbol.
+            let bond = if amount { None } else { terms_of(first) };
+            let followed = !amount && !own_value && bond.is_none() && has_ticker(first);
             let named = if first.name.is_empty() {
                 first.label.clone()
             } else {
@@ -1637,6 +1770,8 @@ pub fn steps(
             let quantity: f64 = rows.iter().filter_map(|row| row.quantity).sum();
             let price = if followed {
                 PriceInput::Ticker
+            } else if bond.is_some() {
+                PriceInput::Manual(price_for_hundred(&rows).unwrap_or(100.0))
             } else if amount {
                 PriceInput::Manual(value)
             } else {
@@ -1653,7 +1788,9 @@ pub fn steps(
                     key,
                     name: Some(named)
                         .filter(|n| !n.is_empty() && !followed || !first.name.is_empty()),
-                    asset_type: if !kind.is_empty() {
+                    asset_type: if bond.is_some() {
+                        "Bonds"
+                    } else if !kind.is_empty() {
                         kind
                     } else if amount {
                         "Cash"
@@ -1679,7 +1816,7 @@ pub fn steps(
                     commitment: None,
                     contract_price: None,
                     counts_as: Vec::new(),
-                    bond: None,
+                    bond,
                     secured_by: None,
                 },
                 lots: if amount {
@@ -1773,7 +1910,21 @@ pub fn steps(
             if units != 0.0 {
                 out.push(ImportStep::SetPrice {
                     holding_id: holding.id.clone(),
-                    price: to / units,
+                    // A bond's price is typed for a hundred of face.
+                    price: to / units * if holding.bond.is_some() { 100.0 } else { 1.0 },
+                });
+            }
+        }
+    }
+    // Whatever else the change did: a holding the app has as a plain value,
+    // which the file knows for a bond, is made one.
+    if let (Some(holding), Some(first)) = (holding, rows.first()) {
+        if holding.bond.is_none() && proposal.change != ImportChange::Gone {
+            if let Some(terms) = terms_of(first) {
+                out.push(ImportStep::MakeBond {
+                    holding_id: holding.id.clone(),
+                    terms,
+                    price: price_for_hundred(&rows),
                 });
             }
         }
@@ -2436,6 +2587,9 @@ AAPL,APPLE INC,17,346.85,141.18,\"$5,896.45\"\n";
                 currency: None,
                 asset_type: "Cash, checking".into(),
                 note: String::new(),
+                bond: false,
+                maturity: None,
+                coupon: None,
             }],
             ..ImportExtract::default()
         };
@@ -2462,6 +2616,94 @@ AAPL,APPLE INC,17,346.85,141.18,\"$5,896.45\"\n";
         }
         assert_eq!(bank_kind("Savings account"), "Savings");
         assert_eq!(bank_kind("Cash and Money Market"), "");
+    }
+
+    #[test]
+    fn a_bond_comes_in_as_a_bond_with_its_terms_from_its_description() {
+        assert_eq!(
+            bond_terms("US TREASUR NT 3.5%06/29UST NOTE DUE 06/30/29", None),
+            (Some("2029-06-30".to_string()), Some(3.5))
+        );
+        assert_eq!(
+            bond_terms("US TREASU NT 0.625%05/30UST NOTE DUE 05/15/30", None),
+            (Some("2030-05-15".to_string()), Some(0.625))
+        );
+        // No day it matures in the words: no terms to record. A day that reads two ways waits to be told.
+        assert_eq!(bond_terms("SOME CORP BOND 5%", None), (None, Some(5.0)));
+        assert_eq!(bond_terms("UST BILL DUE 05/06/27", None).0, None);
+        assert_eq!(
+            bond_terms("UST BILL DUE 05/06/27", Some(false))
+                .0
+                .as_deref(),
+            Some("2027-05-06")
+        );
+
+        let text = "Symbol,Description,Qty (Quantity),Price,Cost Basis,Mkt Val (Market Value),Asset Type\n\
+912828ZZ9,US TREASUR NT 3.5%06/29UST NOTE DUE 06/30/29,\"50,000\",99.51234,\"$49,125.00\",\"$49,756.17\",Fixed Income\n\
+VTI,VANGUARD TOTAL STOCK MARKET ETF,10,300,2100,3000,ETFs & Closed End Funds\n";
+        let table = read(text.as_bytes());
+        let got = extract(&table, &suggest(&table));
+        let note = &got.positions[0];
+        assert!(note.bond);
+        assert_eq!(
+            (note.maturity.as_deref(), note.coupon),
+            (Some("2029-06-30"), Some(3.5))
+        );
+        assert!(!has_ticker(note));
+        assert!(!got.positions[1].bond);
+
+        // New to the app: a bond, its face as the quantity and its price for a hundred.
+        let none = view(serde_json::json!([]));
+        let found = reconcile(&none, "Schwab", &got, Some("2026-12-04"));
+        match &steps(&none, "Schwab", &got, &found[0], false, Some("2026-12-04"))[..] {
+            [ImportStep::AddHolding { holding, lots }] => {
+                assert_eq!(
+                    (holding.key.as_str(), holding.asset_type.as_str()),
+                    ("912828ZZ9", "Bonds")
+                );
+                let terms = holding.bond.as_ref().unwrap();
+                assert_eq!(terms.maturity_date, "2029-06-30");
+                assert_eq!(
+                    (terms.coupon_pct, terms.coupon_frequency),
+                    (Some(3.5), Some(2.0))
+                );
+                assert_eq!(terms.identifier, "912828ZZ9");
+                let crate::edits::PriceInput::Manual(price) = holding.price else {
+                    panic!()
+                };
+                assert!((price - 99.5123).abs() < 0.001, "{price}");
+                assert_eq!(
+                    (lots[0].quantity, lots[0].cost_basis),
+                    (50_000.0, Some(49_125.0))
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+
+        // In the app already as a plain value (as Isaac's first import left it): the same file makes it a bond.
+        let plain = view(serde_json::json!([
+            {"id": "h1", "key": "912828ZZ9", "name": "", "reviewed": null, "price_source": "manual", "bond": null,
+             "price": 0.9951234, "quantity": 50000.0, "lots": [lot(50000.0, "2026-12-04", "Schwab")]},
+        ]));
+        let found = reconcile(&plain, "Schwab", &got, Some("2026-12-04"));
+        let change = found
+            .iter()
+            .find(|p| p.holding_id.as_deref() == Some("h1"))
+            .unwrap();
+        assert_eq!((change.change, change.confirm), (ImportChange::Bond, false));
+        assert!(change.caution.contains("2029-06-30"), "{}", change.caution);
+        match &steps(&plain, "Schwab", &got, change, false, None)[..] {
+            [ImportStep::MakeBond {
+                holding_id,
+                terms,
+                price,
+            }] => {
+                assert_eq!(holding_id, "h1");
+                assert_eq!(terms.maturity_date, "2029-06-30");
+                assert!((price.unwrap() - 99.5123).abs() < 0.001);
+            }
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]
