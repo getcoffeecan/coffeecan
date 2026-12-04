@@ -46,7 +46,12 @@ struct ImportView: View {
         /// Why it is not used, or what it gave, in a line.
         var note = ""
         var used = false
+        /// A date of the file's that reads two ways (03/07/2025), when none of its dates says which is the month.
+        var doubt: String?
     }
+
+    /// Which way round such dates are, once the user has said: for every lot details file of this import.
+    @State private var saidDayFirst: Bool?
 
     /// True on the second, optional, round: each holding's lot details, a file to each, after the account's own file.
     @State private var forLots = false
@@ -580,14 +585,17 @@ struct ImportView: View {
         if !named {
             mapping.subject = symbol ?? mapping.subject ?? self.symbol(in: url)
         }
-        var found = importExtract(table: table, mapping: mapping)
-        if mapping.dayFirst == nil, found.positions.contains(where: { $0.bought == nil }) {
-            // Dates that read two ways and a file that does not say which (one lot bought on 03/07/2025): as the
-            // account's own file was read, else as dates are written where this Mac is set to.
-            let here = DateFormatter.dateFormat(fromTemplate: "Md", options: 0, locale: .current) ?? "M/d"
-            mapping.dayFirst = self.mapping?.dayFirst ?? here.hasPrefix("d")
-            found = importExtract(table: table, mapping: mapping)
+        // Dates that read two ways, and none in the file that says which is the month (one lot bought on
+        // 03/07/2025): the user is asked, once for all the files, and until then the file waits (Isaac, 2026-12-04:
+        // asked, not guessed and not left out).
+        let doubt = Self.doubtfulDate(table, mapping)
+        if doubt != nil {
+            guard let saidDayFirst else {
+                return Attached(name: name, url: url, preview: preview, rows: [], note: "its dates can be read two ways", doubt: doubt)
+            }
+            mapping.dayFirst = saidDayFirst
         }
+        let found = importExtract(table: table, mapping: mapping)
         if let trouble = found.problems.first {
             return Attached(name: name, url: url, preview: preview, rows: [],
                             note: !named && mapping.subject == nil ? "does not say which holding it is of" : trouble)
@@ -595,7 +603,43 @@ struct ImportView: View {
         if found.positions.contains(where: { $0.bought == nil }) {
             return Attached(name: name, url: url, preview: preview, rows: [], note: "has no dates of purchase, so it is not lot details")
         }
-        return Attached(name: name, url: url, preview: preview, rows: found.positions)
+        return Attached(name: name, url: url, preview: preview, rows: found.positions, doubt: doubt)
+    }
+
+    /// A date from the file's column of purchase dates that could be either way round, when no date there settles
+    /// it. `nil` when one does, or when the dates are not written as figures with a mark between.
+    static func doubtfulDate(_ table: ImportTable, _ mapping: ImportMapping) -> String? {
+        guard let column = mapping.columns.first(where: { $0.field == .purchaseDate }).map({ Int($0.column) }) else { return nil }
+        let first = mapping.header.map { Int($0) + 1 } ?? 0
+        var sample: String?
+        for row in table.rows.dropFirst(first) where column < row.count {
+            let parts = row[column].split(whereSeparator: { "/-.".contains($0) }).prefix(3).map { Int($0.prefix(while: \.isNumber)) }
+            guard parts.count == 3, let a = parts[0], let b = parts[1], a <= 31, b <= 31, String(a).count <= 2 else { continue }
+            if a > 12 || b > 12 { return nil }
+            if a != b, sample == nil { sample = row[column] }
+        }
+        return sample
+    }
+
+    /// A doubtful date written out the one way or the other: "9 May 2025".
+    static func spelled(_ date: String, dayFirst: Bool) -> String {
+        let parts = date.split(whereSeparator: { "/-.".contains($0) }).prefix(3).compactMap { Int($0.prefix(while: \.isNumber)) }
+        guard parts.count == 3 else { return date }
+        var pieces = DateComponents()
+        pieces.day = dayFirst ? parts[0] : parts[1]
+        pieces.month = dayFirst ? parts[1] : parts[0]
+        pieces.year = parts[2] < 100 ? 2000 + parts[2] : parts[2]
+        guard let day = Calendar(identifier: .gregorian).date(from: pieces) else { return date }
+        return day.formatted(.dateTime.day().month(.wide).year())
+    }
+
+    /// The user says which way round the doubtful dates are: every lot details file is read again that way.
+    private func sayDayFirst(_ dayFirst: Bool) {
+        saidDayFirst = dayFirst
+        for index in attached.indices where attached[index].doubt != nil {
+            if let url = attached[index].url { attached[index] = read(url, as: nil) }
+        }
+        settleChanges()
     }
 
     /// The user says which holding a file is the lots of.
@@ -656,7 +700,15 @@ struct ImportView: View {
                         Text(file.note).font(.ui(size: 12)).foregroundStyle(file.used ? Ink.muted : Ink.alert)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    if !file.used, file.url != nil, !file.preview.isEmpty {
+                    if let doubt = file.doubt {
+                        // Asked once: the answer goes for every file given here.
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text("\(doubt) is").font(.ui(size: 12)).foregroundStyle(saidDayFirst == nil ? Ink.text : Ink.muted)
+                            Chip(title: Self.spelled(doubt, dayFirst: false), selected: saidDayFirst == false) { sayDayFirst(false) }
+                            Chip(title: Self.spelled(doubt, dayFirst: true), selected: saidDayFirst == true) { sayDayFirst(true) }
+                        }
+                    }
+                    if !file.used, file.doubt == nil || saidDayFirst != nil, file.url != nil, !file.preview.isEmpty {
                         // Not placed: its first lines to know it by, and the holdings it could be the lots of.
                         VStack(alignment: .leading, spacing: 2) {
                             ForEach(Array(file.preview.enumerated()), id: \.offset) { _, line in
@@ -1008,6 +1060,7 @@ struct ImportView: View {
     /// Back to the start for more files of the same account.
     private func again(lots: Bool) {
         forLots = lots
+        saidDayFirst = nil
         attached = []
         base = nil
         table = nil
