@@ -515,6 +515,24 @@ pub fn import_steps(
     )
 }
 
+/// What a file holds for the import, whatever its layout: positions,
+/// transactions, and what it says of each security.
+#[uniffi::export]
+pub fn import_read_file(bytes: Vec<u8>) -> crate::import::ImportFile {
+    crate::import::read_file(&bytes)
+}
+
+/// The positions, if any, with the lots the transactions give in place of
+/// each holding's one row; or what the transactions alone leave held.
+#[uniffi::export]
+pub fn import_assemble(
+    positions: Option<crate::import::ImportExtract>,
+    activity: Vec<crate::import::ImportActivity>,
+    instruments: Vec<crate::import::Instrument>,
+) -> crate::import::ImportExtract {
+    crate::import::assemble(positions.as_ref(), &activity, &instruments)
+}
+
 /// The kind of holding a row of a file most likely is.
 #[uniffi::export]
 pub fn import_preset(row: crate::import::FileRow) -> crate::import::ImportPreset {

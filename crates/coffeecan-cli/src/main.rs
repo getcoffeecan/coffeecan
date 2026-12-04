@@ -783,6 +783,98 @@ fn run(args: &[String]) -> Result<(), String> {
                 .get(1)
                 .ok_or("usage: coffeecan import FILE [account=NAME] ...")?;
             let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+            // Transactions, in this file or in another given as activity=FILE: the lots are worked out from them.
+            let file = import::read_file(&bytes);
+            let other = args[2..].iter().find_map(|a| a.strip_prefix("activity="));
+            if other.is_some() || !file.activity.is_empty() {
+                let mut activity = file.activity.clone();
+                let mut instruments = file.instruments.clone();
+                if let Some(other) = other {
+                    let more = import::read_file(
+                        &std::fs::read(other).map_err(|e| format!("{other}: {e}"))?,
+                    );
+                    activity.extend(more.activity);
+                    instruments.extend(more.instruments);
+                }
+                let held = file
+                    .positions
+                    .as_ref()
+                    .map(|t| import::extract(t, &import::suggest(t)));
+                println!(
+                    "positions: {}; tables of transactions: {}; securities described: {}",
+                    held.as_ref()
+                        .map_or("none in the file".to_string(), |h| format!(
+                            "{} rows",
+                            h.positions.len()
+                        )),
+                    activity.len(),
+                    instruments.len()
+                );
+                let mapped: Vec<_> = activity
+                    .iter()
+                    .map(|t| import::ImportActivity {
+                        table: t.clone(),
+                        mapping: import::suggest(t),
+                    })
+                    .collect();
+                for import::ImportActivity { table, mapping } in &mapped {
+                    let (found, left) = import::trades(table, mapping);
+                    println!(
+                        "  transactions table: {} rows, {} purchases and sales, {} left out",
+                        table.rows.len() - 1,
+                        found.len(),
+                        left.len()
+                    );
+                }
+                let got = import::assemble(held.as_ref(), &mapped, &instruments);
+                for problem in &got.problems {
+                    println!("PROBLEM: {problem}");
+                }
+                println!(
+                    "\n{:<14} {:<14} {:>12} {:>14} {:<10} name",
+                    "symbol", "google", "quantity", "cost", "bought"
+                );
+                for p in &got.positions {
+                    println!(
+                        "{:<14.14} {:<14.14} {:>12} {:>14} {:<10} {}",
+                        p.symbol,
+                        p.google.as_deref().unwrap_or("-"),
+                        p.quantity.map_or("-".to_string(), |q| q.to_string()),
+                        p.cost.map_or("-".to_string(), |c| format!("{c:.2}")),
+                        p.bought.as_deref().unwrap_or("-"),
+                        p.name
+                    );
+                }
+                for note in &got.notes {
+                    println!("note: {note}");
+                }
+                let account = args[2..].iter().find_map(|a| a.strip_prefix("account="));
+                if let Some(account) = account {
+                    let sheet = args[2..]
+                        .iter()
+                        .find_map(|a| a.strip_prefix("sheet="))
+                        .map(str::to_string);
+                    let reader =
+                        Engine::new(Arc::new(UreqTransport::new()), Arc::new(auth::FileTokens));
+                    let view = reader.look(&current_or(sheet.as_ref())?).map_err(fail)?;
+                    let day = file
+                        .positions
+                        .as_ref()
+                        .and_then(|t| t.statement_date.clone());
+                    println!("\nIn the account \"{account}\", taking it would:");
+                    for p in import::reconcile(&view, account, &got, day.as_deref()) {
+                        println!(
+                            "  {:<8} {:<40.40} {:?} -> {:?}{}",
+                            format!("{:?}", p.change),
+                            p.title,
+                            p.from,
+                            p.to,
+                            if p.confirm { "   [to confirm]" } else { "" }
+                        );
+                    }
+                }
+                return Ok(());
+            }
             let table = import::read(&bytes);
             let mut mapping = import::suggest(&table);
             let mut account = None;
