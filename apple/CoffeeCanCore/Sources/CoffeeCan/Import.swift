@@ -36,6 +36,12 @@ struct ImportView: View {
     /// The positions file as read, before any lot details are put into it.
     @State private var base: ImportExtract?
     @State private var droppingLots = false
+    /// Lots being typed for a holding that came in without its days, and those already put in, by symbol.
+    private struct Draft { var date = ""; var quantity = ""; var cost = "" }
+    private struct Entered { let bought: String; let quantity: Double; let cost: Double? }
+    @State private var drafts: [String: [Draft]] = [:]
+    @State private var entered: [String: [Entered]] = [:]
+    @State private var draftNote: [String: String] = [:]
 
     private struct Attached {
         let name: String
@@ -671,8 +677,50 @@ struct ImportView: View {
     }
 
     /// The list of changes: from the file as read, with any lot details put in where they fit.
+    /// Puts lots with their days in place of what a holding has without one. Fewer than that leave the rest as
+    /// it was, one lot without a day. Says why when they cannot be its lots.
+    private static func place(_ lots: [Entered], of symbol: String, in merged: inout ImportExtract) -> String? {
+        let places = merged.positions.indices.filter { at in
+            let row = merged.positions[at]
+            return (row.symbol == symbol || row.symbol.hasSuffix(":" + symbol)) && row.bought == nil && row.quantity != nil
+        }
+        guard let first = places.first else { return "\(symbol) has nothing without a date here" }
+        let position = merged.positions[first]
+        let open = places.compactMap { merged.positions[$0].quantity }.reduce(0, +)
+        let costs = places.map { merged.positions[$0].cost }
+        let openCost = costs.allSatisfy { $0 != nil } ? costs.compactMap { $0 }.reduce(0, +) : nil
+        let total = lots.map(\.quantity).reduce(0, +)
+        guard total <= open + 1e-6 * max(abs(open), 1) else {
+            return "\(symbol): the lots add up to \(plain(total)), more than the \(plain(open)) without a date, so they are not used"
+        }
+        for at in places.reversed() { merged.positions.remove(at: at) }
+        var rows = lots.map { lot -> FileRow in
+            var row = position
+            row.quantity = lot.quantity
+            row.cost = lot.cost
+            row.bought = lot.bought
+            row.value = nil
+            return row
+        }
+        let rest = open - total
+        if rest > 1e-6 * max(abs(open), 1) {
+            var row = position
+            row.quantity = rest
+            let known = lots.allSatisfy { $0.cost != nil } ? lots.compactMap(\.cost).reduce(0, +) : nil
+            row.cost = openCost.flatMap { all in known.map { all - $0 } }.flatMap { $0 > 0 ? $0 : nil }
+            row.value = nil
+            rows.append(row)
+        }
+        merged.positions.insert(contentsOf: rows, at: min(first, merged.positions.count))
+        return nil
+    }
+
     private func settleChanges() {
         guard var merged = base else { return }
+        // Lots typed for a holding first, then those of files.
+        for (symbol, lots) in entered.sorted(by: { $0.key < $1.key }) {
+            draftNote[symbol] = Self.place(lots, of: symbol, in: &merged)
+        }
         for index in attached.indices {
             attached[index].used = false
             let rows = attached[index].rows
@@ -680,32 +728,16 @@ struct ImportView: View {
             // A lot details file may be of one holding, or name several in a column: holding by holding.
             var notes: [String] = []
             for symbol in Set(rows.map(\.symbol)).sorted() {
-                let lots = rows.filter { $0.symbol == symbol }
-                let places = merged.positions.indices.filter { at in
-                    let own = merged.positions[at].symbol
-                    return own == symbol || own.hasSuffix(":" + symbol)
+                let lots = rows.filter { $0.symbol == symbol }.compactMap { row -> Entered? in
+                    guard let bought = row.bought, let quantity = row.quantity else { return nil }
+                    return Entered(bought: bought, quantity: quantity, cost: row.cost)
                 }
-                guard let first = places.first else {
-                    notes.append("\(symbol) is not in the positions file")
-                    continue
+                if let why = Self.place(lots, of: symbol, in: &merged) {
+                    notes.append(why)
+                } else {
+                    notes.append("\(symbol): \(lots.count) lot\(lots.count == 1 ? "" : "s")")
+                    attached[index].used = true
                 }
-                let position = merged.positions[first]
-                let total = lots.compactMap(\.quantity).reduce(0, +)
-                // Lots that do not add up to the position are not its lots, or not all of them.
-                guard let held = position.quantity, abs(held - total) <= 1e-6 * max(abs(held), 1) else {
-                    notes.append("\(symbol): the lots add up to \(Self.plain(total)), the positions file has \(Self.plain(position.quantity ?? 0)), so they are not used")
-                    continue
-                }
-                merged.positions.removeAll { $0.symbol == position.symbol }
-                merged.positions += lots.map { lot in
-                    // The position's name and kind, the lot's day, quantity and cost.
-                    FileRow(line: position.line, symbol: position.symbol, label: position.label, name: position.name,
-                            quantity: lot.quantity, cost: lot.cost, bought: lot.bought, price: position.price, value: nil,
-                            currency: position.currency, assetType: position.assetType, note: lot.note,
-                            bond: position.bond, maturity: position.maturity, coupon: position.coupon)
-                }
-                notes.append("\(symbol): \(lots.count) lot\(lots.count == 1 ? "" : "s")")
-                attached[index].used = true
             }
             attached[index].note = notes.joined(separator: ". ")
         }
@@ -838,28 +870,117 @@ struct ImportView: View {
     }
 
     /// The positions that have no lot details yet: what a file not placed could be the lots of.
-    private var unplaced: [String] {
-        let placed = Set(extract?.positions.filter { $0.bought != nil }.map(\.symbol) ?? [])
-        var seen = Set<String>()
-        return (base?.positions ?? [])
-            .filter { $0.quantity != nil && !$0.symbol.isEmpty && !placed.contains($0.symbol) }
-            .map(\.symbol)
-            .filter { seen.insert($0).inserted }
+    private var unplaced: [String] { undated.map(\.symbol) }
+
+    /// The holdings some of which came in without a day of purchase, and how much of each.
+    private var undated: [(symbol: String, name: String, quantity: Double)] {
+        var order: [String] = []
+        var found: [String: (String, Double)] = [:]
+        for row in extract?.positions ?? [] where row.bought == nil && !row.symbol.isEmpty {
+            guard let quantity = row.quantity else { continue }
+            if found[row.symbol] == nil { order.append(row.symbol) }
+            found[row.symbol] = (row.name, (found[row.symbol]?.1 ?? 0) + quantity)
+        }
+        return order.map { (symbol: $0, name: found[$0]?.0 ?? "", quantity: found[$0]?.1 ?? 0) }
+    }
+
+    /// One ask for every holding that came in without its days (Isaac, 2026-12-05), before the changes are taken:
+    /// type the lots, give lot details files, or leave it for later.
+    @ViewBuilder
+    private var undatedBox: some View {
+        if !undated.isEmpty || !attached.isEmpty || !entered.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                label("Without a date of purchase")
+                Text("These come in as one lot with no date, and stay out of returns until their lots are known. Type them here, give lot details files, or leave it: lots can be added later from each holding's page.")
+                    .font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 620, alignment: .leading)
+                ForEach(undated, id: \.symbol) { holding in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            Text(holding.symbol + (holding.name.isEmpty ? "" : " · " + holding.name))
+                                .font(.ui(size: 13, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
+                            Text("\(Self.plain(holding.quantity)) without a date").font(.ui(size: 12)).foregroundStyle(Ink.alert)
+                            if drafts[holding.symbol] == nil {
+                                Button("Type its lots") { drafts[holding.symbol] = [Draft()] }
+                                    .buttonStyle(QuietButtonStyle(tint: Ink.text))
+                            }
+                        }
+                        if let rows = drafts[holding.symbol] {
+                            ForEach(rows.indices, id: \.self) { at in
+                                HStack(spacing: 6) {
+                                    Field(label: "", text: draft(holding.symbol, at, \.date), prompt: "Bought, as " + Dates.show("2021-03-15"))
+                                        .frame(width: 190)
+                                    Field(label: "", text: draft(holding.symbol, at, \.quantity), prompt: "Quantity").frame(width: 120)
+                                    Field(label: "", text: draft(holding.symbol, at, \.cost), prompt: "Cost in all", onSubmit: { useDrafts(holding.symbol) })
+                                        .frame(width: 140)
+                                }
+                            }
+                            HStack(spacing: 4) {
+                                Button("Another lot") { drafts[holding.symbol]?.append(Draft()) }.buttonStyle(QuietButtonStyle())
+                                Button("Use these") { useDrafts(holding.symbol) }.buttonStyle(QuietButtonStyle(tint: Ink.text))
+                                Button("Leave it") { drafts[holding.symbol] = nil; draftNote[holding.symbol] = nil }.buttonStyle(QuietButtonStyle())
+                            }
+                            .padding(.leading, -10)
+                        }
+                        if let note = draftNote[holding.symbol] {
+                            Text(note).font(.ui(size: 12)).foregroundStyle(Ink.alert).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                lotsBox
+            }
+        }
+    }
+
+    private func draft(_ symbol: String, _ at: Int, _ part: WritableKeyPath<Draft, String>) -> Binding<String> {
+        Binding(get: { drafts[symbol].flatMap { $0.indices.contains(at) ? $0[at][keyPath: part] : nil } ?? "" },
+                set: { typed in
+                    guard drafts[symbol]?.indices.contains(at) == true else { return }
+                    drafts[symbol]?[at][keyPath: part] = typed
+                })
+    }
+
+    /// Takes the lots typed for a holding, added to any typed for it before.
+    private func useDrafts(_ symbol: String) {
+        let figure: (String) -> Double? = {
+            Double($0.replacingOccurrences(of: ",", with: "").replacingOccurrences(of: "$", with: "").trimmingCharacters(in: .whitespaces))
+        }
+        var lots: [Entered] = []
+        for row in drafts[symbol] ?? [] {
+            let day = row.date.trimmingCharacters(in: .whitespaces)
+            if day.isEmpty, row.quantity.trimmingCharacters(in: .whitespaces).isEmpty { continue }
+            guard let bought = Dates.normal(day) else {
+                draftNote[symbol] = "\(day.isEmpty ? "A lot has no date" : day + " is not a date"). Write it like \(Dates.show("2021-03-15"))."
+                return
+            }
+            guard let quantity = figure(row.quantity), quantity > 0 else {
+                draftNote[symbol] = "Each lot needs its quantity."
+                return
+            }
+            lots.append(Entered(bought: bought, quantity: quantity, cost: figure(row.cost).flatMap { $0 > 0 ? $0 : nil }))
+        }
+        guard !lots.isEmpty else { return }
+        let open = undated.first { $0.symbol == symbol }?.quantity ?? 0
+        let total = lots.map(\.quantity).reduce(0, +)
+        guard total <= open + 1e-6 * max(open, 1) else {
+            draftNote[symbol] = "These add up to \(Self.plain(total)); only \(Self.plain(open)) is without a date."
+            return
+        }
+        entered[symbol, default: []] += lots
+        drafts[symbol] = nil
+        draftNote[symbol] = nil
+        settleChanges()
     }
 
     /// On the list of changes, under it: where to give lot details, and what each file given came to.
     private var lotsBox: some View {
         VStack(alignment: .leading, spacing: 10) {
-            label("Lot details, if you have them")
-            Text("Some holdings here have no date of purchase. With each holding's lot details, returns count from the day each lot was bought and gains are worked out lot by lot. Brokers usually export them one holding at a time: give as many as you have, now or another day.")
-                .font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 620, alignment: .leading)
             Button {
                 let panel = NSOpenPanel()
                 panel.allowedContentTypes = [.commaSeparatedText, .tabSeparatedText, .plainText]
                 panel.allowsMultipleSelection = true
                 if panel.runModal() == .OK { attach(panel.urls) }
             } label: {
-                Text("Choose lot details files, or drop them here")
+                Text("Or choose lot details files, or drop them here")
                     .font(.ui(size: 13, weight: .medium)).foregroundStyle(Ink.text)
                     .frame(maxWidth: 620, minHeight: 56)
                     .background(RoundedRectangle(cornerRadius: 10).fill(droppingLots ? Ink.surface : .clear))
@@ -1014,6 +1135,7 @@ struct ImportView: View {
             if same > 0 {
                 Text("\(same) the same in both.").font(.body13).foregroundStyle(Ink.muted)
             }
+            if !forLots { undatedBox }
             notes(extract?.notes ?? [])
             leftOut(extract?.skipped ?? [])
             HStack(spacing: 8) {
@@ -1524,6 +1646,9 @@ struct ImportView: View {
         bondText = [:]
         saidDayFirst = nil
         attached = []
+        drafts = [:]
+        entered = [:]
+        draftNote = [:]
         base = nil
         table = nil
         mapping = nil
