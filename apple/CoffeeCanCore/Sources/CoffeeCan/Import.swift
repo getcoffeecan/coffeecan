@@ -30,6 +30,8 @@ struct ImportView: View {
     @State private var mapping: ImportMapping?
     /// The other files, when several were given at once: each one holding's lots, read with the first one's columns.
     @State private var more: [Extra] = []
+    /// True on the second, optional, round: each holding's lot details, a file to each, after the account's own file.
+    @State private var forLots = false
 
     private struct Extra {
         let name: String
@@ -91,8 +93,11 @@ struct ImportView: View {
 
     private var fileStep: some View {
         VStack(alignment: .leading, spacing: 22) {
-            Text("A file of what an account holds, as your broker lets you download it (often called positions), or a bank's list of transactions with a balance. It is read on this Mac; only what you agree to is written to your spreadsheet.")
+            Text(forLots
+                 ? "Lot details for \(accountName): one file for each holding, as your broker exports them. Give as many as you have; each holding gets its lots, with their days and costs."
+                 : "A file of what an account holds, as your broker lets you download it (often called positions), or a bank's list of transactions with a balance. It is read on this Mac; only what you agree to is written to your spreadsheet.")
                 .font(.body14).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 620, alignment: .leading)
+            if !forLots {
             VStack(alignment: .leading, spacing: 10) {
                 label("Which account is the file of?")
                 Flow(spacing: 5) {
@@ -108,14 +113,16 @@ struct ImportView: View {
                     .frame(maxWidth: 320)
                     .onChange(of: newAccount) { _, typed in if !typed.isEmpty { account = "" } }
             }
+            }
             VStack(alignment: .leading, spacing: 10) {
-                label("The file")
+                label(forLots ? "The lot details files" : "The file")
                 Button(action: choose) {
                     VStack(spacing: 6) {
-                        Text(fileName.isEmpty ? "Choose a file, or drop one here" : fileName + (more.isEmpty ? "" : " and \(more.count) more"))
+                        Text(fileName.isEmpty
+                             ? (forLots ? "Choose the files, or drop them here" : "Choose a file, or drop one here")
+                             : fileName + (more.isEmpty ? "" : " and \(more.count) more"))
                             .font(.ui(size: 14, weight: .medium)).foregroundStyle(Ink.text)
-                        Text("CSV, as downloaded. Nothing has to be tidied first. The lots of several holdings, a file each, can be given together.")
-                            .font(.ui(size: 12)).foregroundStyle(Ink.muted)
+                        Text("CSV, as downloaded. Nothing has to be tidied first.").font(.ui(size: 12)).foregroundStyle(Ink.muted)
                     }
                     .frame(maxWidth: 620, minHeight: 110)
                     .background(RoundedRectangle(cornerRadius: 10).fill(dropping ? Ink.surface : .clear))
@@ -178,7 +185,9 @@ struct ImportView: View {
             let headings = importHeadings(table: table, header: table.header)
             let lots = importSuggest(table: table).columns.allSatisfy { $0.field != .symbol && $0.field != .name }
             guard lots, rest.allSatisfy({ importHeadings(table: $0.1, header: $0.1.header) == headings }) else {
-                problem = "Several files can be given together when each is one holding's lots, all with the same columns. Import these one at a time."
+                problem = forLots
+                    ? "These files do not all have the same columns, or one of them is not a holding's lot details. Give the lot details files only."
+                    : "Give the account's own file first, by itself. Lot details come as a step after it."
                 return
             }
         }
@@ -729,17 +738,22 @@ struct ImportView: View {
                 .font(.body13).foregroundStyle(Ink.muted)
             if mapping?.kind == .holdings, mapping?.columns.contains(where: { $0.field == .symbol || $0.field == .name }) == true,
                mapping?.columns.contains(where: { $0.field == .purchaseDate }) == false {
-                // After positions that came without their days: the lots, where the broker gives those a file to each holding.
-                Text("For returns that count from the day each lot was bought, and gains worked out lot by lot, add each holding's lot details as well: this file had no dates of purchase. Brokers often give them as a separate export for each holding; give those files all together.")
-                    .font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 620, alignment: .leading)
-                Button("Add the lot details from files") { again() }.buttonStyle(QuietButtonStyle(tint: Ink.text)).padding(.leading, -10)
+                // After positions that came without their days: a second step, for those who want it.
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Next, if you want it: lot details").font(.ui(size: 14, weight: .medium)).foregroundStyle(Ink.text)
+                    Text("This file had no dates of purchase. With each holding's lot details, returns count from the day each lot was bought and gains are worked out lot by lot. Brokers usually export them one holding at a time.")
+                        .font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 620, alignment: .leading)
+                    Button("Add lot details") { again(lots: true) }.buttonStyle(QuietButtonStyle(tint: Ink.text)).padding(.leading, -10)
+                }
+                .padding(.top, 10)
             }
             Button("Done", action: close).buttonStyle(PrimaryButtonStyle())
         }
     }
 
     /// Back to the start for more files of the same account.
-    private func again() {
+    private func again(lots: Bool) {
+        forLots = lots
         table = nil
         mapping = nil
         more = []
@@ -758,15 +772,24 @@ struct ImportView: View {
     }
 
     /// A development run can open on a file and a stage, for a look at the screens:
-    /// COFFEECAN_IMPORT_FILE=path, COFFEECAN_IMPORT_ACCOUNT=name, COFFEECAN_IMPORT_STAGE=columns|review|take.
+    /// COFFEECAN_IMPORT_FILE=path, COFFEECAN_IMPORT_ACCOUNT=name, COFFEECAN_IMPORT_STAGE=columns|review|take|lots|done.
     private func startForDevelopment() {
         let environment = ProcessInfo.processInfo.environment
-        guard table == nil, let path = environment["COFFEECAN_IMPORT_FILE"] else { return }
+        guard table == nil else { return }
         newAccount = environment["COFFEECAN_IMPORT_ACCOUNT"] ?? ""
         if view.accounts.contains(where: { $0.name == newAccount }) {
             account = newAccount
             newAccount = ""
         }
+        // COFFEECAN_IMPORT_STAGE=lots or done: the second step's first screen, or the last screen that offers it.
+        if environment["COFFEECAN_IMPORT_STAGE"] == "lots" { forLots = true }
+        if environment["COFFEECAN_IMPORT_STAGE"] == "done" {
+            mapping = ImportMapping(kind: .holdings, header: 0, columns: [ColumnUse(column: 0, field: .symbol), ColumnUse(column: 1, field: .quantity)],
+                                    dayFirst: nil, decimalComma: nil, currency: nil, headings: [])
+            taken = 4
+            stage = .done
+        }
+        guard let path = environment["COFFEECAN_IMPORT_FILE"] else { return }
         // Several paths, with colons between them, are several files given together.
         load(path.split(separator: ":").map { URL(fileURLWithPath: String($0)) })
         guard let table, let mapping else { return }
