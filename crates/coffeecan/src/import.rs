@@ -1032,8 +1032,33 @@ pub fn extract(table: &ImportTable, mapping: &ImportMapping) -> ImportExtract {
             skip("a quantity of nothing", &mut out);
             continue;
         }
-        let cost = figure(row, ImportField::Cost)
-            .or_else(|| Some(figure(row, ImportField::UnitCost)? * quantity?.abs()));
+        // The value in all is what the row is worth; the price of one must
+        // agree with it. A bond's price is quoted for every hundred of face
+        // (30,000 of a Treasury at 97.12 is worth 29,137, not 2.9 million:
+        // a Treasury once came in at a hundred times its worth), so where quantity times price is a
+        // hundred times the value, the price and the cost of one are taken
+        // for a hundred. The price kept is always the value over the quantity.
+        let stated = figure(row, ImportField::Price);
+        let per_unit = quantity
+            .zip(value)
+            .filter(|(q, v)| *q != 0.0 && *v != 0.0)
+            .map(|(q, v)| (v / q).abs());
+        let near = |ratio: f64, to: f64| (ratio / to - 1.0).abs() < 0.03;
+        let by_price = stated
+            .zip(per_unit)
+            .is_some_and(|(price, unit)| unit > 0.0 && near(price.abs() / unit, 100.0));
+        let unit_cost = figure(row, ImportField::UnitCost);
+        // No price column to tell by: a cost of one thirty times and more
+        // what one is worth is a cost for a hundred, not a loss of 97%.
+        let by_cost = stated.is_none()
+            && unit_cost
+                .zip(per_unit)
+                .is_some_and(|(cost, unit)| unit > 0.0 && (30.0..300.0).contains(&(cost / unit)));
+        let per_hundred = by_price || by_cost;
+        let cost = figure(row, ImportField::Cost).or_else(|| {
+            let whole = unit_cost? * quantity?.abs();
+            Some(if per_hundred { whole / 100.0 } else { whole })
+        });
         let bought_text = cell(row, ImportField::PurchaseDate);
         let bought = date(&bought_text, mapping.day_first).map(dates::iso);
         let currency = Some(cell(row, ImportField::Currency).to_uppercase())
@@ -1047,10 +1072,26 @@ pub fn extract(table: &ImportTable, mapping: &ImportMapping) -> ImportExtract {
             quantity,
             cost: cost.filter(|c| *c > 0.0),
             bought,
-            price: figure(row, ImportField::Price),
+            // The file's own price where it agrees with the value (to half a
+            // percent: files round), else what the value comes to for one.
+            price: match (stated, per_unit) {
+                (Some(price), Some(unit)) if (price.abs() / unit - 1.0).abs() < 0.005 => {
+                    Some(price)
+                }
+                (_, Some(unit)) => Some(unit),
+                (price, None) => price,
+            },
             value,
             currency,
-            asset_type: cell(row, ImportField::AssetType),
+            asset_type: {
+                let said = cell(row, ImportField::AssetType);
+                // What is priced for a hundred is a bond, when the file does not say.
+                if said.is_empty() && per_hundred {
+                    "Bond".to_string()
+                } else {
+                    said
+                }
+            },
             note: cell(row, ImportField::Note),
         });
     }
@@ -1321,6 +1362,22 @@ pub fn reconcile(
                 } else {
                     ImportChange::Less
                 };
+                // The same quantity, held at a price typed by hand, and worth
+                // something else in the file: the price is brought up to date.
+                // (This is also what puts right a bond first taken at a price
+                // for a hundred.)
+                if proposal.change == ImportChange::Same
+                    && holding.price_source.as_deref() == Some("manual")
+                {
+                    let in_app = holding.price.map(|price| price * have);
+                    if let (Some(now), Some(file)) = (in_app, value) {
+                        if (now - file).abs() > 0.005 * now.abs().max(file.abs()).max(1.0) {
+                            proposal.change = ImportChange::SetValue;
+                            proposal.from = Some(now);
+                            proposal.to = Some(file);
+                        }
+                    }
+                }
                 if proposal.change == ImportChange::Lots {
                     let (was, now) = (in_app.len(), in_file.len());
                     proposal.caution = format!(
@@ -1669,10 +1726,18 @@ pub fn steps(
             let (Some(holding), Some(to)) = (holding, proposal.to) else {
                 return out;
             };
-            if holding.quantity != 0.0 {
+            // Of one unit: by the file's own quantity where it has one, else
+            // by all the app holds of it (an amount is one unit).
+            let in_file: f64 = rows.iter().filter_map(|row| row.quantity).sum();
+            let units = if in_file != 0.0 {
+                in_file
+            } else {
+                holding.quantity
+            };
+            if units != 0.0 {
                 out.push(ImportStep::SetPrice {
                     holding_id: holding.id.clone(),
-                    price: to / holding.quantity,
+                    price: to / units,
                 });
             }
         }
@@ -2226,6 +2291,57 @@ DEBIT,11/28/2026,RENT,-1500.00,ACH_DEBIT,0.00,,\n";
                 .as_deref(),
             Some("AAPL")
         );
+    }
+
+    #[test]
+    fn a_bond_priced_for_a_hundred_is_worth_what_the_file_says() {
+        // 30,000 of face at 97.12 for a hundred: worth 29,137, not 2.9 million.
+        let text = "Symbol,Description,Quantity,Price,Cost/Share,Market Value\n\
+912797XX1,US TREASURY BILL,\"30,000\",97.1234,98.10,\"$29,137.02\"\n\
+AAPL,APPLE INC,17,346.85,141.18,\"$5,896.45\"\n";
+        let table = read(text.as_bytes());
+        let got = extract(&table, &suggest(&table));
+        let bill = &got.positions[0];
+        assert!((bill.price.unwrap() - 29_137.02 / 30_000.0).abs() < 1e-9);
+        // The cost of one was for a hundred too.
+        assert!((bill.cost.unwrap() - 98.10 * 300.0).abs() < 1e-6);
+        assert_eq!(asset_type(&bill.asset_type), "Bonds");
+        // A share is as it was.
+        let apple = &got.positions[1];
+        assert!((apple.price.unwrap() - 346.85).abs() < 1e-6);
+        assert!((apple.cost.unwrap() - 141.18 * 17.0).abs() < 1e-6);
+
+        // New to the app, held at the file's price: worth what the file says.
+        let none = view(serde_json::json!([]));
+        let found = reconcile(&none, "Schwab", &got, None);
+        match &steps(&none, "Schwab", &got, &found[0], true, None)[..] {
+            [ImportStep::AddHolding { holding, lots }] => {
+                let crate::edits::PriceInput::Manual(price) = holding.price else {
+                    panic!()
+                };
+                assert!((price * lots[0].quantity - 29_137.02).abs() < 0.01);
+                assert_eq!(holding.asset_type, "Bonds");
+            }
+            other => panic!("{other:?}"),
+        }
+
+        // Taken before at the price for a hundred (2.9 million): the same file now puts it right.
+        let wrong = view(serde_json::json!([
+            {"id": "h1", "key": "912797XX1", "name": "", "reviewed": null, "price_source": "manual",
+             "price": 97.1234, "quantity": 30000.0, "lots": [lot(30000.0, "2026-12-04", "Schwab")]},
+        ]));
+        let fix = reconcile(&wrong, "Schwab", &got, None)
+            .into_iter()
+            .find(|p| p.holding_id.as_deref() == Some("h1"))
+            .unwrap();
+        assert_eq!(fix.change, ImportChange::SetValue);
+        assert!((fix.from.unwrap() - 2_913_702.0).abs() < 1.0);
+        match &steps(&wrong, "Schwab", &got, &fix, false, None)[..] {
+            [ImportStep::SetPrice { price, .. }] => {
+                assert!((price * 30_000.0 - 29_137.02).abs() < 0.01)
+            }
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]

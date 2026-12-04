@@ -646,7 +646,9 @@ struct ImportView: View {
         case .more: return "\(figure(proposal.from)) in the app, \(figure(proposal.to)) in the file: a lot for the difference"
         case .less: return "\(figure(proposal.from)) in the app, \(figure(proposal.to)) in the file"
         case .gone: return "\(figure(proposal.from)) in the app, none in the file"
-        case .setValue: return "\(figure(proposal.from)) in the app, \(figure(proposal.to)) in the file"
+        case .setValue:
+            let money: (Double?) -> String = { $0.map { $0.formatted(.number.precision(.fractionLength(0...2))) } ?? "–" }
+            return "Worth \(money(proposal.from)) in the app, \(money(proposal.to)) in the file: its price is brought up to date"
         case .lots: return "\(figure(proposal.from)) in the app, \(figure(proposal.to)) in the file, lot by lot"
         case .same: return "The same in both"
         }
