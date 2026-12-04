@@ -30,6 +30,21 @@ struct ImportView: View {
     @State private var mapping: ImportMapping?
     /// The other files, when several were given at once: each one holding's lots, read with the first one's columns.
     @State private var more: [Extra] = []
+    /// Lot details given beside a positions file that has no dates of purchase: read as they come, and put in place
+    /// of the position's one row where they add up to it (Isaac, 2026-12-04: asked for at the end, few would stay).
+    @State private var attached: [Attached] = []
+    /// The positions file as read, before any lot details are put into it.
+    @State private var base: ImportExtract?
+    @State private var droppingLots = false
+
+    private struct Attached {
+        let name: String
+        var rows: [FileRow]
+        /// Why it is not used, or what it gave, in a line.
+        var note = ""
+        var used = false
+    }
+
     /// True on the second, optional, round: each holding's lot details, a file to each, after the account's own file.
     @State private var forLots = false
 
@@ -479,13 +494,135 @@ struct ImportView: View {
             found.positions = [FileRow(line: 0, symbol: "", label: name, name: name, quantity: nil, cost: nil, bought: nil,
                                        price: nil, value: found.balance, currency: mapping?.currency, assetType: "Cash", note: "")]
         }
-        extract = found
-        proposals = importReconcile(view: view, account: accountName, extract: found, statement: statement)
+        base = found
+        stage = .review
+        settleChanges()
+    }
+
+    /// The list of changes: from the file as read, with any lot details put in where they fit.
+    private func settleChanges() {
+        guard var merged = base else { return }
+        for index in attached.indices {
+            attached[index].used = false
+            let rows = attached[index].rows
+            guard !rows.isEmpty else { continue }
+            // A lot details file may be of one holding, or name several in a column: holding by holding.
+            var notes: [String] = []
+            for symbol in Set(rows.map(\.symbol)).sorted() {
+                let lots = rows.filter { $0.symbol == symbol }
+                let places = merged.positions.indices.filter { at in
+                    let own = merged.positions[at].symbol
+                    return own == symbol || own.hasSuffix(":" + symbol)
+                }
+                guard let first = places.first else {
+                    notes.append("\(symbol) is not in the positions file")
+                    continue
+                }
+                let position = merged.positions[first]
+                let total = lots.compactMap(\.quantity).reduce(0, +)
+                // Lots that do not add up to the position are not its lots, or not all of them.
+                guard let held = position.quantity, abs(held - total) <= 1e-6 * max(abs(held), 1) else {
+                    notes.append("\(symbol): the lots add up to \(Self.plain(total)), the positions file has \(Self.plain(position.quantity ?? 0)), so they are not used")
+                    continue
+                }
+                merged.positions.removeAll { $0.symbol == position.symbol }
+                merged.positions += lots.map { lot in
+                    // The position's name and kind, the lot's day, quantity and cost.
+                    FileRow(line: position.line, symbol: position.symbol, label: position.label, name: position.name,
+                            quantity: lot.quantity, cost: lot.cost, bought: lot.bought, price: position.price, value: nil,
+                            currency: position.currency, assetType: position.assetType, note: lot.note)
+                }
+                notes.append("\(symbol): \(lots.count) lot\(lots.count == 1 ? "" : "s")")
+                attached[index].used = true
+            }
+            attached[index].note = notes.joined(separator: ". ")
+        }
+        extract = merged
+        proposals = importReconcile(view: view, account: accountName, extract: merged, statement: statement)
         // Ticked to start with: what adds. What takes away, or what the app has later news of, waits to be asked.
         ticked = Set(proposals.indices.filter { !proposals[$0].confirm && proposals[$0].change != .same })
         ownValue = []
-        stage = .review
         askAboutSymbols()
+    }
+
+    static func plain(_ number: Double) -> String {
+        number.formatted(.number.precision(.fractionLength(0...6)))
+    }
+
+    /// Whether to ask for lot details on the list of changes: a file of positions that had no dates of purchase.
+    private var wantsLots: Bool {
+        guard !forLots, more.isEmpty, mapping?.kind == .holdings, let base, !base.positions.isEmpty else { return false }
+        return !base.partial && base.positions.allSatisfy { $0.bought == nil }
+    }
+
+    /// Reads lot details files as they come, with no screen of columns: what the headings say, or a setup kept before.
+    private func attach(_ urls: [URL]) {
+        for url in urls.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+            let name = url.lastPathComponent
+            attached.removeAll { $0.name == name }
+            guard let data = try? Data(contentsOf: url), data.count < 20_000_000 else {
+                attached.append(Attached(name: name, rows: [], note: "could not be opened"))
+                continue
+            }
+            let table = importRead(bytes: data)
+            var mapping = importSetupFor(kept: view.importSetups, account: accountName, table: table) ?? importSuggest(table: table)
+            let named = mapping.columns.contains { $0.field == .symbol || $0.field == .name }
+            if !named, mapping.subject == nil { mapping.subject = symbol(in: url) }
+            let read = importExtract(table: table, mapping: mapping)
+            if let trouble = read.problems.first {
+                attached.append(Attached(name: name, rows: [], note: !named && mapping.subject == nil
+                                         ? "does not say which holding it is of: begin its name with the symbol" : trouble))
+            } else if read.positions.contains(where: { $0.bought == nil }) {
+                attached.append(Attached(name: name, rows: [], note: "has no dates of purchase, so it is not lot details"))
+            } else {
+                attached.append(Attached(name: name, rows: read.positions))
+            }
+        }
+        settleChanges()
+    }
+
+    /// On the list of changes, under it: where to give lot details, and what each file given came to.
+    private var lotsBox: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            label("Lot details, if you have them")
+            Text("This file has no dates of purchase. With each holding's lot details, returns count from the day each lot was bought and gains are worked out lot by lot. Brokers usually export them one holding at a time: give as many as you have, now or another day.")
+                .font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 620, alignment: .leading)
+            Button {
+                let panel = NSOpenPanel()
+                panel.allowedContentTypes = [.commaSeparatedText, .tabSeparatedText, .plainText]
+                panel.allowsMultipleSelection = true
+                if panel.runModal() == .OK { attach(panel.urls) }
+            } label: {
+                Text("Choose lot details files, or drop them here")
+                    .font(.ui(size: 13, weight: .medium)).foregroundStyle(Ink.text)
+                    .frame(maxWidth: 620, minHeight: 56)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(droppingLots ? Ink.surface : .clear))
+                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.line, style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onDrop(of: [.fileURL], isTargeted: $droppingLots) { providers in
+                let group = DispatchGroup()
+                let found = Dropped()
+                for provider in providers {
+                    group.enter()
+                    _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                        if let url { found.add(url) }
+                        group.leave()
+                    }
+                }
+                group.notify(queue: .main) { attach(found.urls) }
+                return true
+            }
+            ForEach(attached.indices, id: \.self) { index in
+                let file = attached[index]
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(file.name).font(.ui(size: 12, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
+                    Text(file.note).font(.ui(size: 12)).foregroundStyle(file.used ? Ink.muted : Ink.alert)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
     }
 
     /// Asks Google about each new symbol, one after another (Isaac, 2026-12-04: which of the two a new holding
@@ -543,6 +680,9 @@ struct ImportView: View {
             }
             if same > 0 {
                 Text("\(same) the same in both.").font(.body13).foregroundStyle(Ink.muted)
+            }
+            if wantsLots {
+                lotsBox
             }
             if let skipped = extract?.skipped, !skipped.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
@@ -616,8 +756,14 @@ struct ImportView: View {
             VStack(alignment: .leading, spacing: 5) {
                 Text(proposal.title).font(.ui(size: 14, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
                 Text(Self.words(proposal)).font(.body13).monospacedDigit().foregroundStyle(Ink.muted)
+                // The lots, where the file (or lot details given beside it) has them: each can be checked before it is taken.
+                ForEach(Array(lots(of: proposal).enumerated()), id: \.offset) { _, lot in
+                    Text(lot).font(.ui(size: 12)).monospacedDigit().foregroundStyle(Ink.muted)
+                }
                 if !proposal.caution.isEmpty {
-                    Text(proposal.caution).font(.ui(size: 12)).foregroundStyle(Ink.alert).fixedSize(horizontal: false, vertical: true)
+                    // In red only what waits to be agreed to; the rest is said plainly.
+                    Text(proposal.caution).font(.ui(size: 12)).foregroundStyle(proposal.confirm ? Ink.alert : Ink.muted)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 if followable, priced[index] == nil, asking > 0 {
                     Text("Asking Google whether it has a price for this").font(.ui(size: 12)).foregroundStyle(Ink.faint)
@@ -636,6 +782,19 @@ struct ImportView: View {
             Spacer(minLength: 0)
         }
         .padding(.vertical, 12)
+    }
+
+    /// A proposal's lots as lines: "10 bought 2020-01-02 for 1,000". None when its rows have no days.
+    private func lots(of proposal: ImportProposal) -> [String] {
+        guard let extract, let at = proposal.position, extract.positions.indices.contains(Int(at)) else { return [] }
+        let first = extract.positions[Int(at)]
+        return extract.positions
+            .filter { $0.symbol == first.symbol && $0.name == first.name && $0.bought != nil }
+            .sorted { ($0.bought ?? "") < ($1.bought ?? "") }
+            .map { row in
+                let cost = row.cost.map { " for " + $0.formatted(.number.precision(.fractionLength(0...2))) } ?? ""
+                return "\(Self.plain(row.quantity ?? 0)) bought \(Dates.show(row.bought ?? ""))\(cost)"
+            }
     }
 
     static func words(_ proposal: ImportProposal) -> String {
@@ -778,7 +937,7 @@ struct ImportView: View {
             Text("The next file with the same columns for this account will be read the same way.")
                 .font(.body13).foregroundStyle(Ink.muted)
             if mapping?.kind == .holdings, mapping?.columns.contains(where: { $0.field == .symbol || $0.field == .name }) == true,
-               mapping?.columns.contains(where: { $0.field == .purchaseDate }) == false {
+               mapping?.columns.contains(where: { $0.field == .purchaseDate }) == false, !attached.contains(where: \.used) {
                 // After positions that came without their days: a second step, for those who want it.
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Next, if you want it: lot details").font(.ui(size: 14, weight: .medium)).foregroundStyle(Ink.text)
@@ -795,6 +954,8 @@ struct ImportView: View {
     /// Back to the start for more files of the same account.
     private func again(lots: Bool) {
         forLots = lots
+        attached = []
+        base = nil
         table = nil
         mapping = nil
         more = []
@@ -837,7 +998,12 @@ struct ImportView: View {
         column = 0
         switch environment["COFFEECAN_IMPORT_STAGE"] {
         case "columns": stage = .columns
-        case "review": review(reading(table, mapping))
+        case "review":
+            review(reading(table, mapping))
+            // COFFEECAN_IMPORT_LOTS=paths gives lot details beside the positions, as if dropped on the list of changes.
+            if let lots = environment["COFFEECAN_IMPORT_LOTS"] {
+                attach(lots.split(separator: ":").map { URL(fileURLWithPath: String($0)) })
+            }
         // Takes what is ticked without being asked (the dev sheet only: a development run is never the user's own).
         case "take":
             review(reading(table, mapping))
