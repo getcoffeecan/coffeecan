@@ -1708,13 +1708,14 @@ struct ImportView: View {
 
     private var doneStep: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(taken == 0 ? "Nothing was changed." : "\(taken) change\(taken == 1 ? "" : "s") made in \(accountName).")
+            // One line for what was done: the changes, the payments, or both (Isaac, 2026-12-05: it said nothing
+            // was changed beside 59 payments, and what was left out need not be said).
+            let changes = taken == 0 ? nil : "\(taken) change\(taken == 1 ? "" : "s") made"
+            let payments = recorded.payments == 0 ? nil : "\(recorded.payments) payment\(recorded.payments == 1 ? "" : "s") of income recorded"
+            Text([changes, payments].compactMap { $0 }.joined(separator: " and ").isEmpty
+                 ? "Nothing was changed."
+                 : [changes, payments].compactMap { $0 }.joined(separator: " and ") + " in \(accountName).")
                 .font(.ui(size: 17, weight: .medium)).foregroundStyle(Ink.text)
-            if recorded.payments > 0 || recorded.leftOut > 0 {
-                Text("\(recorded.payments) payment\(recorded.payments == 1 ? "" : "s") of income recorded for \(recorded.holdings) holding\(recorded.holdings == 1 ? "" : "s")."
-                     + (recorded.leftOut > 0 ? " \(recorded.leftOut) left out: for something this account does not hold in the app, or interest with no one cash holding to go to." : ""))
-                    .font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 620, alignment: .leading)
-            }
             Text("The next file with the same columns for this account will be read the same way.")
                 .font(.body13).foregroundStyle(Ink.muted)
             if mapping?.kind == .holdings, mapping?.columns.contains(where: { $0.field == .symbol || $0.field == .name }) == true,
