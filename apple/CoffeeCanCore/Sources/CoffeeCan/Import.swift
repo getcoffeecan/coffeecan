@@ -359,12 +359,28 @@ struct ImportView: View {
                 }
                 if found.problems.isEmpty {
                     Text(Self.summary(found, mapping.kind)).font(.body13).foregroundStyle(Ink.muted)
+                    // Which rows, and why: a count alone leaves the user to wonder (Isaac, 2026-12-04).
+                    leftOut(found.skipped)
                 }
                 HStack(spacing: 8) {
                     Button("Back") { stage = .file }.buttonStyle(QuietButtonStyle())
                     Button("Next: what would change") { review(found) }
                         .buttonStyle(PrimaryButtonStyle())
                         .disabled(!found.problems.isEmpty || Dates.parse(statement) == nil)
+                }
+            }
+        }
+    }
+
+    /// The rows of the file that were not taken, each with its row number and the reason.
+    @ViewBuilder
+    private func leftOut(_ skipped: [SkippedRow]) -> some View {
+        if !skipped.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Left out of the file").font(.ui(size: 12, weight: .medium)).foregroundStyle(Ink.muted)
+                // By their place in the list: two files may each leave out their row 6.
+                ForEach(Array(skipped.enumerated()), id: \.offset) { _, row in
+                    Text("Row \(row.line), \(row.reason): \(row.text)").font(.ui(size: 12)).foregroundStyle(Ink.faint).lineLimit(1)
                 }
             }
         }
@@ -790,15 +806,7 @@ struct ImportView: View {
             if wantsLots {
                 lotsBox
             }
-            if let skipped = extract?.skipped, !skipped.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Left out of the file").font(.ui(size: 12, weight: .medium)).foregroundStyle(Ink.muted)
-                    // By their place in the list: two files may each leave out their row 6.
-                    ForEach(Array(skipped.enumerated()), id: \.offset) { _, row in
-                        Text("Row \(row.line), \(row.reason): \(row.text)").font(.ui(size: 12)).foregroundStyle(Ink.faint).lineLimit(1)
-                    }
-                }
-            }
+            leftOut(extract?.skipped ?? [])
             HStack(spacing: 8) {
                 Button("Back") { stage = .columns }.buttonStyle(QuietButtonStyle())
                 Button(asking > 0 ? "Checking symbols" : ticked.isEmpty ? "Nothing to take" : "Take \(ticked.count) change\(ticked.count == 1 ? "" : "s")") { take() }
