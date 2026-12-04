@@ -2185,7 +2185,10 @@ fn keep_better(view: &PortfolioView, account: &str, out: &mut ImportExtract) {
                 .sum()
         };
         let near = |a: f64, b: f64| (a - b).abs() <= 1e-6 * a.abs().max(1.0);
-        if lots.is_empty() || !near(sum(false), file(false)) || near(file(true), 0.0) {
+        // Also where the files say nothing of its lots at all (Isaac,
+        // 2026-12-05: lots the app has and the transactions do not are no
+        // cause for alarm): the app's stand.
+        if lots.is_empty() || !near(sum(false), file(false)) {
             continue;
         }
         let complete = lots
@@ -4616,6 +4619,25 @@ Financial Instrument Information,Data,Stocks,ABCl,SOME LONDON COMPANY,2,GB000,AB
         assert!(reconcile(&whole, "Schwab", &kept, None)
             .iter()
             .all(|c| c.change == ImportChange::Same));
+        // Lots the app has for something the transactions never mention stand as they are: no
+        // change, and nothing of it counted as without a day.
+        let other = view(serde_json::json!([
+            {"id": "h9", "key": "BND", "name": "", "reviewed": null, "lots": [
+                {"id": "l9", "quantity": 50.0, "purchase_date": "2018-03-04", "cost_basis": 4000.0, "account": "Schwab"}]},
+        ]));
+        let quiet = merge(&other, "Schwab", None, &one, &[]);
+        let bnd: Vec<_> = quiet
+            .positions
+            .iter()
+            .filter(|p| p.symbol == "BND")
+            .collect();
+        assert_eq!(bnd.len(), 1);
+        assert_eq!(bnd[0].bought.as_deref(), Some("2018-03-04"));
+        assert!(reconcile(&other, "Schwab", &quiet, None)
+            .iter()
+            .filter(|c| c.holding_id.as_deref() == Some("h9"))
+            .all(|c| c.change == ImportChange::Same));
+
         // Into an account that has nothing, what the transactions leave is offered as new.
         let fresh = merge(&app, "Another", None, &one, &[]);
         assert!((fresh.positions[0].quantity.unwrap() - 20.5).abs() < 1e-9);

@@ -372,7 +372,9 @@ struct ImportView: View {
                                activity: [ImportActivity(table: table, mapping: mapping)] + otherActivity, instruments: instruments)
         }
         let held = importExtract(table: table, mapping: mapping)
-        guard !otherActivity.isEmpty, mapping.kind == .holdings else { return held }
+        // Positions alone go the same way, so that lots the app already has for a holding are not counted as
+        // missing their days.
+        guard mapping.kind == .holdings, !forLots, more.isEmpty, held.problems.isEmpty else { return held }
         return importMerge(view: view, account: accountName, positions: held, activity: otherActivity, instruments: instruments)
     }
 
