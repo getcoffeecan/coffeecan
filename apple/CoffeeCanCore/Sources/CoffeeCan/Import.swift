@@ -642,10 +642,17 @@ struct ImportView: View {
         number.formatted(.number.precision(.fractionLength(0...6)))
     }
 
-    /// Whether to ask for lot details on the list of changes: a file of positions that had no dates of purchase.
+    /// Whether to ask for lot details on the list of changes: a file of positions some of which still have no lots.
     private var wantsLots: Bool {
-        guard !forLots, more.isEmpty, mapping?.kind == .holdings, let base, !base.positions.isEmpty else { return false }
-        return !base.partial && base.positions.allSatisfy { $0.bought == nil }
+        guard !forLots, more.isEmpty, mapping?.kind == .holdings, let base, !base.partial else { return false }
+        return lotsMissing
+    }
+
+    /// True while some holding of the file has no lot to its name: a row with a quantity and no day it was bought, or
+    /// no cost. A file each of whose lines has both gave its lots already, and is asked for nothing more (Isaac,
+    /// 2026-12-05). Rows that are amounts (cash) have no lots to give. Counted after any lot details were put in.
+    private var lotsMissing: Bool {
+        (extract ?? base)?.positions.contains { $0.quantity != nil && ($0.bought == nil || $0.cost == nil) } ?? false
     }
 
     /// Reads lot details files as they come, with no screen of columns: what the headings say, or a setup kept before.
@@ -764,7 +771,7 @@ struct ImportView: View {
     private var lotsBox: some View {
         VStack(alignment: .leading, spacing: 10) {
             label("Lot details, if you have them")
-            Text("This file has no dates of purchase. With each holding's lot details, returns count from the day each lot was bought and gains are worked out lot by lot. Brokers usually export them one holding at a time: give as many as you have, now or another day.")
+            Text("Some holdings here have no date of purchase. With each holding's lot details, returns count from the day each lot was bought and gains are worked out lot by lot. Brokers usually export them one holding at a time: give as many as you have, now or another day.")
                 .font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 620, alignment: .leading)
             Button {
                 let panel = NSOpenPanel()
@@ -1382,11 +1389,11 @@ struct ImportView: View {
             Text("The next file with the same columns for this account will be read the same way.")
                 .font(.body13).foregroundStyle(Ink.muted)
             if mapping?.kind == .holdings, mapping?.columns.contains(where: { $0.field == .symbol || $0.field == .name }) == true,
-               mapping?.columns.contains(where: { $0.field == .purchaseDate }) == false, !attached.contains(where: \.used) {
+               lotsMissing, !attached.contains(where: \.used) {
                 // After positions that came without their days: a second step, for those who want it.
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Next, if you want it: lot details").font(.ui(size: 14, weight: .medium)).foregroundStyle(Ink.text)
-                    Text("This file had no dates of purchase. With each holding's lot details, returns count from the day each lot was bought and gains are worked out lot by lot. Brokers usually export them one holding at a time.")
+                    Text("Some holdings came in without a date of purchase. With each holding's lot details, returns count from the day each lot was bought and gains are worked out lot by lot. Brokers usually export them one holding at a time.")
                         .font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 620, alignment: .leading)
                     Button("Add lot details") { again(lots: true) }.buttonStyle(QuietButtonStyle(tint: Ink.text)).padding(.leading, -10)
                 }
