@@ -500,7 +500,7 @@ struct TargetsView: View {
                 changes.notInvestable = true
                 try await model.saveHolding(id: holding.holdingId, changes: changes, lotEdits: [], newLots: [], deleted: [])
             } catch {
-                fault = "\(holding.name) was not changed: \(error.localizedDescription)"
+                fault = "\(holding.name) was not changed: \(plainWords(error))"
             }
         }
     }
@@ -729,7 +729,7 @@ struct TargetsView: View {
                 chosen = choose
                 groups = nil
             } catch {
-                problem = error.localizedDescription
+                problem = plainWords(error)
             }
             saving = false
         }

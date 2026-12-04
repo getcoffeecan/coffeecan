@@ -506,7 +506,13 @@ struct ImportView: View {
         Task {
             for (index, symbol) in wanted {
                 // No answer (no connection, say) leaves it to be followed, as before: the user can still change it.
-                let found = try? await model.checkSymbol(symbol)
+                var found = try? await model.checkSymbol(symbol)
+                if found == nil {
+                    // Most likely asked too often in a minute: once more after a pause.
+                    try? await Task.sleep(for: .seconds(20))
+                    guard this == round else { return }
+                    found = try? await model.checkSymbol(symbol)
+                }
                 guard this == round else { return }
                 if let found {
                     priced[index] = found.price != nil
@@ -656,26 +662,53 @@ struct ImportView: View {
         problem = nil
         Task {
             do {
-                // A new account has to be there before a lot can be put in it.
-                if !view.accounts.contains(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
-                    progress = "Adding the account \(name)"
-                    try await model.addAccount(name: name, owner: "", taxTreatment: "")
+                // One reading of the history at the end, not one after every change.
+                try await model.together {
+                    // A new account has to be there before a lot can be put in it.
+                    if !view.accounts.contains(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
+                        try await patiently("Adding the account \(name)") { _ in
+                            if model.view?.accounts.contains(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) != true {
+                                try await model.addAccount(name: name, owner: "", taxTreatment: "")
+                            }
+                        }
+                    }
+                    for (done, index) in chosen.enumerated() {
+                        let proposal = proposals[index]
+                        try await patiently("\(done + 1) of \(chosen.count): \(proposal.title)") { again in
+                            // After a pause the change may have been written with its answer lost: look before doing it twice.
+                            if again { try await model.reread() }
+                            // Against the portfolio as it is now: each change is written before the next is worked out.
+                            guard let now = model.view else { return }
+                            let steps = importSteps(view: now, account: name, extract: extract, proposal: proposal,
+                                                    ownValue: ownValue.contains(index), statement: statement)
+                            try await carryOut(steps)
+                        }
+                        taken += 1
+                    }
+                    try await patiently("Keeping this setup for next time") { _ in try await keepSetup() }
                 }
-                for (done, index) in chosen.enumerated() {
-                    let proposal = proposals[index]
-                    progress = "\(done + 1) of \(chosen.count): \(proposal.title)"
-                    // Against the portfolio as it is now: each change is written before the next is worked out.
-                    guard let now = model.view else { break }
-                    let steps = importSteps(view: now, account: name, extract: extract, proposal: proposal,
-                                            ownValue: ownValue.contains(index), statement: statement)
-                    try await carryOut(steps)
-                    taken += 1
-                }
-                try await keepSetup()
                 stage = .done
             } catch {
-                problem = "It stopped after \(taken) change\(taken == 1 ? "" : "s"): \(error.localizedDescription)"
+                problem = "It stopped after \(taken) change\(taken == 1 ? "" : "s"): \(plainWords(error)) Nothing is lost: import the same file again and only what is left will be offered."
                 stage = .done
+            }
+        }
+    }
+
+    /// Does a piece of the work, and when Google says it has been asked too often in a minute, waits and does it
+    /// again, up to five times. `again` is true on every go after the first.
+    private func patiently(_ what: String, _ work: (_ again: Bool) async throws -> Void) async throws {
+        var goes = 0
+        while true {
+            progress = what
+            do {
+                return try await work(goes > 0)
+            } catch CoffeeCanError.RateLimited where goes < 5 {
+                goes += 1
+                for left in stride(from: 40, to: 0, by: -5) {
+                    progress = "\(what). Google allows only so many requests a minute: going on in \(left) seconds"
+                    try await Task.sleep(for: .seconds(5))
+                }
             }
         }
     }
@@ -691,7 +724,10 @@ struct ImportView: View {
         for step in steps {
             switch step {
             case .addHolding(let new, let lots):
-                try await model.addHolding(new, lots: lots)
+                // Not twice: it may be there from a go whose answer was lost.
+                if model.view?.holdings.contains(where: { $0.key.caseInsensitiveCompare(new.key) == .orderedSame }) != true {
+                    try await model.addHolding(new, lots: lots)
+                }
             case .addLot(let id, let lot):
                 holding = id
                 added.append(lot)
@@ -722,14 +758,13 @@ struct ImportView: View {
     private func keepSetup() async throws {
         guard var mapping, let table else { return }
         mapping.headings = importHeadings(table: table, header: mapping.header)
-        progress = "Keeping this setup for next time"
         try await model.saveImportSetup(ImportSetup(account: accountName, mapping: mapping))
     }
 
     private func finish() {
         stage = .working
         Task {
-            do { try await keepSetup() } catch { problem = error.localizedDescription }
+            do { try await keepSetup() } catch { problem = plainWords(error) }
             stage = .done
         }
     }

@@ -113,7 +113,7 @@ final class License: ObservableObject {
                 break
             }
         } catch {
-            problem = error.localizedDescription
+            problem = plainWords(error)
         }
     }
 
@@ -125,7 +125,7 @@ final class License: ObservableObject {
         do {
             try await AppStore.sync()
         } catch {
-            problem = error.localizedDescription
+            problem = plainWords(error)
         }
         await refresh()
         if state != .unlocked, problem == nil {

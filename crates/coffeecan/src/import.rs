@@ -1627,10 +1627,14 @@ pub fn steps(
                 let cost = file_cost
                     .zip(cost_here.or((have == 0.0).then_some(0.0)))
                     .map(|(file, app)| file - app);
-                out.push(ImportStep::AddLot {
-                    holding_id: holding.id.clone(),
-                    lot: lot(to - have, None, cost),
-                });
+                // Nothing when the app has it already: a change taken once
+                // and asked for again (after a pause Google asked for).
+                if to - have > 1e-9 {
+                    out.push(ImportStep::AddLot {
+                        holding_id: holding.id.clone(),
+                        lot: lot(to - have, None, cost),
+                    });
+                }
             }
         }
         ImportChange::Less | ImportChange::Gone => {

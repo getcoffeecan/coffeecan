@@ -1782,7 +1782,7 @@ struct HoldingEditor: View {
                     }
                 }
             } catch {
-                problem = error.localizedDescription
+                problem = plainWords(error)
             }
             checking = false
         }
@@ -1853,7 +1853,7 @@ struct HoldingEditor: View {
             } catch CoffeeCanError.InvalidInput(let message) {
                 problem = message.prefix(1).uppercased() + message.dropFirst() + "."
             } catch {
-                problem = error.localizedDescription
+                problem = plainWords(error)
             }
             saving = false
         }
@@ -2127,14 +2127,14 @@ struct HoldingEditor: View {
                 } catch CoffeeCanError.InvalidInput(let message) {
                     problem = message.prefix(1).uppercased() + message.dropFirst() + "."
                 } catch {
-                    problem = error.localizedDescription
+                    problem = plainWords(error)
                 }
                 saving = false
             }
         } catch let error as FormError {
             problem = error.message
         } catch {
-            problem = error.localizedDescription
+            problem = plainWords(error)
         }
     }
 
@@ -2210,7 +2210,14 @@ struct HoldingEditor: View {
                 try await model.deleteHolding(id: holding.id, withHistory: deleteHistory)
                 dismiss()
             } catch {
-                problem = error.localizedDescription
+                // Already gone: an earlier press deleted it and its answer was lost on the way (Isaac was shown
+                // "no holding with id" for pressing again). That is what was asked for: read again and close.
+                if plainWords(error).contains("no holding with id") {
+                    model.refresh()
+                    dismiss()
+                } else {
+                    problem = plainWords(error)
+                }
             }
             saving = false
         }
@@ -2495,7 +2502,7 @@ struct NewAccountForm: View {
                     } catch CoffeeCanError.InvalidInput(let message) {
                         problem = message.prefix(1).uppercased() + message.dropFirst() + "."
                     } catch {
-                        problem = error.localizedDescription
+                        problem = plainWords(error)
                     }
                     saving = false
                 }
@@ -2649,7 +2656,7 @@ struct AccountRow: View {
             } catch CoffeeCanError.InvalidInput(let message) {
                 problem = message.prefix(1).uppercased() + message.dropFirst() + "."
             } catch {
-                problem = error.localizedDescription
+                problem = plainWords(error)
             }
             saving = false
             confirmingDelete = false

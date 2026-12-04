@@ -351,7 +351,7 @@ struct IncomeView: View {
             do {
                 try await model.saveHolding(id: row.holdingId, changes: changes, lotEdits: [], newLots: [], deleted: [])
             } catch {
-                markProblem = "\(row.name) was not changed: \(error.localizedDescription)"
+                markProblem = "\(row.name) was not changed: \(plainWords(error))"
             }
             marking.remove(row.holdingId)
         }

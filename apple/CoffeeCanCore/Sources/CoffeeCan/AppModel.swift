@@ -227,12 +227,12 @@ final class AppModel: ObservableObject {
                 case .failure(CoffeeCanError.InvalidInput):
                     sharingProblem = "That is not a Coffee Can spreadsheet. Choose one that Coffee Can made."
                 case .failure(let error):
-                    sharingProblem = "The spreadsheet could not be opened: \(error.localizedDescription)"
+                    sharingProblem = "The spreadsheet could not be opened: \(plainWords(error))"
                 }
             } catch SignInError.cancelled {
                 // Closed without choosing: nothing to say.
             } catch {
-                sharingProblem = error.localizedDescription
+                sharingProblem = plainWords(error)
             }
         }
     }
@@ -320,7 +320,7 @@ final class AppModel: ObservableObject {
             } catch {
                 stage = .signedOut
                 // Given up by the user: nothing to report.
-                problem = Task.isCancelled ? nil : error.localizedDescription
+                problem = Task.isCancelled ? nil : plainWords(error)
             }
         }
     }
@@ -589,6 +589,25 @@ final class AppModel: ObservableObject {
         try License.shared.requireUnlocked()
     }
 
+    /// While set, edits do not each read the history again: one reading follows the lot of them (`together`).
+    private var holdingHistory = false
+
+    /// Runs a run of edits as one: the history is read once at the end, not after each. A whole account brought
+    /// in from a file would otherwise ask Google more often in a minute than it allows (Isaac met its limit).
+    func together(_ work: () async throws -> Void) async rethrows {
+        holdingHistory = true
+        defer {
+            holdingHistory = false
+            loadHistory()
+        }
+        try await work()
+    }
+
+    /// Reads the portfolio again, for an edit whose answer never came.
+    func reread() async throws {
+        apply(try await call { core, sheet in try core.sync(spreadsheetId: sheet, forceRefresh: false) }, history: false)
+    }
+
     private func apply(_ result: SyncResult, history: Bool = true) {
         viewNumber += 1
         if let id = spreadsheet?.id { noteAccess(result.viewOnly, of: id) }
@@ -596,7 +615,7 @@ final class AppModel: ObservableObject {
         notices = result.notices
         repairs = result.repairs
         // An edit that changes no value or quantity leaves the history as it is.
-        if history { loadHistory() }
+        if history, !holdingHistory { loadHistory() }
     }
 
     // What follows changes the spreadsheet. Past the free trial, until the app
@@ -775,7 +794,7 @@ final class AppModel: ObservableObject {
         case CoffeeCanError.Network(let message):
             problem = "\(message) Showing what was last read."
         default:
-            problem = error.localizedDescription
+            problem = plainWords(error)
         }
         if stage == .finding {
             stage = spreadsheet == nil ? .needsSpreadsheet : .ready
@@ -787,5 +806,20 @@ final class AppModel: ObservableObject {
 private final class NoTokens: AccessTokens, @unchecked Sendable {
     func accessToken() throws -> String {
         throw CoffeeCanError.Auth(message: "The sample portfolio is not signed in to Google.")
+    }
+}
+
+/// An error in words for the user. What the core throws would otherwise read as its name in the code
+/// ("CoffeeCanCore.CoffeeCanError.RateLimited", as Isaac was shown on 2026-12-04).
+func plainWords(_ error: Error) -> String {
+    guard let core = error as? CoffeeCanError else { return error.localizedDescription }
+    switch core {
+    case .Auth(let message), .Network(let message), .AccessLost(let message), .LayoutNeedsDecision(let message),
+         .InvalidInput(let message), .Other(let message):
+        return message
+    case .SheetGone: return "The spreadsheet could not be found."
+    case .RateLimited: return "Google allows only so many requests a minute, and that was reached. Wait a minute and try again."
+    case .SchemaTooNew: return "This spreadsheet needs a newer version of Coffee Can."
+    case .ViewOnly: return "This spreadsheet is shared with you to view. Ask its owner to make you an editor to change it."
     }
 }

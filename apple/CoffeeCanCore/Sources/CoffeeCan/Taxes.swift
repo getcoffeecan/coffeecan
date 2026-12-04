@@ -187,7 +187,7 @@ struct TaxesView: View {
             do {
                 try await model.setTaxInputs(inputs)
             } catch {
-                problem = error.localizedDescription
+                problem = plainWords(error)
             }
             saving = false
         }

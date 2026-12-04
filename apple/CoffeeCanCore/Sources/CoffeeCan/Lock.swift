@@ -107,7 +107,7 @@ final class AppLock: ObservableObject {
                 if ok {
                     done()
                 } else if let error = error as? LAError, error.code != .userCancel, error.code != .appCancel, error.code != .systemCancel {
-                    self.problem = error.localizedDescription
+                    self.problem = plainWords(error)
                 }
             }
         }

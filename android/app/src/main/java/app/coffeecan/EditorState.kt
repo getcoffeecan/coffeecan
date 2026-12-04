@@ -1154,6 +1154,11 @@ class EditorState(private val model: AppModel, target: HoldingView?) {
             model.deleteHolding(holding.id, withHistory)
             return true
         } catch (error: Exception) {
+            // Already gone: an earlier press deleted it and its answer was lost on the way. That is what was asked for.
+            if (words(error).contains("no holding with id")) {
+                model.refresh()
+                return true
+            }
             problem = words(error)
             return false
         } finally {

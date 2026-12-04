@@ -339,7 +339,7 @@ struct ReviewView: View {
             } catch {
                 settled.remove(key)
                 done.removeAll { $0.id == key }
-                problem = "\(payment.name) was not saved: \(error.localizedDescription)"
+                problem = "\(payment.name) was not saved: \(plainWords(error))"
             }
             busy.remove(key)
         }
@@ -436,7 +436,7 @@ struct ReviewView: View {
             } catch {
                 settled.remove(payment.key)
                 done.removeAll { $0.id == payment.key }
-                problem = "\(payment.name) was not saved: \(error.localizedDescription)"
+                problem = "\(payment.name) was not saved: \(plainWords(error))"
             }
         }
     }
@@ -513,7 +513,7 @@ struct ReviewView: View {
                 // It did not save: put the rows back and say so.
                 settled.subtract(ids)
                 done.removeAll { ids.contains($0.id) }
-                problem = "That was not saved: \(error.localizedDescription)"
+                problem = "That was not saved: \(plainWords(error))"
             }
         }
     }
@@ -534,7 +534,7 @@ struct ReviewView: View {
                 typed[item.holdingId] = nil
                 done.append(Finished(id: item.holdingId, name: item.name, what: "updated to \(Format.money(value)) \(item.currency)"))
             } catch {
-                problem = "\(item.name) was not changed: \(error.localizedDescription)"
+                problem = "\(item.name) was not changed: \(plainWords(error))"
             }
             busy.remove(item.holdingId)
         }
