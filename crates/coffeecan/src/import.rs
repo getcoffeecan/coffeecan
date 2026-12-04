@@ -1530,8 +1530,42 @@ pub fn open_lots(trades: &[Trade]) -> std::collections::BTreeMap<String, Vec<Ope
         };
         a.date.cmp(&b.date).then(in_file)
     });
+    // Shares moved out and the same number moved in again are no change of
+    // what is held: a journal entry and its reverse within the same symbol
+    // (dropped, both), or a change of name, out under the old symbol and in
+    // under the new on the same day (the lots go over with their days).
+    let mut dropped: std::collections::HashSet<usize> = Default::default();
+    let mut renamed: std::collections::HashMap<usize, String> = Default::default();
+    let day = |t: &Trade| t.date.as_deref().and_then(dates::parse_iso);
+    for (i, gone) in ordered.iter().enumerate() {
+        if !gone.moved || gone.quantity >= 0.0 {
+            continue;
+        }
+        let fits = |j: &usize, same_symbol: bool| {
+            let back = ordered[*j];
+            back.moved
+                && back.quantity > 0.0
+                && !dropped.contains(j)
+                && (back.quantity + gone.quantity).abs() <= 1e-6 * back.quantity.max(1.0)
+                && (back.symbol == gone.symbol) == same_symbol
+                && match (day(gone), day(back)) {
+                    (Some(a), Some(b)) => (a - b).abs() <= if same_symbol { 10 } else { 0 },
+                    _ => false,
+                }
+        };
+        if let Some(j) = (0..ordered.len()).find(|j| fits(j, true)) {
+            dropped.insert(i);
+            dropped.insert(j);
+        } else if let Some(j) = (0..ordered.len()).find(|j| fits(j, false)) {
+            dropped.insert(j);
+            renamed.insert(i, ordered[j].symbol.clone());
+        }
+    }
     let mut out: std::collections::BTreeMap<String, Vec<OpenLot>> = Default::default();
-    for trade in ordered {
+    for (at, trade) in ordered.iter().enumerate() {
+        if dropped.contains(&at) {
+            continue;
+        }
         let lots = out.entry(trade.symbol.clone()).or_default();
         if trade.quantity > 0.0 {
             lots.push(OpenLot {
@@ -1542,17 +1576,36 @@ pub fn open_lots(trades: &[Trade]) -> std::collections::BTreeMap<String, Vec<Ope
             continue;
         }
         let mut to_go = -trade.quantity;
+        let mut taken: Vec<OpenLot> = Vec::new();
         while to_go > 1e-9 {
             let Some(first) = lots.first_mut() else { break };
             if first.quantity <= to_go + 1e-9 {
                 to_go -= first.quantity;
-                lots.remove(0);
+                taken.push(lots.remove(0));
             } else {
                 let left = first.quantity - to_go;
+                let part = OpenLot {
+                    date: first.date.clone(),
+                    quantity: to_go,
+                    cost: first.cost.map(|cost| cost * to_go / first.quantity),
+                };
                 first.cost = first.cost.map(|cost| cost * left / first.quantity);
                 first.quantity = left;
+                taken.push(part);
                 to_go = 0.0;
             }
+        }
+        // Under a new name: what went out is what is held under it.
+        if let Some(new) = renamed.get(&at) {
+            if to_go > 1e-9 {
+                // More than the transactions ever bought: the rest has no day.
+                taken.push(OpenLot {
+                    date: None,
+                    quantity: to_go,
+                    cost: None,
+                });
+            }
+            out.entry(new.clone()).or_default().extend(taken);
         }
     }
     out.retain(|_, lots| !lots.is_empty());
@@ -4709,6 +4762,38 @@ Financial Instrument Information,Data,Stocks,ABCl,SOME LONDON COMPANY,2,GB000,AB
         let mut after = holds.clone();
         after.holdings[0].distributions = vti.payments.clone();
         assert!(income(&after, "Schwab", &read_in).holdings.is_empty());
+
+        // A journal entry out and in again changes nothing: the lot keeps its day and cost. A change
+        // of name carries the lot over to the new symbol.
+        let journal = read(
+            "Date,Action,Symbol,Description,Quantity,Price,Fees & Comm,Amount\n\
+06/20/2026,Name Change,NEWCO,NEW NAME,40,,,\n\
+06/20/2026,Name Change,OLDCO,OLD NAME,-40,,,\n\
+03/14/2025,Journal,VEA,VANGUARD,100,,,\n\
+03/14/2025,Journal,VEA,VANGUARD,-100,,,\n\
+02/18/2025,Buy,OLDCO,OLD NAME,40,$10.00,,-$400.00\n\
+01/30/2025,Buy,VEA,VANGUARD,100,$50.00,,\"-$5,000.00\"\n"
+                .as_bytes(),
+        );
+        let (rows, _) = trades(&journal, &suggest(&journal));
+        let kept = open_lots(&rows);
+        assert_eq!(
+            kept["VEA"],
+            vec![OpenLot {
+                date: Some("2025-01-30".into()),
+                quantity: 100.0,
+                cost: Some(5000.0)
+            }]
+        );
+        assert!(!kept.contains_key("OLDCO"));
+        assert_eq!(
+            kept["NEWCO"],
+            vec![OpenLot {
+                date: Some("2025-02-18".into()),
+                quantity: 40.0,
+                cost: Some(400.0)
+            }]
+        );
 
         // A file given as transactions is read as transactions, whatever its headings.
         assert_eq!(
