@@ -40,6 +40,12 @@ struct ImportView: View {
     @State private var extract: ImportExtract?
     @State private var ticked: Set<Int> = []
     @State private var ownValue: Set<Int> = []
+    /// Whether Google has a price for each new symbol, by proposal, once it has been asked.
+    @State private var priced: [Int: Bool] = [:]
+    /// How many symbols are still to be asked about. Nothing is taken until all are.
+    @State private var asking = 0
+    /// Goes up with every new list of changes, so that answers to an old one are dropped.
+    @State private var round = 0
     @State private var progress = ""
     @State private var problem: String?
     @State private var taken = 0
@@ -382,6 +388,36 @@ struct ImportView: View {
         ticked = Set(proposals.indices.filter { !proposals[$0].confirm && proposals[$0].change != .same })
         ownValue = []
         stage = .review
+        askAboutSymbols()
+    }
+
+    /// Asks Google about each new symbol, one after another (Isaac, 2026-12-04: which of the two a new holding
+    /// starts on should be what Google can do). One it has no price for starts on the file's price.
+    private func askAboutSymbols() {
+        round += 1
+        let this = round
+        priced = [:]
+        guard let extract else { return }
+        let wanted: [(Int, String)] = proposals.indices.compactMap { index in
+            guard proposals[index].change == .add, let at = proposals[index].position,
+                  extract.positions.indices.contains(Int(at)) else { return nil }
+            let row = extract.positions[Int(at)]
+            return importHasTicker(row: row) ? (index, row.symbol) : nil
+        }
+        asking = wanted.count
+        guard !wanted.isEmpty else { return }
+        Task {
+            for (index, symbol) in wanted {
+                // No answer (no connection, say) leaves it to be followed, as before: the user can still change it.
+                let found = try? await model.checkSymbol(symbol)
+                guard this == round else { return }
+                if let found {
+                    priced[index] = found.price != nil
+                    if found.price == nil { ownValue.insert(index) }
+                }
+                asking -= 1
+            }
+        }
     }
 
     private var reviewStep: some View {
@@ -415,9 +451,9 @@ struct ImportView: View {
             }
             HStack(spacing: 8) {
                 Button("Back") { stage = .columns }.buttonStyle(QuietButtonStyle())
-                Button(ticked.isEmpty ? "Nothing to take" : "Take \(ticked.count) change\(ticked.count == 1 ? "" : "s")") { take() }
+                Button(asking > 0 ? "Checking symbols" : ticked.isEmpty ? "Nothing to take" : "Take \(ticked.count) change\(ticked.count == 1 ? "" : "s")") { take() }
                     .buttonStyle(PrimaryButtonStyle())
-                    .disabled(ticked.isEmpty)
+                    .disabled(ticked.isEmpty || asking > 0)
                 if changes.isEmpty {
                     Button("Keep this setup and finish") { finish() }.buttonStyle(QuietButtonStyle(tint: Ink.text))
                 }
@@ -478,6 +514,12 @@ struct ImportView: View {
                 Text(Self.words(proposal)).font(.body13).monospacedDigit().foregroundStyle(Ink.muted)
                 if !proposal.caution.isEmpty {
                     Text(proposal.caution).font(.ui(size: 12)).foregroundStyle(Ink.alert).fixedSize(horizontal: false, vertical: true)
+                }
+                if followable, priced[index] == nil, asking > 0 {
+                    Text("Asking Google whether it has a price for this").font(.ui(size: 12)).foregroundStyle(Ink.faint)
+                } else if followable, priced[index] == false {
+                    Text("Google has no price for this symbol, so it starts at the file's price, which you keep up by hand.")
+                        .font(.ui(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                 }
                 if followable, on {
                     HStack(spacing: 5) {
