@@ -501,6 +501,7 @@ pub fn import_steps(
     extract: crate::import::ImportExtract,
     proposal: crate::import::ImportProposal,
     preset: Option<crate::import::ImportPreset>,
+    asset_type: Option<String>,
     statement: Option<String>,
 ) -> Vec<crate::import::ImportStep> {
     crate::import::steps(
@@ -509,6 +510,7 @@ pub fn import_steps(
         &extract,
         &proposal,
         preset,
+        asset_type.as_deref(),
         statement.as_deref(),
     )
 }

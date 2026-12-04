@@ -80,6 +80,10 @@ struct ImportView: View {
     @State private var presets: [String: ImportPreset] = [:]
     /// The row whose kinds are shown to choose from.
     @State private var choosingKind: Int?
+    /// COFFEECAN_IMPORT_KIND=n shows the kinds of the row n (from nothing) open, for a look at them.
+    private static let kindShown = ProcessInfo.processInfo.environment["COFFEECAN_IMPORT_KIND"].flatMap { Int($0) }
+    /// The asset type the user typed for a new holding, in place of the one its kind gives: free text, as in the editor.
+    @State private var assetTypes: [String: String] = [:]
     /// Whether Google has a price for each new symbol, by proposal, once it has been asked.
     @State private var priced: [Int: Bool] = [:]
     /// The same answers by symbol, kept while the import is open: the list is worked out again more than once.
@@ -597,7 +601,7 @@ struct ImportView: View {
         proposals = importReconcile(view: view, account: accountName, extract: merged, statement: statement)
         // Ticked to start with: what adds. What takes away, or what the app has later news of, waits to be asked.
         ticked = Set(proposals.indices.filter { !proposals[$0].confirm && proposals[$0].change != .same })
-        choosingKind = nil
+        choosingKind = Self.kindShown
         askAboutSymbols()
     }
 
@@ -978,6 +982,16 @@ struct ImportView: View {
                                     }
                                 }
                             }
+                            // Free text, as in the editor: whatever the user calls this kind of asset.
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Text("Asset type").font(.ui(size: 12)).foregroundStyle(Ink.muted)
+                                Field(label: "", text: Binding(get: { assetTypes[Self.key(rowOfFile)] ?? "" },
+                                                               set: { assetTypes[Self.key(rowOfFile)] = $0 }),
+                                      prompt: "As its kind gives, or your own word")
+                                    .frame(width: 260)
+                            }
+                        } else if let typed = assetTypes[Self.key(rowOfFile)], !typed.trimmingCharacters(in: .whitespaces).isEmpty {
+                            Text("Asset type: \(typed)").font(.ui(size: 12)).foregroundStyle(Ink.muted)
                         }
                     }
                     .padding(.top, 2)
@@ -1014,10 +1028,19 @@ struct ImportView: View {
         return read == .market && answered[row.symbol] == false ? .plain : read
     }
 
-    /// The kinds a row can come in as. Followed by a symbol only with one; an amount with no quantity is a bank's.
+    /// The asset type typed for a proposal's new holding, if any.
+    private func typedAssetType(of proposal: ImportProposal) -> String? {
+        guard let extract, let at = proposal.position, extract.positions.indices.contains(Int(at)) else { return nil }
+        let typed = assetTypes[Self.key(extract.positions[Int(at)])]?.trimmingCharacters(in: .whitespaces) ?? ""
+        return typed.isEmpty ? nil : typed
+    }
+
+    /// The kinds a row can come in as: every preset the editor has that a file's row can be. Followed by a symbol
+    /// only with one; an amount with no quantity is money held or money owed.
     static func kinds(for row: FileRow) -> [ImportPreset] {
-        if row.quantity == nil { return [.bank] }
-        return (row.symbol.isEmpty ? [] : [ImportPreset.market]) + [.plain, .bond, .moneyMarket, .deposit, .bank]
+        if row.quantity == nil { return [.bank, .debt, .mortgage, .realEstate, .personal, .privateFund] }
+        return (row.symbol.isEmpty ? [] : [ImportPreset.market])
+            + [.plain, .bond, .moneyMarket, .deposit, .bank, .realEstate, .privateFund, .personal, .debt, .mortgage]
     }
 
     /// As the editor names its presets.
@@ -1029,6 +1052,11 @@ struct ImportView: View {
         case .moneyMarket: "Money market fund"
         case .bank: "Bank account"
         case .deposit: "Deposit or CD"
+        case .realEstate: "Real estate"
+        case .privateFund: "Private fund"
+        case .personal: "Personal item"
+        case .debt: "Debt"
+        case .mortgage: "Mortgage"
         }
     }
 
@@ -1134,7 +1162,8 @@ struct ImportView: View {
                             // Against the portfolio as it is now: each change is written before the next is worked out.
                             guard let now = model.view else { return }
                             let steps = importSteps(view: now, account: name, extract: extract, proposal: proposal,
-                                                    preset: kind(of: proposal), statement: statement)
+                                                    preset: kind(of: proposal), assetType: typedAssetType(of: proposal),
+                                                    statement: statement)
                             try await carryOut(steps)
                         }
                         taken += 1
@@ -1276,6 +1305,7 @@ struct ImportView: View {
         extract = nil
         ticked = []
         presets = [:]
+        assetTypes = [:]
         taken = 0
         problem = nil
         stage = .file
