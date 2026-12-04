@@ -1079,7 +1079,8 @@ struct ImportView: View {
                         }
                         taken += 1
                         // Unhurried on purpose (Isaac, 2026-12-04: "slow import is fine"): Google allows a user about
-                        // sixty requests a minute and each change is three or four, so ten changes a minute stays well inside.
+                        // sixty requests a minute and each change is three or four. With the seconds each change itself takes, a pause of three
+                        // comes to about eleven changes a minute (six was found a bit slow the same day).
                         if done + 1 < chosen.count {
                             try await Task.sleep(for: .seconds(Self.pace))
                         }
@@ -1095,7 +1096,7 @@ struct ImportView: View {
     }
 
     /// Seconds between one change and the next, and between one symbol asked about and the next.
-    private static let pace = 6.0
+    private static let pace = 3.0
 
     /// Does a piece of the work, and when Google says it has been asked too often in a minute, waits a full minute
     /// (the limit is counted by the minute) and does it again, up to five times. `again` is true on every go after the first.
