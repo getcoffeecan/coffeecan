@@ -67,6 +67,9 @@ struct ImportView: View {
     /// The day the file is of, `YYYY-MM-DD`: from the file when it says, else the day the file was saved.
     @State private var statement = ""
     @State private var column: Int?
+    /// Whether the options that are rarely wrong (what the file is, where its headings are, how it writes dates and
+    /// figures, its day) are shown. They show themselves when the file could not be read.
+    @State private var moreOptions = false
     /// For a bank's balance: the holding it is the balance of, or the name of a new one.
     @State private var balanceOf = ""
     @State private var newBalanceName = ""
@@ -104,6 +107,16 @@ struct ImportView: View {
     @State private var taken = 0
     @State private var dropping = false
 
+    /// Where the user is, beside the page's name.
+    private var stepName: String {
+        switch stage {
+        case .file: forLots ? "  ·  lot details" : "  ·  1 of 3, the file"
+        case .columns: "  ·  2 of 3, the columns"
+        case .review: "  ·  3 of 3, the changes"
+        case .working, .done: ""
+        }
+    }
+
     private var accountName: String {
         account.isEmpty ? newAccount.trimmingCharacters(in: .whitespaces) : account
     }
@@ -111,7 +124,7 @@ struct ImportView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 26) {
             HStack(alignment: .firstTextBaseline) {
-                Eyebrow("Import from a file")
+                Eyebrow("Import from a file" + stepName)
                 Spacer()
                 Button(stage == .done ? "Done" : "Cancel", action: close).buttonStyle(QuietButtonStyle())
                     .disabled(stage == .working)
@@ -140,7 +153,7 @@ struct ImportView: View {
         VStack(alignment: .leading, spacing: 22) {
             Text(forLots
                  ? "Lot details for \(accountName): one file for each holding, as your broker exports them. Give as many as you have; each holding gets its lots, with their days and costs."
-                 : "A file of what an account holds, as your broker lets you download it (often called positions), or a bank's list of transactions with a balance. It is read on this Mac; only what you agree to is written to your spreadsheet.")
+                 : "Download the account's positions from your broker as a CSV, or a bank's transactions with a balance. If the download can include each lot's date and cost, choose that; if not, the positions are enough to start, and each holding's lot details can be added right after.")
                 .font(.body14).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 620, alignment: .leading)
             if !forLots {
             VStack(alignment: .leading, spacing: 10) {
@@ -167,7 +180,8 @@ struct ImportView: View {
                              ? (forLots ? "Choose the files, or drop them here" : "Choose a file, or drop one here")
                              : fileName + (more.isEmpty ? "" : " and \(more.count) more"))
                             .font(.ui(size: 14, weight: .medium)).foregroundStyle(Ink.text)
-                        Text("CSV, as downloaded. Nothing has to be tidied first.").font(.ui(size: 12)).foregroundStyle(Ink.muted)
+                        Text("As downloaded: nothing has to be tidied first. It is read on this Mac, and only what you agree to is written to your spreadsheet.")
+                            .font(.ui(size: 12)).foregroundStyle(Ink.muted).multilineTextAlignment(.center).frame(maxWidth: 440)
                     }
                     .frame(maxWidth: 620, minHeight: 110)
                     .background(RoundedRectangle(cornerRadius: 10).fill(dropping ? Ink.surface : .clear))
@@ -306,24 +320,6 @@ struct ImportView: View {
                      ? "Read the way you set it up last time. Check it, and change what is not right."
                      : "Each column the app could tell is marked. Click a column to say what it is; leave the others as Not used.")
                     .font(.body14).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
-                VStack(alignment: .leading, spacing: 10) {
-                    label("The file is")
-                    HStack(spacing: 5) {
-                        Chip(title: "What an account holds", selected: mapping.kind == .holdings) { setKind(.holdings) }
-                        Chip(title: "A bank's list with a balance", selected: mapping.kind == .balance) { setKind(.balance) }
-                    }
-                }
-                VStack(alignment: .leading, spacing: 10) {
-                    label("Headings")
-                    HStack(spacing: 5) {
-                        Chip(title: "None", selected: mapping.header == nil) { setHeader(nil) }
-                        ForEach(0..<min(table.rows.count, 8), id: \.self) { row in
-                            if table.rows[row].count > 1 {
-                                Chip(title: "Row \(row + 1)", selected: mapping.header == UInt32(row)) { setHeader(UInt32(row)) }
-                            }
-                        }
-                    }
-                }
                 grid(table, mapping)
                 if let column {
                     VStack(alignment: .leading, spacing: 10) {
@@ -355,6 +351,47 @@ struct ImportView: View {
                         }
                     }
                 }
+                let found = reading(table, mapping)
+                ForEach(found.problems, id: \.self) { text in
+                    Text(text).font(.body13).foregroundStyle(Ink.alert)
+                }
+                if found.problems.isEmpty {
+                    Text(Self.summary(found, mapping.kind)).font(.body13).foregroundStyle(Ink.muted)
+                    // Which rows, and why: a count alone leaves the user to wonder (Isaac, 2026-12-04).
+                    leftOut(found.skipped)
+                }
+                // What is rarely wrong, out of the way until it is asked for or is needed.
+                let needed = !found.problems.isEmpty || table.header == nil
+                Button {
+                    moreOptions.toggle()
+                } label: {
+                    HStack(spacing: 6) {
+                        Text("More about how the file is read").font(.ui(size: 13, weight: .medium)).foregroundStyle(Ink.muted)
+                        Image(systemName: moreOptions || needed ? "chevron.up" : "chevron.down").font(.ui(size: 9, weight: .bold)).foregroundStyle(Ink.muted)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(needed)
+                if moreOptions || needed {
+                VStack(alignment: .leading, spacing: 10) {
+                    label("The file is")
+                    HStack(spacing: 5) {
+                        Chip(title: "What an account holds", selected: mapping.kind == .holdings) { setKind(.holdings) }
+                        Chip(title: "A bank's list with a balance", selected: mapping.kind == .balance) { setKind(.balance) }
+                    }
+                }
+                VStack(alignment: .leading, spacing: 10) {
+                    label("Headings")
+                    HStack(spacing: 5) {
+                        Chip(title: "None", selected: mapping.header == nil) { setHeader(nil) }
+                        ForEach(0..<min(table.rows.count, 8), id: \.self) { row in
+                            if table.rows[row].count > 1 {
+                                Chip(title: "Row \(row + 1)", selected: mapping.header == UInt32(row)) { setHeader(UInt32(row)) }
+                            }
+                        }
+                    }
+                }
                 if dated(mapping) {
                     VStack(alignment: .leading, spacing: 10) {
                         label("A date like 03/04/2026 is")
@@ -375,14 +412,6 @@ struct ImportView: View {
                 }
                 Field(label: "The file is of (year-month-day)", text: $statement, prompt: "2026-12-04", monospaced: true)
                     .frame(maxWidth: 220)
-                let found = reading(table, mapping)
-                ForEach(found.problems, id: \.self) { text in
-                    Text(text).font(.body13).foregroundStyle(Ink.alert)
-                }
-                if found.problems.isEmpty {
-                    Text(Self.summary(found, mapping.kind)).font(.body13).foregroundStyle(Ink.muted)
-                    // Which rows, and why: a count alone leaves the user to wonder (Isaac, 2026-12-04).
-                    leftOut(found.skipped)
                 }
                 HStack(spacing: 8) {
                     Button("Back") { stage = .file }.buttonStyle(QuietButtonStyle())
