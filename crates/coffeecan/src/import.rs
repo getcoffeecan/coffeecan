@@ -793,6 +793,12 @@ fn squeezed(text: &str) -> String {
 /// A first reading of a table: its kind, and a use for each column whose
 /// heading says what it is. The user corrects it from there.
 pub fn suggest(table: &ImportTable) -> ImportMapping {
+    suggest_as(table, None)
+}
+
+/// As `suggest`, for a file the user has said the kind of (one given as
+/// transactions is read as transactions, whatever its headings look like).
+pub fn suggest_as(table: &ImportTable, said: Option<ImportKind>) -> ImportMapping {
     let names = headings(table, table.header);
     let pick = |kind: ImportKind| -> Vec<ColumnUse> {
         use ImportField::*;
@@ -848,14 +854,17 @@ pub fn suggest(table: &ImportTable) -> ImportMapping {
     let activity = pick(ImportKind::Activity);
     // A balance and no quantity: a bank's list. A day, a quantity and what
     // was paid or done on each row: transactions. Otherwise holdings.
-    let kind = if is(&balance, ImportField::Balance) && !is(&holdings, ImportField::Quantity) {
+    // A column that says what each row did (Bought, Sold, Dividend) settles
+    // it: a positions file has none, whatever else its headings share.
+    let kind = if let Some(said) = said {
+        said
+    } else if is(&balance, ImportField::Balance) && !is(&holdings, ImportField::Quantity) {
         ImportKind::Balance
     } else if is(&activity, ImportField::Date)
         && is(&activity, ImportField::Quantity)
         && (is(&activity, ImportField::Action)
-            || is(&activity, ImportField::Price)
-            || is(&activity, ImportField::Amount))
-        && !is(&holdings, ImportField::Value)
+            || ((is(&activity, ImportField::Price) || is(&activity, ImportField::Amount))
+                && !is(&holdings, ImportField::Value)))
     {
         ImportKind::Activity
     } else {
@@ -1675,9 +1684,16 @@ pub fn with_trades(
         let found = lots
             .remove(&position.symbol)
             .or_else(|| {
+                // Or by the symbol Google has for it, which is what the app
+                // keeps a holding under once it was looked up.
                 let key = lots
                     .keys()
-                    .find(|k| bare(k) == bare(&position.symbol))?
+                    .find(|k| {
+                        bare(k) == bare(&position.symbol)
+                            || google(k).is_some_and(|g| {
+                                g == position.symbol || Some(&g) == position.google.as_ref()
+                            })
+                    })?
                     .clone();
                 lots.remove(&key)
             })
@@ -2029,6 +2045,189 @@ pub fn assemble(
     out
 }
 
+/// What the app holds in an account, as a positions file would say it: a
+/// row for each holding with a symbol, of all it has there and what that
+/// cost. This is what transactions given by themselves are fitted to.
+pub fn held_in_app(view: &PortfolioView, account: &str) -> ImportExtract {
+    let here = |lot: &&crate::valuation::LotView| {
+        lot.account.trim().eq_ignore_ascii_case(account.trim()) && !lot.fee
+    };
+    let mut out = ImportExtract {
+        partial: true,
+        ..ImportExtract::default()
+    };
+    for holding in view
+        .holdings
+        .iter()
+        .filter(|h| !h.debt && !h.key.is_empty())
+    {
+        let lots: Vec<_> = holding.lots.iter().filter(here).collect();
+        let quantity: f64 = lots.iter().filter_map(|l| l.quantity).sum();
+        if lots.is_empty() || quantity <= 0.0 {
+            continue;
+        }
+        out.positions.push(FileRow {
+            line: 0,
+            symbol: normalize_key(&holding.key),
+            label: holding.key.clone(),
+            name: holding.name.clone(),
+            quantity: Some(quantity),
+            cost: lots.iter().map(|l| l.cost_basis).sum(),
+            bought: None,
+            price: None,
+            value: None,
+            currency: Some(holding.currency.clone()).filter(|c| !c.is_empty()),
+            asset_type: holding.asset_type.clone(),
+            note: String::new(),
+            bond: false,
+            maturity: None,
+            coupon: None,
+            google: None,
+        });
+    }
+    out
+}
+
+/// Leaves the app's own lots alone where the files know no better: a
+/// holding of the same quantity whose lots in the app all have their day
+/// and cost, or more of them than the files could date (the transactions
+/// begin later than an earlier import's did). Its rows become the app's
+/// lots as they are, so nothing is proposed for it.
+fn keep_better(view: &PortfolioView, account: &str, out: &mut ImportExtract) {
+    for holding in view.holdings.iter().filter(|h| !h.key.is_empty()) {
+        let key = normalize_key(&holding.key);
+        let places: Vec<usize> = (0..out.positions.len())
+            .filter(|at| {
+                let row = &out.positions[*at];
+                row.symbol == key || row.google.as_deref() == Some(key.as_str())
+            })
+            .collect();
+        let Some(first) = places.first().copied() else {
+            continue;
+        };
+        if places
+            .iter()
+            .any(|at| out.positions[*at].quantity.is_none())
+        {
+            continue;
+        }
+        let lots: Vec<_> = holding
+            .lots
+            .iter()
+            .filter(|l| l.account.trim().eq_ignore_ascii_case(account.trim()) && !l.fee)
+            .filter(|l| l.quantity.is_some())
+            .collect();
+        let sum = |dated: bool| -> f64 {
+            lots.iter()
+                .filter(|l| !dated || l.purchase_date.is_some())
+                .filter_map(|l| l.quantity)
+                .sum()
+        };
+        let file = |dated: bool| -> f64 {
+            places
+                .iter()
+                .map(|at| &out.positions[*at])
+                .filter(|row| !dated || row.bought.is_some())
+                .filter_map(|row| row.quantity)
+                .sum()
+        };
+        let near = |a: f64, b: f64| (a - b).abs() <= 1e-6 * a.abs().max(1.0);
+        if lots.is_empty() || !near(sum(false), file(false)) || near(file(true), 0.0) {
+            continue;
+        }
+        let complete = lots
+            .iter()
+            .all(|l| l.purchase_date.is_some() && l.cost_basis.is_some());
+        if !complete && file(true) >= sum(true) - 1e-9 {
+            continue;
+        }
+        let like = out.positions[first].clone();
+        for at in places.iter().rev() {
+            out.positions.remove(*at);
+        }
+        let rows: Vec<FileRow> = lots
+            .iter()
+            .map(|lot| FileRow {
+                quantity: lot.quantity,
+                cost: lot.cost_basis,
+                bought: lot.purchase_date.clone(),
+                value: None,
+                ..like.clone()
+            })
+            .collect();
+        let at = first.min(out.positions.len());
+        out.positions.splice(at..at, rows);
+    }
+}
+
+/// What the files given come to, for an account of the app's.
+///
+/// - Positions alone: as they are read.
+/// - Positions and transactions: each holding's lots from the transactions.
+/// - Transactions alone: fitted to what the app holds in the account, so
+///   that its holdings gain their lots; what the transactions leave held
+///   that the app does not have there is offered as new.
+///
+/// In every case a holding whose lots the app already knows as well or
+/// better is left as it is.
+pub fn merge(
+    view: &PortfolioView,
+    account: &str,
+    positions: Option<&ImportExtract>,
+    activity: &[ImportActivity],
+    instruments: &[Instrument],
+) -> ImportExtract {
+    let mut out = match positions {
+        Some(positions) => assemble(Some(positions), activity, instruments),
+        None => {
+            let app = held_in_app(view, account);
+            let alone = assemble(None, activity, instruments);
+            if app.positions.is_empty() {
+                alone
+            } else {
+                let mut fitted = assemble(Some(&app), activity, instruments);
+                let known = |row: &FileRow| {
+                    app.positions.iter().any(|have| {
+                        have.symbol == row.symbol
+                            || bare(&have.symbol) == bare(&row.symbol)
+                            || row.google.as_deref() == Some(have.symbol.as_str())
+                    })
+                };
+                // Held by the transactions' account and not by the app's.
+                let new: Vec<FileRow> = alone
+                    .positions
+                    .iter()
+                    .filter(|row| !known(row))
+                    .cloned()
+                    .collect();
+                fitted
+                    .notes
+                    .retain(|n| !n.contains("nothing in the transactions"));
+                for note in &alone.notes {
+                    if new
+                        .iter()
+                        .any(|row| note.starts_with(&format!("{}:", row.symbol)))
+                    {
+                        fitted.notes.push(note.clone());
+                    }
+                }
+                fitted.positions.extend(new);
+                fitted.problems.extend(
+                    alone
+                        .problems
+                        .iter()
+                        .filter(|p| !p.contains("leave nothing held"))
+                        .cloned(),
+                );
+                fitted.partial = true;
+                fitted
+            }
+        }
+    };
+    keep_better(view, account, &mut out);
+    out
+}
+
 // MARK: What would change
 
 /// What taking a row of the file would do to the account.
@@ -2261,8 +2460,20 @@ pub fn reconcile(
                 proposal.from = in_account(holding).then_some(have);
                 // Rows with their days are the holding's lots in full. Where
                 // the app's lots here are not those, they are replaced.
-                let dated = rows.iter().all(|i| extract.positions[*i].bought.is_some());
-                let mut in_file: Vec<(String, i64)> = rows
+                // Some with a day and the rest without (transactions that
+                // do not reach back all the way) are lots too: what has no
+                // day counts as one lot, in the file and in the app.
+                let dated = rows.iter().any(|i| extract.positions[*i].bought.is_some());
+                let together = |lots: Vec<(String, i64)>| -> Vec<(String, i64)> {
+                    let loose: i64 = lots.iter().filter(|l| l.0.is_empty()).map(|l| l.1).sum();
+                    let mut out: Vec<_> = lots.into_iter().filter(|l| !l.0.is_empty()).collect();
+                    if loose != 0 {
+                        out.push((String::new(), loose));
+                    }
+                    out.sort();
+                    out
+                };
+                let in_file: Vec<(String, i64)> = rows
                     .iter()
                     .map(|i| &extract.positions[*i])
                     .map(|p| {
@@ -2272,7 +2483,7 @@ pub fn reconcile(
                         )
                     })
                     .collect();
-                let mut in_app: Vec<(String, i64)> = holding
+                let in_app: Vec<(String, i64)> = holding
                     .lots
                     .iter()
                     .filter(|l| l.account.trim().eq_ignore_ascii_case(account.trim()))
@@ -2283,8 +2494,8 @@ pub fn reconcile(
                         )
                     })
                     .collect();
-                in_file.sort();
-                in_app.sort();
+                let in_file = together(in_file);
+                let in_app = together(in_app);
                 proposal.change = if !in_account(holding) {
                     ImportChange::AddHere
                 } else if dated && in_file != in_app {
@@ -4079,6 +4290,48 @@ Financial Instrument Information,Data,Stocks,ABCl,SOME LONDON COMPANY,2,GB000,AB
             (bought[0].amount, bought[0].currency.as_deref()),
             (Some(300.0), Some("GBP"))
         );
+
+        // Transactions alone, into an account that has the holding as one lot without a day: the
+        // app's holding is what is held, and it gains the lot the transactions know of.
+        let app = view(serde_json::json!([
+            {"id": "h1", "key": "VTI", "name": "", "reviewed": null, "lots": [
+                {"id": "l1", "quantity": 100.0, "purchase_date": null, "cost_basis": 25000.0, "account": "Schwab"}]},
+        ]));
+        let one = [ImportActivity {
+            table: table.clone(),
+            mapping: mapping.clone(),
+        }];
+        let fitted = merge(&app, "Schwab", None, &one, &[]);
+        assert_eq!(fitted.positions.len(), 2);
+        assert_eq!(fitted.positions[0].bought.as_deref(), Some("2026-06-01"));
+        assert_eq!(fitted.positions[1].quantity, Some(79.5));
+        let changes = reconcile(&app, "Schwab", &fitted, None);
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].change, ImportChange::Lots);
+        // Where the app already has every lot with its day and cost, nothing is proposed.
+        let whole = view(serde_json::json!([
+            {"id": "h1", "key": "VTI", "name": "", "reviewed": null, "lots": [
+                {"id": "l1", "quantity": 60.0, "purchase_date": "2019-01-02", "cost_basis": 9000.0, "account": "Schwab"},
+                {"id": "l2", "quantity": 40.0, "purchase_date": "2026-06-01", "cost_basis": 11600.0, "account": "Schwab"}]},
+        ]));
+        let kept = merge(&whole, "Schwab", None, &one, &[]);
+        assert!(reconcile(&whole, "Schwab", &kept, None)
+            .iter()
+            .all(|c| c.change == ImportChange::Same));
+        // Into an account that has nothing, what the transactions leave is offered as new.
+        let fresh = merge(&app, "Another", None, &one, &[]);
+        assert!((fresh.positions[0].quantity.unwrap() - 20.5).abs() < 1e-9);
+
+        // A file given as transactions is read as transactions, whatever its headings.
+        assert_eq!(
+            suggest_as(&table, Some(ImportKind::Activity)).kind,
+            ImportKind::Activity
+        );
+        let valued = read(
+            "Trade Date,Action,Symbol,Quantity,Price,Value\n06/01/2026,Buy,VTI,30,290,8700\n"
+                .as_bytes(),
+        );
+        assert_eq!(suggest(&valued).kind, ImportKind::Activity);
 
         // With no positions at all, what the transactions leave is offered, to be checked.
         let got = extract(&table, &mapping);

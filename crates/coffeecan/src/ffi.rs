@@ -533,6 +533,27 @@ pub fn import_assemble(
     crate::import::assemble(positions.as_ref(), &activity, &instruments)
 }
 
+/// What the files given come to for an account: see `import::merge`.
+#[uniffi::export]
+pub fn import_merge(
+    view: PortfolioView,
+    account: String,
+    positions: Option<crate::import::ImportExtract>,
+    activity: Vec<crate::import::ImportActivity>,
+    instruments: Vec<crate::import::Instrument>,
+) -> crate::import::ImportExtract {
+    crate::import::merge(&view, &account, positions.as_ref(), &activity, &instruments)
+}
+
+/// The columns of a file the user has said the kind of.
+#[uniffi::export]
+pub fn import_suggest_as(
+    table: crate::import::ImportTable,
+    kind: crate::import::ImportKind,
+) -> crate::import::ImportMapping {
+    crate::import::suggest_as(&table, Some(kind))
+}
+
 /// The kind of holding a row of a file most likely is.
 #[uniffi::export]
 pub fn import_preset(row: crate::import::FileRow) -> crate::import::ImportPreset {

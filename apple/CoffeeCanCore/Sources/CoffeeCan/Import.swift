@@ -177,7 +177,7 @@ struct ImportView: View {
         VStack(alignment: .leading, spacing: 22) {
             Text(forLots
                  ? "Lot details for \(accountName): one file for each holding, as your broker exports them."
-                 : "Download two things from your broker as CSV: the account's positions, where it has such a download, and its transactions, as far back as they go. The positions say what you hold; the transactions give each holding the dates and costs of its purchases. A bank's transactions with a balance work too.")
+                 : "Download the account's positions from your broker as CSV, its transactions, or both. The positions say what you hold; the transactions give each holding the dates and costs of its purchases. A bank's transactions with a balance work too.")
                 .font(.body14).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 620, alignment: .leading)
             if !forLots {
             VStack(alignment: .leading, spacing: 10) {
@@ -198,10 +198,10 @@ struct ImportView: View {
             }
             HStack(alignment: .top, spacing: 14) {
                 fileBox("Positions", given: positionsName.isEmpty ? [] : [positionsName],
-                        hint: "What the account holds today. Leave it out if your broker has no such download.",
+                        hint: "What the account holds today. Alone, each holding comes in at its quantity and cost, with no dates.",
                         targeted: $dropping) { give($0, asTransactions: false) }
                 fileBox("Transactions", given: activityNames,
-                        hint: "Every purchase and sale, as far back as the download goes. Several files are fine.",
+                        hint: "Every purchase and sale, as far back as the download goes. Alone, they give the account's holdings in the app their lots.",
                         targeted: $droppingActivity) { give($0, asTransactions: true) }
             }
             .frame(maxWidth: 760)
@@ -299,13 +299,16 @@ struct ImportView: View {
                 if own.subject == nil, !own.columns.contains(where: { $0.field == .symbol }) { own.subject = symbol(in: url) }
                 activity.append(ImportActivity(table: held, mapping: own))
                 if !activityNames.contains(name) { activityNames.append(name) }
+            } else if asTransactions, file.activity.isEmpty {
+                // Given as transactions, so read as transactions, whatever its headings look like (Isaac,
+                // 2026-12-05: one was taken for positions). The columns screen is where it is put right.
+                activity.append(ImportActivity(table: held, mapping: importSuggestAs(table: held, kind: .activity)))
+                if !activityNames.contains(name) { activityNames.append(name) }
             } else if positionsTable == nil {
                 positionsTable = held
                 positionsName = name
                 let saved = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
                 statement = held.statementDate ?? saved.map(Dates.iso) ?? Dates.iso(Date())
-            } else if asTransactions, file.activity.isEmpty {
-                problem = "\(name) reads as positions, not transactions. Positions were given already."
             } else if !asTransactions, file.activity.isEmpty {
                 problem = "Positions were given already (\(positionsName)). Start again to give another file."
             }
@@ -358,13 +361,15 @@ struct ImportView: View {
     /// What the files come to, with the columns of the table on screen as they are said: the positions with the
     /// lots the transactions give them, or, without positions, what the transactions alone leave held.
     private func reading(_ table: ImportTable, _ mapping: ImportMapping) -> ImportExtract {
+        // Transactions alone are fitted to what the app holds in the account; with positions, to those. Either
+        // way a holding whose lots the app already knows as well is left as it is (core `merge`).
         if mapping.kind == .activity {
-            return importAssemble(positions: nil, activity: [ImportActivity(table: table, mapping: mapping)] + otherActivity,
-                                  instruments: instruments)
+            return importMerge(view: view, account: accountName, positions: nil,
+                               activity: [ImportActivity(table: table, mapping: mapping)] + otherActivity, instruments: instruments)
         }
         let held = importExtract(table: table, mapping: mapping)
         guard !otherActivity.isEmpty, mapping.kind == .holdings else { return held }
-        return importAssemble(positions: held, activity: otherActivity, instruments: instruments)
+        return importMerge(view: view, account: accountName, positions: held, activity: otherActivity, instruments: instruments)
     }
 
     /// The columns for this file and account: as kept before, or else as the headings suggest.
