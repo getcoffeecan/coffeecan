@@ -2631,6 +2631,8 @@ pub fn steps(
     statement: Option<&str>,
 ) -> Vec<ImportStep> {
     use crate::edits::{NewHolding, NewLot, PriceInput};
+    // The day the file is of no longer dates a lot; kept for the callers.
+    let _ = statement;
     let rows = rows_of(extract, proposal);
     let holding = proposal
         .holding_id
@@ -2640,7 +2642,10 @@ pub fn steps(
         |lot: &&crate::valuation::LotView| lot.account.trim().eq_ignore_ascii_case(account.trim());
     let lot = |quantity: f64, bought: Option<String>, cost: Option<f64>| NewLot {
         quantity,
-        purchase_date: bought.or(statement.map(str::to_string)),
+        // A lot whose day the file does not give has none (Isaac, 2026-12-05:
+        // the file's day made it read as bought today). Without one it is
+        // left out of returns and comes up as missing a detail.
+        purchase_date: bought,
         cost_basis: cost.filter(|c| *c > 0.0),
         account: Some(account.to_string()),
         owner: None,
@@ -2650,9 +2655,23 @@ pub fn steps(
         fee: false,
     };
     let lots_of_file = || -> Vec<NewLot> {
-        rows.iter()
+        let mut lots: Vec<NewLot> = rows
+            .iter()
+            .filter(|row| row.bought.is_some())
             .filter_map(|row| Some(lot(row.quantity?, row.bought.clone(), row.cost)))
-            .collect()
+            .collect();
+        // What has no day is one lot, of all of it, at what it cost where
+        // every part says.
+        let undated: Vec<_> = rows
+            .iter()
+            .filter(|row| row.bought.is_none() && row.quantity.is_some())
+            .collect();
+        if !undated.is_empty() {
+            let quantity: f64 = undated.iter().filter_map(|row| row.quantity).sum();
+            let cost: Option<f64> = undated.iter().map(|row| row.cost).sum();
+            lots.push(lot(quantity, None, cost));
+        }
+        lots
     };
     let mut out = Vec::new();
     match proposal.change {
@@ -3219,12 +3238,12 @@ DEBIT,11/28/2026,RENT,-1500.00,ACH_DEBIT,0.00,,\n";
                 Some("2026-12-04"),
             )
         };
-        // Seven more of Apple: one lot, dated as the file, at what the file's cost leaves over.
+        // Seven more of Apple: one lot, without a day, at what the file's cost leaves over.
         match &take(Some("h1"), "AAPL")[..] {
             [ImportStep::AddLot { holding_id, lot }] => {
                 assert_eq!(holding_id, "h1");
                 assert_eq!(lot.quantity, 7.0);
-                assert_eq!(lot.purchase_date.as_deref(), Some("2026-12-04"));
+                assert_eq!(lot.purchase_date, None);
                 assert_eq!(lot.cost_basis, Some(2300.0));
                 assert_eq!(lot.account.as_deref(), Some("Schwab"));
             }
