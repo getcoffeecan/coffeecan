@@ -934,6 +934,24 @@ fn run(args: &[String]) -> Result<(), String> {
             let reader = Engine::new(Arc::new(UreqTransport::new()), Arc::new(auth::FileTokens));
             let id = current_or(sheet.as_ref())?;
             let view = reader.look(&id).map_err(fail)?;
+            let kept: Vec<&str> = view
+                .import_setups
+                .iter()
+                .map(|s| s.account.as_str())
+                .collect();
+            println!(
+                "\nSetups kept in the spreadsheet: {}. One fits this file and account: {}.",
+                if kept.is_empty() {
+                    "none".to_string()
+                } else {
+                    kept.join(", ")
+                },
+                if import::setup_for(&view.import_setups, &account, &table).is_some() {
+                    "yes"
+                } else {
+                    "no"
+                }
+            );
             let proposals =
                 import::reconcile(&view, &account, &read, table.statement_date.as_deref());
             println!("\nIn the account \"{account}\", taking it would:");

@@ -667,6 +667,12 @@ final class AppModel: ObservableObject {
 
     }
 
+    /// Keeps how a file from a bank or broker was read, in the spreadsheet, for the next one (Import.swift).
+    func saveImportSetup(_ setup: ImportSetup) async throws {
+        try requireWritable()
+        apply(try await call { core, sheet in try core.saveImportSetup(spreadsheetId: sheet, setup: setup) }, history: false)
+    }
+
     func addAccount(name: String, owner: String, taxTreatment: String) async throws {
         try requireWritable()
         let account = NewAccount(name: name, owner: owner, taxTreatment: taxTreatment)

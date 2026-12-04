@@ -1140,7 +1140,12 @@ pub fn reconcile(
         let title = if position.symbol.is_empty() {
             position.name.clone()
         } else if position.name.is_empty() {
-            position.symbol.clone()
+            // Words in the symbol's column ("Cash & Cash Investments") as the file wrote them.
+            if has_ticker(position) || position.label.is_empty() {
+                position.symbol.clone()
+            } else {
+                position.label.clone()
+            }
         } else {
             format!("{} · {}", position.symbol, position.name)
         };
@@ -1788,7 +1793,7 @@ DEBIT,11/28/2026,RENT,-1500.00,ACH_DEBIT,0.00,,\n";
         assert!(of("h4").is_none());
 
         // The cash is new to the app.
-        let cash = found.iter().find(|p| p.title.starts_with("CASH")).unwrap();
+        let cash = found.iter().find(|p| p.title.starts_with("Cash")).unwrap();
         assert_eq!((cash.change, cash.to), (ImportChange::Add, Some(1234.56)));
         assert_eq!(found.len(), 4);
 
@@ -1851,7 +1856,7 @@ DEBIT,11/28/2026,RENT,-1500.00,ACH_DEBIT,0.00,,\n";
             [ImportStep::DeleteLot { .. }]
         ));
         // The cash is a new holding of one unit worth the amount, by its name.
-        match &take(None, "CASH")[..] {
+        match &take(None, "Cash")[..] {
             [ImportStep::AddHolding { holding, lots }] => {
                 assert_eq!(holding.key, "Cash & Cash Investments");
                 assert_eq!(holding.asset_type, "Cash");

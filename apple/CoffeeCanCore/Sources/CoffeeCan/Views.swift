@@ -573,7 +573,7 @@ struct PortfolioScreen: View {
             case "private": section = .privateFunds
             case "privatefund": editing = model.view?.holdings.first { $0.commitment != nil }.map(EditorTarget.existing)
             case "review": section = .review
-            case "settings": section = .settings
+            case "settings", "import": section = .settings
             case "stock": editing = model.view?.holdings.first { $0.priceSource == "ticker" && $0.key != goldSymbol && $0.assetType == "Stocks" }.map(EditorTarget.existing)
             case "new": model.startNewSpreadsheet()
             case "switch": model.findSpreadsheet(alwaysChoose: true)
@@ -1222,8 +1222,22 @@ struct SettingsView: View {
     let manageAccounts: () -> Void
     @State private var confirmingSignOut = false
     @State private var appearance = Appearance.saved
+    /// The import of a file takes the page over while it is open (the Mac only).
+    @State private var importing = ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] == "import"
 
     var body: some View {
+        #if os(macOS)
+        if importing, let whole = model.view {
+            ImportView(view: whole) { importing = false }
+        } else {
+            settings
+        }
+        #else
+        settings
+        #endif
+    }
+
+    private var settings: some View {
         VStack(alignment: .leading, spacing: 34) {
             Eyebrow("Settings")
             part("Display") {
@@ -1349,6 +1363,16 @@ struct SettingsView: View {
                 }
             }
             }
+            #if os(macOS)
+            if !model.viewOnly {
+                part("Import") {
+                    Text("Bring an account up to date from a file your bank or broker lets you download. You say once which column is what; every change is shown before it is made.")
+                        .font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                    Button("Import from a CSV file") { importing = true }
+                        .buttonStyle(QuietButtonStyle(tint: Ink.text)).padding(.leading, -10)
+                }
+            }
+            #endif
             if !model.viewOnly {
                 part("Accounts and owners") {
                     Text("Where things are held, who owns them and how they are taxed.")
