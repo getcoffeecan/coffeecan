@@ -2002,9 +2002,10 @@ pub fn assemble(
     // has hundreds that are no purchase or sale. Their count is said.
     if !skipped.is_empty() {
         out.notes.push(format!(
-            "{} row{} of the transactions were not purchases or sales and were left out.",
+            "{} of the transactions' rows {} no purchase or sale and {} left out.",
             skipped.len(),
-            if skipped.len() == 1 { "" } else { "s" }
+            if skipped.len() == 1 { "was" } else { "were" },
+            if skipped.len() == 1 { "was" } else { "were" }
         ));
     }
     out.problems.extend(problems);

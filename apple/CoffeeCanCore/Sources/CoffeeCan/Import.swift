@@ -110,6 +110,17 @@ struct ImportView: View {
     @State private var problem: String?
     @State private var taken = 0
     @State private var dropping = false
+    @State private var droppingActivity = false
+    /// The positions file, when one was given, and what it is called.
+    @State private var positionsTable: ImportTable?
+    @State private var positionsName = ""
+    /// Every table of transactions found in the files given, the names of those files, and what the files say
+    /// of each security (its name, its exchange).
+    @State private var activity: [ImportActivity] = []
+    @State private var activityNames: [String] = []
+    @State private var instruments: [Instrument] = []
+    /// The tables of transactions that are not the one on the columns screen.
+    @State private var otherActivity: [ImportActivity] = []
 
     /// Where the user is, beside the page's name.
     private var stepName: String {
@@ -156,12 +167,12 @@ struct ImportView: View {
     private var fileStep: some View {
         VStack(alignment: .leading, spacing: 22) {
             Text(forLots
-                 ? "Lot details for \(accountName): one file for each holding, as your broker exports them. Give as many as you have; each holding gets its lots, with their days and costs."
-                 : "Download the account's positions from your broker as a CSV, or a bank's transactions with a balance. If the download can include each lot's date and cost, choose that; if not, the positions are enough to start, and each holding's lot details can be added right after.")
+                 ? "Lot details for \(accountName): one file for each holding, as your broker exports them."
+                 : "Download two things from your broker as CSV: the account's positions, where it has such a download, and its transactions, as far back as they go. The positions say what you hold; the transactions give each holding the dates and costs of its purchases. A bank's transactions with a balance work too.")
                 .font(.body14).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 620, alignment: .leading)
             if !forLots {
             VStack(alignment: .leading, spacing: 10) {
-                label("Which account is the file of?")
+                label("Which account are the files of?")
                 Flow(spacing: 5) {
                     ForEach(view.accounts, id: \.id) { known in
                         let kept = view.importSetups.contains { $0.account.caseInsensitiveCompare(known.name) == .orderedSame }
@@ -176,93 +187,149 @@ struct ImportView: View {
                     .onChange(of: newAccount) { _, typed in if !typed.isEmpty { account = "" } }
             }
             }
-            VStack(alignment: .leading, spacing: 10) {
-                label(forLots ? "The lot details files" : "The file")
-                Button(action: choose) {
-                    VStack(spacing: 6) {
-                        Text(fileName.isEmpty
-                             ? (forLots ? "Choose the files, or drop them here" : "Choose a file, or drop one here")
-                             : fileName + (more.isEmpty ? "" : " and \(more.count) more"))
-                            .font(.ui(size: 14, weight: .medium)).foregroundStyle(Ink.text)
-                        Text("As downloaded: nothing has to be tidied first. It is read on this Mac, and only what you agree to is written to your spreadsheet.")
-                            .font(.ui(size: 12)).foregroundStyle(Ink.muted).multilineTextAlignment(.center).frame(maxWidth: 440)
-                    }
-                    .frame(maxWidth: 620, minHeight: 110)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(dropping ? Ink.surface : .clear))
-                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.line, style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .onDrop(of: [.fileURL], isTargeted: $dropping) { providers in
-                    // Every file dropped, once each has said where it is.
-                    let group = DispatchGroup()
-                    let found = Dropped()
-                    for provider in providers {
-                        group.enter()
-                        _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                            if let url { found.add(url) }
-                            group.leave()
-                        }
-                    }
-                    group.notify(queue: .main) { load(found.urls) }
-                    return true
+            HStack(alignment: .top, spacing: 14) {
+                fileBox("Positions", given: positionsName.isEmpty ? [] : [positionsName],
+                        hint: "What the account holds today. Leave it out if your broker has no such download.",
+                        targeted: $dropping) { give($0, asTransactions: false) }
+                fileBox("Transactions", given: activityNames,
+                        hint: "Every purchase and sale, as far back as the download goes. Several files are fine.",
+                        targeted: $droppingActivity) { give($0, asTransactions: true) }
+            }
+            .frame(maxWidth: 760)
+            Text("A statement that has both in one file can go in either box. Files are read on this Mac, and only what you agree to is written to your spreadsheet.")
+                .font(.ui(size: 12)).foregroundStyle(Ink.faint).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 620, alignment: .leading)
+            HStack(spacing: 8) {
+                Button("Next: the columns") { stage = .columns }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .disabled(table == nil || accountName.isEmpty)
+                if table != nil {
+                    Button("Start again") { again(lots: false) }.buttonStyle(QuietButtonStyle())
                 }
             }
-            Button("Next: the columns") { stage = .columns }
-                .buttonStyle(PrimaryButtonStyle())
-                .disabled(table == nil || accountName.isEmpty)
         }
     }
 
-    private func choose() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.commaSeparatedText, .tabSeparatedText, .plainText]
-        panel.allowsMultipleSelection = true
-        if panel.runModal() == .OK { load(panel.urls) }
+    /// One of the two places a file is given: chosen with a click, or dropped.
+    private func fileBox(_ title: String, given: [String], hint: String, targeted: Binding<Bool>,
+                         take: @escaping ([URL]) -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            label(title)
+            Button {
+                let panel = NSOpenPanel()
+                panel.allowedContentTypes = [.commaSeparatedText, .tabSeparatedText, .plainText]
+                panel.allowsMultipleSelection = true
+                if panel.runModal() == .OK { take(panel.urls) }
+            } label: {
+                VStack(spacing: 6) {
+                    if given.isEmpty {
+                        Text("Choose a file, or drop one here").font(.ui(size: 14, weight: .medium)).foregroundStyle(Ink.text)
+                    } else {
+                        ForEach(given, id: \.self) { name in
+                            Text(name).font(.ui(size: 13, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
+                        }
+                    }
+                    Text(hint).font(.ui(size: 12)).foregroundStyle(Ink.muted).multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 14)
+                .frame(maxWidth: .infinity, minHeight: 120)
+                .background(RoundedRectangle(cornerRadius: 10).fill(targeted.wrappedValue ? Ink.surface : .clear))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.line, style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onDrop(of: [.fileURL], isTargeted: targeted) { providers in
+                // Every file dropped, once each has said where it is.
+                let group = DispatchGroup()
+                let found = Dropped()
+                for provider in providers {
+                    group.enter()
+                    _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                        if let url { found.add(url) }
+                        group.leave()
+                    }
+                }
+                group.notify(queue: .main) { take(found.urls) }
+                return true
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// One file, or several that are each one holding's lots and have the same columns.
-    private func load(_ urls: [URL]) {
+    /// Files given in one of the two boxes. Each is looked through for both kinds of thing, whichever box it was
+    /// given in (Isaac, 2026-12-05): its positions, where the import has none yet, and its transactions.
+    private func give(_ urls: [URL], asTransactions: Bool) {
         problem = nil
-        var read: [(URL, ImportTable)] = []
         for url in urls.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+            let name = url.lastPathComponent
             guard let data = try? Data(contentsOf: url) else {
-                problem = "\(url.lastPathComponent) could not be opened."
+                problem = "\(name) could not be opened."
                 return
             }
             guard data.count < 20_000_000 else {
-                problem = "\(url.lastPathComponent) is larger than a list of holdings would be. Choose the export of one account."
+                problem = "\(name) is larger than an account's file would be."
                 return
             }
-            let table = importRead(bytes: data)
-            guard table.rows.contains(where: { $0.count > 1 }) else {
-                problem = "\(url.lastPathComponent) has no columns to read. It should be a CSV, as the bank or broker gives it."
+            let file = importReadFile(bytes: data)
+            let held = file.positions.flatMap { table in table.rows.contains(where: { $0.count > 1 }) ? table : nil }
+            guard held != nil || !file.activity.isEmpty else {
+                problem = "\(name) has no columns to read. It should be a CSV, as the bank or broker gives it."
                 return
             }
-            read.append((url, table))
+            instruments += file.instruments
+            if !file.activity.isEmpty {
+                activity += file.activity.map { ImportActivity(table: $0, mapping: importSuggest(table: $0)) }
+                if !activityNames.contains(name) { activityNames.append(name) }
+            }
+            guard let held else { continue }
+            // A table of a holding's lots, given as transactions, is purchases.
+            let read = importSuggest(table: held)
+            let lots = read.kind == .holdings && read.columns.contains { $0.field == .purchaseDate }
+            if asTransactions, file.activity.isEmpty, lots {
+                var own = read
+                if own.subject == nil, !own.columns.contains(where: { $0.field == .symbol }) { own.subject = symbol(in: url) }
+                activity.append(ImportActivity(table: held, mapping: own))
+                if !activityNames.contains(name) { activityNames.append(name) }
+            } else if positionsTable == nil {
+                positionsTable = held
+                positionsName = name
+                let saved = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+                statement = held.statementDate ?? saved.map(Dates.iso) ?? Dates.iso(Date())
+            } else if asTransactions, file.activity.isEmpty {
+                problem = "\(name) reads as positions, not transactions. Positions were given already."
+            } else if !asTransactions, file.activity.isEmpty {
+                problem = "Positions were given already (\(positionsName)). Start again to give another file."
+            }
         }
-        guard let (first, table) = read.first else { return }
-        let rest = Array(read.dropFirst())
-        if !rest.isEmpty {
-            // Together only when they are the same kind of file: lots, one holding each.
-            let headings = importHeadings(table: table, header: table.header)
-            let lots = importSuggest(table: table).columns.allSatisfy { $0.field != .symbol && $0.field != .name }
-            guard lots, rest.allSatisfy({ importHeadings(table: $0.1, header: $0.1.header) == headings }) else {
-                problem = forLots
-                    ? "These files do not all have the same columns, or one of them is not a holding's lot details. Give the lot details files only."
-                    : "Give the account's own file first, by itself. Lot details come as a step after it."
-                return
-            }
-        }
-        fileName = first.lastPathComponent
-        self.table = table
-        more = rest.map { Extra(name: $0.0.lastPathComponent, table: $0.1, subject: $0.1.subject ?? symbol(in: $0.0) ?? "") }
+        settleFiles()
+    }
+
+    /// What the columns screen shows, from the files given: the positions where there are any, else the first
+    /// table of transactions (the others are read as their headings say).
+    private func settleFiles() {
         column = nil
-        let saved = (try? first.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-        statement = table.statementDate ?? saved.map(Dates.iso) ?? Dates.iso(Date())
-        settle()
-        // The first file's holding, from its name where its title does not say.
-        if mapping?.subject == nil, mapping?.columns.contains(where: { $0.field == .symbol || $0.field == .name }) == false {
+        more = []
+        if let positionsTable {
+            fileName = positionsName
+            table = positionsTable
+            otherActivity = activity
+            settle()
+        } else if let first = activity.first {
+            fileName = activityNames.first ?? ""
+            table = first.table
+            otherActivity = Array(activity.dropFirst())
+            if statement.isEmpty { statement = first.table.statementDate ?? Dates.iso(Date()) }
+            settle()
+        }
+    }
+
+    /// One file, from a holding's editor or a development run: a positions file, a statement, or a holding's lots.
+    private func load(_ urls: [URL]) {
+        give(urls, asTransactions: false)
+        guard let first = urls.first, table != nil else { return }
+        // A lots file's holding, from its name where its title does not say.
+        if mapping?.subject == nil, mapping?.kind == .holdings,
+           mapping?.columns.contains(where: { $0.field == .symbol || $0.field == .name }) == false {
             mapping?.subject = symbol(in: first)
         }
     }
@@ -279,28 +346,16 @@ struct ImportView: View {
         return held || capitals ? word.uppercased() : nil
     }
 
-    /// The first file read with the columns as they are said, and every other file read the same way and put with it.
+    /// What the files come to, with the columns of the table on screen as they are said: the positions with the
+    /// lots the transactions give them, or, without positions, what the transactions alone leave held.
     private func reading(_ table: ImportTable, _ mapping: ImportMapping) -> ImportExtract {
-        var all = importExtract(table: table, mapping: mapping)
-        if !more.isEmpty {
-            // With several files, each row left out says which file it is of.
-            all.skipped = all.skipped.map { SkippedRow(line: $0.line, text: "\(fileName): \($0.text)", reason: $0.reason) }
+        if mapping.kind == .activity {
+            return importAssemble(positions: nil, activity: [ImportActivity(table: table, mapping: mapping)] + otherActivity,
+                                  instruments: instruments)
         }
-        for extra in more {
-            var own = mapping
-            own.header = extra.table.header
-            own.subject = extra.subject.trimmingCharacters(in: .whitespaces).isEmpty ? nil : extra.subject
-            let part = importExtract(table: extra.table, mapping: own)
-            all.positions += part.positions
-            all.skipped += part.skipped.map { SkippedRow(line: $0.line, text: "\(extra.name): \($0.text)", reason: $0.reason) }
-            all.problems += part.problems.map { "\(extra.name): \($0)" }
-            all.partial = all.partial && part.partial
-        }
-        // Lot details add to what the account's own file brought in. They are never the whole account, whatever
-        // their columns: a holding with no lot details file keeps its one lot at the total and its cost (Isaac,
-        // 2026-12-04: it must not be put up as gone).
-        if forLots || !more.isEmpty { all.partial = true }
-        return all
+        let held = importExtract(table: table, mapping: mapping)
+        guard !otherActivity.isEmpty, mapping.kind == .holdings else { return held }
+        return importAssemble(positions: held, activity: otherActivity, instruments: instruments)
     }
 
     /// The columns for this file and account: as kept before, or else as the headings suggest.
@@ -382,6 +437,7 @@ struct ImportView: View {
                     label("The file is")
                     HStack(spacing: 5) {
                         Chip(title: "What an account holds", selected: mapping.kind == .holdings) { setKind(.holdings) }
+                        Chip(title: "Transactions", selected: mapping.kind == .activity) { setKind(.activity) }
                         Chip(title: "A bank's list with a balance", selected: mapping.kind == .balance) { setKind(.balance) }
                     }
                 }
@@ -441,8 +497,26 @@ struct ImportView: View {
         }
     }
 
+    /// What was made of the transactions, a line for each holding.
+    @ViewBuilder
+    private func notes(_ lines: [String]) -> some View {
+        if !lines.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("From the transactions").font(.ui(size: 12, weight: .medium)).foregroundStyle(Ink.muted)
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                    Text(line).font(.ui(size: 12)).foregroundStyle(Ink.faint).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
     /// What the file came to, in a line under the table.
     static func summary(_ found: ImportExtract, _ kind: ImportKind) -> String {
+        if kind == .activity {
+            let lots = found.positions.count
+            let held = Set(found.positions.map(\.symbol)).count
+            return "\(lots) lot" + (lots == 1 ? "" : "s") + " still held, of \(held) holding" + (held == 1 ? "" : "s") + ", after every purchase and sale."
+        }
         if kind == .balance {
             let day = found.balanceDate.map { ", on " + Dates.show($0) } ?? ""
             return "The latest balance is " + Format.money(found.balance) + day + "."
@@ -559,6 +633,9 @@ struct ImportView: View {
         case .note: "Note"
         case .date: "Date"
         case .balance: "Balance"
+        case .action: "Bought or sold"
+        case .amount: "Money, in all"
+        case .fees: "Charged"
         }
     }
 
@@ -644,8 +721,9 @@ struct ImportView: View {
 
     /// Whether to ask for lot details on the list of changes: a file of positions some of which still have no lots.
     private var wantsLots: Bool {
-        guard !forLots, more.isEmpty, mapping?.kind == .holdings, let base, !base.partial else { return false }
-        return lotsMissing
+        // Not asked for any more (Isaac, 2026-12-05: lot details are "clunky and rarely found"); the transactions
+        // give the lots.
+        false
     }
 
     /// True while some holding of the file has no lot to its name: a row with a quantity and no day it was bought, or
@@ -853,6 +931,36 @@ struct ImportView: View {
             // Only what reads as followed by its symbol: a bond or a money market fund is not Google's to price.
             return importPreset(row: row) == .market ? (index, row.symbol) : nil
         }
+        // Where the file says which exchange a new holding is listed on, the symbol Google most likely has for it
+        // is asked about first; one Google prices takes the place of the file's, as if typed under the row.
+        let likely = wanted.compactMap { index, symbol -> (String, String)? in
+            guard let at = proposals[index].position, let google = extract.positions[Int(at)].google,
+                  google != symbol, answered[google] == nil, answered[symbol] != true else { return nil }
+            return (symbol, google)
+        }
+        if let (symbol, google) = likely.first {
+            asking = 1
+            Task {
+                let found = try? await model.checkSymbol(google)
+                guard this == round else { return }
+                asking = 0
+                answered[google] = found?.price != nil
+                if let found, found.price != nil, var read = base {
+                    let known = found.symbol.isEmpty ? google : found.symbol
+                    answered[known] = true
+                    for at in read.positions.indices where read.positions[at].symbol == symbol {
+                        read.positions[at].symbol = known
+                        read.positions[at].label = known
+                    }
+                    base = read
+                    presets[known] = .market
+                }
+                try? await Task.sleep(for: .seconds(Self.pace))
+                guard this == round else { return }
+                settleChanges()
+            }
+            return
+        }
         // What was answered before stands.
         for (index, symbol) in wanted {
             if let known = answered[symbol] { priced[index] = known }
@@ -904,9 +1012,7 @@ struct ImportView: View {
             if same > 0 {
                 Text("\(same) the same in both.").font(.body13).foregroundStyle(Ink.muted)
             }
-            if wantsLots {
-                lotsBox
-            }
+            notes(extract?.notes ?? [])
             leftOut(extract?.skipped ?? [])
             HStack(spacing: 8) {
                 Button("Back") { stage = .columns }.buttonStyle(QuietButtonStyle())
@@ -1389,13 +1495,13 @@ struct ImportView: View {
             Text("The next file with the same columns for this account will be read the same way.")
                 .font(.body13).foregroundStyle(Ink.muted)
             if mapping?.kind == .holdings, mapping?.columns.contains(where: { $0.field == .symbol || $0.field == .name }) == true,
-               lotsMissing, !attached.contains(where: \.used) {
+               lotsMissing, activity.isEmpty {
                 // After positions that came without their days: a second step, for those who want it.
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Next, if you want it: lot details").font(.ui(size: 14, weight: .medium)).foregroundStyle(Ink.text)
-                    Text("Some holdings came in without a date of purchase. With each holding's lot details, returns count from the day each lot was bought and gains are worked out lot by lot. Brokers usually export them one holding at a time.")
+                    Text("Next, if you want it: the transactions").font(.ui(size: 14, weight: .medium)).foregroundStyle(Ink.text)
+                    Text("Some holdings came in without a date of purchase. Import the account again with its transactions beside the positions, and each holding gets the dates and costs of its purchases: returns then count from the day each lot was bought.")
                         .font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 620, alignment: .leading)
-                    Button("Add lot details") { again(lots: true) }.buttonStyle(QuietButtonStyle(tint: Ink.text)).padding(.leading, -10)
+                    Button("Import with transactions") { again(lots: false) }.buttonStyle(QuietButtonStyle(tint: Ink.text)).padding(.leading, -10)
                 }
                 .padding(.top, 10)
             }
@@ -1406,6 +1512,13 @@ struct ImportView: View {
     /// Back to the start for more files of the same account.
     private func again(lots: Bool) {
         forLots = lots
+        positionsTable = nil
+        positionsName = ""
+        activity = []
+        activityNames = []
+        instruments = []
+        otherActivity = []
+        statement = ""
         bondText = [:]
         saidDayFirst = nil
         attached = []
