@@ -781,10 +781,13 @@ struct ImportView: View {
         Task {
             for (index, symbol) in wanted {
                 // No answer (no connection, say) leaves it to be followed, as before: the user can still change it.
+                // One at a time and unhurried: each asking is several requests of Google's sixty a minute.
+                if symbol != wanted.first?.1 { try? await Task.sleep(for: .seconds(Self.pace)) }
+                guard this == round else { return }
                 var found = try? await model.checkSymbol(symbol)
                 if found == nil {
-                    // Most likely asked too often in a minute: once more after a pause.
-                    try? await Task.sleep(for: .seconds(20))
+                    // Most likely asked too often in a minute: once more after the minute is over.
+                    try? await Task.sleep(for: .seconds(65))
                     guard this == round else { return }
                     found = try? await model.checkSymbol(symbol)
                 }
@@ -975,6 +978,11 @@ struct ImportView: View {
                             try await carryOut(steps)
                         }
                         taken += 1
+                        // Unhurried on purpose (Isaac, 2026-12-04: "slow import is fine"): Google allows a user about
+                        // sixty requests a minute and each change is three or four, so ten changes a minute stays well inside.
+                        if done + 1 < chosen.count {
+                            try await Task.sleep(for: .seconds(Self.pace))
+                        }
                     }
                     try await patiently("Keeping this setup for next time") { _ in try await keepSetup() }
                 }
@@ -986,8 +994,11 @@ struct ImportView: View {
         }
     }
 
-    /// Does a piece of the work, and when Google says it has been asked too often in a minute, waits and does it
-    /// again, up to five times. `again` is true on every go after the first.
+    /// Seconds between one change and the next, and between one symbol asked about and the next.
+    private static let pace = 6.0
+
+    /// Does a piece of the work, and when Google says it has been asked too often in a minute, waits a full minute
+    /// (the limit is counted by the minute) and does it again, up to five times. `again` is true on every go after the first.
     private func patiently(_ what: String, _ work: (_ again: Bool) async throws -> Void) async throws {
         var goes = 0
         while true {
@@ -996,7 +1007,7 @@ struct ImportView: View {
                 return try await work(goes > 0)
             } catch CoffeeCanError.RateLimited where goes < 5 {
                 goes += 1
-                for left in stride(from: 40, to: 0, by: -5) {
+                for left in stride(from: 65, to: 0, by: -5) {
                     progress = "\(what). Google allows only so many requests a minute: going on in \(left) seconds"
                     try await Task.sleep(for: .seconds(5))
                 }
