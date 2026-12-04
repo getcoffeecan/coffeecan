@@ -2275,7 +2275,8 @@ fn keep_better(view: &PortfolioView, account: &str, out: &mut ImportExtract) {
 /// - Positions and transactions: each holding's lots from the transactions.
 /// - Transactions alone: fitted to what the app holds in the account, so
 ///   that its holdings gain their lots; what the transactions leave held
-///   that the app does not have there is offered as new.
+///   that the app does not have there is left alone. Into an account the
+///   app has nothing in, what they leave held is offered, to be checked.
 ///
 /// In every case a holding whose lots the app already knows as well or
 /// better is left as it is.
@@ -2295,32 +2296,13 @@ pub fn merge(
                 alone
             } else {
                 let mut fitted = assemble(Some(&app), activity, instruments);
-                let known = |row: &FileRow| {
-                    app.positions.iter().any(|have| {
-                        have.symbol == row.symbol
-                            || bare(&have.symbol) == bare(&row.symbol)
-                            || row.google.as_deref() == Some(have.symbol.as_str())
-                    })
-                };
-                // Held by the transactions' account and not by the app's.
-                let new: Vec<FileRow> = alone
-                    .positions
-                    .iter()
-                    .filter(|row| !known(row))
-                    .cloned()
-                    .collect();
+                // What the transactions leave held that the app has not in
+                // the account is left alone (Isaac, 2026-12-05): they are
+                // fitted to what is held, and say nothing new of it. Only an
+                // account with nothing in the app takes them as they are.
                 fitted
                     .notes
                     .retain(|n| !n.contains("nothing in the transactions"));
-                for note in &alone.notes {
-                    if new
-                        .iter()
-                        .any(|row| note.starts_with(&format!("{}:", row.symbol)))
-                    {
-                        fitted.notes.push(note.clone());
-                    }
-                }
-                fitted.positions.extend(new);
                 fitted.problems.extend(
                     alone
                         .problems
@@ -4679,6 +4661,8 @@ Financial Instrument Information,Data,Stocks,ABCl,SOME LONDON COMPANY,2,GB000,AB
                 {"id": "l9", "quantity": 50.0, "purchase_date": "2018-03-04", "cost_basis": 4000.0, "account": "Schwab"}]},
         ]));
         let quiet = merge(&other, "Schwab", None, &one, &[]);
+        // And what the transactions hold that the account in the app does not is passed over.
+        assert!(quiet.positions.iter().all(|p| p.symbol == "BND"));
         let bnd: Vec<_> = quiet
             .positions
             .iter()

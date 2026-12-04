@@ -441,6 +441,10 @@ struct PortfolioScreen: View {
             }
         }
         .modifier(Shared(screen: self))
+        // The import opens in the page under a holding's: the holding's page gives way to it (Isaac, 2026-12-05:
+        // from a holding, Import vanished and nothing opened until Back). Here, for the Mac's layout as for the
+        // phone's: the first try sat on the phone's alone.
+        .onChange(of: model.importing) { if model.importing { detail = nil } }
     }
 
     /// A phone: the page under a fixed bar, the sidebar as a menu, and the
@@ -485,9 +489,6 @@ struct PortfolioScreen: View {
         .onChange(of: model.overviewAsked) { section = .overview }
         // Going to another page leaves the import of a file.
         .onChange(of: section) { model.importing = false }
-        // The import opens in the page under a holding's: the holding's page gives way to it (Isaac, 2026-12-05:
-        // from a holding, Import vanished and nothing opened until Back).
-        .onChange(of: model.importing) { if model.importing { detail = nil } }
     }
 
     private var desk: some View {
