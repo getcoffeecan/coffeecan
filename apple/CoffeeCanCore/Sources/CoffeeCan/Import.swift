@@ -540,7 +540,8 @@ struct ImportView: View {
     private func grid(_ table: ImportTable, _ mapping: ImportMapping) -> some View {
         let width: CGFloat = 132
         let first = Int(mapping.header ?? 0)
-        let rows = Array(table.rows.enumerated()).filter { $0.offset >= first && !$0.element.isEmpty }.prefix(9)
+        // Every row, in a box that scrolls (Isaac, 2026-12-05: the first eight alone read as if the rest were not read).
+        let rows = Array(table.rows.enumerated()).filter { $0.offset >= first && !$0.element.isEmpty }.prefix(2000)
         return ScrollView(.horizontal) {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 0) {
@@ -562,19 +563,25 @@ struct ImportView: View {
                     }
                 }
                 .padding(.bottom, 8)
-                ForEach(Array(rows), id: \.offset) { index, row in
-                    HStack(spacing: 0) {
-                        ForEach(0..<Int(table.columns), id: \.self) { at in
-                            Text(at < row.count ? row[at] : "")
-                                .font(.ui(size: 12, weight: UInt32(index) == mapping.header ? .semibold : .regular)).monospacedDigit()
-                                .foregroundStyle(use(of: at) == nil ? Ink.faint : Ink.text)
-                                .lineLimit(1)
-                                .frame(width: width - 12, alignment: .leading)
-                                .padding(.trailing, 12).padding(.vertical, 6)
+                ScrollView(.vertical) {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(rows), id: \.offset) { index, row in
+                            HStack(spacing: 0) {
+                                ForEach(0..<Int(table.columns), id: \.self) { at in
+                                    Text(at < row.count ? row[at] : "")
+                                        .font(.ui(size: 12, weight: UInt32(index) == mapping.header ? .semibold : .regular)).monospacedDigit()
+                                        .foregroundStyle(use(of: at) == nil ? Ink.faint : Ink.text)
+                                        .lineLimit(1)
+                                        .frame(width: width - 12, alignment: .leading)
+                                        .padding(.trailing, 12).padding(.vertical, 6)
+                                }
+                            }
+                            Hairline()
                         }
                     }
-                    Hairline()
                 }
+                .scrollIndicators(.visible)
+                .frame(height: min(CGFloat(rows.count) * 28, 310))
             }
         }
         .scrollIndicators(.visible)
