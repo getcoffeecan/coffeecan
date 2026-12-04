@@ -327,6 +327,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     fun open(sheet: SpreadsheetRef, remember: Boolean = true) {
         val core = core ?: return
         if (sheet.id != spreadsheet?.id) {
+            // From one profile to another: the new one opens on its Overview, not on the page the last was left on.
+            if (spreadsheet != null) page = "Overview"
             // Nothing from the previous spreadsheet may stay on screen.
             history = null
             shownHistory = null

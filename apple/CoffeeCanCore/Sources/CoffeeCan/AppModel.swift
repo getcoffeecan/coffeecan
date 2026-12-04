@@ -444,6 +444,12 @@ final class AppModel: ObservableObject {
 
     func open(_ sheet: SpreadsheetRef, remember: Bool = true) {
         if sheet.id != spreadsheet?.id {
+            // From one profile to another: the new one opens on its Overview, not on the page the last was left on
+            // (Isaac, 2026-12-04). Not at launch, when nothing was open before.
+            if spreadsheet != nil {
+                overviewAsked += 1
+                importing = false
+            }
             // Nothing from the previous spreadsheet may stay on screen.
             history = nil
             notices = []
