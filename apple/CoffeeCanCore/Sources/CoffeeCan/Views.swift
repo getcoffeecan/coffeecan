@@ -485,6 +485,9 @@ struct PortfolioScreen: View {
         .onChange(of: model.overviewAsked) { section = .overview }
         // Going to another page leaves the import of a file.
         .onChange(of: section) { model.importing = false }
+        // The import opens in the page under a holding's: the holding's page gives way to it (Isaac, 2026-12-05:
+        // from a holding, Import vanished and nothing opened until Back).
+        .onChange(of: model.importing) { if model.importing { detail = nil } }
     }
 
     private var desk: some View {
