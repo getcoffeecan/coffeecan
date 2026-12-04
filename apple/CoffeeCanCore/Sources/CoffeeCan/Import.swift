@@ -814,7 +814,7 @@ struct ImportView: View {
     /// no cost. A file each of whose lines has both gave its lots already, and is asked for nothing more (Isaac,
     /// 2026-12-05). Rows that are amounts (cash) have no lots to give. Counted after any lot details were put in.
     private var lotsMissing: Bool {
-        (extract ?? base)?.positions.contains { $0.quantity != nil && ($0.bought == nil || $0.cost == nil) } ?? false
+        (extract ?? base)?.positions.contains { $0.quantity != nil && ($0.bought == nil || $0.cost == nil) && !isCash($0) } ?? false
     }
 
     /// Reads lot details files as they come, with no screen of columns: what the headings say, or a setup kept before.
@@ -926,12 +926,19 @@ struct ImportView: View {
     private var undated: [(symbol: String, name: String, quantity: Double)] {
         var order: [String] = []
         var found: [String: (String, Double)] = [:]
-        for row in extract?.positions ?? [] where row.bought == nil && !row.symbol.isEmpty {
+        for row in extract?.positions ?? [] where row.bought == nil && !row.symbol.isEmpty && !isCash(row) {
             guard let quantity = row.quantity else { continue }
             if found[row.symbol] == nil { order.append(row.symbol) }
             found[row.symbol] = (row.name, (found[row.symbol]?.1 ?? 0) + quantity)
         }
         return order.map { (symbol: $0, name: found[$0]?.0 ?? "", quantity: found[$0]?.1 ?? 0) }
+    }
+
+    /// Cash has no lots to ask for (Isaac, 2026-12-05: it earns no return on its price, so when it came makes no
+    /// difference): a bank account, a deposit, a money market fund, or anything whose asset type is cash.
+    private func isCash(_ row: FileRow) -> Bool {
+        let kind = presets[Self.key(row)] ?? importPreset(row: row)
+        return [.bank, .moneyMarket, .deposit].contains(kind) || row.assetType.lowercased().contains("cash")
     }
 
     /// One ask for every holding that came in without its days (Isaac, 2026-12-05), before the changes are taken:
