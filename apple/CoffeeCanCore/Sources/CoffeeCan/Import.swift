@@ -504,7 +504,9 @@ struct ImportView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("From the transactions").font(.ui(size: 12, weight: .medium)).foregroundStyle(Ink.muted)
                 ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                    Text(line).font(.ui(size: 12)).foregroundStyle(Ink.faint).fixedSize(horizontal: false, vertical: true)
+                    // What the transactions did not explain stands out; the rest is quiet.
+                    let short = line.contains("nothing in the transactions") || line.contains("The rest is one lot") || line.contains("more than the")
+                    Text(line).font(.ui(size: 12)).foregroundStyle(short ? Ink.alert : Ink.faint).fixedSize(horizontal: false, vertical: true)
                 }
             }
         }

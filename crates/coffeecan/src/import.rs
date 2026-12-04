@@ -1653,6 +1653,7 @@ pub fn with_trades(
     out.problems = positions.problems.clone();
     out.partial = positions.partial;
     let mut done: Vec<&str> = Vec::new();
+    let mut missing: Vec<String> = Vec::new();
     for position in &positions.positions {
         let mut like = position.clone();
         if like.google.is_none() {
@@ -1682,6 +1683,13 @@ pub fn with_trades(
             })
             .filter(|_| !position.symbol.is_empty() && position.bought.is_none());
         let Some(mut found) = found else {
+            // Held, and the transactions say nothing of it: said, not passed over (Isaac, 2026-12-05).
+            if !position.symbol.is_empty()
+                && position.bought.is_none()
+                && !done.contains(&position.symbol.as_str())
+            {
+                missing.push(position.symbol.clone());
+            }
             out.positions.push(like);
             continue;
         };
@@ -1754,6 +1762,15 @@ pub fn with_trades(
                 if found.len() == 1 { "" } else { "s" }
             ));
         }
+    }
+    missing.dedup();
+    for symbol in missing.into_iter().rev() {
+        out.notes.insert(
+            0,
+            format!(
+                "{symbol}: nothing in the transactions. It comes in as one lot without a date: it was bought before they begin, or was transferred in."
+            ),
+        );
     }
     out
 }
@@ -3995,6 +4012,31 @@ Financial Instrument Information,Data,Stocks,ABCl,SOME LONDON COMPANY,2,GB000,AB
             "{:?}",
             got.notes
         );
+
+        // A holding the transactions never mention is said, and keeps its one row.
+        let mut two = positions.clone();
+        two.positions.push(FileRow {
+            symbol: "BND".into(),
+            label: "BND".into(),
+            ..positions.positions[0].clone()
+        });
+        let got = assemble(
+            Some(&two),
+            &[ImportActivity {
+                table: table.clone(),
+                mapping: mapping.clone(),
+            }],
+            &[],
+        );
+        assert!(
+            got.notes[0].starts_with("BND: nothing in the transactions"),
+            "{:?}",
+            got.notes
+        );
+        assert!(got
+            .positions
+            .iter()
+            .any(|p| p.symbol == "BND" && p.bought.is_none()));
 
         // More in the transactions than is held (a sale is missing from them): the oldest go.
         let mut fewer = positions.clone();
