@@ -85,6 +85,10 @@ struct ImportView: View {
     @State private var choosingKind: Int?
     /// COFFEECAN_IMPORT_KIND=n shows the kinds of the row n (from nothing) open, for a look at them.
     private static let kindShown = ProcessInfo.processInfo.environment["COFFEECAN_IMPORT_KIND"].flatMap { Int($0) }
+    /// The symbol the user typed for a row whose own Google has no price for (a London share listed as VODL
+    /// that Google knows as LON:VOD), by the row's key, and what came of looking it up.
+    @State private var symbolText: [String: String] = [:]
+    @State private var symbolNote: [String: String] = [:]
     /// The asset type the user typed for a new holding, in place of the one its kind gives: free text, as in the editor.
     @State private var assetTypes: [String: String] = [:]
     /// Whether Google has a price for each new symbol, by proposal, once it has been asked.
@@ -956,9 +960,7 @@ struct ImportView: View {
     private func row(_ index: Int) -> some View {
         let proposal = proposals[index]
         let on = ticked.contains(index)
-        // A new holding with a symbol can be followed by it, or held at the price the file gives.
         let rowOfFile = proposal.position.flatMap { at in extract?.positions.indices.contains(Int(at)) == true ? extract?.positions[Int(at)] : nil }
-        let followable = proposal.change == .add && (rowOfFile.map { importPreset(row: $0) == .market } ?? false)
         return HStack(alignment: .top, spacing: 12) {
             Button {
                 if on { ticked.remove(index) } else { ticked.insert(index) }
@@ -1008,6 +1010,8 @@ struct ImportView: View {
                                     Chip(title: Self.name(kind), selected: kind == chosen) {
                                         presets[Self.key(rowOfFile)] = kind
                                         choosingKind = nil
+                                        // Followed by its symbol, and Google not yet asked about it: asked now.
+                                        if kind == .market, answered[rowOfFile.symbol] == nil { ask(rowOfFile.symbol) }
                                     }
                                 }
                             }
@@ -1030,16 +1034,86 @@ struct ImportView: View {
                    proposal.change == .add ? (chosen == .bond || chosen == .deposit) : rowOfFile.bond {
                     bondLine(rowOfFile)
                 }
-                if followable, chosen == .market, priced[index] == nil, asking > 0 {
-                    Text("Asking Google whether it has a price for this").font(.ui(size: 12)).foregroundStyle(Ink.faint)
-                } else if followable, priced[index] == false, presets[rowOfFile.map(Self.key) ?? ""] == nil {
-                    Text("Google has no price for this symbol, so it starts as a plain value at the file's price, which you keep up by hand.")
-                        .font(.ui(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                if proposal.change == .add, let rowOfFile, !rowOfFile.symbol.isEmpty {
+                    let known = answered[rowOfFile.symbol]
+                    if chosen == .market, known == nil, asking > 0 {
+                        Text("Asking Google whether it has a price for this").font(.ui(size: 12)).foregroundStyle(Ink.faint)
+                    } else if known == false, chosen == .plain || presets[Self.key(rowOfFile)] == .market {
+                        // Not Google's symbol for it: the user may know the right one (Isaac, 2026-12-05).
+                        symbolFix(rowOfFile)
+                    }
                 }
             }
             Spacer(minLength: 0)
         }
         .padding(.vertical, 12)
+    }
+
+    /// Asks Google about one symbol, when the user chooses to follow a row that was not asked about.
+    private func ask(_ symbol: String) {
+        asking += 1
+        Task {
+            let found = try? await model.checkSymbol(symbol)
+            if let found { answered[symbol] = found.price != nil }
+            asking -= 1
+        }
+    }
+
+    /// For a row whose symbol Google has no price for: why, and a place to type the one Google knows it by.
+    private func symbolFix(_ row: FileRow) -> some View {
+        let key = Self.key(row)
+        return VStack(alignment: .leading, spacing: 6) {
+            Text("Google Finance has no price for \(row.symbol), so it comes in as a plain value at the file's price. If it trades outside the US, Google wants its exchange first, as in LON:VOD.")
+                .font(.ui(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Field(label: "", text: Binding(get: { symbolText[key] ?? "" }, set: { symbolText[key] = $0 }),
+                      prompt: "Its symbol on Google Finance", uppercase: true, onSubmit: { lookUp(row) })
+                    .frame(width: 240)
+                Button("Look up") { lookUp(row) }
+                    .buttonStyle(QuietButtonStyle(tint: Ink.text))
+                    .disabled((symbolText[key] ?? "").trimmingCharacters(in: .whitespaces).isEmpty || asking > 0)
+            }
+            if let note = symbolNote[key] {
+                Text(note).font(.ui(size: 12)).foregroundStyle(Ink.alert).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.top, 2)
+    }
+
+    /// Looks the typed symbol up. Found, the row takes it and is followed by it; not found, the row says so and stays
+    /// a plain value.
+    private func lookUp(_ row: FileRow) {
+        let key = Self.key(row)
+        let typed = (symbolText[key] ?? "").trimmingCharacters(in: .whitespaces).uppercased()
+        guard !typed.isEmpty, asking == 0 else { return }
+        symbolNote[key] = nil
+        asking += 1
+        Task {
+            let found = try? await model.checkSymbol(typed)
+            asking -= 1
+            guard let found else {
+                symbolNote[key] = "Google could not be asked just now. Try again in a moment."
+                return
+            }
+            guard found.price != nil else {
+                answered[typed] = false
+                symbolNote[key] = "Google Finance has no price for \(typed) either."
+                return
+            }
+            // As Google spells it (it may put the exchange the other way round), for every row of this holding.
+            let symbol = found.symbol.isEmpty ? typed : found.symbol
+            answered[symbol] = true
+            guard var read = base else { return }
+            for index in read.positions.indices where read.positions[index].symbol == row.symbol {
+                read.positions[index].symbol = symbol
+                read.positions[index].label = symbol
+            }
+            base = read
+            presets[symbol] = .market
+            if let typedType = assetTypes[key] { assetTypes[symbol] = typedType }
+            symbolText[key] = nil
+            settleChanges()
+        }
     }
 
     /// What a row of the file is known by in `presets`.
@@ -1052,9 +1126,12 @@ struct ImportView: View {
     private func kind(of proposal: ImportProposal) -> ImportPreset? {
         guard let extract, let at = proposal.position, extract.positions.indices.contains(Int(at)) else { return nil }
         let row = extract.positions[Int(at)]
-        if let said = presets[Self.key(row)] { return said }
+        let unknown = answered[row.symbol] == false
+        // Followed by a symbol Google has no price for is not possible, whoever asked for it: a plain value, and
+        // the row asks for the right symbol.
+        if let said = presets[Self.key(row)] { return said == .market && unknown ? .plain : said }
         let read = importPreset(row: row)
-        return read == .market && answered[row.symbol] == false ? .plain : read
+        return read == .market && unknown ? .plain : read
     }
 
     /// The asset type typed for a proposal's new holding, if any.
@@ -1334,6 +1411,8 @@ struct ImportView: View {
         extract = nil
         ticked = []
         presets = [:]
+        symbolText = [:]
+        symbolNote = [:]
         assetTypes = [:]
         taken = 0
         problem = nil

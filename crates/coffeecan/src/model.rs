@@ -333,6 +333,24 @@ pub struct Built {
 }
 
 /// Case- and space-insensitive form of a key, for matching lots to holdings.
+/// Why a price cell has no price, in a line for the user. A symbol Google
+/// does not know comes back from the sheet as "When evaluating
+/// GOOGLEFINANCE, the query for the symbol: 'ONT' returned no data.", which
+/// says neither what to do nor that the exchange may be what is missing
+/// (Isaac, 2026-12-05: a London share needed LON:VOD).
+fn plain_price_error(message: &str, key: &str, source: Option<PriceSource>) -> String {
+    let lower = message.to_lowercase();
+    let unknown = lower.contains("no data") || lower.contains("not found");
+    if source == Some(PriceSource::Ticker) && unknown {
+        format!(
+            "Google Finance has no price for {key}. Check the symbol, and put its exchange before it, as in LON:VOD."
+        )
+    } else {
+        // Anything else Google says is kept as it said it.
+        message.to_string()
+    }
+}
+
 pub fn normalize_key(key: &str) -> String {
     key.trim().to_uppercase()
 }
@@ -476,7 +494,7 @@ fn build_holding(reader: &Reader, row: &Row, id: &str, notices: &mut Vec<Notice>
             None
         }
         (Computed::Number(_), _) => None,
-        (Computed::Error(message), _) => Some(message.clone()),
+        (Computed::Error(message), source) => Some(plain_price_error(message, &key, source)),
         (_, _) => Some(format!(
             "'{}' is not a number",
             price_cell.text().unwrap_or_default()
@@ -1545,7 +1563,7 @@ mod tests {
         assert!(built.notices.contains(&Notice::PriceError {
             row: 3,
             key: "aapl".into(),
-            message: "no data".into()
+            message: "Google Finance has no price for aapl. Check the symbol, and put its exchange before it, as in LON:VOD.".into()
         }));
         assert!(built.notices.contains(&Notice::NoPrice {
             row: 8,
