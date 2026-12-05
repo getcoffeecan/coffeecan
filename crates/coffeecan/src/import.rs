@@ -1081,6 +1081,10 @@ pub struct Paid {
     pub amount: f64,
     /// `Dividend`, `Interest` or `Capital gain`.
     pub kind: String,
+    /// What the file calls what paid, for a holding kept under its name.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default = ""))]
+    pub name: String,
 }
 
 /// Reads the table's rows as the mapping says.
@@ -2357,9 +2361,15 @@ pub fn payments(table: &ImportTable, mapping: &ImportMapping) -> Vec<Paid> {
         if says(&["reinvest shares", "buy", "sell", "sold", "bought"]) || amount <= 0.0 {
             continue;
         }
+        // Brokers shorten it: "Qual Div Reinvest", "Non-Qualified Div".
+        let word = |wanted: &[&str]| {
+            action
+                .split(|c: char| !c.is_alphanumeric())
+                .any(|w| wanted.contains(&w))
+        };
         let kind = if says(&["cap gain", "capital gain"]) {
             "Capital gain"
-        } else if says(&["dividend", "distribution"]) {
+        } else if says(&["dividend", "distribution"]) || word(&["div", "divs", "dist"]) {
             "Dividend"
         } else if says(&["interest", "coupon"]) {
             "Interest"
@@ -2372,6 +2382,7 @@ pub fn payments(table: &ImportTable, mapping: &ImportMapping) -> Vec<Paid> {
             date: day,
             amount,
             kind: kind.to_string(),
+            name: cell(row, ImportField::Name),
         });
     }
     for (symbol, day, tax) in taxes {
@@ -2453,7 +2464,17 @@ pub fn income(view: &PortfolioView, account: &str, extract: &ImportExtract) -> I
             return (cash.len() == 1).then(|| cash[0]);
         }
         let names = known_as(&paid.symbol);
-        let same = |h: &&HoldingView| names.iter().any(|n| normalize_key(&h.key) == *n);
+        // Kept under its symbol; or under its symbol and the account's name,
+        // as a second account's holding of the same thing is; or under its
+        // name, as one held at a typed price may be.
+        let named = normalize_key(&paid.name);
+        let same = |h: &&HoldingView| {
+            let key = normalize_key(&h.key);
+            names
+                .iter()
+                .any(|n| key == *n || key.starts_with(&format!("{n} (")))
+                || (!named.is_empty() && (key == named || normalize_key(&h.name) == named))
+        };
         let near = |h: &&HoldingView| names.iter().any(|n| bare(&h.key) == bare(n));
         view.holdings
             .iter()
@@ -4742,6 +4763,37 @@ Financial Instrument Information,Data,Stocks,ABCl,SOME LONDON COMPANY,2,GB000,AB
         // A year's dividends over what is held, the special one left out of the estimate.
         assert_eq!(vti.dividend, Some((85.0 + 80.0 + 80.0 + 75.0) / 100.0));
         assert_eq!(vti.pay_months, vec![2, 5, 8, 11]);
+        // A fund kept under its symbol and the account's name, paid by a shortened word for a dividend.
+        let fund = read(
+            "Date,Action,Symbol,Description,Quantity,Price,Fees & Comm,Amount\n\
+11/16/2026,Qual Div Reinvest,MMFXX,SOME TREASURY MONEY FUND,,,,$41.10\n\
+11/16/2026,Reinvest Shares,MMFXX,SOME TREASURY MONEY FUND,41.1,$1.00,,-$41.10\n"
+                .as_bytes(),
+        );
+        let funds = view(serde_json::json!([
+            {"id": "m1", "key": "MMFXX (Trust)", "name": "", "reviewed": null, "asset_type": "Cash", "distributions": [],
+             "lots": [{"id": "l1", "quantity": 5000.0, "purchase_date": null, "cost_basis": 5000.0, "account": "Trust"}]},
+        ]));
+        let read_fund = merge(
+            &funds,
+            "Trust",
+            None,
+            &[ImportActivity {
+                mapping: suggest(&fund),
+                table: fund,
+            }],
+            &[],
+        );
+        let paid_fund = income(&funds, "Trust", &read_fund);
+        assert_eq!(
+            (
+                paid_fund.holdings.len(),
+                paid_fund.holdings[0].added,
+                paid_fund.left_out
+            ),
+            (1, 1, 0)
+        );
+
         // Importing again adds nothing.
         let mut after = holds.clone();
         after.holdings[0].distributions = vti.payments.clone();
