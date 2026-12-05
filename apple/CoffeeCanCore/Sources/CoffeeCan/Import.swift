@@ -430,6 +430,17 @@ struct ImportView: View {
                         }
                     }
                 }
+                if let doubt = dateDoubt {
+                    // Before anything is read by a guess: which is the month.
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("The dates in this file can be read two ways. \(doubt) is")
+                            .font(.ui(size: 14, weight: .medium)).foregroundStyle(Ink.text)
+                        HStack(spacing: 5) {
+                            Chip(title: Self.spelled(doubt, dayFirst: false), selected: false) { settleDates(dayFirst: false) }
+                            Chip(title: Self.spelled(doubt, dayFirst: true), selected: false) { settleDates(dayFirst: true) }
+                        }
+                    }
+                }
                 let found = reading(table, mapping)
                 ForEach(found.problems, id: \.self) { text in
                     Text(text).font(.body13).foregroundStyle(Ink.alert)
@@ -497,7 +508,7 @@ struct ImportView: View {
                     Button("Back") { stage = .file }.buttonStyle(QuietButtonStyle())
                     Button("Next: what would change") { review(found) }
                         .buttonStyle(PrimaryButtonStyle())
-                        .disabled(!found.problems.isEmpty || Dates.parse(statement) == nil)
+                        .disabled(!found.problems.isEmpty || Dates.parse(statement) == nil || dateDoubt != nil)
                 }
             }
         }
@@ -867,7 +878,7 @@ struct ImportView: View {
     /// A date from the file's column of purchase dates that could be either way round, when no date there settles
     /// it. `nil` when one does, or when the dates are not written as figures with a mark between.
     static func doubtfulDate(_ table: ImportTable, _ mapping: ImportMapping) -> String? {
-        guard let column = mapping.columns.first(where: { $0.field == .purchaseDate }).map({ Int($0.column) }) else { return nil }
+        guard let column = mapping.columns.first(where: { $0.field == .purchaseDate || $0.field == .date }).map({ Int($0.column) }) else { return nil }
         let first = mapping.header.map { Int($0) + 1 } ?? 0
         var sample: String?
         for row in table.rows.dropFirst(first) where column < row.count {
@@ -877,6 +888,28 @@ struct ImportView: View {
             if a != b, sample == nil { sample = row[column] }
         }
         return sample
+    }
+
+    /// A date of the files on the columns screen that reads two ways with nothing said yet of which: in the table
+    /// shown, or in a table of transactions read beside it (Isaac, 2026-12-05: asked, as for lot details, not
+    /// guessed: a lot of 1/2/2025 had come in as the first of February).
+    private var dateDoubt: String? {
+        guard let table, let mapping else { return nil }
+        if mapping.dayFirst == nil, let doubt = Self.doubtfulDate(table, mapping) { return doubt }
+        for other in otherActivity where other.mapping.dayFirst == nil {
+            if let doubt = Self.doubtfulDate(other.table, other.mapping) { return doubt }
+        }
+        return nil
+    }
+
+    /// The answer, for every table of the import whose dates were in doubt.
+    private func settleDates(dayFirst: Bool) {
+        if mapping?.dayFirst == nil { mapping?.dayFirst = dayFirst }
+        for index in otherActivity.indices where otherActivity[index].mapping.dayFirst == nil {
+            otherActivity[index].mapping.dayFirst = dayFirst
+        }
+        saidDayFirst = dayFirst
+        remembered = false
     }
 
     /// A doubtful date written out the one way or the other: "9 May 2025".

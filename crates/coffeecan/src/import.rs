@@ -411,22 +411,39 @@ pub fn date(text: &str, day_first: Option<bool>) -> Option<i64> {
 /// has a second one over twelve, `None` if none settles it or the cells are
 /// not of that kind.
 pub fn day_first(cells: &[&str]) -> Option<bool> {
-    let mut answer = None;
+    let (mut day, mut month) = (false, false);
     for cell in cells {
-        let parts: Vec<i64> = cell
-            .split(['/', '-', '.'])
-            .take(2)
-            .filter_map(|p| p.trim().parse().ok())
-            .collect();
-        if let [x, y] = parts[..] {
-            if x > 12 && y <= 12 {
-                answer = Some(true);
-            } else if y > 12 && x <= 12 {
-                answer = Some(false);
-            }
+        // Only what is written as a date: three figures with marks between,
+        // the last a year. A price or a quantity (18.00, 25.5) is no date,
+        // and was once taken for one, which turned 1/2/2025 into February.
+        let first = cell.split_whitespace().next().unwrap_or("");
+        let parts: Vec<&str> = first.split(['/', '-', '.']).collect();
+        let [a, b, c] = parts[..] else { continue };
+        let digits = |p: &str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit());
+        if !digits(a) || !digits(b) || !digits(c) || a.len() > 2 || b.len() > 2 {
+            continue;
+        }
+        if c.len() != 4 && c.len() != 2 {
+            continue;
+        }
+        let (Ok(x), Ok(y)) = (a.parse::<i64>(), b.parse::<i64>()) else {
+            continue;
+        };
+        if x == 0 || y == 0 || x > 31 || y > 31 {
+            continue;
+        }
+        if x > 12 && y <= 12 {
+            day = true;
+        } else if y > 12 && x <= 12 {
+            month = true;
         }
     }
-    answer
+    // Dates that say both are no answer.
+    match (day, month) {
+        (true, false) => Some(true),
+        (false, true) => Some(false),
+        _ => None,
+    }
 }
 
 // MARK: Which column is what
@@ -869,7 +886,9 @@ pub fn suggest_as(table: &ImportTable, said: Option<ImportKind>) -> ImportMappin
         && is(&activity, ImportField::Quantity)
         && (is(&activity, ImportField::Action)
             || ((is(&activity, ImportField::Price) || is(&activity, ImportField::Amount))
-                && !is(&holdings, ImportField::Value)))
+                && !is(&holdings, ImportField::Value)
+                // A day each lot was bought is a list of lots, not of trades.
+                && !is(&holdings, ImportField::PurchaseDate)))
     {
         ImportKind::Activity
     } else {
@@ -5015,6 +5034,29 @@ Account Number,Trade Date,Process Date,Transaction Type,Transaction Description,
                     Some(999.9)
                 ),
             ]
+        );
+
+        // Which of a date's figures is the month is told by dates alone: a price of 18.00 or a
+        // quantity of 25.5 says nothing (they once made 1/2/2025 the first of February).
+        assert_eq!(day_first(&["1/2/2025", "18.00", "25.5", "150.5000"]), None);
+        assert_eq!(
+            day_first(&["1/2/2025", "3/14/2025 as of 3/13/2025"]),
+            Some(false)
+        );
+        assert_eq!(day_first(&["1/2/2025", "14.03.2025"]), Some(true));
+        assert_eq!(day_first(&["13/2/2025", "2/13/2025"]), None);
+        let unsure = read(
+            "Symbol,Quantity,Price,Date Acquired,Cost Basis\nVTI,25.5,18.00,1/2/2025,459.00\n"
+                .as_bytes(),
+        );
+        assert_eq!(unsure.day_first, None);
+        // And a list of lots with the day each was acquired is holdings, not transactions.
+        assert_eq!(suggest(&unsure).kind, ImportKind::Holdings);
+        // With nothing to tell by, the date is not guessed.
+        assert_eq!(date("1/2/2025", None), None);
+        assert_eq!(
+            date("1/2/2025", Some(false)).map(dates::iso).as_deref(),
+            Some("2025-01-02")
         );
 
         // A file given as transactions is read as transactions, whatever its headings.
