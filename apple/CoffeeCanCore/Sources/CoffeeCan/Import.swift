@@ -2019,7 +2019,12 @@ struct ImportView: View {
                 }
                 .padding(.top, 10)
             }
-            Button("Done", action: close).buttonStyle(PrimaryButtonStyle())
+            // Another account's files, or more of this one's, without going back through the top bar (Isaac,
+            // 2026-12-05). The first screen comes up with this account picked, to be changed there.
+            HStack(spacing: 14) {
+                Button("Done", action: close).buttonStyle(PrimaryButtonStyle())
+                Button("Import more files") { again(lots: false) }.buttonStyle(QuietButtonStyle(tint: Ink.text))
+            }
         }
     }
 
