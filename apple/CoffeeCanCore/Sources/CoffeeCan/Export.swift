@@ -162,21 +162,21 @@ struct ExportSettings: View {
     }
 }
 
-/// The tables as pages of a PDF: each starts a page, its headings stand at the top of every page it runs to, and
-/// the columns are as wide as what is in them, made narrower together where the page is not wide enough.
+/// The tables as pages of a PDF. A table that fits an upright page stands on one; one whose columns are tight
+/// lies on its side (Isaac, 2026-12-05). Words run on to more lines, in a cell and in a heading, so nothing is cut
+/// short; figures keep to one line. A table's headings stand at the top of every page it runs to.
 enum ExportPages {
     static func pdf(_ tables: [ExportTable], heading: String, narrowed: String) -> Data {
         let paper = NSPrintInfo.shared.paperSize
-        // On its side: these tables are wide.
-        let page = CGRect(x: 0, y: 0, width: max(paper.width, paper.height), height: min(paper.width, paper.height))
+        let short = min(paper.width, paper.height), long = max(paper.width, paper.height)
         let margin: CGFloat = 36
+        let gap: CGFloat = 8
         let data = NSMutableData()
-        var box = page
+        var box = CGRect(x: 0, y: 0, width: short, height: long)
         guard let consumer = CGDataConsumer(data: data as CFMutableData),
               let context = CGContext(consumer: consumer, mediaBox: &box, nil) else { return Data() }
         let plain = NSFont.systemFont(ofSize: 8)
         let bold = NSFont.systemFont(ofSize: 8, weight: .semibold)
-        let line: CGFloat = 14
         // Money to the cent; a quantity or a price with what decimals it has, to four.
         let money = NumberFormatter()
         money.numberStyle = .decimal
@@ -193,85 +193,120 @@ enum ExportPages {
             }
         }
         let wide: (String, NSFont) -> CGFloat = { text, font in
-            (text as NSString).size(withAttributes: [.font: font]).width
+            ceil((text as NSString).size(withAttributes: [.font: font]).width)
+        }
+        // The widest single word: a column is never narrower, so that no word is broken or cut.
+        let widestWord: (String, NSFont) -> CGFloat = { text, font in
+            text.split(whereSeparator: { $0 == " " || $0 == "\n" }).map { wide(String($0), font) }.max() ?? 0
+        }
+        let attributes: (NSFont, NSColor, Bool) -> [NSAttributedString.Key: Any] = { font, colour, toRight in
+            let style = NSMutableParagraphStyle()
+            style.lineBreakMode = .byWordWrapping
+            style.alignment = toRight ? .right : .left
+            return [.font: font, .foregroundColor: colour, .paragraphStyle: style]
+        }
+        let tall: (String, CGFloat, NSFont) -> CGFloat = { text, width, font in
+            guard !text.isEmpty else { return 0 }
+            let size = (text as NSString).boundingRect(with: CGSize(width: width, height: 10_000), options: [.usesLineFragmentOrigin],
+                                                       attributes: attributes(font, .black, false)).size
+            return ceil(size.height)
         }
         var number = 0
         let day = Date().formatted(.dateTime.day().month(.abbreviated).year())
 
         for table in tables {
-            // As wide as its widest cell, to a limit; all made narrower together if the page asks.
-            var widths = table.headings.map { wide($0, bold) + 10 }
-            for row in table.rows {
-                for (at, cell) in row.enumerated() where at < widths.count {
-                    widths[at] = min(190, max(widths[at], wide(words(cell, table.headings[at]), plain) + 10))
-                }
-            }
-            let room = page.width - 2 * margin
-            let right = table.headings.indices.map { at in
+            let count = table.headings.count
+            let right = (0..<count).map { at in
                 table.rows.contains { row in
                     if at < row.count, case .number = row[at] { return true }
                     return false
                 }
             }
-            // Too wide for the page: the columns of words give way, the figures stay whole.
-            let all = widths.reduce(0, +)
-            if all > room {
-                let figuresWide = widths.indices.filter { right[$0] }.map { widths[$0] }.reduce(0, +)
-                let wordsWide = all - figuresWide
-                let share = wordsWide > 0 ? max(0.25, (room - figuresWide) / wordsWide) : 1
-                widths = widths.indices.map { right[$0] ? widths[$0] : widths[$0] * share }
-                let now = widths.reduce(0, +)
-                if now > room { widths = widths.map { $0 * room / now } }
+            let cells: [[String]] = table.rows.map { row in (0..<count).map { $0 < row.count ? words(row[$0], table.headings[$0]) : "" } }
+            // What each column would like: its widest cell or heading on one line, to a limit for words.
+            var natural = table.headings.map { wide($0, bold) }
+            var least = table.headings.map { widestWord($0, bold) }
+            for row in cells {
+                for at in 0..<count {
+                    natural[at] = max(natural[at], wide(row[at], plain))
+                    least[at] = max(least[at], right[at] ? wide(row[at], plain) : min(widestWord(row[at], plain), 120))
+                }
+            }
+            natural = natural.indices.map { right[$0] ? natural[$0] : min(natural[$0], 200) }
+            let gaps = gap * CGFloat(max(0, count - 1))
+            // Upright if it fits as it likes; on its side when the columns are tight.
+            let sideways = natural.reduce(0, +) + gaps > short - 2 * margin
+            let page = CGRect(x: 0, y: 0, width: sideways ? long : short, height: sideways ? short : long)
+            let room = page.width - 2 * margin
+            var widths = natural
+            let over = widths.reduce(0, +) + gaps - room
+            if over > 0 {
+                // The columns of words give way, each down to its longest word; figures stay whole.
+                let give = widths.indices.map { right[$0] ? 0 : max(0, widths[$0] - least[$0]) }
+                let all = give.reduce(0, +)
+                if all > 0 {
+                    let share = min(1, over / all)
+                    widths = widths.indices.map { widths[$0] - give[$0] * share }
+                }
+                // Still too wide (very many columns): everything narrower together, as a last resort.
+                let now = widths.reduce(0, +) + gaps
+                if now > room { widths = widths.map { $0 * (room - gaps) / (now - gaps) } }
             }
 
             var index = 0
             repeat {
                 number += 1
-                context.beginPDFPage(nil)
-                let graphics = NSGraphicsContext(cgContext: context, flipped: false)
+                var media = page
+                let info = [kCGPDFContextMediaBox as String: Data(bytes: &media, count: MemoryLayout<CGRect>.size)] as CFDictionary
+                context.beginPDFPage(info)
                 NSGraphicsContext.saveGraphicsState()
-                NSGraphicsContext.current = graphics
+                NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
                 var y = page.height - margin
+                // Draws text in a box whose top is at `y`, and says how tall it came out.
                 let draw: (String, CGFloat, CGFloat, NSFont, NSColor, Bool) -> Void = { text, x, width, font, colour, toRight in
-                    let style = NSMutableParagraphStyle()
-                    style.lineBreakMode = .byTruncatingTail
-                    style.alignment = toRight ? .right : .left
-                    (text as NSString).draw(in: CGRect(x: x, y: y - 11, width: width - 8, height: 12),
-                                            withAttributes: [.font: font, .foregroundColor: colour, .paragraphStyle: style])
+                    let height = max(tall(text, width, font), 10)
+                    (text as NSString).draw(with: CGRect(x: x, y: y - height, width: width, height: height),
+                                            options: [.usesLineFragmentOrigin], attributes: attributes(font, colour, toRight))
                 }
-                draw("\(heading)  ·  \(table.title)" + (narrowed.isEmpty ? "" : "  ·  \(narrowed)"), margin, room * 0.75,
-                     NSFont.systemFont(ofSize: 11, weight: .semibold), .black, false)
-                draw(day, margin + room * 0.75, room * 0.25 + 8, NSFont.systemFont(ofSize: 9), .darkGray, true)
-                y -= 24
+                let title = "\(heading)  ·  \(table.title)" + (narrowed.isEmpty ? "" : "  ·  \(narrowed)")
+                let titleFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
+                draw(title, margin, room - 90, titleFont, .black, false)
+                draw(day, margin + room - 90, 90, NSFont.systemFont(ofSize: 9), .darkGray, true)
+                y -= max(tall(title, room - 90, titleFont), 14) + 10
+                // The headings, on as many lines as they need.
+                let headTall = (0..<count).map { tall(table.headings[$0], widths[$0], bold) }.max() ?? 10
                 var x = margin
-                for (at, name) in table.headings.enumerated() {
-                    draw(name, x, widths[at], bold, .black, right[at])
-                    x += widths[at]
+                for at in 0..<count {
+                    draw(table.headings[at], x, widths[at], bold, .black, right[at])
+                    x += widths[at] + gap
                 }
-                y -= 4
+                y -= headTall + 3
                 context.setStrokeColor(NSColor.gray.cgColor)
                 context.setLineWidth(0.5)
-                context.move(to: CGPoint(x: margin, y: y - 9))
-                context.addLine(to: CGPoint(x: margin + min(room, widths.reduce(0, +)), y: y - 9))
+                context.move(to: CGPoint(x: margin, y: y))
+                context.addLine(to: CGPoint(x: margin + min(room, widths.reduce(0, +) + gaps), y: y))
                 context.strokePath()
-                y -= line
-                while index < table.rows.count, y > margin + line {
+                y -= 5
+                while index < cells.count {
+                    let rowTall = (0..<count).map { tall(cells[index][$0], widths[$0], plain) }.max() ?? 10
+                    // No room left for it on this page: the next one.
+                    if y - max(rowTall, 10) < margin + 14 { break }
                     x = margin
-                    for (at, cell) in table.rows[index].enumerated() where at < widths.count {
-                        draw(words(cell, table.headings[at]), x, widths[at], plain, .black, right[at])
-                        x += widths[at]
+                    for at in 0..<count {
+                        draw(cells[index][at], x, widths[at], plain, .black, right[at])
+                        x += widths[at] + gap
                     }
-                    y -= line
+                    y -= max(rowTall, 10) + 4
                     index += 1
                 }
-                if table.rows.isEmpty {
+                if cells.isEmpty {
                     draw("Nothing to show for this choice.", margin, room, plain, .darkGray, false)
                 }
-                y = margin - 6
-                draw("Page \(number)", margin, room + 8, NSFont.systemFont(ofSize: 8), .gray, true)
+                y = margin - 8
+                draw("Page \(number)", margin, room, NSFont.systemFont(ofSize: 8), .gray, true)
                 NSGraphicsContext.restoreGraphicsState()
                 context.endPDFPage()
-            } while index < table.rows.count
+            } while index < cells.count
         }
         context.closePDF()
         return data as Data
