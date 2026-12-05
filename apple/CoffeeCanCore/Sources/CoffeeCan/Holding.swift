@@ -589,6 +589,59 @@ struct HoldingPage: View {
         static let rate: CGFloat = 80
     }
 
+    /// What the lots are ordered by, once a heading is clicked (Isaac, 2026-12-05); until then, as the
+    /// spreadsheet has them.
+    private enum LotSort { case date, quantity, cost, value, gain, simple, annual }
+    // COFFEECAN_LOTSORT=value or date presets it in a development run.
+    @State private var lotSort: LotSort? = ["value": LotSort.value, "date": .date][ProcessInfo.processInfo.environment["COFFEECAN_LOTSORT"] ?? ""]
+    @State private var lotAscending = false
+
+    /// A heading of the lots' table: a click orders by it, another turns the order round.
+    private func lotHead(_ title: String, _ column: LotSort, width: CGFloat?) -> some View {
+        Button {
+            if lotSort == column { lotAscending.toggle() } else { lotSort = column; lotAscending = column == .date }
+        } label: {
+            HStack(spacing: 3) {
+                if lotSort == column {
+                    Image(systemName: lotAscending ? "arrow.up" : "arrow.down")
+                        .font(.ui(size: 8, weight: .bold)).foregroundStyle(Ink.muted)
+                }
+                Eyebrow(title)
+            }
+            .frame(width: width, alignment: width == nil ? .leading : .trailing)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(column == .date ? "Sort by the day it was bought" : "Sort by \(title.lowercased())")
+    }
+
+    /// The lots in the order asked for. One without the figure comes last, whichever way round.
+    private func orderedLots(_ row: PerformanceRow?) -> [LotView] {
+        guard let lotSort else { return holding.lots }
+        func figure(_ lot: LotView) -> Double? {
+            let measured = row?.lots.first { $0.lotId == lot.id }
+            let measure = lot.fee ? nil : measured?.measure
+            switch lotSort {
+            case .date: return lot.purchaseDate.flatMap(Dates.parse)?.timeIntervalSince1970
+            case .quantity: return lot.quantity
+            case .cost: return lot.costBasis
+            case .value:
+                if lot.fee { return nil }
+                return measured?.value ?? holding.value.flatMap { holding.quantity != 0 ? $0 * (lot.quantity ?? 0) / holding.quantity : nil }
+            case .gain: return measure?.gain
+            case .simple: return measure?.simplePct
+            case .annual: return measure?.shownAnnual
+            }
+        }
+        return holding.lots.sorted { a, b in
+            switch (figure(a), figure(b)) {
+            case let (x?, y?): return lotAscending ? x < y : x > y
+            case (_?, nil): return true
+            default: return false
+            }
+        }
+    }
+
     private var lotsTitle: String {
         if holding.offPlan != nil { return "Payments made" }
         if holding.commitment != nil { return "Capital calls" }
@@ -604,24 +657,25 @@ struct HoldingPage: View {
     private func lots(_ row: PerformanceRow?) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
-                Eyebrow(lotsTitle)
+                // The first heading orders by the day bought, the others by their figure.
+                lotHead(lotsTitle, .date, width: nil)
                 Spacer()
                 if Device.phone {
-                    Eyebrow(holding.debt ? "Owed" : "Value")
+                    lotHead(holding.debt ? "Owed" : "Value", .value, width: LotColumn.money)
                 } else {
-                if countsUnits { Eyebrow(holding.bond != nil ? "Face" : "Quantity").frame(width: LotColumn.quantity, alignment: .trailing) }
-                Eyebrow(holding.debt ? "Amount" : "Cost").frame(width: LotColumn.money, alignment: .trailing)
-                Eyebrow(holding.debt ? "Owed" : "Value").frame(width: LotColumn.money, alignment: .trailing)
+                if countsUnits { lotHead(holding.bond != nil ? "Face" : "Quantity", .quantity, width: LotColumn.quantity) }
+                lotHead(holding.debt ? "Amount" : "Cost", .cost, width: LotColumn.money)
+                lotHead(holding.debt ? "Owed" : "Value", .value, width: LotColumn.money)
                 if !holding.debt {
-                    Eyebrow("Gain").frame(width: LotColumn.money, alignment: .trailing)
-                    Eyebrow("Return").frame(width: LotColumn.rate, alignment: .trailing)
-                    Eyebrow("A year").frame(width: LotColumn.rate, alignment: .trailing)
+                    lotHead("Gain", .gain, width: LotColumn.money)
+                    lotHead("Return", .simple, width: LotColumn.rate)
+                    lotHead("A year", .annual, width: LotColumn.rate)
                 }
                 }
             }
             .padding(.bottom, 8)
             Hairline()
-            ForEach(holding.lots, id: \.id) { lot in
+            ForEach(orderedLots(row), id: \.id) { lot in
                 let measured = row?.lots.first { $0.lotId == lot.id }
                 // A fee holds nothing: a gain and a return of its own would say nothing.
                 let measure = lot.fee ? nil : measured?.measure
