@@ -1079,7 +1079,9 @@ pub fn add_account(
     Ok(requests)
 }
 
-/// Changes an account. Renaming it renames it on every lot held in it.
+/// Changes an account. Renaming it renames it on every lot held in it, in
+/// the notes of the payments recorded for it, and on the columns kept for
+/// its files.
 pub fn update_account(
     sheet: &Spreadsheet,
     book: &Book,
@@ -1102,6 +1104,44 @@ pub fn update_account(
                     &[Cell::Text(&name)],
                 ));
             }
+        }
+        let was = |text: &str| text.trim().eq_ignore_ascii_case(account.name.trim());
+        // A payment recorded for the account has its name as the note, which
+        // is how Review knows that part of a holding is done: it follows.
+        if let Ok(paid) = the_tab(sheet, tab::DISTRIBUTIONS) {
+            if let Some(column) = paid.column("note") {
+                for row in paid.data_rows() {
+                    if row.cell(column).text().as_deref().is_some_and(was) {
+                        requests.push(layout::set_cells_request(
+                            paid.sheet_id,
+                            row.index,
+                            column,
+                            &[Cell::Text(&name)],
+                        ));
+                    }
+                }
+            }
+        }
+        // The columns kept for the account's files, found again by its name.
+        if book.import_setups.iter().any(|s| was(&s.account)) {
+            let kept: Vec<crate::import::ImportSetup> = book
+                .import_setups
+                .iter()
+                .cloned()
+                .map(|mut setup| {
+                    if was(&setup.account) {
+                        setup.account = name.clone();
+                    }
+                    setup
+                })
+                .collect();
+            let text = serde_json::to_string(&kept)
+                .map_err(|e| Error::Unexpected(format!("the setups could not be written: {e}")))?;
+            requests.extend(set_setting(
+                sheet,
+                crate::import::SETTING,
+                Cell::Text(&text),
+            )?);
         }
     }
     if let Some(owner) = &patch.owner {
@@ -2379,7 +2419,29 @@ mod tests {
             tax_treatment: Some("Tax-free".into()),
             ..Default::default()
         };
-        let written = writes(&update_account(&sheet, &book, &id, &patch).unwrap());
+        // The columns kept for its files follow the name; another account's are as they were.
+        let table = crate::import::read(b"Symbol,Quantity,Market Value\nAAPL,10,1500\n");
+        for account in ["schwab ..123", "Elsewhere"] {
+            book.import_setups.push(crate::import::ImportSetup {
+                account: account.into(),
+                mapping: crate::import::suggest(&table),
+            });
+        }
+        let requests = update_account(&sheet, &book, &id, &patch).unwrap();
+        let kept: Vec<String> = requests
+            .iter()
+            .filter_map(|r| {
+                r["updateCells"]["rows"][0]["values"][0]["userEnteredValue"]["stringValue"].as_str()
+            })
+            .filter(|text| text.starts_with('['))
+            .flat_map(crate::import::setups_from)
+            .map(|s| s.account)
+            .collect();
+        assert_eq!(
+            kept,
+            vec!["Schwab Trust".to_string(), "Elsewhere".to_string()]
+        );
+        let written = writes(&requests);
         assert!(written.contains(&(accounts_sheet, 1, 1, json!({"stringValue": "Schwab Trust"}))));
         assert!(written.contains(&(accounts_sheet, 1, 3, json!({"stringValue": "Tax-free"}))));
         assert_eq!(
