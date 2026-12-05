@@ -1528,11 +1528,19 @@ struct ImportView: View {
                                         presets[Self.key(rowOfFile)] = kind
                                         choosingKind = nil
                                         // Followed by its symbol, and Google not yet asked about it: asked now.
-                                        if kind == .market, answered[rowOfFile.symbol] == nil { ask(rowOfFile.symbol) }
+                                        if kind == .market, !rowOfFile.symbol.isEmpty, answered[rowOfFile.symbol] == nil { ask(rowOfFile.symbol) }
                                     }
                                 }
                             }
-                            // Free text, as in the editor: whatever the user calls this kind of asset.
+                            // What it is: the asset types in use and the common ones, to pick with a click (Isaac,
+                            // 2026-12-05: stocks, bonds, gold and the rest beside the plain values), or free text.
+                            Flow(spacing: 5) {
+                                ForEach(assetTypeChoices, id: \.self) { type in
+                                    Chip(title: type, selected: (assetTypes[Self.key(rowOfFile)] ?? "").caseInsensitiveCompare(type) == .orderedSame) {
+                                        assetTypes[Self.key(rowOfFile)] = type
+                                    }
+                                }
+                            }
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
                                 Text("Asset type").font(.ui(size: 12)).foregroundStyle(Ink.muted)
                                 Field(label: "", text: Binding(get: { assetTypes[Self.key(rowOfFile)] ?? "" },
@@ -1550,6 +1558,10 @@ struct ImportView: View {
                 if let rowOfFile, proposal.change != .gone,
                    proposal.change == .add ? (chosen == .bond || chosen == .deposit) : rowOfFile.bond {
                     bondLine(rowOfFile)
+                }
+                if proposal.change == .add, let rowOfFile, rowOfFile.symbol.isEmpty, presets[Self.key(rowOfFile)] == .market {
+                    // To be followed by a symbol the file does not give: asked for here.
+                    symbolFix(rowOfFile)
                 }
                 if proposal.change == .add, let rowOfFile, !rowOfFile.symbol.isEmpty {
                     let known = answered[rowOfFile.symbol]
@@ -1580,7 +1592,9 @@ struct ImportView: View {
     private func symbolFix(_ row: FileRow) -> some View {
         let key = Self.key(row)
         return VStack(alignment: .leading, spacing: 6) {
-            Text("Google Finance has no price for \(row.symbol), so it comes in as a plain value at the file's price. If it trades outside the US, Google wants its exchange first, as in LON:VOD.")
+            Text(row.symbol.isEmpty
+                 ? "The file gives no symbol for it. With its symbol on Google Finance its price is followed; until then it comes in as a plain value at the file's price."
+                 : "Google Finance has no price for \(row.symbol), so it comes in as a plain value at the file's price. If it trades outside the US, Google wants its exchange first, as in LON:VOD.")
                 .font(.ui(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Field(label: "", text: Binding(get: { symbolText[key] ?? "" }, set: { symbolText[key] = $0 }),
@@ -1621,7 +1635,8 @@ struct ImportView: View {
             let symbol = found.symbol.isEmpty ? typed : found.symbol
             answered[symbol] = true
             guard var read = base else { return }
-            for index in read.positions.indices where read.positions[index].symbol == row.symbol {
+            // Every row of this holding: by its symbol, or by its name where the file gave no symbol.
+            for index in read.positions.indices where Self.key(read.positions[index]) == key {
                 read.positions[index].symbol = symbol
                 read.positions[index].label = symbol
             }
@@ -1656,7 +1671,8 @@ struct ImportView: View {
         let unknown = answered[row.symbol] == false
         // Followed by a symbol Google has no price for is not possible, whoever asked for it: a plain value, and
         // the row asks for the right symbol.
-        if let said = presets[Self.key(row)] { return said == .market && unknown ? .plain : said }
+        // Nor by no symbol at all: a plain value until one is given.
+        if let said = presets[Self.key(row)] { return said == .market && (unknown || row.symbol.isEmpty) ? .plain : said }
         let read = importPreset(row: row)
         return read == .market && unknown ? .plain : read
     }
@@ -1668,12 +1684,22 @@ struct ImportView: View {
         return typed.isEmpty ? nil : typed
     }
 
+    /// Asset types to pick from: the common ones, and whatever the portfolio already uses.
+    private var assetTypeChoices: [String] {
+        var out = ["Stocks", "Funds", "Bonds", "Crypto", "Gold", "Cash", "Real estate", "Private equity"]
+        for type in view.holdings.map(\.assetType) where !type.isEmpty && !out.contains(where: { $0.caseInsensitiveCompare(type) == .orderedSame }) {
+            out.append(type)
+        }
+        return out
+    }
+
     /// The kinds a row can come in as: every preset the editor has that a file's row can be. Followed by a symbol
     /// only with one; an amount with no quantity is money held or money owed.
     static func kinds(for row: FileRow) -> [ImportPreset] {
         if row.quantity == nil { return [.bank, .debt, .mortgage, .realEstate, .personal, .privateFund] }
-        return (row.symbol.isEmpty ? [] : [ImportPreset.market])
-            + [.plain, .bond, .moneyMarket, .deposit, .bank, .realEstate, .privateFund, .personal, .debt, .mortgage]
+        // Followed by a symbol also where the file gives none (Isaac, 2026-12-05: not only the plain values): the
+        // row then asks for the symbol.
+        return [.market, .plain, .bond, .moneyMarket, .deposit, .bank, .realEstate, .privateFund, .personal, .debt, .mortgage]
     }
 
     /// As the editor names its presets.
