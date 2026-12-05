@@ -30,7 +30,10 @@ def cut(source: pathlib.Path, name: str, width: int, top: int = 0, foot: int = 0
 
 
 mac = STORE / "mac" / "raw"
-cut(mac / "1-overview.png", "mac-overview", 2000)
+# The overview on the home page is its own capture where there is one (media/store/site/mac-overview.png, taken
+# again when the chart got its dates and scale): the store's set stays as it was uploaded.
+own = STORE / "site" / "mac-overview.png"
+cut(own if own.exists() else mac / "1-overview.png", "mac-overview", 2000)
 for shot, name in (("3-holding", "mac-holding"), ("4-performance", "mac-performance"), ("5-income", "mac-income"),
                    ("6-composition", "mac-composition"), ("8-review", "mac-review")):
     cut(mac / f"{shot}.png", name, 1600)
@@ -41,6 +44,10 @@ for shot, name in (("3-holding", "mac-holding"), ("4-performance", "mac-performa
 if (STORE / "site" / "mac-rebalance.png").exists():
     cut(STORE / "site" / "mac-rebalance.png", "mac-rebalance", 1600)
 # Likewise the picture of Settings > Connect an AI assistant: one capture, with the parts of the page above the section left out.
+# A holding's heading and chart, cut by hand from a capture of its page: the picture of "Returns you can trust".
+if (STORE / "site" / "mac-holding-chart.png").exists():
+    cut(STORE / "site" / "mac-holding-chart.png", "mac-holding-chart", 1600)
+
 if (STORE / "site" / "mac-assistant.png").exists():
     cut(STORE / "site" / "mac-assistant.png", "mac-assistant", 1600)
 # And the household's Overview grouped by owner (COFFEECAN_SHOW=byowner on the demonstration profile), beside "Made for households".
