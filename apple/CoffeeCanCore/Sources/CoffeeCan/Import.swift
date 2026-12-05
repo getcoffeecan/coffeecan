@@ -970,16 +970,22 @@ struct ImportView: View {
         let given = mapping?.aliases ?? []
         let names = Array(Set(found.positions.filter { $0.symbol.isEmpty && !$0.name.isEmpty }.map(\.name))).sorted().prefix(12)
         if !names.isEmpty || !given.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                label("Without a symbol")
+            // Nothing to answer: a fund has no symbol and goes by its name (Isaac, 2026-12-05: "that should not
+            // block"). Said in a quiet line, with the field only for whoever asks for it.
+            VStack(alignment: .leading, spacing: 6) {
                 ForEach(Array(names), id: \.self) { name in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(name).font(.ui(size: 13)).foregroundStyle(Ink.text).lineLimit(1)
-                        Field(label: "", text: Binding(get: { aliasText[name] ?? "" }, set: { aliasText[name] = $0 }),
-                              prompt: "Its symbol, if it has one", uppercase: true, onSubmit: { giveSymbol(name) })
-                            .frame(width: 210)
-                        Button("Use") { giveSymbol(name) }.buttonStyle(QuietButtonStyle(tint: Ink.text))
-                            .disabled((aliasText[name] ?? "").trimmingCharacters(in: .whitespaces).isEmpty)
+                        Text("\(name) has no symbol, so it goes by its name.").font(.body13).foregroundStyle(Ink.muted).lineLimit(1)
+                        if aliasText[name] == nil {
+                            Button("Give it a symbol") { aliasText[name] = "" }.buttonStyle(QuietButtonStyle())
+                        } else {
+                            Field(label: "", text: Binding(get: { aliasText[name] ?? "" }, set: { aliasText[name] = $0 }),
+                                  prompt: "Symbol", uppercase: true, onSubmit: { giveSymbol(name) })
+                                .frame(width: 150)
+                            Button("Use") { giveSymbol(name) }.buttonStyle(QuietButtonStyle(tint: Ink.text))
+                                .disabled((aliasText[name] ?? "").trimmingCharacters(in: .whitespaces).isEmpty)
+                            Button("Leave it") { aliasText[name] = nil }.buttonStyle(QuietButtonStyle())
+                        }
                     }
                 }
                 ForEach(given, id: \.from) { alias in
