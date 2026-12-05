@@ -10,7 +10,7 @@ positions (positions.csv): Holdings, headings on line 1, 7 rows under them
 
 what it comes to:
   VTI | VANGUARD TOTAL STOCK MARKET ETF | quantity 10 | cost 2100 | bought - | price 300 | value 3000 | ETFs & Closed End Funds | as Market
-  VGSH | VANGUARD SHORT-TERM TREASURY INDEX FUND ETF SHARES | quantity 10 | cost 560 | bought - | price 58 | value 580 | ETFs & Closed End Funds | as Market
+  VGSH | VANGUARD SHORT-TERM TREASURY INDEX FUND ETF SHARES | quantity 10 | cost 560 | bought - | price 58 | value 580 | ETFs & Closed End Funds | as BondFund
   912828ZZ9 | US TREASUR NT 3.5%06/29UST NOTE DUE 06/30/29 | quantity 50000 | cost 49125 | bought - | price 0.9951 | value 49756.17 | Fixed Income | as Bond | bond, matures 2029-06-30, coupon 3.5
   912797AB1 | US TREASURY BILL | quantity 10000 | cost 9700 | bought - | price 0.98 | value 9800 | Fixed Income | as Bond | bond, matures -, coupon -
   3130ABCD1 | ALLY BANK CD 4.5% DUE 06/30/27 | quantity 5000 | cost 5000 | bought - | price 1 | value 5000 | Fixed Income | as Deposit | bond, matures 2027-06-30, coupon 4.5

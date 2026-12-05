@@ -689,6 +689,13 @@ pub fn import_preset(row: crate::import::FileRow) -> crate::import::ImportPreset
     crate::import::preset_of(&row)
 }
 
+/// Whether a name reads as a fund or an ETF of bonds (for the Add form:
+/// what Google calls a symbol looked up).
+#[uniffi::export]
+pub fn is_bond_fund(name: String) -> bool {
+    crate::import::is_bond_fund(&name)
+}
+
 /// Whether a row of a file can be followed by its symbol.
 #[uniffi::export]
 pub fn import_has_ticker(row: crate::import::FileRow) -> bool {

@@ -5212,6 +5212,9 @@ pub enum ImportPreset {
     Plain,
     /// A bond, a note or a bill: face, a day it matures, a coupon.
     Bond,
+    /// A fund or an ETF of bonds: followed by its symbol like a share, of
+    /// asset type Bonds, with a yield and no day it matures.
+    BondFund,
     /// A money market fund: cash, in units worth one each.
     MoneyMarket,
     /// A bank account: an amount.
@@ -5228,6 +5231,32 @@ pub enum ImportPreset {
     Debt,
     /// Money owed on a property.
     Mortgage,
+}
+
+/// Whether a name (or a name with what a file calls its kind) is a fund or
+/// an ETF of bonds: a word for bonds and a word for a fund, both. A bond by
+/// itself has no word for a fund; a money market fund is looked for before.
+pub fn is_bond_fund(text: &str) -> bool {
+    let text = format!(
+        " {} ",
+        text.to_lowercase().replace(['-', ',', '.', '&'], " ")
+    );
+    let has = |words: &[&str]| words.iter().any(|w| text.contains(w));
+    has(&[
+        " bond",
+        "treasur",
+        " muni ",
+        "municipal",
+        "fixed income",
+        " tips ",
+        "aggregate",
+        "high yield",
+        " gilt",
+        " t bill",
+        "floating rate",
+        " credit ",
+    ]) && has(&[" etf", " fund", " index", " trust ", "portfolio", " ucits"])
+        && !has(&["money market", "money mkt", " mmf", "money fund", "sweep"])
 }
 
 /// The kind a row most likely is, from what the file calls it and how it
@@ -5293,6 +5322,8 @@ pub fn preset_of(row: &FileRow) -> ImportPreset {
         ImportPreset::Deposit
     } else if money && !row.bond {
         ImportPreset::MoneyMarket
+    } else if !row.bond && has_ticker(row) && is_bond_fund(&text) {
+        ImportPreset::BondFund
     } else if row.bond || bond_words {
         ImportPreset::Bond
     } else if has_ticker(row) {
@@ -5390,12 +5421,12 @@ pub fn steps(
             // without a symbol is not followed, one without a quantity is an amount.
             use ImportPreset::*;
             let preset = match preset.unwrap_or_else(|| preset_of(first)) {
-                Market if no_quantity || first.symbol.is_empty() => Plain,
+                Market | BondFund if no_quantity || first.symbol.is_empty() => Plain,
                 // With no quantity it is an amount, whatever it is an amount of.
-                Market | Plain | Bond | MoneyMarket | Deposit if no_quantity => Bank,
+                Market | BondFund | Plain | Bond | MoneyMarket | Deposit if no_quantity => Bank,
                 other => other,
             };
-            let followed = preset == Market;
+            let followed = matches!(preset, Market | BondFund);
             let owed = matches!(preset, Debt | Mortgage);
             // An amount: one unit, worth the lot of it. A debt is always one,
             // and so is anything with no quantity.
@@ -5442,6 +5473,7 @@ pub fn steps(
             let kind = asset_type(&first.asset_type);
             let (asset, subtype) = match preset {
                 ImportPreset::Bond => ("Bonds", String::new()),
+                ImportPreset::BondFund => ("Bonds", "Funds".to_string()),
                 ImportPreset::Deposit => ("Cash", "CDs".to_string()),
                 ImportPreset::MoneyMarket => ("Cash", "Money market".to_string()),
                 ImportPreset::Bank => ("Cash", bank_kind(&first.asset_type).to_string()),
@@ -6858,12 +6890,12 @@ Cash & Cash Investments,--,--,--,\"1,234.56\",Cash and Money Market\n\
         let got = extract(&table, &suggest(&table));
         let kinds: Vec<ImportPreset> = got.positions.iter().map(preset_of).collect();
         use ImportPreset::*;
-        // A Treasury fund is a fund, not a bond; a row with an amount and no quantity is a bank's.
+        // A Treasury fund is a fund of bonds, not a bond; a row with an amount and no quantity is a bank's.
         assert_eq!(
             kinds,
             vec![
                 Market,
-                Market,
+                BondFund,
                 MoneyMarket,
                 Bond,
                 Bond,
@@ -7359,6 +7391,79 @@ Financial Instrument Information,Data,Stocks,ABCl,SOME LONDON COMPANY,2,GB000,AB
         let once = fund("11/20/2026,Cash Dividend,BNDX,SOME BOND ETF,,,,$100.00\n");
         let got = income(&holds, "Trust", &merge(&holds, "Trust", None, &once, &[]));
         assert_eq!(got.holdings[0].dividend, None);
+    }
+
+    #[test]
+    fn a_fund_of_bonds_is_told_from_a_bond_and_from_a_money_market_fund() {
+        for name in [
+            "SOME SHORT-TERM TREASURY INDEX FUND ETF SHARES",
+            "Some Core U.S. Aggregate Bond ETF",
+            "SOME TOTAL BOND MARKET INDEX FUND",
+            "Some TIPS Bond ETF",
+            "Some Municipal Fund",
+            "SOME HIGH YIELD CORPORATE ETF",
+        ] {
+            assert!(is_bond_fund(name), "{name}");
+        }
+        for name in [
+            "US TREASUR NT 3.5%06/29UST NOTE DUE 06/30/29",
+            "US TREASURY BILL",
+            "SOME TREASURY MONEY FUND",
+            "Some Treasury Money Market Fund",
+            "SOME TOTAL STOCK MARKET ETF",
+            "Some Bank Corp",
+        ] {
+            assert!(!is_bond_fund(name), "{name}");
+        }
+        let row = |symbol: &str, name: &str, kind: &str| FileRow {
+            symbol: symbol.into(),
+            label: symbol.into(),
+            name: name.into(),
+            quantity: Some(10.0),
+            price: Some(58.0),
+            value: Some(580.0),
+            asset_type: kind.into(),
+            ..FileRow::default()
+        };
+        let etf = row(
+            "VGSH",
+            "SOME SHORT-TERM TREASURY ETF",
+            "ETFs & Closed End Funds",
+        );
+        assert_eq!(preset_of(&etf), ImportPreset::BondFund);
+        // Its symbol is what it is followed by, and it is a bond fund in the app.
+        let sample = view(serde_json::json!([]));
+        let extract = ImportExtract {
+            positions: vec![etf.clone()],
+            ..ImportExtract::default()
+        };
+        let proposals = reconcile(&sample, "Trust", &extract, Some("2026-12-04"));
+        let made = steps(
+            &sample,
+            "Trust",
+            &extract,
+            &proposals[0],
+            None,
+            None,
+            Some("2026-12-04"),
+        );
+        let ImportStep::AddHolding { holding, .. } = &made[0] else {
+            panic!("no holding added");
+        };
+        assert_eq!(
+            (
+                holding.key.as_str(),
+                holding.asset_type.as_str(),
+                holding.subtype.as_str()
+            ),
+            ("VGSH", "Bonds", "Funds")
+        );
+        assert!(matches!(holding.price, crate::edits::PriceInput::Ticker));
+        // No symbol: nothing to follow, so not this kind.
+        assert_ne!(
+            preset_of(&row("", "SOME BOND INDEX PORTFOLIO", "")),
+            ImportPreset::BondFund
+        );
     }
 
     #[test]

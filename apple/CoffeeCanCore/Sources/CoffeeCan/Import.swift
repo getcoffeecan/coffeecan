@@ -1384,7 +1384,7 @@ struct ImportView: View {
                   extract.positions.indices.contains(Int(at)) else { return nil }
             let row = extract.positions[Int(at)]
             // Only what reads as followed by its symbol: a bond or a money market fund is not Google's to price.
-            return importPreset(row: row) == .market ? (index, row.symbol) : nil
+            return Self.followed(importPreset(row: row)) ? (index, row.symbol) : nil
         }
         // Where the file says which exchange a new holding is listed on, the symbol Google most likely has for it
         // is asked about first; one Google prices takes the place of the file's, as if typed under the row.
@@ -1409,7 +1409,7 @@ struct ImportView: View {
                         read.positions[at].label = known
                     }
                     base = read
-                    presets[known] = .market
+                    presets[known] = Self.followedKind(read.positions.first { $0.symbol == known })
                 }
                 try? await Task.sleep(for: .seconds(Self.pace))
                 guard this == round else { return }
@@ -1609,7 +1609,7 @@ struct ImportView: View {
                                         presets[Self.key(rowOfFile)] = kind
                                         choosingKind = nil
                                         // Followed by its symbol, and Google not yet asked about it: asked now.
-                                        if kind == .market, !rowOfFile.symbol.isEmpty, answered[rowOfFile.symbol] == nil { ask(rowOfFile.symbol) }
+                                        if Self.followed(kind), !rowOfFile.symbol.isEmpty, answered[rowOfFile.symbol] == nil { ask(rowOfFile.symbol) }
                                     }
                                 }
                             }
@@ -1640,15 +1640,15 @@ struct ImportView: View {
                    proposal.change == .add ? (chosen == .bond || chosen == .deposit) : rowOfFile.bond {
                     bondLine(rowOfFile)
                 }
-                if proposal.change == .add, let rowOfFile, rowOfFile.symbol.isEmpty, presets[Self.key(rowOfFile)] == .market {
+                if proposal.change == .add, let rowOfFile, rowOfFile.symbol.isEmpty, Self.followed(presets[Self.key(rowOfFile)]) {
                     // To be followed by a symbol the file does not give: asked for here.
                     symbolFix(rowOfFile)
                 }
                 if proposal.change == .add, let rowOfFile, !rowOfFile.symbol.isEmpty {
                     let known = answered[rowOfFile.symbol]
-                    if chosen == .market, known == nil, asking > 0 {
+                    if Self.followed(chosen), known == nil, asking > 0 {
                         Text("Asking Google whether it has a price for this").font(.ui(size: 12)).foregroundStyle(Ink.faint)
-                    } else if known == false, chosen == .plain || presets[Self.key(rowOfFile)] == .market {
+                    } else if known == false, chosen == .plain || Self.followed(presets[Self.key(rowOfFile)]) {
                         // Not Google's symbol for it: the user may know the right one (Isaac, 2026-12-05).
                         symbolFix(rowOfFile)
                     }
@@ -1722,7 +1722,7 @@ struct ImportView: View {
                 read.positions[index].label = symbol
             }
             base = read
-            presets[symbol] = .market
+            presets[symbol] = Self.followedKind(read.positions.first { $0.symbol == symbol })
             if let typedType = assetTypes[key] { assetTypes[symbol] = typedType }
             symbolText[key] = nil
             settleChanges()
@@ -1753,9 +1753,9 @@ struct ImportView: View {
         // Followed by a symbol Google has no price for is not possible, whoever asked for it: a plain value, and
         // the row asks for the right symbol.
         // Nor by no symbol at all: a plain value until one is given.
-        if let said = presets[Self.key(row)] { return said == .market && (unknown || row.symbol.isEmpty) ? .plain : said }
+        if let said = presets[Self.key(row)] { return Self.followed(said) && (unknown || row.symbol.isEmpty) ? .plain : said }
         let read = importPreset(row: row)
-        return read == .market && unknown ? .plain : read
+        return Self.followed(read) && unknown ? .plain : read
     }
 
     /// The asset type typed for a proposal's new holding, if any.
@@ -1780,13 +1780,22 @@ struct ImportView: View {
         if row.quantity == nil { return [.bank, .debt, .mortgage, .realEstate, .personal, .privateFund] }
         // Followed by a symbol also where the file gives none (Isaac, 2026-12-05: not only the plain values): the
         // row then asks for the symbol.
-        return [.market, .plain, .bond, .moneyMarket, .deposit, .bank, .realEstate, .privateFund, .personal, .debt, .mortgage]
+        return [.market, .bondFund, .plain, .bond, .moneyMarket, .deposit, .bank, .realEstate, .privateFund, .personal, .debt, .mortgage]
     }
 
     /// As the editor names its presets.
+    /// The kinds whose price is Google's, by the symbol: a share, or a fund of bonds (Isaac, 2026-12-06).
+    static func followed(_ preset: ImportPreset?) -> Bool { preset == .market || preset == .bondFund }
+
+    /// What a row is followed as once its symbol is known to Google: a fund of bonds stays one.
+    static func followedKind(_ row: FileRow?) -> ImportPreset {
+        row.map { importPreset(row: $0) } == .bondFund ? .bondFund : .market
+    }
+
     static func name(_ preset: ImportPreset) -> String {
         switch preset {
         case .market: "Market price, by its symbol"
+        case .bondFund: "Bond fund or ETF, by its symbol"
         case .plain: "Plain value"
         case .bond: "Bond or bill"
         case .moneyMarket: "Money market fund"

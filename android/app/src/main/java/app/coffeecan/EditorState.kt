@@ -929,7 +929,15 @@ class EditorState(private val model: AppModel, target: HoldingView?) {
             val result = model.checkSymbol(asked)
             // The answer is dropped if the field changed while Google was asked.
             if (asked.equals(symbol, ignoreCase = true)) {
-                if (result.status == SymbolStatus.PRICED || result.status == SymbolStatus.KNOWN_BUT_UNPRICED) symbol = result.symbol
+                if (result.status == SymbolStatus.PRICED || result.status == SymbolStatus.KNOWN_BUT_UNPRICED) {
+                    symbol = result.symbol
+                    // What Google calls it says it is a fund of bonds: it starts as one.
+                    val known = result.name
+                    if (existing == null && assetType.isEmpty() && known != null && uniffi.coffeecan.isBondFund(known)) {
+                        assetType = "Bonds"
+                        if (subtype.isEmpty()) subtype = "Funds"
+                    }
+                }
                 check = result
             }
         } catch (error: Exception) {

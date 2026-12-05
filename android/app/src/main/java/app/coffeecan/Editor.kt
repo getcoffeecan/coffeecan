@@ -173,6 +173,15 @@ private fun PriceSection(s: EditorState, lookUp: () -> Unit) {
                     QuietButton(if (s.checking) "Checking" else "Look up", strong = true) { if (!s.checking && s.symbol.isNotBlank()) lookUp() }
                 }
                 AlreadyHeld(s, s.symbol)
+                // A fund or an ETF of bonds: followed by its symbol, of asset type Bonds, with a yield under Income.
+                if (s.existing == null) {
+                    val on = s.assetType == "Bonds" && s.subtype == "Funds"
+                    Chips {
+                        Chip("Bond fund or ETF", on) {
+                            if (on) { s.assetType = ""; s.subtype = "" } else { s.assetType = "Bonds"; s.subtype = "Funds" }
+                        }
+                    }
+                }
                 val check = s.check
                 if (check != null) {
                     CheckResult(check)
