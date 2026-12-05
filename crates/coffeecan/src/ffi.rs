@@ -564,6 +564,25 @@ pub fn import_income(
     crate::import::income(&view, &account, &extract)
 }
 
+/// The words a table of transactions uses, with what each is taken for.
+#[uniffi::export]
+pub fn import_actions(
+    table: crate::import::ImportTable,
+    mapping: crate::import::ImportMapping,
+) -> Vec<crate::import::ActionFound> {
+    crate::import::actions(&table, &mapping)
+}
+
+/// A reading with the quantity of one holding set by the user.
+#[uniffi::export]
+pub fn import_held_now(
+    extract: crate::import::ImportExtract,
+    key: String,
+    quantity: f64,
+) -> crate::import::ImportExtract {
+    crate::import::held_now(&extract, &key, quantity)
+}
+
 /// The kind of holding a row of a file most likely is.
 #[uniffi::export]
 pub fn import_preset(row: crate::import::FileRow) -> crate::import::ImportPreset {

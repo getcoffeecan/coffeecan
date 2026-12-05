@@ -663,9 +663,194 @@ pub struct ImportMapping {
     #[serde(default)]
     #[cfg_attr(feature = "ffi", uniffi(default = None))]
     pub subject: Option<String>,
+    /// What the user has said a transaction's word means, where the app did
+    /// not know it or had it wrong. Kept with the setup.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default = []))]
+    pub actions: Vec<ActionSaid>,
+    /// The symbol the user has given for something the file names another
+    /// way, or not by a symbol at all. Kept with the setup.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default = []))]
+    pub aliases: Vec<Alias>,
+}
+
+/// What a row of transactions did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+pub enum ImportAction {
+    Buy,
+    Sell,
+    /// Shares in with no money for them: a transfer, an exchange into this.
+    MovedIn,
+    MovedOut,
+    /// A dividend, interest: money paid by the holding.
+    Income,
+    /// Nothing the app keeps.
+    Ignore,
+}
+
+/// One word of a file's transactions and what the user says it means.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct ActionSaid {
+    /// As `action_word` writes it.
+    pub word: String,
+    pub means: ImportAction,
+}
+
+/// What a file calls something, and the symbol it is to go by.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct Alias {
+    /// The file's symbol or name for it, as `normalize_key` writes it.
+    pub from: String,
+    pub to: String,
+}
+
+/// A transaction's word for what it did, as it is known by: in small
+/// letters, without the numbers some files put before it ("1234
+/// Contribution ACH" and "5678 Contribution ACH" are one word).
+pub fn action_word(text: &str) -> String {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty() && !w.bytes().all(|b| b.is_ascii_digit()))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// What the app takes a transaction's word for, by the words in it. `None`
+/// where it knows none of them. Shares moved are `MovedIn` here whichever
+/// way: the row's quantity, or the word Out, says which.
+fn reads_as(action: &str) -> Option<ImportAction> {
+    let action = action.to_lowercase();
+    let says = |words: &[&str]| words.iter().any(|w| action.contains(w));
+    let word = |wanted: &[&str]| {
+        action
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|w| wanted.contains(&w))
+    };
+    if says(&["sell", "sold", "sale", "redeem", "redemption", "withdrawal"]) {
+        Some(ImportAction::Sell)
+    } else if says(&[
+        "buy",
+        "bought",
+        "purchase",
+        "reinvest",
+        "acquire",
+        "contribution",
+    ]) {
+        Some(ImportAction::Buy)
+    } else if says(&[
+        "journal",
+        "transfer",
+        "name change",
+        "deliver",
+        "receiv",
+        "exchange",
+        "conversion",
+    ]) {
+        Some(ImportAction::MovedIn)
+    } else if says(&[
+        "dividend",
+        "distribution",
+        "interest",
+        "coupon",
+        "cap gain",
+        "capital gain",
+        "tax",
+        "withh",
+    ]) || word(&["div", "divs", "dist"])
+    {
+        Some(ImportAction::Income)
+    } else {
+        None
+    }
+}
+
+/// One of the words a file's transactions use, for the user to be asked
+/// about or to put right.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct ActionFound {
+    /// As `action_word` writes it.
+    pub word: String,
+    /// As the file writes it, the first time.
+    pub shown: String,
+    pub rows: u32,
+    /// What it is taken for: as the user said, else as the app reads it.
+    /// `None` where neither: its rows are left out until it is said.
+    pub means: Option<ImportAction>,
+    /// Whether the user said so.
+    pub said: bool,
+}
+
+/// The words a table of transactions uses on the rows that move shares
+/// (those with a quantity), most rows first. The ones with `means` of
+/// `None` are what the user is asked about.
+pub fn actions(table: &ImportTable, mapping: &ImportMapping) -> Vec<ActionFound> {
+    let (Some(action), Some(quantity)) = (
+        mapping.column(ImportField::Action),
+        mapping.column(ImportField::Quantity),
+    ) else {
+        return Vec::new();
+    };
+    if mapping.kind != ImportKind::Activity {
+        return Vec::new();
+    }
+    let mut out: Vec<ActionFound> = Vec::new();
+    for (_, row) in data_rows(table, mapping.header) {
+        let text = row.get(action).map(|c| c.trim()).unwrap_or("");
+        let moves = row
+            .get(quantity)
+            .and_then(|c| number(c, mapping.decimal_comma))
+            .is_some_and(|q| q != 0.0);
+        let word = action_word(text);
+        if word.is_empty() || !moves {
+            continue;
+        }
+        match out.iter_mut().find(|f| f.word == word) {
+            Some(found) => found.rows += 1,
+            None => {
+                let said = mapping.said(text);
+                out.push(ActionFound {
+                    shown: text.to_string(),
+                    rows: 1,
+                    means: said.or_else(|| reads_as(text)),
+                    said: said.is_some(),
+                    word,
+                })
+            }
+        }
+    }
+    out.sort_by(|a, b| b.rows.cmp(&a.rows));
+    out
 }
 
 impl ImportMapping {
+    /// What the user has said this word of a transaction means.
+    pub fn said(&self, action: &str) -> Option<ImportAction> {
+        let word = action_word(action);
+        self.actions
+            .iter()
+            .find(|a| a.word == word)
+            .map(|a| a.means)
+    }
+
+    /// The symbol the user has given for what the file calls `symbol`, or
+    /// names `name`.
+    pub fn renamed(&self, symbol: &str, name: &str) -> Option<String> {
+        let (symbol, name) = (normalize_key(symbol), normalize_key(name));
+        self.aliases
+            .iter()
+            .find(|a| {
+                let from = normalize_key(&a.from);
+                !from.is_empty() && (from == symbol || from == name)
+            })
+            .map(|a| normalize_key(&a.to))
+            .filter(|to| !to.is_empty())
+    }
+
     pub fn column(&self, field: ImportField) -> Option<usize> {
         self.columns
             .iter()
@@ -908,6 +1093,8 @@ pub fn suggest_as(table: &ImportTable, said: Option<ImportKind>) -> ImportMappin
         currency: None,
         headings: names,
         subject: None,
+        actions: Vec::new(),
+        aliases: Vec::new(),
     };
     // No column says what each row is: the file is one holding's lots, and
     // its title may say whose.
@@ -1213,8 +1400,11 @@ pub fn extract(table: &ImportTable, mapping: &ImportMapping) -> ImportExtract {
                     && mapping.column(ImportField::Name).is_none()
             });
         let said = one.map_or_else(|| cell(row, ImportField::Symbol), str::to_string);
-        let symbol = normalize_key(&said);
         let name = cell(row, ImportField::Name);
+        // The symbol the user gave for it, where the file has another or none.
+        let symbol = mapping
+            .renamed(&said, &name)
+            .unwrap_or_else(|| normalize_key(&said));
         let skip = |reason: &str, out: &mut ImportExtract| {
             out.skipped.push(SkippedRow {
                 line,
@@ -1427,14 +1617,15 @@ pub fn trades(table: &ImportTable, mapping: &ImportMapping) -> (Vec<Trade>, Vec<
         };
         let symbol =
             normalize_key(&one.map_or_else(|| cell(row, ImportField::Symbol), str::to_string));
-        // A fund with no symbol (a college savings plan's portfolio) goes by its name.
-        let symbol = if symbol.is_empty() {
-            Some(normalize_key(&cell(row, ImportField::Name)))
+        // The symbol the user gave for it; else its own; else, for a fund with
+        // none (a college savings plan's portfolio), its name.
+        let symbol = match mapping.renamed(&symbol, &cell(row, ImportField::Name)) {
+            Some(given) => given,
+            None if symbol.is_empty() => Some(normalize_key(&cell(row, ImportField::Name)))
                 .filter(|name| !name.is_empty())
                 .map(|name| format!("{NAMED}{name}"))
-                .unwrap_or_default()
-        } else {
-            symbol
+                .unwrap_or_default(),
+            None => symbol,
         };
         let kind = cell(row, ImportField::AssetType);
         let lower = kind.to_lowercase();
@@ -1452,37 +1643,22 @@ pub fn trades(table: &ImportTable, mapping: &ImportMapping) -> (Vec<Trade>, Vec<
             skip("a total");
             continue;
         }
-        // Bought or sold, by the word for it; without one, by the sign.
+        // Bought, sold or moved: as the user said of the word, else by the
+        // words in it; with no word at all, by the sign of the quantity.
         let action = cell(row, ImportField::Action).to_lowercase();
-        let says = |words: &[&str]| words.iter().any(|w| action.contains(w));
-        let sold = says(&["sell", "sold", "sale", "redeem", "redemption", "withdrawal"]);
-        let bought = says(&[
-            "buy",
-            "bought",
-            "purchase",
-            "reinvest",
-            "acquire",
-            "contribution",
-        ]);
-        // Shares moved in or out with no money for them (a transfer to
-        // another account, shares journaled in, a change of name): which
-        // way is the sign of the quantity.
-        let moved = !sold
-            && !bought
-            && says(&[
-                "journal",
-                "transfer",
-                "name change",
-                "deliver",
-                "receiv",
-                "exchange",
-                "conversion",
-            ]);
+        let said = mapping.said(&action);
+        let means = said.or_else(|| reads_as(&action));
+        let sold = means == Some(ImportAction::Sell);
+        let bought = means == Some(ImportAction::Buy);
+        let moved = matches!(means, Some(ImportAction::MovedIn | ImportAction::MovedOut));
         if !lots && !action.is_empty() && !sold && !bought && !moved {
-            skip(&format!(
-                "not a purchase or a sale ({})",
-                cell(row, ImportField::Action)
-            ));
+            skip(&match means {
+                None => format!("not known what it is ({})", cell(row, ImportField::Action)),
+                Some(_) => format!(
+                    "not a purchase or a sale ({})",
+                    cell(row, ImportField::Action)
+                ),
+            });
             continue;
         }
         let Some(mut quantity) = figure(row, ImportField::Quantity).filter(|q| *q != 0.0) else {
@@ -1498,16 +1674,16 @@ pub fn trades(table: &ImportTable, mapping: &ImportMapping) -> (Vec<Trade>, Vec<
         } else if !lots && bought {
             quantity = quantity.abs();
         } else if !lots && moved {
-            // "Exchange Out", "Transfer In": the word says which way where
-            // the quantity carries no sign.
+            // Which way: as the user said; else "Exchange Out", "Transfer
+            // In" by their word; else the sign the quantity carries.
             let word = |wanted: &str| {
                 action
                     .split(|c: char| !c.is_alphanumeric())
                     .any(|w| w == wanted)
             };
-            if word("out") {
+            if said == Some(ImportAction::MovedOut) || (said.is_none() && word("out")) {
                 quantity = -quantity.abs();
-            } else if word("in") {
+            } else if said == Some(ImportAction::MovedIn) || (said.is_none() && word("in")) {
                 quantity = quantity.abs();
             }
         }
@@ -2569,6 +2745,14 @@ pub fn payments(table: &ImportTable, mapping: &ImportMapping) -> Vec<Paid> {
             continue;
         };
         let symbol = normalize_key(&cell(row, ImportField::Symbol));
+        let symbol = mapping
+            .renamed(&symbol, &cell(row, ImportField::Name))
+            .unwrap_or(symbol);
+        // What the user said of the word comes first: income, or not.
+        let said = mapping.said(&action);
+        if said.is_some_and(|means| means != ImportAction::Income) {
+            continue;
+        }
         if says(&["tax", "withh"]) {
             taxes.push((symbol, day, amount.abs()));
             continue;
@@ -2589,6 +2773,8 @@ pub fn payments(table: &ImportTable, mapping: &ImportMapping) -> Vec<Paid> {
             "Dividend"
         } else if says(&["interest", "coupon"]) {
             "Interest"
+        } else if said == Some(ImportAction::Income) {
+            "Dividend"
         } else {
             continue;
         };
@@ -2799,6 +2985,84 @@ pub fn income(view: &PortfolioView, account: &str, extract: &ImportExtract) -> I
         holdings: found,
         left_out,
     }
+}
+
+/// Sets how much of something is held, where the user knows and the files
+/// do not say (transactions with no positions beside them). `key` is its
+/// symbol, or its name where it has none. More than the rows come to: the
+/// rest is one lot without a day. Fewer: what has no day goes first, then
+/// the oldest lots, as a sale the transactions do not show would have taken
+/// them.
+pub fn held_now(extract: &ImportExtract, key: &str, quantity: f64) -> ImportExtract {
+    let mut out = extract.clone();
+    let of = |row: &FileRow| {
+        let own = if row.symbol.is_empty() {
+            &row.name
+        } else {
+            &row.symbol
+        };
+        normalize_key(own) == normalize_key(key) && row.quantity.is_some()
+    };
+    let places: Vec<usize> = (0..out.positions.len())
+        .filter(|at| of(&out.positions[*at]))
+        .collect();
+    let Some(first) = places.first().copied() else {
+        return out;
+    };
+    let have: f64 = places
+        .iter()
+        .filter_map(|at| out.positions[*at].quantity)
+        .sum();
+    if quantity > have + 1e-9 {
+        let more = quantity - have;
+        match places
+            .iter()
+            .find(|at| out.positions[**at].bought.is_none())
+        {
+            Some(at) => {
+                let row = &mut out.positions[*at];
+                row.quantity = row.quantity.map(|q| q + more);
+                row.cost = None;
+            }
+            None => {
+                let mut row = out.positions[first].clone();
+                row.quantity = Some(more);
+                row.cost = None;
+                row.bought = None;
+                row.value = None;
+                // After the holding's last row, so the lots stay together.
+                let last = places.last().copied().unwrap_or(first);
+                out.positions.insert(last + 1, row);
+            }
+        }
+    } else if quantity < have - 1e-9 {
+        let mut over = have - quantity.max(0.0);
+        // What has no day first, then by day, oldest first.
+        let mut order = places.clone();
+        order.sort_by(|a, b| out.positions[*a].bought.cmp(&out.positions[*b].bought));
+        let mut gone: Vec<usize> = Vec::new();
+        for at in order {
+            if over <= 1e-9 {
+                break;
+            }
+            let row = &mut out.positions[at];
+            let has = row.quantity.unwrap_or(0.0);
+            if has <= over + 1e-9 {
+                over -= has;
+                gone.push(at);
+            } else {
+                let left = has - over;
+                row.cost = row.cost.map(|c| c * left / has);
+                row.quantity = Some(left);
+                over = 0.0;
+            }
+        }
+        gone.sort_unstable();
+        for at in gone.into_iter().rev() {
+            out.positions.remove(at);
+        }
+    }
+    out
 }
 
 // MARK: What would change
@@ -5186,6 +5450,151 @@ Account Number,Trade Date,Process Date,Transaction Type,Transaction Description,
             "{:?}",
             got.notes
         );
+    }
+
+    /// Transactions with a word the app does not know, a fund with no symbol, and nothing said
+    /// of how much is held.
+    const UNKNOWN: &str =
+        "Trade Date,Transaction Type,Investment Name,Share Price,Shares,Net Amount\n\
+03/14/2025,1234 Payroll Deduction,Target Fund,$10.00,100.0000,\"$1,000.00\"\n\
+09/15/2025,5678 Payroll Deduction,Target Fund,$12.50,40.0000,$500.00\n\
+10/20/2025,Fee Recapture,Target Fund,$12.00,2.0000,$24.00\n";
+
+    #[test]
+    fn a_word_the_app_does_not_know_is_asked_about_and_then_kept() {
+        let table = read(UNKNOWN.as_bytes());
+        let mut mapping = suggest_as(&table, Some(ImportKind::Activity));
+        // Two words, the numbers before them left off; neither is known.
+        let found = actions(&table, &mapping);
+        assert_eq!(
+            found
+                .iter()
+                .map(|f| (f.word.as_str(), f.rows, f.means))
+                .collect::<Vec<_>>(),
+            vec![("payroll deduction", 2, None), ("fee recapture", 1, None)]
+        );
+        // Until it is said, their rows are left out, and say why.
+        let (none, skipped) = trades(&table, &mapping);
+        assert!(none.is_empty());
+        assert!(skipped
+            .iter()
+            .all(|s| s.reason.starts_with("not known what it is")));
+        // Said: the one is a purchase, the other shares taken out.
+        mapping.actions = vec![
+            ActionSaid {
+                word: "payroll deduction".into(),
+                means: ImportAction::Buy,
+            },
+            ActionSaid {
+                word: "fee recapture".into(),
+                means: ImportAction::MovedOut,
+            },
+        ];
+        let found = actions(&table, &mapping);
+        assert!(found.iter().all(|f| f.said && f.means.is_some()));
+        let lots = open_lots(&trades(&table, &mapping).0);
+        let held: Vec<_> = lots
+            .values()
+            .next()
+            .unwrap()
+            .iter()
+            .map(|l| l.quantity)
+            .collect();
+        assert_eq!(held, vec![98.0, 40.0]);
+        // What the user says of a word the app thought it knew wins.
+        let known = read(
+            "Date,Action,Symbol,Quantity,Price,Amount\n06/01/2026,Buy,VTI,30,290,8700\n".as_bytes(),
+        );
+        let mut other = suggest(&known);
+        assert_eq!(actions(&known, &other)[0].means, Some(ImportAction::Buy));
+        other.actions = vec![ActionSaid {
+            word: "buy".into(),
+            means: ImportAction::Ignore,
+        }];
+        assert!(trades(&known, &other).0.is_empty());
+        // It is kept with the setup.
+        let kept = setups_from(
+            &serde_json::to_string(&[ImportSetup {
+                account: "Plan".into(),
+                mapping: mapping.clone(),
+            }])
+            .unwrap(),
+        );
+        assert_eq!(kept[0].mapping.actions, mapping.actions);
+    }
+
+    #[test]
+    fn a_symbol_can_be_given_for_what_the_file_only_names() {
+        let table = read(UNKNOWN.as_bytes());
+        let mut mapping = suggest_as(&table, Some(ImportKind::Activity));
+        mapping.actions = vec![ActionSaid {
+            word: "payroll deduction".into(),
+            means: ImportAction::Buy,
+        }];
+        // By its name, with nothing said.
+        let by_name = extract(&table, &mapping);
+        assert!(by_name
+            .positions
+            .iter()
+            .all(|p| p.symbol.is_empty() && p.name == "Target Fund"));
+        // Given a symbol, every row of that name goes by it.
+        mapping.aliases = vec![Alias {
+            from: "target fund".into(),
+            to: "vtivx".into(),
+        }];
+        let by_symbol = extract(&table, &mapping);
+        assert_eq!(by_symbol.positions.len(), 2);
+        assert!(by_symbol.positions.iter().all(|p| p.symbol == "VTIVX"));
+        // A positions file is read the same way.
+        let held = read("Fund Name,Shares,Total Value\nTarget Fund,140,1750\n".as_bytes());
+        let mut how = suggest(&held);
+        how.aliases = mapping.aliases.clone();
+        assert_eq!(extract(&held, &how).positions[0].symbol, "VTIVX");
+    }
+
+    #[test]
+    fn how_much_is_held_can_be_said_where_the_files_do_not() {
+        let table = read(UNKNOWN.as_bytes());
+        let mut mapping = suggest_as(&table, Some(ImportKind::Activity));
+        mapping.actions = vec![ActionSaid {
+            word: "payroll deduction".into(),
+            means: ImportAction::Buy,
+        }];
+        let read_in = extract(&table, &mapping);
+        let lots = |e: &ImportExtract| -> Vec<(Option<String>, f64, Option<f64>)> {
+            e.positions
+                .iter()
+                .map(|p| (p.bought.clone(), p.quantity.unwrap(), p.cost))
+                .collect()
+        };
+        assert_eq!(lots(&read_in).iter().map(|l| l.1).sum::<f64>(), 140.0);
+        // More is held than the transactions bought: the rest is one lot without a day or cost.
+        let more = held_now(&read_in, "Target Fund", 200.0);
+        assert_eq!(
+            lots(&more),
+            vec![
+                (Some("2025-03-14".to_string()), 100.0, Some(1000.0)),
+                (Some("2025-09-15".to_string()), 40.0, Some(500.0)),
+                (None, 60.0, None),
+            ]
+        );
+        // Said again, it is the same lot that grows or shrinks.
+        assert_eq!(
+            lots(&held_now(&more, "Target Fund", 210.0))[2],
+            (None, 70.0, None)
+        );
+        // Fewer: what has no day goes first, then the oldest, part of a lot at its share of the cost.
+        assert_eq!(lots(&held_now(&more, "target fund", 140.0)).len(), 2);
+        assert_eq!(
+            lots(&held_now(&more, "Target Fund", 90.0)),
+            vec![
+                (Some("2025-03-14".to_string()), 50.0, Some(500.0)),
+                (Some("2025-09-15".to_string()), 40.0, Some(500.0)),
+            ]
+        );
+        // The same quantity, or something not in the reading, changes nothing.
+        assert_eq!(held_now(&read_in, "Target Fund", 140.0), read_in);
+        assert_eq!(held_now(&read_in, "Another", 5.0), read_in);
     }
 
     #[test]
