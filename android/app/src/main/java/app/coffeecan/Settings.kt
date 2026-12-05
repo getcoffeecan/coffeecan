@@ -99,7 +99,7 @@ fun SettingsPage(model: AppModel, view: PortfolioView) {
                     Row(Modifier.offset(x = (-10).dp).padding(bottom = 4.dp)) {
                         if (!current) QuietButton("Switch to it", strong = true) { model.open(sheet) }
                         if (current && sheet.url.isNotEmpty()) QuietButton("Open in Google Sheets") { visit(sheet.url) }
-                        if (!current) QuietButton("Remove") { model.removeProfile(sheet) }
+                        if (!current) QuietButton("Hide") { model.removeProfile(sheet) }
                     }
                     Hairline()
                 }
@@ -115,7 +115,7 @@ fun SettingsPage(model: AppModel, view: PortfolioView) {
             }
             if (model.removedProfiles.isNotEmpty()) {
                 val count = model.removedProfiles.size
-                Words("$count profile${if (count == 1) "" else "s"} removed from this app. The spreadsheet${if (count == 1) " is" else "s are"} still in your Drive.")
+                Words("$count profile${if (count == 1) "" else "s"} hidden in this app. The spreadsheet${if (count == 1) " is" else "s are"} still in your Drive.")
                 Aside("Show again", strong = false) { model.restoreRemovedProfiles() }
             }
         }

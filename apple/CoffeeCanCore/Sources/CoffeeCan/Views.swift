@@ -1286,6 +1286,10 @@ struct SettingsView: View {
     let manageAccounts: () -> Void
     @State private var confirmingSignOut = false
     @State private var appearance = Appearance.saved
+    /// The danger zone: the open profile's name as typed, and how the deleting went.
+    @State private var deleteTyped = ""
+    @State private var deleting = false
+    @State private var deleteProblem: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 34) {
@@ -1320,7 +1324,8 @@ struct SettingsView: View {
                                 Button("Open in Google Sheets") { openInBrowser(url) }.buttonStyle(QuietButtonStyle())
                             }
                             if !current {
-                                Button("Remove") { model.removeProfile(sheet) }.buttonStyle(QuietButtonStyle())
+                                // "Hide", not "Remove" (Isaac, 2026-12-06): nothing is removed but a line here.
+                                Button("Hide") { model.removeProfile(sheet) }.buttonStyle(QuietButtonStyle())
                                     .help("Takes it off this list and the menu. The spreadsheet stays in your Google Drive.")
                                 Button("Switch to it") { model.open(sheet) }.buttonStyle(QuietButtonStyle(tint: Ink.text))
                             }
@@ -1343,7 +1348,7 @@ struct SettingsView: View {
                 if !model.removedProfiles.isEmpty {
                     let count = model.removedProfiles.count
                     Row(spacing: 2) {
-                        Text("\(count) profile\(count == 1 ? "" : "s") removed from this app. The spreadsheet\(count == 1 ? " is" : "s are") still in your Drive.")
+                        Text("\(count) profile\(count == 1 ? "" : "s") hidden in this app. The spreadsheet\(count == 1 ? " is" : "s are") still in your Drive.")
                             .font(.ui(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                     } controls: {
                         Button("Show again") { model.restoreRemovedProfiles() }.buttonStyle(QuietButtonStyle())
@@ -1474,6 +1479,36 @@ struct SettingsView: View {
                         .buttonStyle(QuietButtonStyle()).padding(.leading, -10)
                 }
             }
+            }
+            if !model.sample, !model.viewOnly, let sheet = model.spreadsheet {
+                // Deleting a profile for good (Isaac, 2026-12-06): its name typed first, so that it is meant.
+                let name = sheet.name.isEmpty ? "Untitled" : sheet.name
+                part("Danger zone") {
+                    Text("Delete \(name): its spreadsheet, with every holding and all its history, goes to the trash of your Google Drive, for everybody it is shared with too. Google keeps it there for 30 days.")
+                        .font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                    Row {
+                        Field(label: "", text: $deleteTyped, prompt: "Type \(name) to delete it").frame(maxWidth: 300)
+                    } controls: {
+                        Button(deleting ? "Deleting" : "Delete this profile") {
+                            deleting = true
+                            deleteProblem = nil
+                            Task {
+                                do {
+                                    try await model.deleteOpenProfile()
+                                    deleteTyped = ""
+                                } catch {
+                                    deleteProblem = plainWords(error)
+                                }
+                                deleting = false
+                            }
+                        }
+                        .buttonStyle(QuietButtonStyle(tint: Ink.alert))
+                        .disabled(deleting || deleteTyped.trimmingCharacters(in: .whitespaces) != name)
+                    }
+                    if let deleteProblem {
+                        Text(deleteProblem).font(.ui(size: 12)).foregroundStyle(Ink.alert).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
             }
             part("Help") {
                 Text("Found something wrong, or missing something? The support page says where to report a bug, ask for a feature or write to us. It opens in your browser; nothing from your spreadsheet is sent.")

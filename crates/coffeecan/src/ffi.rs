@@ -987,6 +987,11 @@ impl CoffeeCan {
             .into())
     }
 
+    /// Deletes a spreadsheet: into the trash of the user's Google Drive.
+    pub fn delete_spreadsheet(&self, spreadsheet_id: String) -> Result<()> {
+        Ok(self.engine.delete_spreadsheet(&spreadsheet_id)?)
+    }
+
     /// Who the spreadsheet is shared with, and whether the user may change that.
     pub fn sharing(&self, spreadsheet_id: String) -> Result<crate::sharing::Sharing> {
         Ok(self.engine.sharing(&spreadsheet_id)?)

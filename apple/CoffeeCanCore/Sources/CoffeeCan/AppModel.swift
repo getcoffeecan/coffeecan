@@ -134,6 +134,28 @@ final class AppModel: ObservableObject {
         saveProfiles()
     }
 
+    /// Deletes the open profile: its spreadsheet goes to the trash of the user's Google Drive (Isaac, 2026-12-06:
+    /// a danger zone, the name typed first). The next profile opens, or the screen that makes one.
+    func deleteOpenProfile() async throws {
+        guard let sheet = spreadsheet, !sample else { return }
+        // A development run is on the dev sheet, which is not to be thrown away from a screen.
+        if development { throw CoffeeCanError.Other(message: "A development run does not delete its spreadsheet.") }
+        try await call { core, id in try core.deleteSpreadsheet(spreadsheetId: id) }
+        profiles.removeAll { $0.id == sheet.id }
+        removedProfiles.removeAll { $0 == sheet.id }
+        defaults.set((defaults.stringArray(forKey: sharedKey) ?? []).filter { $0 != sheet.id }, forKey: sharedKey)
+        saveProfiles()
+        spreadsheet = nil
+        view = nil
+        history = nil
+        if let next = profiles.first {
+            open(next)
+        } else {
+            defaults.removeObject(forKey: spreadsheetKey)
+            stage = .needsSpreadsheet
+        }
+    }
+
     /// Forgets which profiles were removed and looks in Drive again.
     func restoreRemovedProfiles() {
         removedProfiles = []

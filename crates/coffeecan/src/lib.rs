@@ -1451,6 +1451,44 @@ impl Engine {
     ///
     /// If a later step fails, the half-built file is moved to the trash so the
     /// user is not left with a spreadsheet the app cannot use.
+    /// Deletes a spreadsheet: it goes to the trash of the user's Google
+    /// Drive, where Google keeps it for thirty days and from where it can
+    /// be put back. Only its owner can; for everybody it is shared with it
+    /// is gone. The one thing here that takes a whole portfolio away, so
+    /// the apps ask for its name to be typed first.
+    pub fn delete_spreadsheet(&self, spreadsheet_id: &str) -> Result<()> {
+        if spreadsheet_id == sample::SAMPLE_ID {
+            return Err(Error::ViewOnly);
+        }
+        match self.google.trash_file(spreadsheet_id) {
+            // Already gone is what was asked for.
+            Ok(_) | Err(Error::SheetGone) => {}
+            Err(Error::AccessLost(_)) => {
+                return Err(Error::InvalidInput(
+                    "Only the owner of this spreadsheet can delete it. You can hide it from this app instead."
+                        .to_string(),
+                ))
+            }
+            Err(other) => return Err(other),
+        }
+        self.mark_view_only(spreadsheet_id, false);
+        if let Some(dir) = &self.cache_dir {
+            // What was kept of it on this device goes too.
+            if let Ok(entries) = std::fs::read_dir(dir) {
+                for entry in entries.flatten() {
+                    if entry
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with(spreadsheet_id)
+                    {
+                        let _ = std::fs::remove_file(entry.path());
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn create_spreadsheet(&self, options: &CreateOptions) -> Result<SpreadsheetRef> {
         let currency = options.view_currency.as_str();
         if currency.len() != 3 || !currency.bytes().all(|b| b.is_ascii_uppercase()) {
@@ -2006,6 +2044,30 @@ mod tests {
         let synced = engine.sync("s1", false).unwrap();
         assert!(synced.view_only && engine.is_view_only("s1"));
         assert_eq!(fake.sent().len(), 3);
+    }
+
+    #[test]
+    fn deleting_a_spreadsheet_puts_it_in_the_trash_and_only_its_owner_can() {
+        let fake = Arc::new(FakeTransport::default());
+        let engine = Engine::with_google(client(&fake));
+        fake.push(200, r#"{"id":"s1"}"#);
+        engine.delete_spreadsheet("s1").unwrap();
+        let sent = fake.sent();
+        assert_eq!(sent[0].method, Method::Patch);
+        assert!(sent[0].url.contains("/files/s1?"));
+        assert_eq!(sent[0].body.as_deref(), Some(r#"{"trashed":true}"#));
+        // Somebody it was shared with is told so, and it is not taken for lost.
+        fake.push(403, r#"{"error":{"code":403,"message":"The user does not have sufficient permissions for this file."}}"#);
+        assert!(matches!(
+            engine.delete_spreadsheet("s1"),
+            Err(Error::InvalidInput(ref m)) if m.contains("owner")
+        ));
+        // The sample is nobody's to delete, and nothing is asked of Google.
+        assert_eq!(
+            engine.delete_spreadsheet(sample::SAMPLE_ID),
+            Err(Error::ViewOnly)
+        );
+        assert_eq!(fake.sent().len(), 2);
     }
 
     #[test]
