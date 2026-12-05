@@ -102,7 +102,7 @@ object Format {
     /** The same for a price, which is nobody's secret: shown even while balances are hidden, with its decimals when small. */
     fun openScale(value: Double): String {
         fun short(divided: Double, unit: String): String =
-            NumberFormat.getNumberInstance().apply { maximumFractionDigits = if (Math.abs(divided) < 10) 2 else 0 }.format(divided) + unit
+            NumberFormat.getNumberInstance().apply { maximumFractionDigits = if (Math.abs(divided) < 10) 2 else if (Math.abs(divided) < 100) 1 else 0 }.format(divided) + unit
         val size = Math.abs(value)
         return if (size >= 1_000_000) short(value / 1_000_000, "M") else if (size >= 1_000) short(value / 1_000, "k")
         else NumberFormat.getNumberInstance().apply { maximumFractionDigits = 2 }.format(value)
