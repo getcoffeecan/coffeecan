@@ -145,6 +145,9 @@ struct ImportView: View {
     @State private var instruments: [Instrument] = []
     /// The tables of transactions that are not the one on the columns screen.
     @State private var otherActivity: [ImportActivity] = []
+    /// Which table the columns screen shows: nil for the first (the positions, or the only one), else one of the
+    /// tables of transactions read beside it.
+    @State private var shownActivity: Int?
 
     /// Where the user is, beside the page's name.
     private var stepName: String {
@@ -373,6 +376,7 @@ struct ImportView: View {
     /// table of transactions (the others are read as their headings say).
     private func settleFiles() {
         column = nil
+        shownActivity = nil
         more = []
         if let positionsTable {
             fileName = positionsName
@@ -451,19 +455,20 @@ struct ImportView: View {
                      ? "Read the way you set it up last time. Check it, and change what is not right."
                      : "Each column the app could tell is marked. Click a column to say what it is; leave the others as Not used.")
                     .font(.body14).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
-                grid(table, mapping)
+                tablePicker
+                grid(shown?.table ?? table, shown?.mapping ?? mapping)
                 if let column {
                     VStack(alignment: .leading, spacing: 10) {
                         label("Column \(column + 1)" + (heading(column).isEmpty ? "" : ", \(heading(column))") + ", is")
                         Flow(spacing: 5) {
                             Chip(title: "Not used", selected: use(of: column) == nil) { assign(nil, to: column) }
-                            ForEach(importFields(kind: mapping.kind), id: \.self) { field in
+                            ForEach(importFields(kind: (shown?.mapping ?? mapping).kind), id: \.self) { field in
                                 Chip(title: Self.name(field), selected: use(of: column) == field) { assign(field, to: column) }
                             }
                         }
                     }
                 }
-                if mapping.kind == .holdings || mapping.kind == .activity, !mapping.columns.contains(where: { $0.field == .symbol || $0.field == .name }) {
+                if shownActivity == nil, mapping.kind == .holdings || mapping.kind == .activity, !mapping.columns.contains(where: { $0.field == .symbol || $0.field == .name }) {
                     // A file of one holding's lots has no column for what it is: the user says, for each file.
                     VStack(alignment: .leading, spacing: 10) {
                         label(mapping.kind == .activity ? "No column says what each row is of. These transactions are all of"
@@ -704,20 +709,62 @@ struct ImportView: View {
         }
     }
 
+    /// The table on the columns screen and how it is read: the first, or the table of transactions picked.
+    private var shown: (table: ImportTable, mapping: ImportMapping)? {
+        if let at = shownActivity, otherActivity.indices.contains(at) { return (otherActivity[at].table, otherActivity[at].mapping) }
+        guard let table, let mapping else { return nil }
+        return (table, mapping)
+    }
+
     private func heading(_ column: Int) -> String {
-        guard let table, let header = mapping?.header, Int(header) < table.rows.count else { return "" }
-        let row = table.rows[Int(header)]
+        guard let shown, let header = shown.mapping.header, Int(header) < shown.table.rows.count else { return "" }
+        let row = shown.table.rows[Int(header)]
         return column < row.count ? row[column] : ""
     }
 
     private func use(of column: Int) -> ImportField? {
-        mapping?.columns.first { Int($0.column) == column }?.field
+        shown?.mapping.columns.first { Int($0.column) == column }?.field
     }
 
     private func assign(_ field: ImportField?, to column: Int) {
         // A field is one column's, and a column is one field's.
-        mapping?.columns.removeAll { Int($0.column) == column || $0.field == field }
-        if let field { mapping?.columns.append(ColumnUse(column: UInt32(column), field: field)) }
+        func set(_ mapping: inout ImportMapping) {
+            mapping.columns.removeAll { Int($0.column) == column || $0.field == field }
+            if let field { mapping.columns.append(ColumnUse(column: UInt32(column), field: field)) }
+        }
+        if let at = shownActivity, otherActivity.indices.contains(at) {
+            set(&otherActivity[at].mapping)
+        } else if var own = mapping {
+            set(&own)
+            mapping = own
+        }
+        remembered = false
+    }
+
+    /// Which file's table is on the screen, where the import has more than one (Isaac, 2026-12-05: the positions
+    /// stood there while the questions under them were about the transactions, with nothing to say so).
+    @ViewBuilder
+    private var tablePicker: some View {
+        if !otherActivity.isEmpty, let mapping {
+            HStack(spacing: 5) {
+                Chip(title: (mapping.kind == .activity ? "Transactions" : mapping.kind == .balance ? "Bank list" : "Positions")
+                     + " · " + Self.rowCount(table, mapping), selected: shownActivity == nil) {
+                    shownActivity = nil
+                    column = nil
+                }
+                ForEach(otherActivity.indices, id: \.self) { at in
+                    Chip(title: "Transactions · " + Self.rowCount(otherActivity[at].table, otherActivity[at].mapping), selected: shownActivity == at) {
+                        shownActivity = at
+                        column = nil
+                    }
+                }
+            }
+        }
+    }
+
+    private static func rowCount(_ table: ImportTable?, _ mapping: ImportMapping) -> String {
+        let rows = max(0, (table?.rows.count ?? 0) - (mapping.header.map { Int($0) + 1 } ?? 0))
+        return "\(rows) row\(rows == 1 ? "" : "s")"
     }
 
     private func setKind(_ kind: ImportKind) {
@@ -1019,7 +1066,8 @@ struct ImportView: View {
     @ViewBuilder
     private func namesAsked(_ found: ImportExtract) -> some View {
         let given = mapping?.aliases ?? []
-        let names = Array(Set(found.positions.filter { $0.symbol.isEmpty && !$0.name.isEmpty }.map(\.name))).sorted().prefix(12)
+        // Cash has no symbol to give ("US DOLLAR"): nothing is said of it.
+        let names = Array(Set(found.positions.filter { $0.symbol.isEmpty && !$0.name.isEmpty && !isCash($0) }.map(\.name))).sorted().prefix(12)
         if !names.isEmpty || !given.isEmpty {
             // Nothing to answer: a fund has no symbol and goes by its name (Isaac, 2026-12-05: "that should not
             // block"). Said in a quiet line, with the field only for whoever asks for it.
@@ -2014,6 +2062,7 @@ struct ImportView: View {
         forLots = lots
         positionsTable = nil
         positionsName = ""
+        shownActivity = nil
         bankInTransactions = false
         activity = []
         activityNames = []

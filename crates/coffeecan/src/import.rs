@@ -204,8 +204,20 @@ fn date_within(line: &str, day_first: Option<bool>) -> Option<i64> {
 /// Reads a file's bytes as a table.
 pub fn read(bytes: &[u8]) -> ImportTable {
     let text = decode(bytes);
-    let rows = cells(&text, separator(&text));
+    let mut rows = cells(&text, separator(&text));
     let header = header_of(&rows);
+    // Notes under the table (an empty line, then lines of a cell or two:
+    // footnotes, a disclaimer) are no rows of it, and are not shown or
+    // listed as left out.
+    if let Some(top) = header {
+        let filled = |row: &Vec<String>| row.iter().filter(|c| !c.trim().is_empty()).count();
+        let wide = (filled(&rows[top as usize]) * 4).div_ceil(10).max(3);
+        let cut = (top as usize + 1..rows.len())
+            .find(|at| filled(&rows[*at]) == 0 && rows[*at..].iter().all(|row| filled(row) < wide));
+        if let Some(cut) = cut {
+            rows.truncate(cut);
+        }
+    }
     let above = &rows[..header.map_or(rows.len().min(8), |h| h as usize)];
     // A title's 12/04/2026 is read the way the file's own dates go, where
     // any of them says which way that is.
@@ -1046,7 +1058,16 @@ pub fn suggest_as(table: &ImportTable, said: Option<ImportKind>) -> ImportMappin
                 names
                     .iter()
                     .enumerate()
-                    .find(|(column, name)| free(*column, &uses) && has_word(name, word))
+                    .find(|(column, name)| {
+                        free(*column, &uses)
+                            // "Type" by itself says what a row did; in "Account
+                            // Type" or "Security Type" it says something else.
+                            && if field == Action && *word == "type" {
+                                name.trim() == "type"
+                            } else {
+                                has_word(name, word)
+                            }
+                    })
                     .map(|(column, _)| column)
             });
             if let Some(column) = found {
@@ -1074,9 +1095,10 @@ pub fn suggest_as(table: &ImportTable, said: Option<ImportKind>) -> ImportMappin
         .find(|u| u.field == ImportField::Action)
         .and_then(|u| names.get(u.column as usize))
         .is_some_and(|name| {
-            ["action", "transaction type", "activity type", "buy/sell"]
-                .iter()
-                .any(|word| has_word(name, word))
+            name.trim() == "type"
+                || ["action", "transaction type", "activity type", "buy/sell"]
+                    .iter()
+                    .any(|word| has_word(name, word))
                 || !is(&holdings, ImportField::Value)
         });
     let kind = if let Some(said) = said {
@@ -5734,8 +5756,29 @@ Footnotes\n\
 1,This row is a note about the figures above\n".as_bytes());
         let mapping = suggest(&wide);
         assert_eq!(mapping.kind, ImportKind::Holdings);
+        // Its account type is not what a row did, and its footnotes are no rows.
+        assert_eq!(mapping.column(ImportField::Action), None);
+        assert_eq!(wide.rows.len(), 3);
         let got = extract(&wide, &mapping);
+        assert!(got.skipped.is_empty(), "{:?}", got.skipped);
         assert!(got.problems.is_empty(), "{:?}", got.problems);
+        // Transactions with an account's type and a type of their own: the second is what each row did.
+        let typed = read(
+            "Trade Date,Account Type,Type,Description,Ticker,Quantity,Price USD,Amount USD\n\
+11/03/2026,Brokerage,Buy,SOME FUND,ABCDX,10,20.00,-200.00\n\
+11/20/2026,Brokerage,Dividend,SOME FUND,ABCDX,,,3.10\n"
+                .as_bytes(),
+        );
+        let how = suggest(&typed);
+        assert_eq!(how.kind, ImportKind::Activity);
+        assert_eq!(how.column(ImportField::Action), Some(2));
+        assert!(
+            actions(&typed, &how).iter().all(|a| a.means.is_some()),
+            "{:?}",
+            actions(&typed, &how)
+        );
+        assert_eq!(trades(&typed, &how).0.len(), 1);
+        assert_eq!(payments(&typed, &how).len(), 1);
         assert_eq!(got.positions[0].symbol, "ABCDX");
         assert_eq!(got.positions[0].quantity, Some(10.0));
         // Transactions that say what each row did stay transactions, with a value column or without.
