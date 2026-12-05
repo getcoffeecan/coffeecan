@@ -1373,6 +1373,11 @@ pub struct Trade {
     #[serde(default)]
     #[cfg_attr(feature = "ffi", uniffi(default = false))]
     pub moved: bool,
+    /// What the row's shares were worth, whatever kind of row it is: by
+    /// this an exchange out of one fund is matched to the one into another.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default = None))]
+    pub value: Option<f64>,
 }
 
 /// Reads a table's rows as purchases and sales. A table of transactions
@@ -1492,6 +1497,19 @@ pub fn trades(table: &ImportTable, mapping: &ImportMapping) -> (Vec<Trade>, Vec<
             quantity = -quantity.abs();
         } else if !lots && bought {
             quantity = quantity.abs();
+        } else if !lots && moved {
+            // "Exchange Out", "Transfer In": the word says which way where
+            // the quantity carries no sign.
+            let word = |wanted: &str| {
+                action
+                    .split(|c: char| !c.is_alphanumeric())
+                    .any(|w| w == wanted)
+            };
+            if word("out") {
+                quantity = -quantity.abs();
+            } else if word("in") {
+                quantity = quantity.abs();
+            }
         }
         let date_field = if lots {
             ImportField::PurchaseDate
@@ -1544,6 +1562,7 @@ pub fn trades(table: &ImportTable, mapping: &ImportMapping) -> (Vec<Trade>, Vec<
                 .or(mapping.currency.clone()),
             asset_type: kind,
             moved,
+            value: money.or(at_price).filter(|v| *v > 0.0),
         });
     }
     (out, skipped)
@@ -1578,35 +1597,87 @@ pub fn open_lots(trades: &[Trade]) -> std::collections::BTreeMap<String, Vec<Ope
         };
         a.date.cmp(&b.date).then(in_file)
     });
-    // Shares moved out and the same number moved in again are no change of
-    // what is held: a journal entry and its reverse within the same symbol
-    // (dropped, both), or a change of name, out under the old symbol and in
-    // under the new on the same day (the lots go over with their days).
+    // Shares moved out and moved in again are no change of what was bought
+    // and when:
+    // - a journal entry and its reverse within the same symbol: dropped, both;
+    // - a change of name, out under the old symbol and the same number in
+    //   under the new on the same day: the lots go over with their days;
+    // - an exchange of one fund for another on the same day, worth the same
+    //   (a college savings plan's portfolio changed for another): the lots
+    //   go over with their days and costs, their quantities turned into the
+    //   new fund's at the rate of the exchange. Several funds may go into
+    //   one.
     let mut dropped: std::collections::HashSet<usize> = Default::default();
-    let mut renamed: std::collections::HashMap<usize, String> = Default::default();
+    // For a row moved out: the symbol its lots go to, and how many of the
+    // new for each one of the old.
+    let mut renamed: std::collections::HashMap<usize, (String, f64)> = Default::default();
     let day = |t: &Trade| t.date.as_deref().and_then(dates::parse_iso);
     for (i, gone) in ordered.iter().enumerate() {
         if !gone.moved || gone.quantity >= 0.0 {
             continue;
         }
-        let fits = |j: &usize, same_symbol: bool| {
+        let j = (0..ordered.len()).find(|j| {
             let back = ordered[*j];
             back.moved
                 && back.quantity > 0.0
                 && !dropped.contains(j)
+                && back.symbol == gone.symbol
                 && (back.quantity + gone.quantity).abs() <= 1e-6 * back.quantity.max(1.0)
-                && (back.symbol == gone.symbol) == same_symbol
-                && match (day(gone), day(back)) {
-                    (Some(a), Some(b)) => (a - b).abs() <= if same_symbol { 10 } else { 0 },
-                    _ => false,
-                }
-        };
-        if let Some(j) = (0..ordered.len()).find(|j| fits(j, true)) {
+                && matches!((day(gone), day(back)), (Some(a), Some(b)) if (a - b).abs() <= 10)
+        });
+        if let Some(j) = j {
             dropped.insert(i);
             dropped.insert(j);
-        } else if let Some(j) = (0..ordered.len()).find(|j| fits(j, false)) {
-            dropped.insert(j);
-            renamed.insert(i, ordered[j].symbol.clone());
+        }
+    }
+    let near = |a: f64, b: f64| (a - b).abs() <= 0.01 * a.abs().max(b.abs()).max(1.0);
+    for (j, come) in ordered.iter().enumerate() {
+        if !come.moved || come.quantity <= 0.0 || dropped.contains(&j) {
+            continue;
+        }
+        // What went out of something else the same day, not yet spoken for.
+        let outs: Vec<usize> = (0..ordered.len())
+            .filter(|i| {
+                let gone = ordered[*i];
+                gone.moved
+                    && gone.quantity < 0.0
+                    && gone.symbol != come.symbol
+                    && !dropped.contains(i)
+                    && !renamed.contains_key(i)
+                    && day(gone).is_some()
+                    && day(gone) == day(come)
+            })
+            .collect();
+        let same_number = outs
+            .iter()
+            .copied()
+            .find(|i| near(-ordered[*i].quantity * 100.0, come.quantity * 100.0));
+        let same_worth = outs
+            .iter()
+            .copied()
+            .find(|i| matches!((ordered[*i].value, come.value), (Some(a), Some(b)) if near(a, b)));
+        let all_worth: Option<f64> = outs.iter().map(|i| ordered[*i].value).sum();
+        let from: Vec<usize> = if let Some(i) = same_worth.or(same_number) {
+            vec![i]
+        } else if outs.len() > 1
+            && matches!((all_worth, come.value), (Some(a), Some(b)) if near(a, b))
+        {
+            outs
+        } else {
+            continue;
+        };
+        dropped.insert(j);
+        for i in &from {
+            let gone = ordered[*i];
+            // Its part of what came in, by worth where several went into one.
+            let part = match (gone.value, come.value) {
+                (Some(a), Some(b)) if from.len() > 1 && b > 0.0 => a / b,
+                _ => 1.0,
+            };
+            renamed.insert(
+                *i,
+                (come.symbol.clone(), come.quantity * part / -gone.quantity),
+            );
         }
     }
     let mut out: std::collections::BTreeMap<String, Vec<OpenLot>> = Default::default();
@@ -1644,7 +1715,7 @@ pub fn open_lots(trades: &[Trade]) -> std::collections::BTreeMap<String, Vec<Ope
             }
         }
         // Under a new name: what went out is what is held under it.
-        if let Some(new) = renamed.get(&at) {
+        if let Some((new, rate)) = renamed.get(&at) {
             if to_go > 1e-9 {
                 // More than the transactions ever bought: the rest has no day.
                 taken.push(OpenLot {
@@ -1652,6 +1723,9 @@ pub fn open_lots(trades: &[Trade]) -> std::collections::BTreeMap<String, Vec<Ope
                     quantity: to_go,
                     cost: None,
                 });
+            }
+            for lot in &mut taken {
+                lot.quantity *= rate;
             }
             out.entry(new.clone()).or_default().extend(taken);
         }
@@ -5057,6 +5131,38 @@ Account Number,Trade Date,Process Date,Transaction Type,Transaction Description,
         assert_eq!(
             date("1/2/2025", Some(false)).map(dates::iso).as_deref(),
             Some("2025-01-02")
+        );
+
+        // One fund exchanged for another (a savings plan's portfolio changed): what was bought of
+        // the old is held as the new, with its days and costs, at the rate of the exchange. The
+        // quantities carry no sign; the words Out and In say which way.
+        let swap = read(
+            "Trade Date,Transaction Type,Investment Name,Share Price,Shares,Net Amount\n\
+03/14/2025,Contribution,Old Portfolio,$10.00,100.0000,\"$1,000.00\"\n\
+09/15/2025,Contribution,Old Portfolio,$12.50,40.0000,$500.00\n\
+11/20/2025,Exchange Out,Old Portfolio,$15.00,140.0000,\"$2,100.00\"\n\
+11/20/2025,Exchange In,New Portfolio,$20.00,105.0000,\"$2,100.00\"\n\
+12/15/2025,Contribution,New Portfolio,$21.00,10.0000,$210.00\n"
+                .as_bytes(),
+        );
+        let (swapped, left_out) = trades(&swap, &suggest(&swap));
+        assert_eq!((swapped.len(), left_out.len()), (5, 0));
+        let after = open_lots(&swapped);
+        assert_eq!(after.len(), 1);
+        let new: Vec<_> = after
+            .values()
+            .next()
+            .unwrap()
+            .iter()
+            .map(|l| (l.date.clone().unwrap(), l.quantity, l.cost.unwrap()))
+            .collect();
+        assert_eq!(
+            new,
+            vec![
+                ("2025-03-14".to_string(), 75.0, 1000.0),
+                ("2025-09-15".to_string(), 30.0, 500.0),
+                ("2025-12-15".to_string(), 10.0, 210.0),
+            ]
         );
 
         // A file given as transactions is read as transactions, whatever its headings.
