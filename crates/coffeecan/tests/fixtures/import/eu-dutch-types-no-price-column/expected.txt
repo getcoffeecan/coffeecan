@@ -1,0 +1,22 @@
+transactions, table 1: Activity, headings on line 1, 5 rows under them
+  Action = transactietype
+  Amount = waarde (netto)
+  Date = datum
+  Fees = kosten
+  Name = opmerking
+  Quantity = aantal
+  Symbol = isin
+  day first: not known; decimal comma: true; statement date: -; subject: -
+  word "Verkoop" on 1 row: Sell
+  word "Aankoop" on 1 row: Buy
+
+what it comes to:
+  note: IE0000000001: 1 lot from the transactions, 0.419269 in all. Check that against what you hold.
+  note: 3 of the transactions' rows were no purchase or sale and were left out.
+  IE0000000001 | Developed World USD (Dist) | quantity 0.4193 | cost 40.0364 | bought 2026-07-23 | price 103.4972 | value - | - | as Market
+
+payments: 1, 1.22 in all
+  2026-10-02 | IE0000000001 | Dividend | 1.22
+
+changes offered to an empty account:
+  Add IE0000000001 · Developed World USD (Dist) | - -> 0.4193 | ticked

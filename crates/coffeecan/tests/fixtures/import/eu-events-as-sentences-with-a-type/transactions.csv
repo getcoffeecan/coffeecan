@@ -1,0 +1,6 @@
+Client ID,Trade Date,Value Date,Type,Instrument,Instrument ISIN,Instrument currency,Exchange Description,Instrument Symbol,Event,Amount,Order ID,Conversion Rate
+,02-Apr-2026,02-Apr-2026,Corporate action,World Index ETF,IE0000000001,EUR,Euronext Amsterdam,WRLD:xams,Dividend,1.83,,0.92139706
+,02-Mar-2026,02-Mar-2026,Trade,World Index ETF,IE0000000001,EUR,Euronext Amsterdam,WRLD:xams,Sell 3 @ 139.74 EUR,"419.22",o-0002,1
+,02-Jan-2026,02-Jan-2026,Cash amount,,,USD,,,Custody Fee,"-3.91",,1
+,15-Dec-2025,17-Dec-2025,Trade,World Index ETF,IE0000000001,EUR,Euronext Amsterdam,WRLD:xams,Buy 10 @ 120.50 EUR,"-1,205.00",o-0001,1
+,10-Dec-2025,10-Dec-2025,Cash Transfer,,,EUR,,,Deposit,"2,000.00",,1

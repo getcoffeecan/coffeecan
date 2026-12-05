@@ -1,0 +1,23 @@
+transactions, table 1: Activity, headings on line 1, 5 rows under them
+  Action = action
+  Amount = mouvements
+  Currency = mouvements currency
+  Date = date
+  Name = produit
+  Price = price
+  Quantity = quantity
+  Symbol = code isin
+  day first: true; decimal comma: true; statement date: -; subject: -
+  word "Sell" on 1 row: Sell
+  word "Buy" on 1 row: Buy
+
+what it comes to:
+  note: FI0000000001: 1 lot from the transactions, 6 in all. Check that against what you hold.
+  note: 3 of the transactions' rows were no purchase or sale and were left out.
+  FI0000000001 | GROUPE NORD OYJ | quantity 6 | cost 73.8 | bought 2026-03-11 | price 13.1 | value - | - | as Market | EUR
+
+payments: 1, 2.87 in all
+  2026-11-02 | FI0000000001 | Dividend | 2.87
+
+changes offered to an empty account:
+  Add FI0000000001 · GROUPE NORD OYJ | - -> 6 | ticked

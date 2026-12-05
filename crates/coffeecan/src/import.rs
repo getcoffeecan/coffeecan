@@ -110,7 +110,20 @@ pub fn separator(text: &str) -> char {
             .map(|w| widths.iter().filter(|x| *x == w).count())
             .max()
             .unwrap_or(0);
-        (most, widths.iter().max().copied().unwrap_or(0))
+        // Rows that end in empty cells are of differing widths, and a
+        // decimal comma in every row makes two "columns" of each: what
+        // separates the cells is on most lines and gives the most cells.
+        let lines = sample.lines().filter(|l| !l.trim().is_empty()).count();
+        let on_most = widths.len() * 10 >= lines * 6;
+        let mut sorted = widths.clone();
+        sorted.sort_unstable();
+        let middle = sorted.get(sorted.len() / 2).copied().unwrap_or(0);
+        (
+            on_most,
+            middle,
+            most,
+            widths.iter().max().copied().unwrap_or(0),
+        )
     };
     [',', ';', '\t', '|']
         .into_iter()
@@ -203,6 +216,155 @@ fn date_within(line: &str, day_first: Option<bool>) -> Option<i64> {
 
 /// Reads a file's bytes as a table.
 pub fn read(bytes: &[u8]) -> ImportTable {
+    let mut table = read_as_written(bytes);
+    spell_out(&mut table);
+    table
+}
+
+/// A trade written as a sentence in one cell ("Buy 10 @ 35.50 EUR", "Koop
+/// 1 @ 1,21 USD", "Achat 5 SOME COMPANY@12,30 EUR (FR0000000000)", "OPEN
+/// BUY 34/42.5 @ 11.74"): what it did, how many and at what price. The
+/// figures are given back as the file wrote them.
+fn deal(text: &str) -> Option<(&'static str, String, String)> {
+    let (before, after) = text.rsplit_once('@')?;
+    let figure = |t: &str| {
+        !t.is_empty()
+            && t.chars().any(|c| c.is_ascii_digit())
+            && t.chars()
+                .all(|c| c.is_ascii_digit() || c == '.' || c == ',' || c == '-')
+    };
+    let price = after.split_whitespace().next().filter(|t| figure(t))?;
+    let words: Vec<&str> = before.split_whitespace().collect();
+    // "34/42.5658": so many of an order of so many.
+    let at = words
+        .iter()
+        .position(|w| figure(w.split('/').next().unwrap_or("")))?;
+    let quantity = words[at].split('/').next()?;
+    let verb = folded(&words[..at].join(" "));
+    // The last word says it ("PRODUCT CHANGE : Buy"); closing a purchase is
+    // a sale.
+    let said = verb.split([' ', ':']).rfind(|w| !w.is_empty())?;
+    let action = if verb.contains("close") {
+        "Sell"
+    } else {
+        match reads_as(said) {
+            Some(ImportAction::Buy) => "Buy",
+            Some(ImportAction::Sell) => "Sell",
+            _ => return None,
+        }
+    };
+    Some((action, quantity.to_string(), price.to_string()))
+}
+
+/// Makes a table say in columns what it says another way:
+/// - a heading left empty beside a column of currencies ("Change", then
+///   nothing, in a file that writes "EUR" and the amount in two cells) is
+///   the amount, and the one before it its currency;
+/// - where no column has the quantity and the rows write each trade as a
+///   sentence, three columns are added for what it did, how many and at
+///   what price, so that the file reads like any other and the user sees
+///   what was made of it.
+fn spell_out(table: &mut ImportTable) {
+    let Some(top) = table.header.map(|h| h as usize) else {
+        return;
+    };
+    let width = table.rows[top].len();
+    for at in 1..width {
+        if !table.rows[top][at].trim().is_empty() || table.rows[top][at - 1].trim().is_empty() {
+            continue;
+        }
+        let code = |c: &str| c.len() == 3 && c.chars().all(|c| c.is_ascii_uppercase());
+        let mut codes = 0;
+        let mut figures = 0;
+        for row in table.rows.iter().skip(top + 1) {
+            let (Some(before), Some(here)) = (row.get(at - 1), row.get(at)) else {
+                continue;
+            };
+            if code(before.trim()) && number(here, None).is_some() {
+                codes += 1;
+            } else if !before.trim().is_empty() && !code(before.trim()) {
+                figures += 1;
+            }
+        }
+        if codes > 0 && figures == 0 {
+            let name = table.rows[top][at - 1].trim().to_string();
+            table.rows[top][at] = name.clone();
+            table.rows[top][at - 1] = format!("{name} currency");
+            continue;
+        }
+        // The other way round: the figure under the heading, its currency
+        // in the cell after.
+        let after = table
+            .rows
+            .iter()
+            .skip(top + 1)
+            .filter_map(|row| row.get(at))
+            .filter(|c| !c.trim().is_empty());
+        if after.clone().count() > 0 && after.clone().all(|c| code(c.trim())) {
+            let name = table.rows[top][at - 1].trim().to_string();
+            table.rows[top][at] = format!("{name} currency");
+        }
+    }
+    let names: Vec<String> = table.rows[top].iter().map(|c| matchable(c)).collect();
+    let has = |words: &[&str]| names.iter().any(|n| words.iter().any(|w| has_word(n, w)));
+    if has(ImportField::Quantity.names()) {
+        return;
+    }
+    let told = (0..width).find(|column| {
+        table
+            .rows
+            .iter()
+            .skip(top + 1)
+            .any(|row| row.get(*column).is_some_and(|c| deal(c).is_some()))
+    });
+    let Some(column) = told else {
+        return;
+    };
+    // A column that says the kind of row ("Trade", "Dividend") is kept in
+    // what each row did, beside the sentence.
+    let kind = names
+        .iter()
+        .position(|n| ["type", "transaction type"].contains(&n.trim()))
+        .filter(|k| *k != column);
+    let priced = has(&["price"]);
+    for (at, row) in table.rows.iter_mut().enumerate() {
+        row.resize(width, String::new());
+        if at < top {
+            continue;
+        }
+        if at == top {
+            row.push("Action".into());
+            row.push("Quantity".into());
+            if !priced {
+                row.push("Price".into());
+            }
+            continue;
+        }
+        if row.iter().all(|c| c.trim().is_empty()) {
+            continue;
+        }
+        let text = row[column].trim().to_string();
+        let (action, quantity, price) = match deal(&text) {
+            Some((action, quantity, price)) => (action.to_string(), quantity, price),
+            None => {
+                let of_kind = kind.map(|k| row[k].trim().to_string()).unwrap_or_default();
+                (
+                    format!("{of_kind} {text}").trim().to_string(),
+                    String::new(),
+                    String::new(),
+                )
+            }
+        };
+        row.push(action);
+        row.push(quantity);
+        if !priced {
+            row.push(price);
+        }
+    }
+    table.columns = table.rows.iter().map(Vec::len).max().unwrap_or(0) as u32;
+}
+
+fn read_as_written(bytes: &[u8]) -> ImportTable {
     let text = decode(bytes);
     let mut rows = cells(&text, separator(&text));
     let header = header_of(&rows);
@@ -425,7 +587,13 @@ pub fn date(text: &str, day_first: Option<bool>) -> Option<i64> {
     if !text.contains(['/', '-', '.']) {
         return None;
     }
-    match day_first {
+    // Written with dots (12.04.2026), the day comes first wherever that is
+    // done.
+    let dotted = text
+        .split_whitespace()
+        .next()
+        .is_some_and(|d| d.matches('.').count() == 2 && !d.contains(['/', '-']));
+    match day_first.or(dotted.then_some(true)) {
         Some(true) => day_of(z, y, x),
         Some(false) => day_of(z, x, y),
         None => match (x > 12, y > 12) {
@@ -570,6 +738,7 @@ impl ImportField {
                 // A name said to be the security's comes before a
                 // description, which may be of the transaction.
                 "security name",
+                "product",
                 "symbol description",
                 "asset name",
                 "investment name",
@@ -694,6 +863,7 @@ impl ImportField {
                 "gross amount",
                 "total",
                 "funds",
+                "change",
                 "value",
             ],
             Fees => &[
@@ -825,7 +995,7 @@ fn reads_as(action: &str) -> Option<ImportAction> {
         "verkoop",
         "verkauf",
         "vendita",
-    ]) || word(&["vente", "venta", "salj"])
+    ]) || word(&["vente", "venta", "venda", "vende", "salj"])
     {
         Some(ImportAction::Sell)
     } else if says(&[
@@ -1207,6 +1377,9 @@ const HEADING_WORDS: &[(&str, &str)] = &[
     ("koers", "price"),
     ("bedrag", "amount"),
     ("omschrijving", "description"),
+    ("mutatie", "amount"),
+    ("saldo", "balance"),
+    ("totaal", "total"),
     ("opmerking", "description"),
     ("kosten", "fees"),
     ("waarde", "value"),
@@ -1219,6 +1392,9 @@ const HEADING_WORDS: &[(&str, &str)] = &[
     ("commission payee", "commission"),
     ("devise du prix", "currency"),
     ("symbole", "symbol"),
+    ("produit", "product"),
+    ("mouvements", "amount"),
+    ("solde", "balance"),
     ("quantite", "quantity"),
     ("prix", "price"),
     ("montant", "amount"),
@@ -1237,6 +1413,9 @@ const HEADING_WORDS: &[(&str, &str)] = &[
     // German
     ("wertpapier", "security"),
     ("bezeichnung", "description"),
+    ("beschreibung", "description"),
+    ("anderung", "amount"),
+    ("produkt", "product"),
     ("stuck", "quantity"),
     ("anzahl", "quantity"),
     ("preis", "price"),
@@ -1404,7 +1583,7 @@ pub fn suggest_as(table: &ImportTable, said: Option<ImportKind>) -> ImportMappin
                             } else if field == Name {
                                 // "Instrument Currency" is no name.
                                 has_word(name, word)
-                                    && !["currency", "type", "id", "date"]
+                                    && !["currency", "type", "id", "date", "exchange"]
                                         .iter()
                                         .any(|w| has_word(name, w))
                             } else if field == Symbol && ["asset", "coin", "market"].contains(word) {
@@ -1428,6 +1607,8 @@ pub fn suggest_as(table: &ImportTable, said: Option<ImportKind>) -> ImportMappin
                                         .iter()
                                         .any(|w| name.contains(w))
                                     && !name.trim().starts_with("total")
+                            } else if field == Amount && *word == "change" {
+                                name.trim() == "change"
                             } else if field == Amount && *word == "value" {
                                 // "Value", "Value (£)": not "Value date".
                                 name.trim() == "value" || name.starts_with("value (")
@@ -1566,10 +1747,28 @@ pub fn suggest_as(table: &ImportTable, said: Option<ImportKind>) -> ImportMappin
             let mut cells = data_rows(table, table.header)
                 .filter_map(|(_, row)| row.get(u.column as usize))
                 .map(|c| c.trim().to_lowercase())
-                .filter(|c| !c.is_empty())
-                .peekable();
-            cells.peek().is_none()
-                || !cells.all(|c| ["cash", "margin", "short"].contains(&c.as_str()))
+                .filter(|c| !c.is_empty());
+            let exact = names
+                .get(u.column as usize)
+                .is_some_and(|n| n.trim() == "type");
+            let kinds = [
+                "stock", "equit", "etf", "fund", "bond", "cash", "crypto", "option", "share",
+                "securit", "fixed", "money", "aktie", "aandel", "commodit",
+            ];
+            let all: Vec<String> = cells.collect();
+            all.is_empty()
+                || (!all
+                    .iter()
+                    .all(|c| ["cash", "margin", "short"].contains(&c.as_str()))
+                    && (!exact
+                        || (all.iter().any(|c| kinds.iter().any(|k| c.contains(k)))
+                            // "Stocks/ETF purchase" says what the row did.
+                            && !all.iter().any(|c| {
+                                matches!(
+                                    reads_as(c),
+                                    Some(ImportAction::Buy | ImportAction::Sell)
+                                )
+                            }))))
         }
     });
     let mut mapping = ImportMapping {
@@ -3096,14 +3295,16 @@ fn stacked(bytes: &[u8]) -> Vec<ImportTable> {
         .map(|rows| {
             let every: Vec<&str> = rows.iter().flatten().map(String::as_str).collect();
             let day_first = day_first(&every);
-            ImportTable {
+            let mut table = ImportTable {
                 columns: rows.iter().map(Vec::len).max().unwrap_or(0) as u32,
                 header: Some(0),
                 statement_date: None,
                 day_first,
                 subject: None,
                 rows,
-            }
+            };
+            spell_out(&mut table);
+            table
         })
         .collect()
 }

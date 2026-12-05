@@ -1,0 +1,24 @@
+transactions, table 1: Activity, headings on line 1, 7 rows under them
+  Action = action
+  Amount = amount
+  Date = time
+  Price = price
+  Quantity = quantity
+  Symbol = symbol
+  day first: not known; decimal comma: not said; statement date: -; subject: -
+  word "Buy" on 3 rows: Buy
+  word "Sell" on 1 row: Sell
+
+what it comes to:
+  note: FBN.US: 1 lot from the transactions, 4 in all. Check that against what you hold.
+  note: SPYL.DE: 1 lot from the transactions, 32 in all. Check that against what you hold.
+  note: 3 of the transactions' rows were no purchase or sale and were left out.
+  FBN.US | FBN.US | quantity 4 | cost 120 | bought 2026-03-02 | price 30 | value - | - | as Market
+  SPYL.DE | SPYL.DE | quantity 32 | cost 375.9341 | bought 2026-04-12 | price 12.5 | value - | - | as Market
+
+payments: 1, 0.85 in all
+  2026-07-01 | FBN.US | Dividend | 0.85
+
+changes offered to an empty account:
+  Add FBN.US | - -> 4 | ticked
+  Add SPYL.DE | - -> 32 | ticked

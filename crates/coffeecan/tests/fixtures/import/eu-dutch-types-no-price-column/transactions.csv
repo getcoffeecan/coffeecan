@@ -1,0 +1,6 @@
+Datum;Transactietype;Waarde (netto);Opmerking;ISIN;Aantal;Kosten;Belasting
+2026-11-30;Onttrekking;-10,84;Sam Sample;;;;
+2026-11-29;Verkoop;10,799;Developed World USD (Dist);IE0000000001;0,104341;;
+2026-10-02;Dividend;1,22;Developed World USD (Dist);IE0000000001;;;0,21
+2026-07-23;Aankoop;-50;Developed World USD (Dist);IE0000000001;0,523610;1;
+2026-07-01;Storting;100,00;Sam Sample;;;;

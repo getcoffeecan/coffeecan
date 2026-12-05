@@ -1,0 +1,26 @@
+transactions, table 1: Activity, headings on line 1, 10 rows under them
+  Action = action
+  Amount = mutatie
+  Currency = mutatie currency
+  Date = datum
+  Name = product
+  Price = price
+  Quantity = quantity
+  Symbol = isin
+  day first: true; decimal comma: true; statement date: -; subject: -
+  word "Buy" on 2 rows: Buy
+  word "Sell" on 1 row: Sell
+
+what it comes to:
+  note: CA0000000002: 1 lot from the transactions, 2 in all. Check that against what you hold.
+  note: IE0000000001: 1 lot from the transactions, 12 in all. Check that against what you hold.
+  note: 7 of the transactions' rows were no purchase or sale and were left out.
+  CA0000000002 | NORTHERN BANK | quantity 2 | cost 120.2 | bought 2026-06-03 | price 63.97 | value - | - | as Market | USD
+  IE0000000001 | WORLD INDEX ETF | quantity 12 | cost 952.2 | bought 2026-03-11 | price 79.35 | value - | - | as Market | EUR
+
+payments: 1, 10.05 in all
+  2026-11-02 | IE0000000001 | Dividend | 10.05
+
+changes offered to an empty account:
+  Add CA0000000002 · NORTHERN BANK | - -> 2 | ticked
+  Add IE0000000001 · WORLD INDEX ETF | - -> 12 | ticked

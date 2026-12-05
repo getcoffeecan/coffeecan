@@ -1,0 +1,24 @@
+transactions, table 1: Activity, headings on line 1, 5 rows under them
+  Action = action
+  Amount = amount
+  AssetType = type
+  Currency = instrument currency
+  Date = trade date
+  Name = instrument
+  Price = price
+  Quantity = quantity
+  Symbol = instrument symbol
+  day first: not known; decimal comma: not said; statement date: -; subject: -
+  word "Sell" on 1 row: Sell
+  word "Buy" on 1 row: Buy
+
+what it comes to:
+  note: WRLD:XAMS: 1 lot from the transactions, 7 in all. Check that against what you hold.
+  note: 3 of the transactions' rows were no purchase or sale and were left out.
+  WRLD:XAMS | World Index ETF | quantity 7 | cost 843.5 | bought 2025-12-15 | price 139.74 | value - | Trade | as Market | EUR
+
+payments: 1, 1.83 in all
+  2026-04-02 | WRLD:XAMS | Dividend | 1.83
+
+changes offered to an empty account:
+  Add WRLD:XAMS · World Index ETF | - -> 7 | ticked
