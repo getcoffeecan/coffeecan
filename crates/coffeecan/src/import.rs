@@ -172,7 +172,7 @@ fn looks_numeric(text: &str) -> bool {
 
 /// The row that names the columns: the first one, among the rows as wide as
 /// the table's body, whose cells are words and not figures.
-fn header_of(rows: &[Vec<String>]) -> Option<u32> {
+pub(crate) fn header_of(rows: &[Vec<String>]) -> Option<u32> {
     let filled = |row: &Vec<String>| row.iter().filter(|c| !c.is_empty()).count();
     // How wide the body is: the commonest width among rows of two cells or more.
     let widths: Vec<usize> = rows.iter().map(filled).filter(|w| *w >= 2).collect();
@@ -1463,7 +1463,7 @@ const HEADING_WORDS: &[(&str, &str)] = &[
 ];
 
 /// Letters without their marks, in small letters: "Quantité" is "quantite".
-fn folded(text: &str) -> String {
+pub(crate) fn folded(text: &str) -> String {
     text.to_lowercase()
         .chars()
         .map(|c| match c {

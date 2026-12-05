@@ -534,6 +534,20 @@ pub fn import_gather(
     crate::import::gather(&before, &files, &kept, &account, &holdings)
 }
 
+/// A copy of a file with every name, symbol, account and figure replaced,
+/// for the user to look through and send when the import does not read
+/// their file: see `scrub::scrub`.
+#[uniffi::export]
+pub fn import_scrub(bytes: Vec<u8>, seed: u64, words_in: Vec<String>) -> String {
+    crate::scrub::scrub(&bytes, seed, &words_in)
+}
+
+/// How a file was stored, which its scrubbed copy cannot show.
+#[uniffi::export]
+pub fn import_scrub_about(bytes: Vec<u8>) -> String {
+    crate::scrub::about(&bytes)
+}
+
 /// The accounts the files given hold rows of, where more than one.
 #[uniffi::export]
 pub fn import_accounts_in(gathered: crate::import::ImportGathered) -> Vec<String> {

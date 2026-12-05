@@ -29,6 +29,7 @@ pub mod raw;
 pub mod repair;
 pub mod review;
 pub mod sample;
+pub mod scrub;
 pub mod tax;
 pub mod transport;
 pub mod upkeep;

@@ -779,6 +779,29 @@ fn run(args: &[String]) -> Result<(), String> {
             );
             Ok(())
         }
+        // A copy of a file with every name, symbol, account and figure replaced, for sending when the import does
+        // not read it. Writes FILE-scrubbed.csv beside it (or OUT). Reads only the file; sends nothing.
+        Some("scrub") => {
+            let path = args.get(1).ok_or("usage: coffeecan scrub FILE [OUT]")?;
+            let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+            let mut seed = [0u8; 8];
+            getrandom::getrandom(&mut seed).map_err(|e| e.to_string())?;
+            let copy = coffeecan::scrub::scrub(&bytes, u64::from_le_bytes(seed), &[]);
+            let out = match args.get(2) {
+                Some(out) => std::path::PathBuf::from(out),
+                None => {
+                    let path = std::path::Path::new(path);
+                    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("file");
+                    path.with_file_name(format!("{stem}-scrubbed.csv"))
+                }
+            };
+            std::fs::write(&out, &copy).map_err(|e| format!("{}: {e}", out.display()))?;
+            println!("{}", out.display());
+            println!("  the file was: {}", coffeecan::scrub::about(&bytes));
+            println!("  Names, symbols, accounts and figures are replaced; headings, dates and the words for what a");
+            println!("  row did are kept. Read it through before you send it.");
+            Ok(())
+        }
         Some("import") => {
             use coffeecan::import::{self, ColumnUse, ImportField, ImportKind};
             let path = args

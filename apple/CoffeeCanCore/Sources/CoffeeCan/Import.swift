@@ -117,6 +117,11 @@ struct ImportView: View {
     @State private var round = 0
     @State private var progress = ""
     @State private var problem: String?
+    /// Every file given in this import, as it was: what a copy with nothing of the user's in it is made from.
+    @State private var givenFiles: [(name: String, bytes: Data)] = []
+    /// Those copies, while the user looks through them before sending them (the page shows only this then).
+    @State private var report: [Scrubbed]?
+    @State private var reportNote = ""
     @State private var taken = 0
     /// A symbol being typed for a name of the file, by that name.
     @State private var aliasText: [String: String] = [:]
@@ -176,15 +181,25 @@ struct ImportView: View {
                 Button(stage == .done ? "Done" : "Cancel", action: close).buttonStyle(QuietButtonStyle())
                     .disabled(stage == .working)
             }
-            switch stage {
-            case .file: fileStep
-            case .columns: columnsStep
-            case .review: reviewStep
-            case .working: Text(progress).font(.body14).foregroundStyle(Ink.muted)
-            case .done: doneStep
-            }
-            if let problem {
-                Text(problem).font(.body13).foregroundStyle(Ink.alert).fixedSize(horizontal: false, vertical: true)
+            if let report {
+                reportStep(report)
+            } else {
+                switch stage {
+                case .file: fileStep
+                case .columns: columnsStep
+                case .review: reviewStep
+                case .working: Text(progress).font(.body14).foregroundStyle(Ink.muted)
+                case .done: doneStep
+                }
+                if let problem {
+                    Text(problem).font(.body13).foregroundStyle(Ink.alert).fixedSize(horizontal: false, vertical: true)
+                }
+                // A way out for a file the import does not read (Isaac, 2026-12-05): a copy with nothing of the
+                // user's in it, shown first, which they send themselves.
+                if !givenFiles.isEmpty, stage == .file || stage == .columns || stage == .review {
+                    Button("Not reading your file right?") { makeReport() }
+                        .buttonStyle(QuietButtonStyle()).padding(.leading, -10)
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -322,6 +337,8 @@ struct ImportView: View {
                 return
             }
             files.append(ImportGiven(name: name, bytes: data, asTransactions: asTransactions))
+            givenFiles.removeAll { $0.name == name }
+            givenFiles.append((name, data))
             saved[name] = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
         }
         // The sorting of the files into positions, transactions and hints is the core's (import.rs `gather`), where
@@ -2112,11 +2129,145 @@ struct ImportView: View {
         withIncome = true
         recorded = (0, 0, 0)
         problem = nil
+        givenFiles = []
+        report = nil
+        reportNote = ""
         stage = .file
     }
 
     private func label(_ text: String) -> some View {
         Text(text).font(.ui(size: 13, weight: .medium)).foregroundStyle(Ink.text)
+    }
+
+    // MARK: A file the import does not read
+
+    /// A file's copy with every name, symbol, account and figure replaced (core scrub.rs).
+    struct Scrubbed {
+        let name: String
+        let lines: [String]
+        /// How the file was stored, which the copy cannot show.
+        let about: String
+        let url: URL?
+    }
+
+    /// The most lines of a file that go into its copy: the layout is what is wanted, not ten years of rows.
+    private static let reportLines = 3000
+
+    /// Makes the copies and shows them. They are written to a folder of the app's own, emptied each time, so that
+    /// there is something to attach; nothing leaves the Mac unless the user sends it.
+    private func makeReport() {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Import report", isDirectory: true)
+        try? FileManager.default.removeItem(at: folder)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        // The same seed for every file, so that a symbol in one is the same symbol in another.
+        let seed = UInt64.random(in: UInt64.min...UInt64.max)
+        // Columns the user has said hold what each row did: their words stand, as the reader goes by them.
+        var words: [String] = []
+        for (table, mapping) in [(table, mapping)] + activity.map({ (Optional($0.table), Optional($0.mapping)) }) {
+            guard let table, let mapping, let header = mapping.header, Int(header) < table.rows.count else { continue }
+            for used in mapping.columns where used.field == .action || used.field == .assetType {
+                let row = table.rows[Int(header)]
+                if Int(used.column) < row.count { words.append(row[Int(used.column)]) }
+            }
+        }
+        report = givenFiles.map { file in
+            let text = importScrub(bytes: file.bytes, seed: seed, wordsIn: words)
+            var lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
+            if lines.last == "" { lines.removeLast() }
+            var about = importScrubAbout(bytes: file.bytes)
+            if lines.count > Self.reportLines {
+                lines = Array(lines.prefix(Self.reportLines))
+                about += ", the first \(Self.reportLines) here"
+            }
+            let stem = (file.name as NSString).deletingPathExtension
+            let url = folder.appendingPathComponent("\(stem)-scrubbed.csv")
+            let written = (try? lines.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)) != nil
+            return Scrubbed(name: file.name, lines: lines, about: about, url: written ? url : nil)
+        }
+        reportNote = ""
+    }
+
+    /// What goes in the message beside the copies: how the app read the file, and nothing the file held.
+    private var reportWords: String {
+        var lines = ["The import did not read this as it should.", "", "What went wrong, in a line or two:", "", ""]
+        let bundle = Bundle.main
+        let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "development"
+        let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "-"
+        lines.append("Coffee Can \(version) (\(build)), macOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
+        for file in report ?? [] { lines.append("\(file.name): \(file.about)") }
+        if let table, let mapping {
+            let header = mapping.header.map { Int($0) }.flatMap { $0 < table.rows.count ? table.rows[$0] : nil } ?? []
+            let columns = mapping.columns.map { used in
+                let heading = Int(used.column) < header.count ? header[Int(used.column)] : "column \(used.column + 1)"
+                return "\(Self.name(used.field)) = \(heading)"
+            }
+            lines.append("Read as \(mapping.kind): " + (columns.isEmpty ? "no columns found" : columns.joined(separator: "; ")))
+        }
+        if let problem { lines.append("The app said: \(problem)") }
+        return lines.joined(separator: "\n")
+    }
+
+    private func reportStep(_ files: [Scrubbed]) -> some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text("Send us how the file is laid out").font(.ui(size: 17, weight: .medium)).foregroundStyle(Ink.text)
+            Text("These are copies with every name, symbol, account and figure replaced. Headings, dates and the words for what each row did are as they were. Look through them: nothing leaves this Mac unless you send it.")
+                .font(.body14).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 620, alignment: .leading)
+            ForEach(Array(files.enumerated()), id: \.offset) { _, file in
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        label(file.name)
+                        Text(file.about).font(.ui(size: 12)).foregroundStyle(Ink.faint)
+                    }
+                    ScrollView([.vertical, .horizontal]) {
+                        LazyVStack(alignment: .leading, spacing: 2) {
+                            ForEach(Array(file.lines.enumerated()), id: \.offset) { _, line in
+                                Text(line.isEmpty ? " " : line)
+                                    .font(.ui(size: 11, design: .monospaced)).foregroundStyle(Ink.text)
+                                    .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                            }
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .scrollIndicators(.visible)
+                    .frame(height: min(CGFloat(file.lines.count) * 16 + 24, files.count > 1 ? 170 : 300))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Ink.line, lineWidth: 1))
+                }
+            }
+            if !reportNote.isEmpty {
+                Text(reportNote).font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 8) {
+                Button("Write the email") { mailReport(files) }.buttonStyle(PrimaryButtonStyle())
+                    .disabled(files.allSatisfy { $0.url == nil })
+                Button("Show the copies in Finder") { revealReport(files) }.buttonStyle(QuietButtonStyle(tint: Ink.text))
+                    .disabled(files.allSatisfy { $0.url == nil })
+                Button("Back") { report = nil }.buttonStyle(QuietButtonStyle())
+            }
+        }
+    }
+
+    /// Opens a message to support in the user's mail program with the copies attached. Sending it is theirs to do.
+    private func mailReport(_ files: [Scrubbed]) {
+        let attached = files.compactMap(\.url)
+        guard let service = NSSharingService(named: .composeEmail) else {
+            revealReport(files)
+            return
+        }
+        service.recipients = ["support@getcoffeecan.com"]
+        service.subject = "A file the import does not read"
+        let items: [Any] = [reportWords] + attached
+        guard service.canPerform(withItems: items) else {
+            revealReport(files)
+            return
+        }
+        service.perform(withItems: items)
+        reportNote = "A message is open in your mail program with the copies attached. Say what went wrong, and send it when you are ready."
+    }
+
+    private func revealReport(_ files: [Scrubbed]) {
+        NSWorkspace.shared.activateFileViewerSelecting(files.compactMap(\.url))
+        reportNote = "The copies are in Finder. Attach them to an email to support@getcoffeecan.com and say what went wrong."
     }
 
     /// Opened from a holding's editor with its lot details file already chosen: straight to the columns, the holding
@@ -2149,6 +2300,8 @@ struct ImportView: View {
         }
         // COFFEECAN_IMPORT_STAGE=lots or done: the second step's first screen, or the last screen that offers it.
         if environment["COFFEECAN_IMPORT_STAGE"] == "lots" { forLots = true }
+        // COFFEECAN_IMPORT_REPORT=1 opens the copies of the files given, as "Not reading your file right?" would.
+        defer { if environment["COFFEECAN_IMPORT_REPORT"] != nil, !givenFiles.isEmpty { makeReport() } }
         if environment["COFFEECAN_IMPORT_STAGE"] == "done" {
             mapping = ImportMapping(kind: .holdings, header: 0, columns: [ColumnUse(column: 0, field: .symbol), ColumnUse(column: 1, field: .quantity)],
                                     dayFirst: nil, decimalComma: nil, currency: nil, headings: [])
