@@ -171,7 +171,11 @@ fn header_of(rows: &[Vec<String>]) -> Option<u32> {
         .filter(|row| wide_enough(row))
         .take(5)
         .any(|row| row.iter().any(|c| !c.is_empty() && looks_numeric(c)));
-    (words && figures_below).then_some(index as u32)
+    // Headings with nothing under them (a download of a period in which
+    // nothing happened, perhaps with notes after) are headings all the same.
+    let nothing_below = !rows[index + 1..].iter().any(wide_enough);
+    (words && (figures_below || (nothing_below && filled(&rows[index]) >= 3)))
+        .then_some(index as u32)
 }
 
 /// A date written anywhere in a line of title, such as "as of 03:15 PM ET,
@@ -2094,7 +2098,10 @@ fn fit_trades(
             out.positions
                 .extend(held.iter().map(|lot| lot_row(&like, lot)));
         }
-        if out.positions.is_empty() {
+        if trades.is_empty() {
+            out.problems
+                .push("There are no purchases or sales in the transactions given.".into());
+        } else if out.positions.is_empty() {
             out.problems.push(
                 "The transactions leave nothing held: every purchase in them was sold again."
                     .into(),
@@ -5737,6 +5744,42 @@ Footnotes\n\
                 .as_bytes(),
         );
         assert_eq!(suggest(&moves).kind, ImportKind::Activity);
+    }
+
+    #[test]
+    fn headings_with_no_rows_under_them_are_still_headings() {
+        // A download of a period in which nothing happened: the headings, then notes.
+        let empty = read(
+            "Run Date,Action,Symbol,Description,Price,Quantity,Amount\n\n\
+\"The data and information in this file is provided for your own use.\"\n\
+\"Date downloaded 12/05/2026\"\n"
+                .as_bytes(),
+        );
+        assert_eq!(empty.header, Some(0));
+        let mapping = suggest(&empty);
+        assert_eq!(mapping.kind, ImportKind::Activity);
+        assert!(mapping.missing().is_empty(), "{:?}", mapping.missing());
+        // It reads, and says that there is nothing in it.
+        let got = extract(&empty, &mapping);
+        assert!(got.positions.is_empty());
+        assert_eq!(
+            got.problems,
+            vec!["There are no purchases or sales in the transactions given.".to_string()]
+        );
+        // Beside positions it changes nothing and is no problem.
+        let held =
+            read("Symbol,Description,Quantity,Current value\nABCDX,SOME FUND,10,200\n".as_bytes());
+        let positions = extract(&held, &suggest(&held));
+        let both = assemble(
+            Some(&positions),
+            &[ImportActivity {
+                table: empty,
+                mapping,
+            }],
+            &[],
+        );
+        assert_eq!(both.positions.len(), 1);
+        assert!(both.problems.is_empty(), "{:?}", both.problems);
     }
 
     #[test]
