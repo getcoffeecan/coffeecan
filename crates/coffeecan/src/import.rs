@@ -799,6 +799,10 @@ pub struct ActionFound {
     pub means: Option<ImportAction>,
     /// Whether the user said so.
     pub said: bool,
+    /// One of its rows, to know it by: its day, what it is of and how much.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default = ""))]
+    pub example: String,
 }
 
 /// The words a table of transactions uses on the rows that move shares
@@ -814,7 +818,39 @@ pub fn actions(table: &ImportTable, mapping: &ImportMapping) -> Vec<ActionFound>
     if mapping.kind != ImportKind::Activity {
         return Vec::new();
     }
+    let cell = |row: &Vec<String>, field: ImportField| -> String {
+        mapping
+            .column(field)
+            .and_then(|c| row.get(c))
+            .map(|c| c.trim().to_string())
+            .unwrap_or_default()
+    };
+    // Money moving in or out of the account's cash (a sweep, a deposit, a
+    // money market fund at a price of one) changes no lot worth keeping:
+    // a word found only on such rows is nothing to ask about.
+    let of_cash = |row: &Vec<String>| {
+        let words = format!(
+            "{} {} {}",
+            cell(row, ImportField::Name),
+            cell(row, ImportField::AssetType),
+            cell(row, ImportField::Symbol)
+        )
+        .to_lowercase();
+        // Nothing named: no symbol where the file has symbols, else no name.
+        let unnamed = if mapping.column(ImportField::Symbol).is_some() {
+            cell(row, ImportField::Symbol).is_empty()
+        } else {
+            cell(row, ImportField::Name).is_empty()
+        };
+        unnamed
+            || number(&cell(row, ImportField::Price), mapping.decimal_comma)
+                .is_some_and(|p| (p - 1.0).abs() < 1e-9)
+            || ["sweep", "cash", "money market", "deposit"]
+                .iter()
+                .any(|w| words.contains(w))
+    };
     let mut out: Vec<ActionFound> = Vec::new();
+    let mut not_cash: std::collections::HashSet<String> = Default::default();
     for (_, row) in data_rows(table, mapping.header) {
         let text = row.get(action).map(|c| c.trim()).unwrap_or("");
         let moves = row
@@ -825,18 +861,37 @@ pub fn actions(table: &ImportTable, mapping: &ImportMapping) -> Vec<ActionFound>
         if word.is_empty() || !moves {
             continue;
         }
+        if !of_cash(row) {
+            not_cash.insert(word.clone());
+        }
         match out.iter_mut().find(|f| f.word == word) {
             Some(found) => found.rows += 1,
             None => {
                 let said = mapping.said(text);
+                let example = [
+                    cell(row, ImportField::Date),
+                    cell(row, ImportField::Name),
+                    cell(row, ImportField::Symbol),
+                    cell(row, ImportField::Quantity),
+                ]
+                .into_iter()
+                .filter(|c| !c.is_empty())
+                .collect::<Vec<_>>()
+                .join("  ");
                 out.push(ActionFound {
                     shown: text.to_string(),
                     rows: 1,
                     means: said.or_else(|| reads_as(text)),
                     said: said.is_some(),
+                    example,
                     word,
                 })
             }
+        }
+    }
+    for found in &mut out {
+        if found.means.is_none() && !not_cash.contains(&found.word) {
+            found.means = Some(ImportAction::Ignore);
         }
     }
     out.sort_by_key(|found| std::cmp::Reverse(found.rows));
@@ -5649,6 +5704,26 @@ Account Number,Trade Date,Process Date,Transaction Type,Transaction Description,
             .map(|l| l.quantity)
             .collect();
         assert_eq!(held, vec![98.0, 40.0]);
+        // Each comes with one of its rows to know it by.
+        assert!(
+            found[0].example.contains("Target Fund"),
+            "{}",
+            found[0].example
+        );
+        // A word found only on rows of the account's cash is not asked about.
+        let sweep = read(
+            "Trade Date,Type,Description,Ticker,Quantity,Price USD,Amount USD\n\
+11/21/2026,DBS,BANK DEPOSIT SWEEP,QXSWP,500,1.00,-500.00\n\
+11/25/2026,WDL,BANK DEPOSIT SWEEP,QXSWP,-200,1.00,200.00\n\
+11/26/2026,XFR,SOME FUND,ABCDX,10,20.00,\n"
+                .as_bytes(),
+        );
+        let asked: Vec<_> = actions(&sweep, &suggest(&sweep))
+            .into_iter()
+            .filter(|a| a.means.is_none())
+            .map(|a| a.word)
+            .collect();
+        assert_eq!(asked, vec!["xfr".to_string()]);
         // What the user says of a word the app thought it knew wins.
         let known = read(
             "Date,Action,Symbol,Quantity,Price,Amount\n06/01/2026,Buy,VTI,30,290,8700\n".as_bytes(),

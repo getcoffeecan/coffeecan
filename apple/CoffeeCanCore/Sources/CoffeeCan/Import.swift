@@ -1031,11 +1031,20 @@ struct ImportView: View {
         let words = wordsFound
         if !words.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
-                label("What these rows are")
+                // Said plainly and without alarm (Isaac, 2026-12-05: "what are the questions in red"): which file it
+                // is about, one of the rows to know the word by, and that leaving it is allowed.
+                label("In the transactions, a word the app does not know")
+                Text("Its rows are left out unless you say what it is. That is fine for anything that is not a purchase, a sale or income.")
+                    .font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 620, alignment: .leading)
                 ForEach(words, id: \.word) { found in
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("\(found.shown), \(found.rows) row\(found.rows == 1 ? "" : "s")" + (found.means == nil ? ": left out until you say" : ""))
-                            .font(.ui(size: 13, weight: .medium)).foregroundStyle(found.means == nil ? Ink.alert : Ink.text)
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            Text("\(found.shown), \(found.rows) row\(found.rows == 1 ? "" : "s")")
+                                .font(.ui(size: 13, weight: .medium)).foregroundStyle(Ink.text)
+                            if !found.example.isEmpty {
+                                Text("as in: " + found.example).font(.ui(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
+                            }
+                        }
                         Flow(spacing: 5) {
                             ForEach(Self.meanings, id: \.0) { means, title in
                                 Chip(title: title, selected: found.means == means) { say(found.word, means) }
