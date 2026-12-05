@@ -507,8 +507,13 @@ impl ImportField {
         match self {
             Symbol => &["symbol", "ticker", "isin", "cusip", "security id"],
             Name => &[
-                "description",
+                // A name said to be the security's comes before a
+                // description, which may be of the transaction.
                 "security name",
+                "investment name",
+                "fund name",
+                "holding name",
+                "description",
                 "name",
                 "security",
                 "investment",
@@ -682,8 +687,8 @@ impl ImportMapping {
                     .subject
                     .as_deref()
                     .is_some_and(|s| !s.trim().is_empty());
-                if !has(ImportField::Symbol) && !one {
-                    out.push("Say which column has the symbol.".to_string());
+                if !has(ImportField::Symbol) && !has(ImportField::Name) && !one {
+                    out.push("Say which column has the symbol, or the name.".to_string());
                 }
                 if !has(ImportField::Quantity) {
                     out.push("Say which column has the quantity.".to_string());
@@ -1320,6 +1325,10 @@ pub fn extract(table: &ImportTable, mapping: &ImportMapping) -> ImportExtract {
 
 // MARK: Transactions
 
+/// Stands before a name used where a symbol would be, for something that has
+/// none. Never shown: it is taken off again before a row leaves this file.
+const NAMED: &str = "\u{1}";
+
 /// One purchase or sale read from a file of transactions.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
@@ -1394,6 +1403,15 @@ pub fn trades(table: &ImportTable, mapping: &ImportMapping) -> (Vec<Trade>, Vec<
         };
         let symbol =
             normalize_key(&one.map_or_else(|| cell(row, ImportField::Symbol), str::to_string));
+        // A fund with no symbol (a college savings plan's portfolio) goes by its name.
+        let symbol = if symbol.is_empty() {
+            Some(normalize_key(&cell(row, ImportField::Name)))
+                .filter(|name| !name.is_empty())
+                .map(|name| format!("{NAMED}{name}"))
+                .unwrap_or_default()
+        } else {
+            symbol
+        };
         let kind = cell(row, ImportField::AssetType);
         let lower = kind.to_lowercase();
         if ["forex", "fx", "currency"]
@@ -1413,8 +1431,15 @@ pub fn trades(table: &ImportTable, mapping: &ImportMapping) -> (Vec<Trade>, Vec<
         // Bought or sold, by the word for it; without one, by the sign.
         let action = cell(row, ImportField::Action).to_lowercase();
         let says = |words: &[&str]| words.iter().any(|w| action.contains(w));
-        let sold = says(&["sell", "sold", "sale", "redeem", "redemption"]);
-        let bought = says(&["buy", "bought", "purchase", "reinvest", "acquire"]);
+        let sold = says(&["sell", "sold", "sale", "redeem", "redemption", "withdrawal"]);
+        let bought = says(&[
+            "buy",
+            "bought",
+            "purchase",
+            "reinvest",
+            "acquire",
+            "contribution",
+        ]);
         // Shares moved in or out with no money for them (a transfer to
         // another account, shares journaled in, a change of name): which
         // way is the sign of the quantity.
@@ -1690,6 +1715,39 @@ pub fn with_trades(
     trades: &[Trade],
     instruments: &[Instrument],
 ) -> ImportExtract {
+    // What has no symbol goes by its name, here as among the trades.
+    let named = positions.map(|held| {
+        let mut held = held.clone();
+        for row in &mut held.positions {
+            if row.symbol.is_empty() && !row.name.is_empty() {
+                row.symbol = format!("{NAMED}{}", normalize_key(&row.name));
+            }
+        }
+        held
+    });
+    let mut out = fit_trades(named.as_ref(), trades, instruments);
+    for row in &mut out.positions {
+        if let Some(name) = row.symbol.strip_prefix(NAMED) {
+            if row.name.is_empty() {
+                row.name = name.to_string();
+            }
+            if row.label.is_empty() || row.label.starts_with(NAMED) {
+                row.label = row.name.clone();
+            }
+            row.symbol = String::new();
+        }
+    }
+    for note in &mut out.notes {
+        *note = note.replace(NAMED, "");
+    }
+    out
+}
+
+fn fit_trades(
+    positions: Option<&ImportExtract>,
+    trades: &[Trade],
+    instruments: &[Instrument],
+) -> ImportExtract {
     let mut lots = open_lots(trades);
     let instrument = |symbol: &str| instruments.iter().find(|i| i.symbol == symbol);
     let google = |symbol: &str| {
@@ -1797,6 +1855,7 @@ pub fn with_trades(
                     .keys()
                     .find(|k| {
                         bare(k) == bare(&position.symbol)
+                            || k.strip_prefix(NAMED) == Some(position.symbol.as_str())
                             || google(k).is_some_and(|g| {
                                 g == position.symbol || Some(&g) == position.google.as_ref()
                             })
@@ -2006,8 +2065,72 @@ pub struct ImportFile {
 /// of holdings named for them, or the first; transactions are every table
 /// with a day, a symbol and a quantity on each row; and a table with a
 /// symbol and an exchange says what each security is.
+/// The tables of a file that holds two or more, one under the other, each
+/// with its own headings and an empty line between (a college savings
+/// plan's download: what is held, then the transactions). Empty for a file
+/// of one table.
+fn stacked(bytes: &[u8]) -> Vec<ImportTable> {
+    let text = decode(bytes);
+    let rows = cells(&text, separator(&text));
+    let mut blocks: Vec<Vec<Vec<String>>> = vec![Vec::new()];
+    for row in rows {
+        if row.iter().all(|c| c.trim().is_empty()) {
+            blocks.push(Vec::new());
+        } else if let Some(last) = blocks.last_mut() {
+            last.push(row);
+        }
+    }
+    let filled = |row: &Vec<String>| row.iter().filter(|c| !c.trim().is_empty()).count();
+    blocks.retain(|b| b.len() >= 2 && filled(&b[0]) >= 3);
+    if blocks.len() < 2 || blocks.windows(2).all(|two| two[0][0] == two[1][0]) {
+        return Vec::new();
+    }
+    blocks
+        .into_iter()
+        .map(|rows| {
+            let every: Vec<&str> = rows.iter().flatten().map(String::as_str).collect();
+            let day_first = day_first(&every);
+            ImportTable {
+                columns: rows.iter().map(Vec::len).max().unwrap_or(0) as u32,
+                header: Some(0),
+                statement_date: None,
+                day_first,
+                subject: None,
+                rows,
+            }
+        })
+        .collect()
+}
+
 pub fn read_file(bytes: &[u8]) -> ImportFile {
     let found = sections(bytes);
+    let tables = if found.is_empty() {
+        stacked(bytes)
+    } else {
+        Vec::new()
+    };
+    if !tables.is_empty() {
+        let mut out = ImportFile {
+            positions: None,
+            activity: Vec::new(),
+            instruments: Vec::new(),
+        };
+        for table in tables {
+            let mapping = suggest(&table);
+            let has = |field| mapping.column(field).is_some();
+            if mapping.kind == ImportKind::Activity {
+                out.activity.push(table);
+            } else if out.positions.is_none()
+                && mapping.kind == ImportKind::Holdings
+                && (has(ImportField::Quantity) || has(ImportField::Value))
+            {
+                out.positions = Some(table);
+            }
+        }
+        if out.positions.is_some() || !out.activity.is_empty() {
+            return out;
+        }
+    }
     if found.is_empty() {
         let table = read(bytes);
         let activity = suggest(&table).kind == ImportKind::Activity;
@@ -4829,6 +4952,69 @@ Financial Instrument Information,Data,Stocks,ABCl,SOME LONDON COMPANY,2,GB000,AB
                 quantity: 40.0,
                 cost: Some(400.0)
             }]
+        );
+
+        // A college savings plan's download: what is held, an empty line, then the transactions,
+        // with a name and no symbol anywhere. The fund goes by its name and gains its lots.
+        let plan = "Fund Account Number,Fund Name,Price,Shares,Total Value\n\
+123456789-01,Growth Portfolio,$20.00,150.5000,\"$3,010.00\"\n\
+\n\
+Account Number,Trade Date,Process Date,Transaction Type,Transaction Description,Investment Name,Share Price,Shares,Gross Amount,Net Amount\n\
+123456789-01,03/14/2025,03/14/2025,1234 Contribution ACH,1234 Contribution ACH,Growth Portfolio,$18.00,100.0000,\"$1,800\",\"$1,800\"\n\
+123456789-01,09/15/2025,09/15/2025,1234 Contribution ACH,1234 Contribution ACH,Growth Portfolio,$19.80,50.5000,$999.90,$999.90\n";
+        let both = read_file(plan.as_bytes());
+        let held_table = both
+            .positions
+            .as_ref()
+            .expect("the first table is what is held");
+        assert_eq!(both.activity.len(), 1);
+        let held_plan = extract(held_table, &suggest(held_table));
+        assert_eq!(held_plan.positions.len(), 1, "{:?}", held_plan.problems);
+        let moves: Vec<_> = both
+            .activity
+            .iter()
+            .map(|t| ImportActivity {
+                table: t.clone(),
+                mapping: suggest(t),
+            })
+            .collect();
+        let fitted_plan = assemble(Some(&held_plan), &moves, &[]);
+        assert!(
+            fitted_plan.problems.is_empty(),
+            "{:?}",
+            fitted_plan.problems
+        );
+        let plan_lots: Vec<_> = fitted_plan
+            .positions
+            .iter()
+            .map(|p| {
+                (
+                    p.symbol.clone(),
+                    p.name.clone(),
+                    p.bought.clone(),
+                    p.quantity,
+                    p.cost,
+                )
+            })
+            .collect();
+        assert_eq!(
+            plan_lots,
+            vec![
+                (
+                    String::new(),
+                    "Growth Portfolio".to_string(),
+                    Some("2025-03-14".to_string()),
+                    Some(100.0),
+                    Some(1800.0)
+                ),
+                (
+                    String::new(),
+                    "Growth Portfolio".to_string(),
+                    Some("2025-09-15".to_string()),
+                    Some(50.5),
+                    Some(999.9)
+                ),
+            ]
         );
 
         // A file given as transactions is read as transactions, whatever its headings.

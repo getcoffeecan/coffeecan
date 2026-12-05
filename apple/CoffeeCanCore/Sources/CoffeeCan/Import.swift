@@ -732,7 +732,9 @@ struct ImportView: View {
     private static func place(_ lots: [Entered], of symbol: String, in merged: inout ImportExtract) -> String? {
         let places = merged.positions.indices.filter { at in
             let row = merged.positions[at]
-            return (row.symbol == symbol || row.symbol.hasSuffix(":" + symbol)) && row.bought == nil && row.quantity != nil
+            // Something with no symbol goes by its name.
+            let own = row.symbol.isEmpty ? row.name : row.symbol
+            return (own == symbol || own.hasSuffix(":" + symbol)) && row.bought == nil && row.quantity != nil
         }
         guard let first = places.first else { return "\(symbol) has nothing without a date here" }
         let position = merged.positions[first]
@@ -926,10 +928,12 @@ struct ImportView: View {
     private var undated: [(symbol: String, name: String, quantity: Double)] {
         var order: [String] = []
         var found: [String: (String, Double)] = [:]
-        for row in extract?.positions ?? [] where row.bought == nil && !row.symbol.isEmpty && !isCash(row) {
-            guard let quantity = row.quantity else { continue }
-            if found[row.symbol] == nil { order.append(row.symbol) }
-            found[row.symbol] = (row.name, (found[row.symbol]?.1 ?? 0) + quantity)
+        for row in extract?.positions ?? [] where row.bought == nil && !isCash(row) {
+            // By its symbol, or by its name where it has none (a college savings plan's portfolio).
+            let key = row.symbol.isEmpty ? row.name : row.symbol
+            guard let quantity = row.quantity, !key.isEmpty else { continue }
+            if found[key] == nil { order.append(key) }
+            found[key] = (row.symbol.isEmpty ? "" : row.name, (found[key]?.1 ?? 0) + quantity)
         }
         return order.map { (symbol: $0, name: found[$0]?.0 ?? "", quantity: found[$0]?.1 ?? 0) }
     }
