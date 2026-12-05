@@ -7,21 +7,21 @@ transactions, table 1: Activity, headings on line 1, 7 rows under them
   Quantity = quantity
   Symbol = ticker
   day first: not known; decimal comma: not said; statement date: -; subject: -
-  word "STOCK SPLIT" on 1 row: ASKED ABOUT
+  word "STOCK SPLIT" on 1 row: MovedIn
   word "SELL - MARKET" on 1 row: Sell
   word "BUY - LIMIT" on 1 row: Buy
   word "BUY - MARKET" on 1 row: Buy
 
 what it comes to:
-  note: ACME: 1 lot from the transactions, 1.63453 in all. Check that against what you hold.
+  note: ACME: 1 lot from the transactions, 3.269061 in all. Check that against what you hold.
   note: BOLT: 1 lot from the transactions, 6 in all. Check that against what you hold.
-  note: 4 of the transactions' rows were no purchase or sale and were left out.
-  ACME | ACME | quantity 1.6345 | cost 163.45 | bought 2026-01-05 | price 100 | value - | - | as Market | USD
+  note: 3 of the transactions' rows were no purchase or sale and were left out.
+  ACME | ACME | quantity 3.2691 | cost 163.45 | bought 2026-01-05 | price 100 | value - | - | as Market | USD
   BOLT | BOLT | quantity 6 | cost 120 | bought 2026-02-14 | price 25 | value - | - | as Market | USD
 
 payments: 1, 0.65 in all
   2026-03-20 | ACME | Dividend | 0.65
 
 changes offered to an empty account:
-  Add ACME | - -> 1.6345 | ticked
+  Add ACME | - -> 3.2691 | ticked
   Add BOLT | - -> 6 | ticked

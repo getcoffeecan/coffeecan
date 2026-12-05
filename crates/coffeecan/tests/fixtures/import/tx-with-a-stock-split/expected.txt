@@ -10,11 +10,13 @@ transactions, table 1: Activity, headings on line 1, 5 rows under them
   day first: false; decimal comma: not said; statement date: -; subject: -
   word "Buy" on 3 rows: Buy
   word "Sell" on 1 row: Sell
-  word "Stock Split" on 1 row: ASKED ABOUT
+  word "Stock Split" on 1 row: MovedIn
 
 what it comes to:
-  PROBLEM: The transactions leave nothing held: every purchase in them was sold again.
-  note: 1 of the transactions' rows was no purchase or sale and was left out.
+  note: ZZZ: 3 lots from the transactions, 155 in all. Check that against what you hold.
+  ZZZ | ZZZ TEST CORP | quantity 50 | cost 4000 | bought 2026-02-01 | price 138 | value - | - | as Market
+  ZZZ | ZZZ TEST CORP | quantity 100 | cost 8700 | bought 2026-04-05 | price 138 | value - | - | as Market
+  ZZZ | ZZZ TEST CORP | quantity 5 | cost 510 | bought 2026-09-06 | price 138 | value - | - | as Market
 
 changes offered to an empty account:
-  none
+  Add ZZZ · ZZZ TEST CORP | - -> 155 | ticked

@@ -156,6 +156,22 @@ fn report(folder: &Path) -> String {
         }
     }
 
+    // Files with rows of several accounts: the user is asked which one. A
+    // case says the answer in `account.txt`.
+    let several = accounts_in(&gathered);
+    if !several.is_empty() {
+        writeln!(
+            out,
+            "asks: which account's rows to read: {}",
+            several.join(" | ")
+        )
+        .unwrap();
+        if let Ok(picked) = fs::read_to_string(folder.join("account.txt")) {
+            writeln!(out, "answered: {}", picked.trim()).unwrap();
+            gathered = only_account(&gathered, picked.trim());
+        }
+    }
+
     let today = coffeecan::dates::parse_iso(TODAY).unwrap();
     let (mut view, _) = coffeecan::sample::sample(today).unwrap();
     view.holdings.clear();

@@ -1,3 +1,5 @@
+asks: which account's rows to read: IRA Account | Brokerage
+answered: IRA Account
 transactions, table 1: Activity, headings on line 1, 6 rows under them
   Action = action
   Amount = amount

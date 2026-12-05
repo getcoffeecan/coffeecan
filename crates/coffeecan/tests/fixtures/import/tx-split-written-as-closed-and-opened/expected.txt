@@ -1,0 +1,23 @@
+transactions, table 1: Activity, headings on line 1, 6 rows under them
+  Action = action
+  Amount = total
+  Currency = currency (price / share)
+  Date = time
+  Name = name
+  Price = price / share
+  Quantity = no. of shares
+  Symbol = ticker
+  day first: not known; decimal comma: not said; statement date: -; subject: -
+  word "Market buy" on 3 rows: Buy
+  word "Market sell" on 1 row: Sell
+  word "Stock split close" on 1 row: MovedIn
+  word "Stock split open" on 1 row: MovedIn
+
+what it comes to:
+  note: ACME: 3 lots from the transactions, 37 in all. Check that against what you hold.
+  ACME | Acme Corp | quantity 8 | cost 800 | bought 2026-01-06 | price 170 | value - | - | as Market | USD
+  ACME | Acme Corp | quantity 24 | cost 3000 | bought 2026-02-10 | price 170 | value - | - | as Market | USD
+  ACME | Acme Corp | quantity 5 | cost 850 | bought 2026-05-04 | price 170 | value - | - | as Market | USD
+
+changes offered to an empty account:
+  Add ACME · Acme Corp | - -> 37 | ticked

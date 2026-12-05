@@ -126,6 +126,11 @@ struct ImportView: View {
     /// How much of each thing a file given as transactions says is held, and at what price, in a table of its own:
     /// a suggestion for "Held now", by symbol or name in capitals.
     @State private var hints: [String: (quantity: Double, price: Double?)] = [:]
+    /// Files with rows of several accounts: the accounts found, the files as given before any was picked, and the
+    /// one the user says is being imported.
+    @State private var accountsFound: [String] = []
+    @State private var allAccounts: ImportGathered?
+    @State private var pickedAccount: String?
     @State private var heldText: [String: String] = [:]
     /// Whether the dividends and interest in the transactions are recorded too, and what was: payments, the
     /// holdings they went to, and those with nowhere to go.
@@ -223,6 +228,18 @@ struct ImportView: View {
                         targeted: $droppingActivity) { give($0, asTransactions: true) }
             }
             .frame(maxWidth: 760)
+            if accountsFound.count > 1 {
+                VStack(alignment: .leading, spacing: 8) {
+                    label("These files have rows of \(accountsFound.count) accounts. Which one is this?")
+                    Flow(spacing: 5) {
+                        ForEach(accountsFound, id: \.self) { name in
+                            Chip(title: name, selected: pickedAccount == name) { pick(account: name) }
+                        }
+                    }
+                    Text("Only its rows are read. Import the others one at a time, each into its own account.")
+                        .font(.ui(size: 12)).foregroundStyle(Ink.faint)
+                }
+            }
             Text("A statement that has both in one file can go in either box. Files are read on this Mac, and only what you agree to is written to your spreadsheet.")
                 .font(.ui(size: 12)).foregroundStyle(Ink.faint).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 620, alignment: .leading)
             // What to download and what it has been read with: on the site, one click away.
@@ -233,7 +250,7 @@ struct ImportView: View {
             HStack(spacing: 8) {
                 Button("Next: the columns") { stage = .columns }
                     .buttonStyle(PrimaryButtonStyle())
-                    .disabled(table == nil || accountName.isEmpty)
+                    .disabled(table == nil || accountName.isEmpty || (accountsFound.count > 1 && pickedAccount == nil))
                 if table != nil {
                     Button("Start again") { again(lots: false) }.buttonStyle(QuietButtonStyle())
                 }
@@ -309,15 +326,35 @@ struct ImportView: View {
         }
         // The sorting of the files into positions, transactions and hints is the core's (import.rs `gather`), where
         // every layout met so far is tested.
-        let before = ImportGathered(positions: positionsTable, positionsName: positionsName, bankInTransactions: bankInTransactions,
-                                    activity: activity, activityNames: activityNames, instruments: instruments,
-                                    hints: hints.map { ImportHint(key: $0.key, quantity: $0.value.quantity, price: $0.value.price) },
-                                    problem: nil)
+        // Where an account was picked out of a file of several, more files are added to the files as given.
+        let before = allAccounts ?? gathered
         let now = importGather(before: before, files: files, kept: view.importSetups, account: accountName,
                                holdings: view.holdings.map(\.key))
         if positionsTable == nil, let held = now.positions {
             statement = held.statementDate ?? saved[now.positionsName].map(Dates.iso) ?? Dates.iso(Date())
         }
+        // Rows of more than one account (Isaac, 2026-12-05): asked which, never read together.
+        accountsFound = importAccountsIn(gathered: now)
+        allAccounts = accountsFound.count > 1 ? now : nil
+        if let picked = pickedAccount, accountsFound.contains(picked) {
+            adopt(importOnlyAccount(gathered: now, account: picked))
+        } else {
+            pickedAccount = nil
+            adopt(now)
+        }
+        problem = now.problem
+        settleFiles()
+    }
+
+    /// The files given so far, as the core keeps them.
+    private var gathered: ImportGathered {
+        ImportGathered(positions: positionsTable, positionsName: positionsName, bankInTransactions: bankInTransactions,
+                       activity: activity, activityNames: activityNames, instruments: instruments,
+                       hints: hints.map { ImportHint(key: $0.key, quantity: $0.value.quantity, price: $0.value.price) },
+                       problem: nil)
+    }
+
+    private func adopt(_ now: ImportGathered) {
         positionsTable = now.positions
         positionsName = now.positionsName
         bankInTransactions = now.bankInTransactions
@@ -325,7 +362,13 @@ struct ImportView: View {
         activityNames = now.activityNames
         instruments = now.instruments
         hints = Dictionary(now.hints.map { ($0.key, (quantity: $0.quantity, price: $0.price)) }, uniquingKeysWith: { $1 })
-        problem = now.problem
+    }
+
+    /// Which of a file's accounts is being imported: only its rows are read from here on.
+    private func pick(account name: String) {
+        guard let all = allAccounts else { return }
+        pickedAccount = name
+        adopt(importOnlyAccount(gathered: all, account: name))
         settleFiles()
     }
 
@@ -2061,6 +2104,9 @@ struct ImportView: View {
         taken = 0
         aliasText = [:]
         hints = [:]
+        accountsFound = []
+        allAccounts = nil
+        pickedAccount = nil
         heldNow = [:]
         heldText = [:]
         withIncome = true

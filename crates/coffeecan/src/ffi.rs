@@ -534,6 +534,21 @@ pub fn import_gather(
     crate::import::gather(&before, &files, &kept, &account, &holdings)
 }
 
+/// The accounts the files given hold rows of, where more than one.
+#[uniffi::export]
+pub fn import_accounts_in(gathered: crate::import::ImportGathered) -> Vec<String> {
+    crate::import::accounts_in(&gathered)
+}
+
+/// The files given with only one account's rows left.
+#[uniffi::export]
+pub fn import_only_account(
+    gathered: crate::import::ImportGathered,
+    account: String,
+) -> crate::import::ImportGathered {
+    crate::import::only_account(&gathered, &account)
+}
+
 /// The positions, if any, with the lots the transactions give in place of
 /// each holding's one row; or what the transactions alone leave held.
 #[uniffi::export]

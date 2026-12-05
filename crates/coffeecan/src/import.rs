@@ -824,6 +824,7 @@ fn reads_as(action: &str) -> Option<ImportAction> {
         "receiv",
         "exchange",
         "conversion",
+        "split",
     ]) {
         Some(ImportAction::MovedIn)
     } else if says(&[
@@ -2044,6 +2045,12 @@ pub struct Trade {
     #[serde(default)]
     #[cfg_attr(feature = "ffi", uniffi(default = None))]
     pub value: Option<f64>,
+    /// True for a row of a stock split: the shares it adds (or takes away)
+    /// are spread over the lots held on its day, whose costs stay as they
+    /// were.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default = false))]
+    pub split: bool,
 }
 
 /// Reads a table's rows as purchases and sales. A table of transactions
@@ -2129,6 +2136,8 @@ pub fn trades(table: &ImportTable, mapping: &ImportMapping) -> (Vec<Trade>, Vec<
         let sold = means == Some(ImportAction::Sell);
         let bought = means == Some(ImportAction::Buy);
         let moved = matches!(means, Some(ImportAction::MovedIn | ImportAction::MovedOut));
+        // A stock split, unless the user said the word means something else.
+        let split = said.is_none() && has_word(&action, "split");
         // The file says what each row did and this one says nothing: not
         // guessed at.
         if !lots && action.is_empty() && mapping.column(ImportField::Action).is_some() {
@@ -2168,6 +2177,11 @@ pub fn trades(table: &ImportTable, mapping: &ImportMapping) -> (Vec<Trade>, Vec<
             if said == Some(ImportAction::MovedOut) || (said.is_none() && word("out")) {
                 quantity = -quantity.abs();
             } else if said == Some(ImportAction::MovedIn) || (said.is_none() && word("in")) {
+                quantity = quantity.abs();
+            } else if split && word("close") {
+                // A split written as the old shares closed and the new opened.
+                quantity = -quantity.abs();
+            } else if split && word("open") {
                 quantity = quantity.abs();
             }
         }
@@ -2233,6 +2247,7 @@ pub fn trades(table: &ImportTable, mapping: &ImportMapping) -> (Vec<Trade>, Vec<
             asset_type: kind,
             moved,
             value: money.or(at_price).filter(|v| *v > 0.0),
+            split,
         });
     }
     (out, skipped)
@@ -2283,12 +2298,13 @@ pub fn open_lots(trades: &[Trade]) -> std::collections::BTreeMap<String, Vec<Ope
     let mut renamed: std::collections::HashMap<usize, (String, f64)> = Default::default();
     let day = |t: &Trade| t.date.as_deref().and_then(dates::parse_iso);
     for (i, gone) in ordered.iter().enumerate() {
-        if !gone.moved || gone.quantity >= 0.0 {
+        if !gone.moved || gone.split || gone.quantity >= 0.0 {
             continue;
         }
         let j = (0..ordered.len()).find(|j| {
             let back = ordered[*j];
             back.moved
+                && !back.split
                 && back.quantity > 0.0
                 && !dropped.contains(j)
                 && back.symbol == gone.symbol
@@ -2302,7 +2318,7 @@ pub fn open_lots(trades: &[Trade]) -> std::collections::BTreeMap<String, Vec<Ope
     }
     let near = |a: f64, b: f64| (a - b).abs() <= 0.01 * a.abs().max(b.abs()).max(1.0);
     for (j, come) in ordered.iter().enumerate() {
-        if !come.moved || come.quantity <= 0.0 || dropped.contains(&j) {
+        if !come.moved || come.split || come.quantity <= 0.0 || dropped.contains(&j) {
             continue;
         }
         // What went out of something else the same day, not yet spoken for.
@@ -2310,6 +2326,7 @@ pub fn open_lots(trades: &[Trade]) -> std::collections::BTreeMap<String, Vec<Ope
             .filter(|i| {
                 let gone = ordered[*i];
                 gone.moved
+                    && !gone.split
                     && gone.quantity < 0.0
                     && gone.symbol != come.symbol
                     && !dropped.contains(i)
@@ -2351,11 +2368,42 @@ pub fn open_lots(trades: &[Trade]) -> std::collections::BTreeMap<String, Vec<Ope
         }
     }
     let mut out: std::collections::BTreeMap<String, Vec<OpenLot>> = Default::default();
+    let mut split_done: std::collections::HashSet<usize> = Default::default();
     for (at, trade) in ordered.iter().enumerate() {
         if dropped.contains(&at) {
             continue;
         }
         let lots = out.entry(trade.symbol.clone()).or_default();
+        if trade.split {
+            // All the split's rows of that day together (the shares added;
+            // or the old closed and the new opened) are what it changes the
+            // holding by. Spread over the lots held, whose costs stay.
+            if split_done.contains(&at) {
+                continue;
+            }
+            let mut by = 0.0;
+            for (other, row) in ordered.iter().enumerate() {
+                if row.split && row.symbol == trade.symbol && row.date == trade.date {
+                    by += row.quantity;
+                    split_done.insert(other);
+                }
+            }
+            let held: f64 = lots.iter().map(|l| l.quantity).sum();
+            if held > 1e-9 && held + by > 1e-9 {
+                let rate = (held + by) / held;
+                for lot in lots.iter_mut() {
+                    lot.quantity *= rate;
+                }
+            } else if held <= 1e-9 && by > 1e-9 {
+                // Nothing known to be held: what the split added has no day.
+                lots.push(OpenLot {
+                    date: None,
+                    quantity: by,
+                    cost: None,
+                });
+            }
+            continue;
+        }
         if trade.quantity > 0.0 {
             lots.push(OpenLot {
                 date: trade.date.clone().filter(|_| !trade.moved),
@@ -2687,6 +2735,7 @@ fn fit_trades(
                 asset_type: String::new(),
                 moved: true,
                 value: None,
+                split: false,
             });
             let mut again = open_lots(&seeded).remove(&key).unwrap_or_default();
             if again
@@ -4708,6 +4757,89 @@ pub fn asset_type(file_says: &str) -> &'static str {
     } else {
         ""
     }
+}
+
+// MARK: A file of several accounts
+
+/// The column that says which account each row is of, where a file has
+/// rows of more than one: headed as an account's name or number, with more
+/// than one thing in it.
+fn account_column(table: &ImportTable) -> Option<usize> {
+    let names: Vec<String> = table
+        .header
+        .and_then(|h| table.rows.get(h as usize))
+        .map(|row| row.iter().map(|c| matchable(c)).collect())
+        .unwrap_or_default();
+    [
+        "account name",
+        "account",
+        "account number",
+        "account no",
+        "account id",
+        "konto",
+        "portefeuille",
+        "portfolio",
+    ]
+    .iter()
+    .filter_map(|word| names.iter().position(|n| n.trim() == *word))
+    .find(|column| {
+        let mut seen: Vec<&str> = Vec::new();
+        for (_, row) in data_rows(table, table.header) {
+            let cell = row.get(*column).map_or("", |c| c.trim());
+            if !cell.is_empty() && !seen.contains(&cell) {
+                seen.push(cell);
+            }
+        }
+        seen.len() > 1
+    })
+}
+
+/// The accounts whose rows the files given hold, where they hold more than
+/// one's: the user says which one is being imported. Empty otherwise.
+pub fn accounts_in(gathered: &ImportGathered) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let tables = gathered
+        .positions
+        .iter()
+        .chain(gathered.activity.iter().map(|a| &a.table));
+    for table in tables {
+        let Some(column) = account_column(table) else {
+            continue;
+        };
+        for (_, row) in data_rows(table, table.header) {
+            let cell = row.get(column).map_or("", |c| c.trim());
+            if !cell.is_empty() && !out.iter().any(|known| known == cell) {
+                out.push(cell.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// The files given, with only the rows of one account left in the tables
+/// that hold several accounts' rows.
+pub fn only_account(gathered: &ImportGathered, account: &str) -> ImportGathered {
+    let keep = |table: &ImportTable| -> ImportTable {
+        let Some(column) = account_column(table) else {
+            return table.clone();
+        };
+        let first = table.header.map_or(0, |h| h as usize + 1);
+        let mut out = table.clone();
+        out.rows = table
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(at, row)| *at < first || row.get(column).is_some_and(|c| c.trim() == account))
+            .map(|(_, row)| row.clone())
+            .collect();
+        out
+    };
+    let mut out = gathered.clone();
+    out.positions = gathered.positions.as_ref().map(keep);
+    for one in &mut out.activity {
+        one.table = keep(&one.table);
+    }
+    out
 }
 
 // MARK: The files as they are given

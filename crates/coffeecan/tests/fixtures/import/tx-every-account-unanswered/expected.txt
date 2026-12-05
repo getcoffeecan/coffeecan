@@ -1,0 +1,37 @@
+asks: which account's rows to read: IRA Account | Brokerage
+transactions, table 1: Activity, headings on line 1, 9 rows under them
+  Action = action
+  Amount = amount
+  Currency = currency
+  Date = run date
+  Fees = commission
+  Name = description
+  Price = price
+  Quantity = quantity
+  Symbol = symbol
+  day first: false; decimal comma: not said; statement date: -; subject: -
+  word "YOU BOUGHT ANOTHER COMPANY INC (ANCO) (Cash)" on 2 rows: Buy
+  word "REINVESTMENT SOME BOND INDEX FUND (BNDX) (Cash)" on 1 row: Buy
+  word "YOU BOUGHT SOME MUNI BOND FUND (MUNX) (Cash)" on 1 row: Buy
+  word "YOU BOUGHT SOME BOND INDEX FUND (BNDX) (Cash)" on 1 row: Buy
+  word "YOU SOLD ANOTHER COMPANY INC (ANCO) (Cash)" on 1 row: Sell
+
+what it comes to:
+  note: ANCO: 2 lots from the transactions, 30 in all. Check that against what you hold.
+  note: BNDX: 2 lots from the transactions, 101 in all. Check that against what you hold.
+  note: MUNX: 1 lot from the transactions, 200 in all. Check that against what you hold.
+  note: 3 of the transactions' rows were no purchase or sale and were left out.
+  ANCO | ANOTHER COMPANY INC | quantity 20 | cost 720 | bought 2026-09-01 | price 41 | value - | - | as Market | USD
+  ANCO | ANOTHER COMPANY INC | quantity 10 | cost 400 | bought 2026-10-01 | price 41 | value - | - | as Market | USD
+  BNDX | SOME BOND INDEX FUND | quantity 100 | cost 7000 | bought 2026-11-02 | price 71.3 | value - | - | as Market | USD
+  BNDX | SOME BOND INDEX FUND | quantity 1 | cost 71.3 | bought 2026-12-03 | price 71.3 | value - | - | as Market | USD
+  MUNX | SOME MUNI BOND FUND | quantity 200 | cost 10000 | bought 2026-11-10 | price 50 | value - | - | as Market | USD
+
+payments: 2, 108.18 in all
+  2026-12-03 | BNDX | Dividend | 71.3
+  2026-12-03 | MUNX | Dividend | 36.88
+
+changes offered to an empty account:
+  Add ANCO · ANOTHER COMPANY INC | - -> 30 | ticked
+  Add BNDX · SOME BOND INDEX FUND | - -> 101 | ticked
+  Add MUNX · SOME MUNI BOND FUND | - -> 200 | ticked
