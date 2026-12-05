@@ -4072,6 +4072,12 @@ pub struct ImportIncome {
     pub dividend: Option<f64>,
     /// The months those dividends came in; empty for every month.
     pub pay_months: Vec<u32>,
+    /// For cash that pays every month (a money market fund, a savings
+    /// account): the yearly rate its latest month's payment comes to on
+    /// what is held now, in percent, where it has no estimate yet.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default = None))]
+    pub yield_pct: Option<f64>,
 }
 
 /// The payments of an import, holding by holding, and how many could not be
@@ -4163,6 +4169,7 @@ pub fn income(view: &PortfolioView, account: &str, extract: &ImportExtract) -> I
                     total: 0.0,
                     dividend: None,
                     pay_months: Vec::new(),
+                    yield_pct: None,
                 });
                 found.len() - 1
             }
@@ -4184,7 +4191,6 @@ pub fn income(view: &PortfolioView, account: &str, extract: &ImportExtract) -> I
         entry.added += 1;
         entry.total += paid.amount;
     }
-    found.retain(|f| f.added > 0);
     for entry in &mut found {
         entry.payments.sort_by(|a, b| a.date.cmp(&b.date));
         let Some(holding) = view.holdings.iter().find(|h| h.id == entry.holding_id) else {
@@ -4194,8 +4200,41 @@ pub fn income(view: &PortfolioView, account: &str, extract: &ImportExtract) -> I
             || holding.yield_pct.is_some()
             || holding.income_monthly.is_some()
             || holding.bond.is_some();
-        if estimated || holding.quantity <= 0.0 || holding.price_source.as_deref() != Some("ticker")
-        {
+        if estimated || holding.quantity <= 0.0 {
+            continue;
+        }
+        // Cash that pays month after month (a money market fund, whose
+        // balance and rate both move): the latest month's payment says
+        // most about what it pays now. A year's worth at that pace, over
+        // what is held today.
+        if holding.asset_type.eq_ignore_ascii_case("cash") && !holding.debt {
+            let mut months: std::collections::BTreeMap<i64, f64> = Default::default();
+            for paid in &entry.payments {
+                let kind = paid.kind.to_lowercase();
+                if !(kind.contains("dividend") || kind.contains("interest")) {
+                    continue;
+                }
+                let (Some(year), Some(month)) = (
+                    paid.date.get(..4).and_then(|y| y.parse::<i64>().ok()),
+                    paid.date.get(5..7).and_then(|m| m.parse::<i64>().ok()),
+                ) else {
+                    continue;
+                };
+                *months.entry(year * 12 + month).or_default() += paid.amount;
+            }
+            let worth = holding.quantity * holding.price.unwrap_or(1.0);
+            if let Some((&latest, &paid)) = months.iter().next_back() {
+                // A rhythm: the two months before it paid too.
+                let steady =
+                    months.contains_key(&(latest - 1)) && months.contains_key(&(latest - 2));
+                let rate = paid * 12.0 / worth * 100.0;
+                if steady && worth > 0.0 && rate > 0.0 && rate <= 25.0 {
+                    entry.yield_pct = Some((rate * 100.0).round() / 100.0);
+                }
+            }
+            continue;
+        }
+        if holding.price_source.as_deref() != Some("ticker") {
             continue;
         }
         let dividends: Vec<(i64, f64)> = entry
@@ -4238,6 +4277,9 @@ pub fn income(view: &PortfolioView, account: &str, extract: &ImportExtract) -> I
             entry.pay_months = months;
         }
     }
+    // Nothing new to record and nothing to estimate: nothing to do. A
+    // holding whose payments are all there already still gets its estimate.
+    found.retain(|f| f.added > 0 || f.dividend.is_some() || f.yield_pct.is_some());
     ImportIncomeFound {
         holdings: found,
         left_out,
@@ -7205,6 +7247,65 @@ Financial Instrument Information,Data,Stocks,ABCl,SOME LONDON COMPANY,2,GB000,AB
     }
 
     #[test]
+    fn cash_that_pays_every_month_gets_a_rate_from_its_latest_month() {
+        // A money market fund held at a price of one: its balance and its
+        // rate both moved over the year, so the latest month says most.
+        let fund = read(
+            "Date,Action,Symbol,Description,Quantity,Price,Fees & Comm,Amount\n\
+11/30/2026,Qual Div Reinvest,MMFXX,SOME MONEY FUND,,,,$150.00\n\
+10/30/2026,Qual Div Reinvest,MMFXX,SOME MONEY FUND,,,,$260.00\n\
+09/30/2026,Qual Div Reinvest,MMFXX,SOME MONEY FUND,,,,$255.00\n\
+01/30/2026,Qual Div Reinvest,MMFXX,SOME MONEY FUND,,,,$40.00\n"
+                .as_bytes(),
+        );
+        let activity = [ImportActivity {
+            mapping: suggest(&fund),
+            table: fund,
+        }];
+        let held = |extra: serde_json::Value| {
+            let mut holding = serde_json::json!(
+                {"id": "m1", "key": "MMFXX", "name": "", "reviewed": null, "asset_type": "Cash", "price_source": "manual",
+                 "quantity": 50000.0, "price": 1.0, "distributions": [], "debt": false,
+                 "dividend": null, "yield_pct": null, "income_monthly": null, "bond": null,
+                 "lots": [{"id": "l1", "quantity": 50000.0, "purchase_date": null, "cost_basis": 50000.0, "account": "Trust"}]});
+            for (key, value) in extra.as_object().unwrap() {
+                holding[key] = value.clone();
+            }
+            view(serde_json::json!([holding]))
+        };
+        let funds = held(serde_json::json!({}));
+        let read_in = merge(&funds, "Trust", None, &activity, &[]);
+        let got = income(&funds, "Trust", &read_in);
+        // 150 a month is 1,800 a year on 50,000.
+        assert_eq!(got.holdings[0].yield_pct, Some(3.6));
+        assert_eq!(got.holdings[0].dividend, None);
+        // One that has a rate already keeps it.
+        let rated = held(serde_json::json!({"yield_pct": 4.0}));
+        assert_eq!(
+            income(&rated, "Trust", &read_in).holdings[0].yield_pct,
+            None
+        );
+        // Two months are no rhythm.
+        let few = read(
+            "Date,Action,Symbol,Description,Quantity,Price,Fees & Comm,Amount\n\
+11/30/2026,Qual Div Reinvest,MMFXX,SOME MONEY FUND,,,,$150.00\n\
+10/30/2026,Qual Div Reinvest,MMFXX,SOME MONEY FUND,,,,$260.00\n"
+                .as_bytes(),
+        );
+        let short = merge(
+            &funds,
+            "Trust",
+            None,
+            &[ImportActivity {
+                mapping: suggest(&few),
+                table: few,
+            }],
+            &[],
+        );
+        assert_eq!(income(&funds, "Trust", &short).holdings[0].yield_pct, None);
+    }
+
+    #[test]
     fn dividends_and_interest_become_payments_and_are_not_added_twice() {
         // Dividends and interest in the transactions become payments of the holdings the app has.
         let paying = read(
@@ -7274,9 +7375,16 @@ Financial Instrument Information,Data,Stocks,ABCl,SOME LONDON COMPANY,2,GB000,AB
             (1, 1, 0)
         );
 
-        // Importing again adds nothing.
+        // Importing again adds no payment; the estimate, where it was not
+        // kept, is still offered, and with it kept there is nothing to do.
         let mut after = holds.clone();
         after.holdings[0].distributions = vti.payments.clone();
+        let again = income(&after, "Schwab", &read_in);
+        assert_eq!(
+            (again.holdings[0].added, again.holdings[0].dividend),
+            (0, vti.dividend)
+        );
+        after.holdings[0].dividend = vti.dividend;
         assert!(income(&after, "Schwab", &read_in).holdings.is_empty());
     }
 

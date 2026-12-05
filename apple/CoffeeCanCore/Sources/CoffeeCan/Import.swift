@@ -1931,6 +1931,12 @@ struct ImportView: View {
                                         changes.payMonths = income.payMonths
                                         try await model.saveHolding(id: income.holdingId, changes: changes, lotEdits: [], newLots: [], deleted: [])
                                     }
+                                    // Cash that pays every month: a yearly rate from its latest month (Isaac, 2026-12-06).
+                                    if let rate = income.yieldPct {
+                                        var changes = HoldingChanges()
+                                        changes.yieldPct = rate
+                                        try await model.saveHolding(id: income.holdingId, changes: changes, lotEdits: [], newLots: [], deleted: [])
+                                    }
                                 }
                                 recorded.payments += Int(income.added)
                                 recorded.holdings += 1

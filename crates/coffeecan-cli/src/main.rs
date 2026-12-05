@@ -128,6 +128,41 @@ fn run(args: &[String]) -> Result<(), String> {
             );
             Ok(())
         }
+        // One holding of a profile, by the profile's name and the holding's key: what its income is estimated from
+        // and the payments recorded for it. Reads only (Engine::look): nothing is repaired, logged or written.
+        Some("peek") => {
+            let (Some(profile), Some(key)) = (args.get(1), args.get(2)) else {
+                return Err("usage: coffeecan peek PROFILE-NAME HOLDING-KEY".into());
+            };
+            let found = engine().find_spreadsheets().map_err(fail)?;
+            let sheet = found
+                .iter()
+                .find(|s| s.name.eq_ignore_ascii_case(profile))
+                .ok_or("no profile of that name")?;
+            let view = engine().look(&sheet.id).map_err(fail)?;
+            for h in view
+                .holdings
+                .iter()
+                .filter(|h| h.key.to_lowercase().contains(&key.to_lowercase()))
+            {
+                println!(
+                    "{}  {} / {}  source {:?}  quantity {}  price {:?}",
+                    h.key, h.asset_type, h.subtype, h.price_source, h.quantity, h.price
+                );
+                println!(
+                    "  dividend {:?}  yield {:?}  monthly {:?}  months {:?}  bond {}",
+                    h.dividend,
+                    h.yield_pct,
+                    h.income_monthly,
+                    h.pay_months,
+                    h.bond.is_some()
+                );
+                for d in &h.distributions {
+                    println!("  {}  {:>10.2}  {}  [{}]", d.date, d.amount, d.kind, d.note);
+                }
+            }
+            Ok(())
+        }
         Some("find") => {
             let found = engine().find_spreadsheets().map_err(fail)?;
             if found.is_empty() {
