@@ -10,8 +10,9 @@
 //! Replaced: every other word (names, symbols, codes, account names and
 //! numbers) with letters of the same shape, the same word always by the
 //! same letters, so that a symbol in one column or file is still the symbol
-//! in another; and every figure, digit for digit, so that the way figures
-//! are written stays and the amounts do not. A nought stays a nought.
+//! in another; and every figure, by one digit written over and over
+//! (7,777.77), so that the way figures are written stays and nobody takes
+//! one for an amount. Nothing stays nothing.
 //!
 //! The copy is text and is written nowhere by this module. Whoever asks for
 //! it shows it to the user before anything is done with it.
@@ -372,11 +373,14 @@ impl Scrubber {
                 }
             }
         }
-        // A figure's digits follow from the cell's digits alone, so that
-        // the same figure is replaced the same way wherever it stands and
-        // whatever its sign (a payment and its reversal still cancel).
+        // A figure becomes one digit written over and over (7,777.77), so
+        // that nobody takes it for an amount. Which digit follows from the
+        // cell's digits alone: the same figure is replaced the same way
+        // wherever it stands and whatever its sign (a payment and its
+        // reversal still cancel). Nothing stays nothing.
         let digits: String = text.chars().filter(char::is_ascii_digit).collect();
-        let mut dice = Dice::of(self.seed, 99, &digits);
+        let nothing = digits.chars().all(|c| c == '0');
+        let one = (b'1' + Dice::of(self.seed, 99, &digits).below(9) as u8) as char;
         let mut out = String::new();
         for (at, part) in parts.iter().enumerate() {
             match part {
@@ -384,11 +388,7 @@ impl Scrubber {
                 Part::Word(word) if stands[at] => out.push_str(word),
                 Part::Word(word) if all_digits(word) => {
                     for c in word.chars() {
-                        out.push(if c == '0' {
-                            '0'
-                        } else {
-                            (b'1' + dice.below(9) as u8) as char
-                        });
+                        out.push(if nothing { c } else { one });
                     }
                 }
                 Part::Word(word) if word.chars().any(|c| c.is_ascii_digit()) => {
@@ -665,7 +665,9 @@ mod tests {
             .map(|c| if c.is_ascii_digit() { '9' } else { c })
             .collect();
         assert_eq!(shape, "9.999,99");
-        assert!(out.lines().nth(1).unwrap().ends_with("0)") && out.contains("($"));
+        let last = out.lines().nth(1).unwrap().rsplit("($").next().unwrap();
+        let d = last.chars().next().unwrap();
+        assert_eq!(last, format!("{d},{d}{d}{d}.{d}{d})"));
         // Nothing stays nothing.
         assert!(out.lines().nth(2).unwrap().ends_with(",0,0.00"));
     }
