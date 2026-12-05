@@ -1,0 +1,6 @@
+Fund Account Number,Fund Name,Price,Shares,Total Value
+123456789-01,Growth Portfolio,$20.00,150.5000,"$3,010.00"
+
+Account Number,Trade Date,Process Date,Transaction Type,Transaction Description,Investment Name,Share Price,Shares,Gross Amount,Net Amount
+123456789-01,03/14/2025,03/14/2025,1234 Contribution ACH,1234 Contribution ACH,Growth Portfolio,$18.00,100.0000,"$1,800","$1,800"
+123456789-01,09/15/2025,09/15/2025,1234 Contribution ACH,1234 Contribution ACH,Growth Portfolio,$19.80,50.5000,$999.90,$999.90

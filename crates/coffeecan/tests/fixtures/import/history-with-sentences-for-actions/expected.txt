@@ -1,0 +1,31 @@
+transactions, table 1: Activity, headings on line 1, 7 rows under them
+  Action = action
+  Amount = amount ($)
+  AssetType = type
+  Date = run date
+  Fees = commission ($)
+  Name = description
+  Price = price ($)
+  Quantity = quantity
+  Symbol = symbol
+  day first: false; decimal comma: not said; statement date: -; subject: -
+  word "REINVESTMENT SOME FUND (ABCDX) (Cash)" on 1 row: Buy
+  word "YOU SOLD ANOTHER COMPANY INC (ANCO) (Cash)" on 1 row: Sell
+  word "YOU BOUGHT ANOTHER COMPANY INC (ANCO) (Cash)" on 1 row: Buy
+  word "YOU BOUGHT SOME FUND (ABCDX) (Cash)" on 1 row: Buy
+
+what it comes to:
+  note: ABCDX: 2 lots from the transactions, 10.155 in all. Check that against what you hold.
+  note: ANCO: 1 lot from the transactions, 20 in all. Check that against what you hold.
+  note: 3 of the transactions' rows were no purchase or sale and were left out.
+  ABCDX | SOME FUND | quantity 10 | cost 150 | bought 2026-03-03 | price 15 | value - | Cash | as Market
+  ABCDX | SOME FUND | quantity 0.155 | cost 3.1 | bought 2026-11-28 | price 15 | value - | Cash | as Market
+  ANCO | ANOTHER COMPANY INC | quantity 20 | cost 720 | bought 2026-06-10 | price 36 | value - | Cash | as Market
+
+payments: 2, 4.22 in all
+  2026-11-28 | ABCDX | Dividend | 3.1
+  2026-10-31 | SPAXX | Interest | 1.12
+
+changes offered to an empty account:
+  Add ABCDX · SOME FUND | - -> 10.155 | ticked
+  Add ANCO · ANOTHER COMPANY INC | - -> 20 | ticked

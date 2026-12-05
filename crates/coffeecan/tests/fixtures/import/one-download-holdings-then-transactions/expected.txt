@@ -1,0 +1,39 @@
+positions (positions.csv): Holdings, headings on line 1, 2 rows under them
+  Name = investment name
+  Price = share price
+  Quantity = shares
+  Symbol = symbol
+  Value = total value
+  day first: not known; decimal comma: not said; statement date: -; subject: -
+transactions, table 1: Activity, headings on line 1, 8 rows under them
+  Action = transaction type
+  Amount = net amount
+  AssetType = account type
+  Date = trade date
+  Fees = commissions and fees
+  Name = investment name
+  Price = share price
+  Quantity = shares
+  Symbol = symbol
+  day first: not known; decimal comma: not said; statement date: -; subject: -
+  word "Reinvestment" on 2 rows: Buy
+  word "Buy" on 1 row: Buy
+  word "Sweep out" on 1 row: Ignore
+  word "Sweep in" on 1 row: Ignore
+
+what it comes to:
+  note: VTI: 2 lots from the transactions.
+  note: VMFXX: the transactions explain 0.25 of 500.25. The rest is one lot without a date: they begin after it was bought.
+  note: 5 of the transactions' rows were no purchase or sale and were left out.
+  VTI | VANGUARD TOTAL STOCK MARKET ETF | quantity 30 | cost 8400 | bought 2026-03-02 | price 300 | value - | - | as Market
+  VTI | VANGUARD TOTAL STOCK MARKET ETF | quantity 0.5 | cost 27.45 | bought 2026-11-28 | price 300 | value - | - | as Market
+  VMFXX | VANGUARD FEDERAL MONEY MARKET FUND | quantity 0.25 | cost 0.25 | bought 2026-10-31 | price 1 | value - | - | as MoneyMarket
+  VMFXX | VANGUARD FEDERAL MONEY MARKET FUND | quantity 500 | cost - | bought - | price 1 | value - | - | as MoneyMarket
+
+payments: 2, 27.7 in all
+  2026-11-28 | VTI | Dividend | 27.45
+  2026-10-31 | VMFXX | Dividend | 0.25
+
+changes offered to an empty account:
+  Add VTI · VANGUARD TOTAL STOCK MARKET ETF | - -> 30.5 | ticked
+  Add VMFXX · VANGUARD FEDERAL MONEY MARKET FUND | - -> 500.25 | ticked

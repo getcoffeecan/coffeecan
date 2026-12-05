@@ -1,0 +1,9 @@
+positions (positions.csv): Holdings, headings on line none, 2 rows under them
+  day first: not known; decimal comma: not said; statement date: -; subject: AAPL
+  asks: Say which column has the quantity, or the value.
+
+what it comes to:
+  PROBLEM: Say which column has the quantity, or the value.
+
+changes offered to an empty account:
+  none

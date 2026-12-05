@@ -1,0 +1,9 @@
+Asset Class,Asset Strategy,Asset Strategy Detail,Description,Ticker,CUSIP,Quantity,Price,Pricing Date,Value,Cost,Unrealized Gain/Loss,Est. Annual Income,Est. Yield,Acquisition Date,Buy/Call Amount,Local Price,Local Value,Currency,Acct Type
+Equity,US Large Cap,US Large Cap,SOME FUND,ABCDX,000000AA1,10,20,12/04/2026 07:00:00,200,150,50,3.1,1.55%,,,20,200,USD,Brokerage
+Equity,US Large Cap,US Large Cap,ANOTHER COMPANY INC,ANCO,000000AB2,25,40.5,12/04/2026 07:00:00,"1,012.50",900,112.5,10,0.99%,,,40.5,"1,012.50",USD,Brokerage
+Fixed Income & Cash,Cash,Cash,BANK DEPOSIT SWEEP,QXSWP,,300,1,12/04/2026 07:00:00,300,300,0,,,,,1,300,USD,Brokerage
+Fixed Income & Cash,Cash,Cash,US DOLLAR,,,-5,1,,-5,,,,,,,1,-5,USD,Brokerage
+
+FOOTNOTES
+1,This row is a note about the figures above
+2,And so is this one

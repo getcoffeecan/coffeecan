@@ -292,7 +292,9 @@ struct ImportView: View {
     /// given in (Isaac, 2026-12-05): its positions, where the import has none yet, and its transactions.
     private func give(_ urls: [URL], asTransactions: Bool) {
         problem = nil
-        for url in urls.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+        var files: [ImportGiven] = []
+        var saved: [String: Date] = [:]
+        for url in urls {
             let name = url.lastPathComponent
             guard let data = try? Data(contentsOf: url) else {
                 problem = "\(name) could not be opened."
@@ -302,78 +304,28 @@ struct ImportView: View {
                 problem = "\(name) is larger than an account's file would be."
                 return
             }
-            let file = importReadFile(bytes: data)
-            let held = file.positions.flatMap { table in table.rows.contains(where: { $0.count > 1 }) ? table : nil }
-            guard held != nil || !file.activity.isEmpty else {
-                problem = "\(name) has no columns to read. It should be a CSV, as the bank or broker gives it."
-                return
-            }
-            instruments += file.instruments
-            if !file.activity.isEmpty {
-                // As kept before for this account (what its words mean, which way round its dates are), else as
-                // the headings say.
-                activity += file.activity.map { table in
-                    ImportActivity(table: table, mapping: importSetupFor(kept: view.importSetups, account: accountName, table: table)
-                                   ?? importSuggest(table: table))
-                }
-                if !activityNames.contains(name) { activityNames.append(name) }
-            }
-            guard let held else {
-                // Given as positions and read as transactions: said, since the Positions box stays empty (Isaac,
-                // 2026-12-05: a file "does not load ... but also does not give any error").
-                if !asTransactions {
-                    problem = "\(name) reads as transactions, so it is under Transactions. If it is what the account holds, say so on the next screen under More about how the file is read."
-                }
-                continue
-            }
-            // A table of a holding's lots, given as transactions, is purchases.
-            let read = importSuggest(table: held)
-            let lots = read.kind == .holdings && read.columns.contains { $0.field == .purchaseDate }
-            if asTransactions, file.activity.isEmpty, lots {
-                var own = read
-                if own.subject == nil, !own.columns.contains(where: { $0.field == .symbol }) { own.subject = symbol(in: url) }
-                activity.append(ImportActivity(table: held, mapping: own))
-                if !activityNames.contains(name) { activityNames.append(name) }
-            } else if asTransactions {
-                // Given as transactions (Isaac, 2026-12-05): only its transactions are taken. A table of what is
-                // held in the same file is never the positions, which would stand in front of the transactions on
-                // the columns screen: it only suggests how much is held, for the user to put right. A file with
-                // one table whose headings are not known is read as transactions where it has a date to go by.
-                let forced = importSuggestAs(table: held, kind: .activity)
-                if file.activity.isEmpty, forced.columns.contains(where: { $0.field == .date }),
-                   forced.columns.contains(where: { $0.field == .quantity }) {
-                    activity.append(ImportActivity(table: held, mapping: forced))
-                    if !activityNames.contains(name) { activityNames.append(name) }
-                } else if read.kind == .holdings {
-                    for row in importExtract(table: held, mapping: read).positions {
-                        guard let quantity = row.quantity else { continue }
-                        hints[Self.key(row).uppercased()] = (quantity, row.price)
-                    }
-                    if file.activity.isEmpty { problem = "\(name) has no transactions in it." }
-                } else if read.kind == .balance, positionsTable == nil {
-                    // A bank's transactions with a running balance are transactions to whoever gives them, and
-                    // are read for the balance whichever box they are given in.
-                    positionsTable = held
-                    positionsName = name
-                    bankInTransactions = true
-                    let saved = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-                    statement = held.statementDate ?? saved.map(Dates.iso) ?? Dates.iso(Date())
-                } else if file.activity.isEmpty {
-                    // Never nothing at all: a file that is not taken says so.
-                    problem = "\(name) could not be read as transactions: it has no date and quantity on its rows."
-                }
-            } else if positionsTable == nil {
-                positionsTable = held
-                positionsName = name
-                let saved = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-                statement = held.statementDate ?? saved.map(Dates.iso) ?? Dates.iso(Date())
-            } else if !asTransactions, file.activity.isEmpty {
-                problem = "Positions were given already (\(positionsName)). Start again to give another file."
-            }
+            files.append(ImportGiven(name: name, bytes: data, asTransactions: asTransactions))
+            saved[name] = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
         }
-        // Several files of the same headings (a year's download each) are one table, in the order of their days, so
-        // that the columns screen shows all that was found (Isaac, 2026-12-05: it showed the first file's one row).
-        activity = importStitch(activity: activity)
+        // The sorting of the files into positions, transactions and hints is the core's (import.rs `gather`), where
+        // every layout met so far is tested.
+        let before = ImportGathered(positions: positionsTable, positionsName: positionsName, bankInTransactions: bankInTransactions,
+                                    activity: activity, activityNames: activityNames, instruments: instruments,
+                                    hints: hints.map { ImportHint(key: $0.key, quantity: $0.value.quantity, price: $0.value.price) },
+                                    problem: nil)
+        let now = importGather(before: before, files: files, kept: view.importSetups, account: accountName,
+                               holdings: view.holdings.map(\.key))
+        if positionsTable == nil, let held = now.positions {
+            statement = held.statementDate ?? saved[now.positionsName].map(Dates.iso) ?? Dates.iso(Date())
+        }
+        positionsTable = now.positions
+        positionsName = now.positionsName
+        bankInTransactions = now.bankInTransactions
+        activity = now.activity
+        activityNames = now.activityNames
+        instruments = now.instruments
+        hints = Dictionary(now.hints.map { ($0.key, (quantity: $0.quantity, price: $0.price)) }, uniquingKeysWith: { $1 })
+        problem = now.problem
         settleFiles()
     }
 

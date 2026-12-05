@@ -1,0 +1,5 @@
+Date,Transaction Type,Symbol,Quantity,Price,Price Currency,Commission,Net Amount
+2026-06-26,Buy,ABCl,250,1.2,GBP,-2,-399.68
+2026-07-01,Buy,ABCl,1000,1.25,GBP,-6,-1660.10
+2026-09-10,Sell,ABCl,-250,1.4,GBP,-2,460.00
+2026-10-01,Dividend,ABCl,,,GBP,,31.50

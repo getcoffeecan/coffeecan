@@ -1,0 +1,16 @@
+positions (positions.csv): Holdings, headings on line 1, 2 rows under them
+  Cost = cost basis
+  Price = price
+  PurchaseDate = date acquired
+  Quantity = quantity
+  Symbol = symbol
+  day first: not known; decimal comma: not said; statement date: -; subject: -
+  asks: which way round the dates are (1/2/2025)
+
+what it comes to:
+  VTI | VTI | quantity 25.5 | cost 459 | bought - | price 18 | value - | - | as Market
+  AAPL | AAPL | quantity 3 | cost 30 | bought - | price 10 | value - | - | as Market
+
+changes offered to an empty account:
+  Add VTI | - -> 25.5 | ticked
+  Add AAPL | - -> 3 | ticked

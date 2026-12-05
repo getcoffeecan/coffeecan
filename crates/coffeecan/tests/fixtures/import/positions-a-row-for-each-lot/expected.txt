@@ -1,0 +1,16 @@
+positions (positions.csv): Holdings, headings on line 1, 3 rows under them
+  PurchaseDate = date acquired
+  Quantity = quantity
+  Symbol = symbol
+  UnitCost = cost per share
+  Value = market value
+  day first: false; decimal comma: not said; statement date: -; subject: -
+
+what it comes to:
+  AAPL | AAPL | quantity 10 | cost 1000 | bought 2020-01-22 | price 346.85 | value 3468.5 | - | as Market
+  AAPL | AAPL | quantity 7 | cost 1400 | bought 2021-03-15 | price 346.85 | value 2427.95 | - | as Market
+  VTI | VTI | quantity 25.5 | cost 4590 | bought 2022-11-30 | price 300 | value 7650 | - | as Market
+
+changes offered to an empty account:
+  Add AAPL | - -> 17 | ticked
+  Add VTI | - -> 25.5 | ticked

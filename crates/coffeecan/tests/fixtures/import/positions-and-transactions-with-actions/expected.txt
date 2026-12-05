@@ -1,0 +1,62 @@
+positions (positions.csv): Holdings, headings on line 3, 8 rows under them
+  AssetType = security type
+  Cost = cost basis
+  Name = description
+  Price = price
+  Quantity = qty (quantity)
+  Symbol = symbol
+  Value = mkt val (market value)
+  day first: false; decimal comma: not said; statement date: 2026-12-04; subject: -
+transactions, table 1: Activity, headings on line 1, 24 rows under them
+  Action = action
+  Amount = amount
+  Date = date
+  Fees = fees & comm
+  Name = description
+  Price = price
+  Quantity = quantity
+  Symbol = symbol
+  day first: false; decimal comma: not said; statement date: 2026-12-04; subject: -
+  word "Buy" on 4 rows: Buy
+  word "Reinvest Shares" on 2 rows: Buy
+  word "Name Change" on 2 rows: MovedIn
+  word "Journal" on 2 rows: MovedIn
+  word "Sell" on 1 row: Sell
+  word "Security Transfer" on 1 row: MovedIn
+  word "Journaled Shares" on 1 row: MovedIn
+
+what it comes to:
+  note: AMZN: nothing in the transactions. It comes in as one lot without a date: it was bought before they begin, or was transferred in.
+  note: VTI: the transactions explain 20.5 of 120.5. The rest is one lot without a date: they begin after it was bought.
+  note: VEA: 1 lot from the transactions.
+  note: NEWCO: 1 lot from the transactions.
+  note: KO: 1 lot from the transactions.
+  note: MMFXX: the transactions explain 41.1 of 12041.1. The rest is one lot without a date: they begin after it was bought.
+  note: 11 of the transactions' rows were no purchase or sale and were left out.
+  VTI | VANGUARD TOTAL STOCK MARKET ETF | quantity 20.5 | cost 5945 | bought 2026-06-01 | price 300 | value - | ETFs & Closed End Funds | as Market
+  VTI | VANGUARD TOTAL STOCK MARKET ETF | quantity 100 | cost 19055 | bought - | price 300 | value - | ETFs & Closed End Funds | as Market
+  VEA | VANGUARD DEVELOPED MARKETS ETF | quantity 100 | cost 5000 | bought 2026-01-30 | price 55 | value - | ETFs & Closed End Funds | as Market
+  NEWCO | NEW NAME INC | quantity 40 | cost 400 | bought 2026-02-18 | price 12 | value - | Equity | as Market
+  KO | COCA COLA CO | quantity 12 | cost - | bought - | price 70 | value - | Equity | as Market
+  MMFXX | SOME TREASURY MONEY FUND | quantity 41.1 | cost 41.1 | bought 2026-11-16 | price 1 | value - | Cash and Money Market | as MoneyMarket
+  MMFXX | SOME TREASURY MONEY FUND | quantity 12000 | cost 12000 | bought - | price 1 | value - | Cash and Money Market | as MoneyMarket
+  AMZN | AMAZON COM INC | quantity 3 | cost 450 | bought - | price 220 | value 660 | Equity | as Market
+  CASH & CASH INVESTMENTS | Cash & Cash Investments | quantity - | cost - | bought - | price - | value 1234.56 | Cash and Money Market | as Bank
+  left out, line 11: Account Total, --, -- (a total)
+
+payments: 6, 427.35 in all
+  2026-11-20 | VTI | Dividend | 85
+  2026-11-16 | MMFXX | Dividend | 41.1
+  2026-10-30 | BANK INT 093026-102926 | Interest | 1.25
+  2026-08-20 | VTI | Dividend | 80
+  2026-05-20 | VTI | Dividend | 80
+  2026-03-02 | VTI | Dividend | 140
+
+changes offered to an empty account:
+  Add VTI · VANGUARD TOTAL STOCK MARKET ETF | - -> 120.5 | ticked
+  Add VEA · VANGUARD DEVELOPED MARKETS ETF | - -> 100 | ticked
+  Add NEWCO · NEW NAME INC | - -> 40 | ticked
+  Add KO · COCA COLA CO | - -> 12 | ticked
+  Add MMFXX · SOME TREASURY MONEY FUND | - -> 12041.1 | ticked
+  Add AMZN · AMAZON COM INC | - -> 3 | ticked
+  Add Cash & Cash Investments | - -> 1234.56 | ticked

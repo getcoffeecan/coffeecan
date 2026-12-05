@@ -1,0 +1,45 @@
+positions (positions.csv): Holdings, headings on line 1, 4 rows under them
+  AssetType = asset class
+  Cost = cost
+  Currency = currency
+  Name = description
+  Price = price
+  Quantity = quantity
+  Symbol = ticker
+  Value = value
+  day first: not known; decimal comma: not said; statement date: -; subject: -
+transactions, table 1: Activity, headings on line 1, 7 rows under them
+  Action = type
+  Amount = amount local
+  AssetType = security type
+  Cost = cost local
+  Date = trade date
+  Name = description
+  Price = local price
+  Quantity = quantity
+  Symbol = ticker
+  day first: false; decimal comma: not said; statement date: -; subject: -
+  word "Buy" on 2 rows: Buy
+  word "WDL" on 1 row: Ignore
+  word "DBS" on 1 row: Ignore
+
+what it comes to:
+  note: QXSWP: nothing in the transactions. It comes in as one lot without a date: it was bought before they begin, or was transferred in.
+  note: US DOLLAR: nothing in the transactions. It comes in as one lot without a date: it was bought before they begin, or was transferred in.
+  note: ABCDX: 1 lot from the transactions.
+  note: ANCO: 1 lot from the transactions.
+  note: 5 of the transactions' rows were no purchase or sale and were left out.
+  ABCDX | SOME FUND | quantity 10 | cost 150 | bought 2026-11-03 | price 20 | value - | Equity | as Market | USD
+  ANCO | ANOTHER COMPANY INC | quantity 25 | cost 900 | bought 2026-11-04 | price 40.5 | value - | Equity | as Market | USD
+  QXSWP | BANK DEPOSIT SWEEP | quantity 300 | cost 300 | bought - | price 1 | value 300 | Fixed Income & Cash | as MoneyMarket | USD
+  (no symbol) | US DOLLAR | quantity -5 | cost - | bought - | price 1 | value -5 | Fixed Income & Cash | as Bond | USD
+
+payments: 2, 3.52 in all
+  2026-11-20 | ABCDX | Dividend | 3.1
+  2026-11-15 | QXSWP | Interest | 0.42
+
+changes offered to an empty account:
+  Add ABCDX · SOME FUND | - -> 10 | ticked
+  Add ANCO · ANOTHER COMPANY INC | - -> 25 | ticked
+  Add QXSWP · BANK DEPOSIT SWEEP | - -> 300 | ticked
+  Add US DOLLAR | - -> -5 | ticked

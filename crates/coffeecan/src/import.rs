@@ -4159,6 +4159,199 @@ pub fn asset_type(file_says: &str) -> &'static str {
     }
 }
 
+// MARK: The files as they are given
+
+/// A file as the user gave it: its name, what is in it, and whether it was
+/// given as transactions (true) or as positions.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct ImportGiven {
+    pub name: String,
+    pub bytes: Vec<u8>,
+    pub as_transactions: bool,
+}
+
+/// How much of something a file given as transactions says is held, in a
+/// table of its own: a start for "Held now", for the user to put right.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct ImportHint {
+    /// The symbol, or the name of what has none, in capitals.
+    pub key: String,
+    pub quantity: f64,
+    pub price: Option<f64>,
+}
+
+/// What the files given so far come to, before anything is asked.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct ImportGathered {
+    /// What the account holds, or a bank's list.
+    pub positions: Option<ImportTable>,
+    /// The name of the file the positions came from.
+    pub positions_name: String,
+    /// True when the positions are a bank's list that was given as
+    /// transactions.
+    pub bank_in_transactions: bool,
+    /// The tables of transactions, those of the same headings as one.
+    pub activity: Vec<ImportActivity>,
+    pub activity_names: Vec<String>,
+    pub instruments: Vec<Instrument>,
+    pub hints: Vec<ImportHint>,
+    /// Why a file was not taken, or where it went, in words for the user.
+    pub problem: Option<String>,
+}
+
+/// A symbol a file's name begins with: one of the account's holdings, or a
+/// short word all in capitals.
+pub fn symbol_in_name(name: &str, holdings: &[String]) -> Option<String> {
+    let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    let word = stem
+        .split(|c: char| !(c.is_alphanumeric() || c == '.'))
+        .find(|w| !w.is_empty())?;
+    let upper = word.to_uppercase();
+    let held = holdings.iter().any(|key| {
+        let key = key.to_uppercase();
+        key == upper || key.ends_with(&format!(":{upper}"))
+    });
+    let capitals =
+        word.chars().count() <= 6 && word == upper && word.chars().any(char::is_alphabetic);
+    (held || capitals).then_some(upper)
+}
+
+/// Takes files in, whichever of the two boxes each was given in. Each is
+/// looked through for both kinds of thing: its positions, where the import
+/// has none yet, and its transactions. Files given as transactions give
+/// only their transactions: a table of what is held in one of them is a
+/// hint of how much is held and never the positions. `kept` are the setups
+/// kept for the spreadsheet and `holdings` the keys of what it holds.
+pub fn gather(
+    before: &ImportGathered,
+    files: &[ImportGiven],
+    kept: &[ImportSetup],
+    account: &str,
+    holdings: &[String],
+) -> ImportGathered {
+    let mut out = before.clone();
+    out.problem = None;
+    let mut files: Vec<&ImportGiven> = files.iter().collect();
+    files.sort_by(|a, b| a.name.cmp(&b.name));
+    let named = |names: &mut Vec<String>, name: &str| {
+        if !names.iter().any(|n| n == name) {
+            names.push(name.to_string());
+        }
+    };
+    for given in files {
+        let name = given.name.as_str();
+        let file = read_file(&given.bytes);
+        let held = file
+            .positions
+            .filter(|table| table.rows.iter().any(|row| row.len() > 1));
+        if held.is_none() && file.activity.is_empty() {
+            out.problem = Some(format!(
+                "{name} has no columns to read. It should be a CSV, as the bank or broker gives it."
+            ));
+            break;
+        }
+        out.instruments.extend(file.instruments.iter().cloned());
+        let own_activity = !file.activity.is_empty();
+        if own_activity {
+            // As kept before for this account (what its words mean, which
+            // way round its dates are), else as the headings say.
+            out.activity
+                .extend(file.activity.iter().map(|table| ImportActivity {
+                    table: table.clone(),
+                    mapping: setup_for(kept, account, table).unwrap_or_else(|| suggest(table)),
+                }));
+            named(&mut out.activity_names, name);
+        }
+        let Some(held) = held else {
+            // Given as positions and read as transactions: said, since the
+            // Positions box stays empty.
+            if !given.as_transactions {
+                out.problem = Some(format!(
+                    "{name} reads as transactions, so it is under Transactions. If it is what the account holds, say so on the next screen under More about how the file is read."
+                ));
+            }
+            continue;
+        };
+        let read = suggest(&held);
+        let lots =
+            read.kind == ImportKind::Holdings && read.column(ImportField::PurchaseDate).is_some();
+        if given.as_transactions && !own_activity && lots {
+            // A table of a holding's lots, given as transactions, is
+            // purchases.
+            let mut own = read;
+            if own.subject.is_none() && own.column(ImportField::Symbol).is_none() {
+                own.subject = symbol_in_name(name, holdings);
+            }
+            out.activity.push(ImportActivity {
+                table: held,
+                mapping: own,
+            });
+            named(&mut out.activity_names, name);
+        } else if given.as_transactions {
+            // A file with one table whose headings are not known is read as
+            // transactions where it has a date and a quantity to go by.
+            let forced = suggest_as(&held, Some(ImportKind::Activity));
+            if !own_activity
+                && forced.column(ImportField::Date).is_some()
+                && forced.column(ImportField::Quantity).is_some()
+            {
+                out.activity.push(ImportActivity {
+                    table: held,
+                    mapping: forced,
+                });
+                named(&mut out.activity_names, name);
+            } else if read.kind == ImportKind::Holdings {
+                for row in extract(&held, &read).positions {
+                    let Some(quantity) = row.quantity else {
+                        continue;
+                    };
+                    let key = if row.symbol.is_empty() {
+                        row.name.to_uppercase()
+                    } else {
+                        row.symbol.to_uppercase()
+                    };
+                    out.hints.retain(|h| h.key != key);
+                    out.hints.push(ImportHint {
+                        key,
+                        quantity,
+                        price: row.price,
+                    });
+                }
+                if !own_activity {
+                    out.problem = Some(format!("{name} has no transactions in it."));
+                }
+            } else if read.kind == ImportKind::Balance && out.positions.is_none() {
+                // A bank's transactions with a running balance are
+                // transactions to whoever gives them, and are read for the
+                // balance whichever box they are given in.
+                out.positions = Some(held);
+                out.positions_name = name.to_string();
+                out.bank_in_transactions = true;
+            } else if !own_activity {
+                // Never nothing at all: a file that is not taken says so.
+                out.problem = Some(format!(
+                    "{name} could not be read as transactions: it has no date and quantity on its rows."
+                ));
+            }
+        } else if out.positions.is_none() {
+            out.positions = Some(held);
+            out.positions_name = name.to_string();
+        } else if !own_activity {
+            out.problem = Some(format!(
+                "Positions were given already ({}). Start again to give another file.",
+                out.positions_name
+            ));
+        }
+    }
+    // Several files of the same headings (a year's download each) are one
+    // table, in the order of their days.
+    out.activity = stitch(&out.activity);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

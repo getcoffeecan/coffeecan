@@ -1,0 +1,15 @@
+positions (positions.csv): Holdings, headings on line 1, 2 rows under them
+  Name = description
+  Price = price
+  Quantity = quantity
+  Symbol = symbol
+  Value = market value
+  day first: not known; decimal comma: not said; statement date: -; subject: -
+
+what it comes to:
+  AAPL | APPLE INC | quantity 17 | cost - | bought - | price 346.85 | value 5896.45 | - | as Market
+  VTI | VANGUARD TOTAL STOCK MARKET ETF | quantity 100.5 | cost - | bought - | price 300 | value 30150 | - | as Market
+
+changes offered to an empty account:
+  Add AAPL · APPLE INC | - -> 17 | ticked
+  Add VTI · VANGUARD TOTAL STOCK MARKET ETF | - -> 100.5 | ticked

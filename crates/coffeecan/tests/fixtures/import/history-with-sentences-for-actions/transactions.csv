@@ -1,0 +1,13 @@
+
+
+Run Date,Action,Symbol,Description,Type,Quantity,Price ($),Commission ($),Fees ($),Accrued Interest ($),Amount ($),Settlement Date
+ 11/28/2026, DIVIDEND RECEIVED SOME FUND (ABCDX) (Cash), ABCDX, SOME FUND,Cash,0,,,,,3.1,
+ 11/28/2026, REINVESTMENT SOME FUND (ABCDX) (Cash), ABCDX, SOME FUND,Cash,0.155,20,,,,-3.1,
+ 10/31/2026, INTEREST EARNED HELD IN MONEY MARKET (SPAXX) (Cash), SPAXX, HELD IN MONEY MARKET,Cash,0,,,,,1.12,
+ 09/02/2026, YOU SOLD ANOTHER COMPANY INC (ANCO) (Cash), ANCO, ANOTHER COMPANY INC,Cash,-5,41,,0.02,,204.98,09/03/2026
+ 06/10/2026, YOU BOUGHT ANOTHER COMPANY INC (ANCO) (Cash), ANCO, ANOTHER COMPANY INC,Cash,25,36,,,,-900,06/11/2026
+ 03/03/2026, YOU BOUGHT SOME FUND (ABCDX) (Cash), ABCDX, SOME FUND,Cash,10,15,,,,-150,03/04/2026
+ 03/01/2026, Electronic Funds Transfer Received (Cash), , No Description,Cash,0,,,,,2000,
+
+"The data and information in this spreadsheet is provided to you solely for your use and is not for distribution."
+"Date downloaded 12/05/2026 10:02 am"

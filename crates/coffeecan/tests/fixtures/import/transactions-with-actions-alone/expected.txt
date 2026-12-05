@@ -1,0 +1,45 @@
+transactions, table 1: Activity, headings on line 1, 24 rows under them
+  Action = action
+  Amount = amount
+  Date = date
+  Fees = fees & comm
+  Name = description
+  Price = price
+  Quantity = quantity
+  Symbol = symbol
+  day first: false; decimal comma: not said; statement date: 2026-12-04; subject: -
+  word "Buy" on 4 rows: Buy
+  word "Reinvest Shares" on 2 rows: Buy
+  word "Name Change" on 2 rows: MovedIn
+  word "Journal" on 2 rows: MovedIn
+  word "Sell" on 1 row: Sell
+  word "Security Transfer" on 1 row: MovedIn
+  word "Journaled Shares" on 1 row: MovedIn
+
+what it comes to:
+  note: KO: 1 lot from the transactions, 12 in all. Check that against what you hold.
+  note: MMFXX: 1 lot from the transactions, 41.1 in all. Check that against what you hold.
+  note: NEWCO: 1 lot from the transactions, 40 in all. Check that against what you hold.
+  note: VEA: 1 lot from the transactions, 100 in all. Check that against what you hold.
+  note: VTI: 1 lot from the transactions, 20.5 in all. Check that against what you hold.
+  note: 11 of the transactions' rows were no purchase or sale and were left out.
+  KO | COCA COLA CO | quantity 12 | cost - | bought - | price - | value - | - | as Market
+  MMFXX | SOME TREASURY MONEY FUND | quantity 41.1 | cost 41.1 | bought 2026-11-16 | price 1 | value - | - | as MoneyMarket
+  NEWCO | NEW NAME INC | quantity 40 | cost 400 | bought 2026-02-18 | price - | value - | - | as Market
+  VEA | VANGUARD DEVELOPED MARKETS ETF | quantity 100 | cost 5000 | bought 2026-01-30 | price 50 | value - | - | as Market
+  VTI | VANGUARD TOTAL STOCK MARKET ETF | quantity 20.5 | cost 5945 | bought 2026-06-01 | price 280 | value - | - | as Market
+
+payments: 6, 427.35 in all
+  2026-11-20 | VTI | Dividend | 85
+  2026-11-16 | MMFXX | Dividend | 41.1
+  2026-10-30 | BANK INT 093026-102926 | Interest | 1.25
+  2026-08-20 | VTI | Dividend | 80
+  2026-05-20 | VTI | Dividend | 80
+  2026-03-02 | VTI | Dividend | 140
+
+changes offered to an empty account:
+  Add KO · COCA COLA CO | - -> 12 | ticked
+  Add MMFXX · SOME TREASURY MONEY FUND | - -> 41.1 | ticked
+  Add NEWCO · NEW NAME INC | - -> 40 | ticked
+  Add VEA · VANGUARD DEVELOPED MARKETS ETF | - -> 100 | ticked
+  Add VTI · VANGUARD TOTAL STOCK MARKET ETF | - -> 20.5 | ticked

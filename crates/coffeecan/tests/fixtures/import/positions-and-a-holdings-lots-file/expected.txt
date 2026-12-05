@@ -1,0 +1,30 @@
+positions (positions.csv): Holdings, headings on line 3, 3 rows under them
+  AssetType = security type
+  Cost = cost basis
+  Name = description
+  Price = price
+  Quantity = qty (quantity)
+  Symbol = symbol
+  Value = mkt val (market value)
+  day first: false; decimal comma: not said; statement date: 2026-12-04; subject: -
+transactions, table 1: Holdings, headings on line 1, 3 rows under them
+  Cost = cost basis
+  Price = price
+  PurchaseDate = open date
+  Quantity = quantity
+  UnitCost = cost/share
+  Value = market value
+  day first: false; decimal comma: not said; statement date: 2026-12-04; subject: AAPL
+
+what it comes to:
+  note: VTI: nothing in the transactions. It comes in as one lot without a date: it was bought before they begin, or was transferred in.
+  note: AAPL: 2 lots from the transactions.
+  note: 1 of the transactions' rows was no purchase or sale and was left out.
+  AAPL | APPLE INC | quantity 10 | cost 3468.5 | bought 2020-01-02 | price 346.85 | value - | Equity | as Market
+  AAPL | APPLE INC | quantity 7 | cost 2427.95 | bought 2021-03-15 | price 346.85 | value - | Equity | as Market
+  VTI | VANGUARD TOTAL STOCK MARKET ETF | quantity 100.5 | cost 21000 | bought - | price 300 | value 30150 | ETFs & Closed End Funds | as Market
+  left out, line 6: Account Total, --, -- (a total)
+
+changes offered to an empty account:
+  Add AAPL · APPLE INC | - -> 17 | ticked
+  Add VTI · VANGUARD TOTAL STOCK MARKET ETF | - -> 100.5 | ticked

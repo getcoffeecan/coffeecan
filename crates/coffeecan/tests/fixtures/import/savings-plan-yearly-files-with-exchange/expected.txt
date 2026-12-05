@@ -1,0 +1,22 @@
+transactions, table 1: Activity, headings on line 1, 5 rows under them
+  Action = transaction type
+  Amount = net amount
+  Date = trade date
+  Name = investment name
+  Price = share price
+  Quantity = shares
+  day first: false; decimal comma: not said; statement date: -; subject: -
+  word "Contribution" on 3 rows: Buy
+  word "Exchange In" on 1 row: MovedIn
+  word "Exchange Out" on 1 row: MovedIn
+hint: OLD PORTFOLIO held 140 at 15
+hint: NEW PORTFOLIO held 115 at 22
+
+what it comes to:
+  note: NEW PORTFOLIO: 3 lots from the transactions, 115 in all. Check that against what you hold.
+  (no symbol) | New Portfolio | quantity 75 | cost 1000 | bought 2025-03-14 | price 22 | value - | - | as Plain
+  (no symbol) | New Portfolio | quantity 30 | cost 500 | bought 2025-09-15 | price 22 | value - | - | as Plain
+  (no symbol) | New Portfolio | quantity 10 | cost 210 | bought 2026-06-15 | price 22 | value - | - | as Plain
+
+changes offered to an empty account:
+  Add New Portfolio | - -> 115 | ticked

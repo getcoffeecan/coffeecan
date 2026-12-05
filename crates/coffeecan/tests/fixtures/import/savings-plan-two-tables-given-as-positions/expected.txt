@@ -1,0 +1,23 @@
+positions (positions.csv): Holdings, headings on line 1, 1 row under them
+  Name = fund name
+  Price = price
+  Quantity = shares
+  Value = total value
+  day first: not known; decimal comma: not said; statement date: -; subject: -
+transactions, table 1: Activity, headings on line 1, 2 rows under them
+  Action = transaction type
+  Amount = net amount
+  Date = trade date
+  Name = investment name
+  Price = share price
+  Quantity = shares
+  day first: false; decimal comma: not said; statement date: -; subject: -
+  word "1234 Contribution ACH" on 2 rows: Buy
+
+what it comes to:
+  note: GROWTH PORTFOLIO: 2 lots from the transactions.
+  (no symbol) | Growth Portfolio | quantity 100 | cost 1800 | bought 2025-03-14 | price 20 | value - | - | as Plain
+  (no symbol) | Growth Portfolio | quantity 50.5 | cost 999.9 | bought 2025-09-15 | price 20 | value - | - | as Plain
+
+changes offered to an empty account:
+  Add Growth Portfolio | - -> 150.5 | ticked

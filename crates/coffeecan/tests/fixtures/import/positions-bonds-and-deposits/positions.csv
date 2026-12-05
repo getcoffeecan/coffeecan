@@ -1,0 +1,8 @@
+Symbol,Description,Qty (Quantity),Price,Cost Basis,Mkt Val (Market Value),Asset Type
+VTI,VANGUARD TOTAL STOCK MARKET ETF,10,300,2100,3000,ETFs & Closed End Funds
+VGSH,VANGUARD SHORT-TERM TREASURY INDEX FUND ETF SHARES,10,58,560,580,ETFs & Closed End Funds
+912828ZZ9,US TREASUR NT 3.5%06/29UST NOTE DUE 06/30/29,"50,000",99.51234,"$49,125.00","$49,756.17",Fixed Income
+912797AB1,US TREASURY BILL,"10,000",98,"$9,700.00","$9,800.00",Fixed Income
+3130ABCD1,ALLY BANK CD 4.5% DUE 06/30/27,"5,000",100,"$5,000.00","$5,000.00",Fixed Income
+Cash & Cash Investments,--,--,--,--,"$1,234.56",Cash and Money Market
+,My partnership stake,1,50000,40000,50000,Other

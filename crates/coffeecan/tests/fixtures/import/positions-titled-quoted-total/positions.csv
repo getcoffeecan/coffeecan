@@ -1,0 +1,9 @@
+"Positions for account Individual ...123 as of 03:15 PM ET, 2026/12/04"
+
+"Symbol","Description","Qty (Quantity)","Price","Price Chng $ (Price Change $)","Mkt Val (Market Value)","Day Chng $ (Day Change $)","Cost Basis","Gain $ (Gain/Loss $)","Gain % (Gain/Loss %)","Reinvest?","Security Type"
+"AAPL","APPLE INC","17","$346.85","$1.20","$5,896.45","$20.40","$2,400.00","$3,496.45","145.69%","No","Equity"
+"VTI","VANGUARD TOTAL STOCK MARKET ETF","100.5","$300.00","-$0.50","$30,150.00","-$50.25","$21,000.00","$9,150.00","43.57%","Yes","ETFs & Closed End Funds"
+"BRK/B","BERKSHIRE HATHAWAY CLASS B","4","$510.00","$2.00","$2,040.00","$8.00","$1,500.00","$540.00","36%","No","Equity"
+"MMFXX","SOME TREASURY MONEY FUND","12,000","$1.00","$0.00","$12,000.00","$0.00","$12,000.00","$0.00","0%","Yes","Cash and Money Market"
+"Cash & Cash Investments","--","--","--","--","$1,234.56","$0.00","--","--","--","--","Cash and Money Market"
+"Account Total","--","--","--","--","$51,321.01","-$21.85","$36,900.00","$13,186.45","35.74%","--","--"

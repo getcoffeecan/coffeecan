@@ -522,6 +522,18 @@ pub fn import_read_file(bytes: Vec<u8>) -> crate::import::ImportFile {
     crate::import::read_file(&bytes)
 }
 
+/// Takes files in, whichever box each was given in: see `import::gather`.
+#[uniffi::export]
+pub fn import_gather(
+    before: crate::import::ImportGathered,
+    files: Vec<crate::import::ImportGiven>,
+    kept: Vec<crate::import::ImportSetup>,
+    account: String,
+    holdings: Vec<String>,
+) -> crate::import::ImportGathered {
+    crate::import::gather(&before, &files, &kept, &account, &holdings)
+}
+
 /// The positions, if any, with the lots the transactions give in place of
 /// each holding's one row; or what the transactions alone leave held.
 #[uniffi::export]
