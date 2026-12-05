@@ -225,6 +225,11 @@ struct ImportView: View {
             .frame(maxWidth: 760)
             Text("A statement that has both in one file can go in either box. Files are read on this Mac, and only what you agree to is written to your spreadsheet.")
                 .font(.ui(size: 12)).foregroundStyle(Ink.faint).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 620, alignment: .leading)
+            // What to download and what it has been read with: on the site, one click away.
+            Button("Which file to download") {
+                if let url = URL(string: "https://getcoffeecan.com/import") { openInBrowser(url) }
+            }
+            .buttonStyle(QuietButtonStyle()).padding(.leading, -10)
             HStack(spacing: 8) {
                 Button("Next: the columns") { stage = .columns }
                     .buttonStyle(PrimaryButtonStyle())
