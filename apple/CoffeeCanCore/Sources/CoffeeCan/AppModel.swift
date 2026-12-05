@@ -679,6 +679,27 @@ final class AppModel: ObservableObject {
         }, history: false)
     }
 
+    // MARK: Who the spreadsheet is shared with
+
+    /// Who the open spreadsheet is shared with. Sharing is no change to what is in it, so neither the trial nor
+    /// the order of edits matters here; a viewer is told they cannot.
+    func sharing() async throws -> Sharing {
+        if sample { return Sharing(people: [], canShare: false) }
+        return try await call { core, sheet in try core.sharing(spreadsheetId: sheet) }
+    }
+
+    func share(email: String, role: ShareRole, note: String) async throws -> Sharing {
+        try await call { core, sheet in try core.share(spreadsheetId: sheet, email: email, role: role, note: note) }
+    }
+
+    func setShareRole(entry: String, role: ShareRole) async throws -> Sharing {
+        try await call { core, sheet in try core.setShareRole(spreadsheetId: sheet, entryId: entry, role: role) }
+    }
+
+    func unshare(entry: String) async throws -> Sharing {
+        try await call { core, sheet in try core.unshare(spreadsheetId: sheet, entryId: entry) }
+    }
+
     /// Replaces the target plans in the spreadsheet's Targets tab.
     func savePlans(_ plans: [TargetPlan]) async throws {
         try requireWritable()

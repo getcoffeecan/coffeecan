@@ -1302,7 +1302,7 @@ struct SettingsView: View {
             }
             if !model.sample {
             part("Profiles") {
-                Text("Each profile is its own spreadsheet in your Google Drive, with its own holdings and history. To share one, share its spreadsheet in Google Sheets: as an editor to let somebody change it, as a viewer to let them only look.")
+                Text("Each profile is its own spreadsheet in your Google Drive, with its own holdings and history.")
                     .font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                 VStack(alignment: .leading, spacing: 0) {
                     Hairline()
@@ -1349,6 +1349,9 @@ struct SettingsView: View {
                     }
                 }
             }
+            }
+            if !model.sample, model.spreadsheet != nil {
+                part("Sharing") { SharingSettings(profile: model.spreadsheet.map { $0.name.isEmpty ? "this profile" : $0.name } ?? "this profile") }
             }
             if !model.viewOnly {
                 part("Accounts and owners") {
