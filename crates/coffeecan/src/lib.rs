@@ -30,6 +30,7 @@ pub mod repair;
 pub mod review;
 pub mod sample;
 pub mod scrub;
+pub mod sharing;
 pub mod tax;
 pub mod transport;
 pub mod upkeep;

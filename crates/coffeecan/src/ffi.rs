@@ -987,6 +987,44 @@ impl CoffeeCan {
             .into())
     }
 
+    /// Who the spreadsheet is shared with, and whether the user may change that.
+    pub fn sharing(&self, spreadsheet_id: String) -> Result<crate::sharing::Sharing> {
+        Ok(self.engine.sharing(&spreadsheet_id)?)
+    }
+
+    /// Shares the spreadsheet with a person as a viewer or an editor. Google
+    /// writes to them in the user's name, with `note` in its email.
+    pub fn share(
+        &self,
+        spreadsheet_id: String,
+        email: String,
+        role: crate::sharing::ShareRole,
+        note: String,
+    ) -> Result<crate::sharing::Sharing> {
+        Ok(self.engine.share(&spreadsheet_id, &email, role, &note)?)
+    }
+
+    /// Makes somebody the spreadsheet is shared with a viewer or an editor.
+    pub fn set_share_role(
+        &self,
+        spreadsheet_id: String,
+        entry_id: String,
+        role: crate::sharing::ShareRole,
+    ) -> Result<crate::sharing::Sharing> {
+        Ok(self
+            .engine
+            .set_share_role(&spreadsheet_id, &entry_id, role)?)
+    }
+
+    /// Stops sharing the spreadsheet with somebody.
+    pub fn unshare(
+        &self,
+        spreadsheet_id: String,
+        entry_id: String,
+    ) -> Result<crate::sharing::Sharing> {
+        Ok(self.engine.unshare(&spreadsheet_id, &entry_id)?)
+    }
+
     /// Deletes a holding and all its lots. `with_history` also takes its rows
     /// out of the history log, for something that was entered by mistake.
     pub fn delete_holding(

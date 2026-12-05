@@ -197,6 +197,68 @@ impl Google {
         Ok(answer["capabilities"]["canEdit"].as_bool().unwrap_or(true))
     }
 
+    /// Whether the user may share this file, and which entry of its
+    /// sharing is their own.
+    pub fn sharing_of(&self, file_id: &str) -> Result<Value> {
+        let url = format!(
+            "{DRIVE_FILES}/{}?fields={}",
+            encode(file_id),
+            encode("capabilities(canShare),ownedByMe,owners(permissionId)")
+        );
+        self.call(Method::Get, &url, None)
+    }
+
+    /// Everybody the file is shared with.
+    pub fn permissions(&self, file_id: &str) -> Result<Value> {
+        let url = format!(
+            "{DRIVE_FILES}/{}/permissions?pageSize=100&fields={}",
+            encode(file_id),
+            encode("permissions(id,type,role,emailAddress,displayName,domain,deleted)")
+        );
+        self.call(Method::Get, &url, None)
+    }
+
+    /// Shares the file with one person; Google writes to them, with `note`
+    /// in its email where there is one.
+    pub fn add_permission(
+        &self,
+        file_id: &str,
+        email: &str,
+        role: &str,
+        note: &str,
+    ) -> Result<Value> {
+        let mut url = format!(
+            "{DRIVE_FILES}/{}/permissions?sendNotificationEmail=true&fields=id",
+            encode(file_id)
+        );
+        if !note.is_empty() {
+            url.push_str(&format!("&emailMessage={}", encode(note)));
+        }
+        self.call(
+            Method::Post,
+            &url,
+            Some(&json!({ "type": "user", "role": role, "emailAddress": email })),
+        )
+    }
+
+    pub fn set_permission(&self, file_id: &str, permission_id: &str, role: &str) -> Result<Value> {
+        let url = format!(
+            "{DRIVE_FILES}/{}/permissions/{}?fields=id",
+            encode(file_id),
+            encode(permission_id)
+        );
+        self.call(Method::Patch, &url, Some(&json!({ "role": role })))
+    }
+
+    pub fn remove_permission(&self, file_id: &str, permission_id: &str) -> Result<Value> {
+        let url = format!(
+            "{DRIVE_FILES}/{}/permissions/{}",
+            encode(file_id),
+            encode(permission_id)
+        );
+        self.call(Method::Delete, &url, None)
+    }
+
     pub fn trash_file(&self, file_id: &str) -> Result<Value> {
         let url = format!("{DRIVE_FILES}/{}?fields=id", encode(file_id));
         self.call(Method::Patch, &url, Some(&json!({ "trashed": true })))

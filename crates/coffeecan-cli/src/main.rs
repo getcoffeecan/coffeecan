@@ -329,6 +329,47 @@ fn run(args: &[String]) -> Result<(), String> {
             );
             Ok(())
         }
+        // Who the current sheet is shared with: `sharing`, `share EMAIL viewer|editor [NOTE]`, `unshare EMAIL`.
+        Some(word @ ("sharing" | "share" | "unshare")) => {
+            use coffeecan::sharing::ShareRole;
+            let sheet = current_or(None)?;
+            let now = match word {
+                "share" => {
+                    let email = args
+                        .get(1)
+                        .ok_or("usage: coffeecan share EMAIL viewer|editor [NOTE]")?;
+                    let role = match args.get(2).map(String::as_str) {
+                        Some("editor") => ShareRole::Editor,
+                        _ => ShareRole::Viewer,
+                    };
+                    let note = args.get(3).cloned().unwrap_or_default();
+                    engine().share(&sheet, email, role, &note)
+                }
+                "unshare" => {
+                    let email = args.get(1).ok_or("usage: coffeecan unshare EMAIL")?;
+                    let listed = engine().sharing(&sheet).map_err(fail)?;
+                    let entry = listed
+                        .people
+                        .iter()
+                        .find(|p| p.email.eq_ignore_ascii_case(email))
+                        .ok_or("it is not shared with that address")?;
+                    engine().unshare(&sheet, &entry.id)
+                }
+                _ => engine().sharing(&sheet),
+            }
+            .map_err(fail)?;
+            println!("may share: {}", now.can_share);
+            for p in &now.people {
+                println!(
+                    "  {:?}  {}  {}{}",
+                    p.role,
+                    if p.email.is_empty() { "-" } else { &p.email },
+                    p.name,
+                    if p.me { "  (you)" } else { "" }
+                );
+            }
+            Ok(())
+        }
         Some("rm") => {
             let id = args
                 .get(1)
