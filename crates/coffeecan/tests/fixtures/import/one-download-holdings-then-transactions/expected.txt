@@ -8,7 +8,6 @@ positions (positions.csv): Holdings, headings on line 1, 2 rows under them
 transactions, table 1: Activity, headings on line 1, 8 rows under them
   Action = transaction type
   Amount = net amount
-  AssetType = account type
   Date = trade date
   Fees = commissions and fees
   Name = investment name

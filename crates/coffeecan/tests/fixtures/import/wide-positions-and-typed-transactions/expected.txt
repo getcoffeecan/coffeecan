@@ -25,14 +25,13 @@ transactions, table 1: Activity, headings on line 1, 7 rows under them
 
 what it comes to:
   note: QXSWP: nothing in the transactions. It comes in as one lot without a date: it was bought before they begin, or was transferred in.
-  note: US DOLLAR: nothing in the transactions. It comes in as one lot without a date: it was bought before they begin, or was transferred in.
   note: ABCDX: 1 lot from the transactions.
   note: ANCO: 1 lot from the transactions.
   note: 5 of the transactions' rows were no purchase or sale and were left out.
   ABCDX | SOME FUND | quantity 10 | cost 150 | bought 2026-11-03 | price 20 | value - | Equity | as Market | USD
   ANCO | ANOTHER COMPANY INC | quantity 25 | cost 900 | bought 2026-11-04 | price 40.5 | value - | Equity | as Market | USD
   QXSWP | BANK DEPOSIT SWEEP | quantity 300 | cost 300 | bought - | price 1 | value 300 | Fixed Income & Cash | as MoneyMarket | USD
-  (no symbol) | US DOLLAR | quantity -5 | cost - | bought - | price 1 | value -5 | Fixed Income & Cash | as Bond | USD
+  (no symbol) | US DOLLAR | quantity - | cost - | bought - | price 1 | value -5 | Fixed Income & Cash | as Bank | USD
 
 payments: 2, 3.52 in all
   2026-11-20 | ABCDX | Dividend | 3.1

@@ -2,9 +2,10 @@ positions (positions.csv): Holdings, headings on line 1, 2 rows under them
   AssetType = asset category
   Cost = cost basis
   Currency = currency
-  Price = cost price
+  Price = close price
   Quantity = quantity
   Symbol = symbol
+  UnitCost = cost price
   Value = value
   day first: not known; decimal comma: not said; statement date: 2026-12-03; subject: -
 transactions, table 1: Activity, headings on line 1, 7 rows under them
@@ -27,16 +28,28 @@ transactions, table 2: Activity, headings on line 1, 1 row under them
   Quantity = quantity
   Symbol = symbol
   day first: not known; decimal comma: not said; statement date: 2026-12-03; subject: -
+transactions, table 3: Activity, headings on line 1, 2 rows under them
+  Action = action
+  Amount = amount
+  Currency = currency
+  Date = date
+  Name = description
+  Quantity = quantity
+  Symbol = symbol
+  day first: not known; decimal comma: not said; statement date: 2026-12-03; subject: -
 
 what it comes to:
   note: ABCL: 3 lots from the transactions.
   note: VTI: 2 lots from the transactions.
-  note: 1 of the transactions' rows was no purchase or sale and was left out.
+  note: 3 of the transactions' rows were no purchase or sale and were left out.
   ABCL | SOME LONDON COMPANY | quantity 1000 | cost 1206 | bought 2026-06-26 | price 2 | value - | Stocks | as Market | GBP | Google: LON:ABC
   ABCL | SOME LONDON COMPANY | quantity 250 | cost 301.5 | bought 2026-06-26 | price 2 | value - | Stocks | as Market | GBP | Google: LON:ABC
   ABCL | SOME LONDON COMPANY | quantity 50 | cost 54 | bought 2026-06-29 | price 2 | value - | Stocks | as Market | GBP | Google: LON:ABC
   VTI | VANGUARD TOTAL STOCK MARKET ETF | quantity 10 | cost 2901 | bought 2026-02-10 | price 300 | value - | Stocks | as Market | USD
   VTI | VANGUARD TOTAL STOCK MARKET ETF | quantity 2 | cost 585 | bought 2026-08-11 | price 300 | value - | Stocks | as Market | USD
+
+payments: 1, 9.18 in all
+  2026-09-28 | VTI | Dividend | 9.18
 
 changes offered to an empty account:
   Add ABCL · SOME LONDON COMPANY | - -> 1300 | ticked

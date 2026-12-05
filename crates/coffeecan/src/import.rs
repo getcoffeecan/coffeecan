@@ -565,6 +565,7 @@ impl ImportField {
                 "basis",
             ],
             UnitCost => &[
+                "cost price",
                 "average cost",
                 "avg cost",
                 "cost per share",
@@ -586,6 +587,9 @@ impl ImportField {
             Price => &[
                 "last price",
                 "current price",
+                "close price",
+                "closing price",
+                "market price",
                 "price",
                 "close",
                 "quote",
@@ -1119,6 +1123,11 @@ pub fn suggest_as(table: &ImportTable, said: Option<ImportKind>) -> ImportMappin
                             // Type" or "Security Type" it says something else.
                             && if field == Action && *word == "type" {
                                 name.trim() == "type"
+                            } else if field == AssetType {
+                                // An account's type (cash, margin) is not what a
+                                // row is.
+                                has_word(name, word)
+                                    && !["account", "acct"].iter().any(|w| has_word(name, w))
                             } else {
                                 has_word(name, word)
                             }
@@ -1172,11 +1181,24 @@ pub fn suggest_as(table: &ImportTable, said: Option<ImportKind>) -> ImportMappin
     } else {
         ImportKind::Holdings
     };
-    let columns = match kind {
+    let mut columns = match kind {
         ImportKind::Balance => balance,
         ImportKind::Activity => activity,
         ImportKind::Holdings => holdings,
     };
+    // A column headed "Type" whose cells only say how the account holds the
+    // row (cash, margin, short) is not what the row is.
+    columns.retain(|u| {
+        u.field != ImportField::AssetType || {
+            let mut cells = data_rows(table, table.header)
+                .filter_map(|(_, row)| row.get(u.column as usize))
+                .map(|c| c.trim().to_lowercase())
+                .filter(|c| !c.is_empty())
+                .peekable();
+            cells.peek().is_none()
+                || !cells.all(|c| ["cash", "margin", "short"].contains(&c.as_str()))
+        }
+    });
     let mut mapping = ImportMapping {
         kind,
         header: table.header,
@@ -1492,7 +1514,13 @@ pub fn extract(table: &ImportTable, mapping: &ImportMapping) -> ImportExtract {
                 mapping.column(ImportField::Symbol).is_none()
                     && mapping.column(ImportField::Name).is_none()
             });
-        let said = one.map_or_else(|| cell(row, ImportField::Symbol), str::to_string);
+        // Marks a file puts after a symbol for a footnote ("ABCXX**") are no
+        // part of it.
+        let said = one
+            .map_or_else(|| cell(row, ImportField::Symbol), str::to_string)
+            .trim_end_matches('*')
+            .trim()
+            .to_string();
         let name = cell(row, ImportField::Name);
         // The symbol the user gave for it, where the file has another or none.
         let symbol = mapping
@@ -1509,8 +1537,38 @@ pub fn extract(table: &ImportTable, mapping: &ImportMapping) -> ImportExtract {
             skip("no symbol or name", &mut out);
             continue;
         }
-        let quantity = figure(row, ImportField::Quantity);
-        let value = figure(row, ImportField::Value);
+        let mut quantity = figure(row, ImportField::Quantity);
+        let mut value = figure(row, ImportField::Value);
+        // The account's money, listed like a holding ("US DOLLAR", 1,250 at a
+        // price of 1): an amount, not so many of something.
+        let money = symbol.is_empty()
+            && [
+                "us dollar",
+                "us dollars",
+                "u.s. dollar",
+                "usd",
+                "cash",
+                "cash balance",
+                "euro",
+                "eur",
+                "british pound",
+                "pound sterling",
+                "gbp",
+                "canadian dollar",
+                "cad",
+                "swiss franc",
+                "chf",
+                "australian dollar",
+                "aud",
+                "japanese yen",
+                "jpy",
+            ]
+            .contains(&name.trim().to_lowercase().as_str())
+            && figure(row, ImportField::Price).is_none_or(|p| (p - 1.0).abs() < 1e-9);
+        if money {
+            value = value.or(quantity);
+            quantity = None;
+        }
         // A line that adds up the ones above it: named a total, and with no
         // quantity of its own (a fund may have "Total" in its name).
         let label = format!("{symbol} {name}").trim().to_lowercase();
@@ -1572,7 +1630,8 @@ pub fn extract(table: &ImportTable, mapping: &ImportMapping) -> ImportExtract {
         });
         // A bond, by what the file calls it or by how it prices it; and its
         // terms, where its description has them.
-        let bond = per_hundred || asset_type(&cell(row, ImportField::AssetType)) == "Bonds";
+        let bond =
+            !money && (per_hundred || asset_type(&cell(row, ImportField::AssetType)) == "Bonds");
         let terms = if bond {
             bond_terms(&name, mapping.day_first)
         } else {
@@ -1583,6 +1642,8 @@ pub fn extract(table: &ImportTable, mapping: &ImportMapping) -> ImportExtract {
         let currency = Some(cell(row, ImportField::Currency).to_uppercase())
             .filter(|c| c.len() == 3 && c.bytes().all(|b| b.is_ascii_alphabetic()))
             .or(mapping.currency.clone());
+        let with_dot = Some(symbol.replace('/', "."))
+            .filter(|_| symbol.contains('/') && !symbol.starts_with('/'));
         out.positions.push(FileRow {
             line,
             label: said,
@@ -1615,7 +1676,9 @@ pub fn extract(table: &ImportTable, mapping: &ImportMapping) -> ImportExtract {
             bond,
             maturity: terms.0,
             coupon: terms.1,
-            google: None,
+            // A class of share written with a stroke is written with a dot
+            // by Google ("BRK/B" is BRK.B).
+            google: with_dot,
         });
     }
     if out.positions.is_empty() {
@@ -1786,7 +1849,13 @@ pub fn trades(table: &ImportTable, mapping: &ImportMapping) -> (Vec<Trade>, Vec<
             ImportField::Date
         };
         let day = date(&cell(row, date_field), mapping.day_first).map(dates::iso);
-        let price = figure(row, ImportField::Price).or(figure(row, ImportField::UnitCost));
+        // In a list of lots the price is today's; what one cost is its own
+        // column.
+        let price = if lots {
+            figure(row, ImportField::UnitCost)
+        } else {
+            figure(row, ImportField::Price).or(figure(row, ImportField::UnitCost))
+        };
         let fees = figure(row, ImportField::Fees).map_or(0.0, f64::abs);
         let money = figure(row, ImportField::Amount).map(f64::abs);
         // What a purchase cost: as the file's cost says; else the money of
@@ -2211,23 +2280,25 @@ fn fit_trades(
             continue;
         }
         // The transactions' lots for it: by the same symbol, or the same without its exchange.
-        let found = lots
-            .remove(&position.symbol)
+        // By the same symbol; or the same without its exchange; or by the
+        // symbol Google has for it, which is what the app keeps a holding
+        // under once it was looked up.
+        let key = Some(position.symbol.clone())
+            .filter(|k| lots.contains_key(k))
             .or_else(|| {
-                // Or by the symbol Google has for it, which is what the app
-                // keeps a holding under once it was looked up.
-                let key = lots
-                    .keys()
+                lots.keys()
                     .find(|k| {
                         bare(k) == bare(&position.symbol)
                             || k.strip_prefix(NAMED) == Some(position.symbol.as_str())
                             || google(k).is_some_and(|g| {
                                 g == position.symbol || Some(&g) == position.google.as_ref()
                             })
-                    })?
-                    .clone();
-                lots.remove(&key)
-            })
+                    })
+                    .cloned()
+            });
+        let found = key
+            .as_ref()
+            .and_then(|k| lots.remove(k))
             .filter(|_| !position.symbol.is_empty() && position.bought.is_none());
         let Some(mut found) = found else {
             // Held, and the transactions say nothing of it: said, not passed over (Isaac, 2026-12-05).
@@ -2257,6 +2328,43 @@ fn fit_trades(
             .sum();
         let mut sum: f64 = found.iter().map(|l| l.quantity).sum();
         let symbol = &position.symbol;
+        // More held than the transactions bought, and something sold in
+        // them: what was held before they begin is the oldest, so a sale
+        // took from that first. Worked out again with that earlier stock in
+        // front; what is left of it is the lot without a day.
+        let key = key.unwrap_or_default();
+        let own: Vec<Trade> = trades.iter().filter(|t| t.symbol == key).cloned().collect();
+        let earlier = held - own.iter().map(|t| t.quantity).sum::<f64>();
+        if sum < held - 1e-6 * held.abs().max(1.0)
+            && earlier > 1e-9
+            && own.iter().any(|t| t.quantity < 0.0)
+            && own.iter().all(|t| t.date.is_some())
+            && open_lots(&own).remove(&key).as_ref() == Some(&found)
+        {
+            let mut seeded = own.clone();
+            seeded.push(Trade {
+                line: 0,
+                symbol: key.clone(),
+                name: String::new(),
+                date: None,
+                quantity: earlier,
+                amount: None,
+                price: None,
+                currency: None,
+                asset_type: String::new(),
+                moved: true,
+                value: None,
+            });
+            let mut again = open_lots(&seeded).remove(&key).unwrap_or_default();
+            if again
+                .first()
+                .is_some_and(|l| l.date.is_none() && l.cost.is_none())
+            {
+                again.remove(0);
+            }
+            found = again;
+            sum = found.iter().map(|l| l.quantity).sum();
+        }
         if sum > held + 1e-6 * held.abs().max(1.0) {
             // More than is held: the oldest go, as a sale not in the file would have taken them.
             let mut over = sum - held;
@@ -2281,9 +2389,24 @@ fn fit_trades(
             ));
             sum = found.iter().map(|l| l.quantity).sum();
         }
+        let short = held - sum;
+        // Lots that came with no cost (shares moved in) share what the
+        // position's cost leaves over the others', where all is accounted for.
+        if short.abs() <= 1e-6 * held.abs().max(1.0) && found.iter().any(|l| l.cost.is_none()) {
+            let known: f64 = found.iter().filter_map(|l| l.cost).sum();
+            let bare: f64 = found
+                .iter()
+                .filter(|l| l.cost.is_none())
+                .map(|l| l.quantity)
+                .sum();
+            if let Some(left) = cost_held.map(|all| all - known).filter(|c| *c > 0.0) {
+                for lot in found.iter_mut().filter(|l| l.cost.is_none()) {
+                    lot.cost = Some(left * lot.quantity / bare);
+                }
+            }
+        }
         out.positions
             .extend(found.iter().map(|lot| lot_row(&like, lot)));
-        let short = held - sum;
         if short > 1e-6 * held.abs().max(1.0) {
             // What the transactions do not reach: one lot without a day.
             let known: Option<f64> = found.iter().map(|l| l.cost).sum();
@@ -2511,8 +2634,64 @@ pub fn read_file(bytes: &[u8]) -> ImportFile {
         instruments: Vec::new(),
     };
     let mut holdings: Vec<&ImportSection> = Vec::new();
+    // What was paid, from the sections that list it: a day, a description
+    // that begins with the symbol ("ABC(US0000000000) Cash Dividend ..."),
+    // and an amount. Written out as a table of transactions of its own.
+    let mut paid: Vec<Vec<String>> = Vec::new();
     for section in &found {
         let table = &section.table;
+        let titled = section.name.to_lowercase();
+        let word = if titled.contains("withholding") || titled.contains("tax") {
+            Some("Withholding Tax")
+        } else if titled.contains("dividend") {
+            Some("Dividend")
+        } else if titled == "interest" || titled.ends_with(" interest") {
+            Some("Interest")
+        } else {
+            None
+        };
+        let names = headings(table, table.header);
+        let at = |words: &[&str]| {
+            names
+                .iter()
+                .position(|n| words.iter().any(|w| has_word(n, w)))
+        };
+        if let (Some(word), Some(day), Some(what), Some(amount), None) = (
+            word,
+            at(&["date"]),
+            at(&["description"]),
+            at(&["amount"]),
+            at(&["symbol", "quantity"]),
+        ) {
+            let currency = at(&["currency"]);
+            for (_, row) in data_rows(table, table.header) {
+                let cell = |c: usize| row.get(c).map_or("", |c| c.trim());
+                if row
+                    .iter()
+                    .any(|c| c.trim().to_lowercase().starts_with("total"))
+                    || date(cell(day), None).is_none()
+                {
+                    continue;
+                }
+                // The symbol: what stands before the first bracket, where
+                // that is one word.
+                let symbol = cell(what)
+                    .split_once('(')
+                    .map(|(before, _)| before.trim())
+                    .filter(|s| !s.is_empty() && s.len() <= 12 && !s.contains(' '))
+                    .unwrap_or("");
+                paid.push(vec![
+                    cell(day).to_string(),
+                    word.to_string(),
+                    symbol.to_string(),
+                    cell(what).to_string(),
+                    String::new(),
+                    cell(amount).to_string(),
+                    currency.map_or("", cell).to_string(),
+                ]);
+            }
+            continue;
+        }
         let names = headings(table, table.header);
         let column = |words: &[&str]| {
             names
@@ -2524,7 +2703,6 @@ pub fn read_file(bytes: &[u8]) -> ImportFile {
         // Rows of what was charged or paid for a trade (a table of fees, of
         // tax, of dividends) have a day, a symbol and a quantity too, and
         // are not trades: taken for them, every purchase would count twice.
-        let titled = section.name.to_lowercase();
         let beside_trades = [
             "fee",
             "tax",
@@ -2580,6 +2758,29 @@ pub fn read_file(bytes: &[u8]) -> ImportFile {
         })
         .or(holdings.first())
         .map(|s| s.table.clone());
+    if !paid.is_empty() {
+        let mut rows = vec![[
+            "Date",
+            "Action",
+            "Symbol",
+            "Description",
+            "Quantity",
+            "Amount",
+            "Currency",
+        ]
+        .map(String::from)
+        .to_vec()];
+        rows.extend(paid);
+        let like = out.positions.as_ref().or(out.activity.first());
+        out.activity.push(ImportTable {
+            columns: 7,
+            header: Some(0),
+            statement_date: like.and_then(|t| t.statement_date.clone()),
+            day_first: like.and_then(|t| t.day_first),
+            subject: None,
+            rows,
+        });
+    }
     out
 }
 
@@ -3734,7 +3935,7 @@ pub fn has_ticker(row: &FileRow) -> bool {
         && symbol.len() <= 12
         && symbol
             .chars()
-            .all(|c| c.is_ascii_alphanumeric() || ".:-".contains(c))
+            .all(|c| c.is_ascii_alphanumeric() || ".:-/".contains(c))
 }
 
 /// What kind of holding a row of a file is brought in as: the app's presets
@@ -3785,7 +3986,9 @@ pub fn preset_of(row: &FileRow) -> ImportPreset {
         "margin balance",
         "margin loan",
         " debt",
-    ]) || (row.quantity.is_none() && row.value.is_some_and(|v| v < 0.0))
+    ]) || (row.quantity.is_none()
+        && row.value.is_some_and(|v| v < 0.0)
+        && !has(&[" dollar", " cash ", " euro ", " pound", " franc ", " yen "]))
     {
         return ImportPreset::Debt;
     }
@@ -5427,13 +5630,18 @@ Financial Instrument Information,Data,Stocks,ABCl,SOME LONDON COMPANY,2,GB000,AB
             }],
             &[],
         );
-        assert_eq!(got.positions.len(), 2);
-        assert_eq!(got.positions[0].bought.as_deref(), Some("2026-06-01"));
-        let rest = &got.positions[1];
-        assert_eq!((rest.bought.clone(), rest.quantity), (None, Some(79.5)));
-        assert!((rest.cost.unwrap() - (25_000.0 - 8700.0 * 20.5 / 30.0)).abs() < 1e-6);
+        // What was held before the transactions begin is the oldest, so the
+        // sale of 10 took from that: both purchases in the file stand whole.
+        assert_eq!(got.positions.len(), 3);
+        assert_eq!(got.positions[0].bought.as_deref(), Some("2026-03-02"));
+        assert_eq!(got.positions[0].quantity, Some(0.5));
+        assert_eq!(got.positions[1].bought.as_deref(), Some("2026-06-01"));
+        assert_eq!(got.positions[1].quantity, Some(30.0));
+        let rest = &got.positions[2];
+        assert_eq!((rest.bought.clone(), rest.quantity), (None, Some(69.5)));
+        assert!((rest.cost.unwrap() - (25_000.0 - 8700.0 - 140.0)).abs() < 1e-6);
         assert!(
-            got.notes.iter().any(|n| n.contains("explain 20.5 of 100")),
+            got.notes.iter().any(|n| n.contains("explain 30.5 of 100")),
             "{:?}",
             got.notes
         );
@@ -5512,9 +5720,9 @@ Financial Instrument Information,Data,Stocks,ABCl,SOME LONDON COMPANY,2,GB000,AB
             mapping: mapping.clone(),
         }];
         let fitted = merge(&app, "Schwab", None, &one, &[]);
-        assert_eq!(fitted.positions.len(), 2);
-        assert_eq!(fitted.positions[0].bought.as_deref(), Some("2026-06-01"));
-        assert_eq!(fitted.positions[1].quantity, Some(79.5));
+        assert_eq!(fitted.positions.len(), 3);
+        assert_eq!(fitted.positions[1].bought.as_deref(), Some("2026-06-01"));
+        assert_eq!(fitted.positions[2].quantity, Some(69.5));
         let changes = reconcile(&app, "Schwab", &fitted, None);
         assert_eq!(changes.len(), 1);
         assert_eq!(changes[0].change, ImportChange::Lots);

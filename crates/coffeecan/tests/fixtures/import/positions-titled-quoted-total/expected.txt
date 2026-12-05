@@ -11,7 +11,7 @@ positions (positions.csv): Holdings, headings on line 3, 6 rows under them
 what it comes to:
   AAPL | APPLE INC | quantity 17 | cost 2400 | bought - | price 346.85 | value 5896.45 | Equity | as Market
   VTI | VANGUARD TOTAL STOCK MARKET ETF | quantity 100.5 | cost 21000 | bought - | price 300 | value 30150 | ETFs & Closed End Funds | as Market
-  BRK/B | BERKSHIRE HATHAWAY CLASS B | quantity 4 | cost 1500 | bought - | price 510 | value 2040 | Equity | as Plain
+  BRK/B | BERKSHIRE HATHAWAY CLASS B | quantity 4 | cost 1500 | bought - | price 510 | value 2040 | Equity | as Market | Google: BRK.B
   MMFXX | SOME TREASURY MONEY FUND | quantity 12000 | cost 12000 | bought - | price 1 | value 12000 | Cash and Money Market | as MoneyMarket
   CASH & CASH INVESTMENTS | Cash & Cash Investments | quantity - | cost - | bought - | price - | value 1234.56 | Cash and Money Market | as Bank
   left out, line 9: Account Total, --, -- (a total)

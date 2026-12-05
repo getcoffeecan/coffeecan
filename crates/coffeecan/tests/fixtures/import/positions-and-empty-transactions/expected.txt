@@ -1,5 +1,4 @@
 positions (positions.csv): Holdings, headings on line 1, 2 rows under them
-  AssetType = type
   Cost = cost basis total
   Name = description
   Price = last price
@@ -22,9 +21,9 @@ transactions, table 1: Activity, headings on line 1, 0 rows under them
 
 what it comes to:
   note: ABCDX: nothing in the transactions. It comes in as one lot without a date: it was bought before they begin, or was transferred in.
-  ABCDX | SOME FUND | quantity 10 | cost 150 | bought - | price 20 | value 200 | Cash | as Market
-  SPAXX** | HELD IN MONEY MARKET | quantity - | cost - | bought - | price - | value 300 | Cash | as Bank
+  ABCDX | SOME FUND | quantity 10 | cost 150 | bought - | price 20 | value 200 | - | as Market
+  SPAXX | HELD IN MONEY MARKET | quantity - | cost - | bought - | price - | value 300 | - | as Bank
 
 changes offered to an empty account:
   Add ABCDX · SOME FUND | - -> 10 | ticked
-  Add SPAXX** · HELD IN MONEY MARKET | - -> 300 | ticked
+  Add SPAXX · HELD IN MONEY MARKET | - -> 300 | ticked
