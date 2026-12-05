@@ -1,4 +1,6 @@
-transactions, table 1: Activity, headings on line 1, 4 rows under them
+asks: which account's rows to read: 10000001 | 10000002
+answered: 10000001
+transactions, table 1: Activity, headings on line 1, 7 rows under them
   Action = action
   Amount = net amount
   Currency = currency
@@ -9,16 +11,19 @@ transactions, table 1: Activity, headings on line 1, 4 rows under them
   Quantity = quantity
   Symbol = symbol
   day first: not known; decimal comma: not said; statement date: -; subject: -
-  word "Sell" on 1 row: Sell
-  word "Buy" on 1 row: Buy
+  word "Buy" on 2 rows: Buy
+  word "SELL" on 1 row: Sell
 
 what it comes to:
+  note: UCO: 1 lot from the transactions, 6 in all. Check that against what you hold.
   note: XEQ.TO: 1 lot from the transactions, 6 in all. Check that against what you hold.
-  note: 2 of the transactions' rows were no purchase or sale and were left out.
-  XEQ.TO | CORE EQUITY ETF | quantity 6 | cost 242.97 | bought 2026-01-05 | price 42.5 | value - | - | as Market | CAD
+  note: 4 of the transactions' rows were no purchase or sale and were left out.
+  UCO | SOME US COMPANY | quantity 6 | cost 60 | bought 2026-01-12 | price 10 | value - | - | as Market | USD
+  XEQ.TO | CORE EQUITY ETF WE ACTED AS AGENT | quantity 6 | cost 242.97 | bought 2026-01-05 | price 42.5 | value - | - | as Market | CAD
 
 payments: 1, 1.2 in all
   2026-03-01 | XEQ.TO | Dividend | 1.2
 
 changes offered to an empty account:
-  Add XEQ.TO · CORE EQUITY ETF | - -> 6 | ticked
+  Add UCO · SOME US COMPANY | - -> 6 | ticked
+  Add XEQ.TO · CORE EQUITY ETF WE ACTED AS AGENT | - -> 6 | ticked

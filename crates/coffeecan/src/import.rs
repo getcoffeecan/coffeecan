@@ -2063,6 +2063,22 @@ pub fn extract(table: &ImportTable, mapping: &ImportMapping) -> ImportExtract {
 
 // MARK: Transactions
 
+/// The symbol a name ends with in brackets, where it is one: capitals and
+/// figures, and not a currency or a class of share.
+fn in_brackets(name: &str) -> Option<String> {
+    let inside = name.trim().strip_suffix(')')?.rsplit_once('(')?.1;
+    let symbol = (2..=8).contains(&inside.len())
+        && inside
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '.')
+        && inside.chars().any(|c| c.is_ascii_uppercase())
+        && ![
+            "USD", "EUR", "GBP", "CAD", "CHF", "AUD", "JPY", "ACC", "INC", "DIST", "CASH",
+        ]
+        .contains(&inside);
+    symbol.then(|| inside.to_string())
+}
+
 /// A name without the deal a file writes after it ("Some Fund 1000 @
 /// 4500.00"), so that every trade of a thing goes by one name.
 fn without_deal(name: &str) -> String {
@@ -2202,6 +2218,13 @@ pub fn trades(table: &ImportTable, mapping: &ImportMapping) -> (Vec<Trade>, Vec<
         // The symbol the user gave for it; else its own; else, for a fund with
         // none (a college savings plan's portfolio), its name.
         let name = without_deal(&cell(row, ImportField::Name));
+        // No symbol of its own, and a name that ends with one in brackets
+        // ("Some ETF Distributing (ABC)").
+        let symbol = if symbol.is_empty() {
+            in_brackets(&name).unwrap_or_default()
+        } else {
+            symbol
+        };
         let symbol = match mapping.renamed(&symbol, &name) {
             Some(given) => given,
             None if symbol.is_empty() => Some(normalize_key(&name))
@@ -3101,7 +3124,13 @@ pub fn read_file(bytes: &[u8]) -> ImportFile {
         for table in tables {
             let mapping = suggest(&table);
             let has = |field| mapping.column(field).is_some();
-            if mapping.kind == ImportKind::Activity {
+            if mapping.kind == ImportKind::Balance {
+                // The account's cash, listed beside its trades: nothing of
+                // it is a holding, but what was paid into it is income.
+                if let Some(paid) = paid_into_cash(&table, &mapping) {
+                    out.activity.push(paid);
+                }
+            } else if mapping.kind == ImportKind::Activity {
                 out.activity.push(table);
             } else if out.positions.is_none()
                 && mapping.kind == ImportKind::Holdings
@@ -3277,6 +3306,98 @@ pub fn read_file(bytes: &[u8]) -> ImportFile {
         });
     }
     out
+}
+
+/// The dividends and interest among the rows of an account's cash, where a
+/// file lists the cash in a table of its own and says what each row was in
+/// words ("DIV: ABC.XLON.GB @ GBP 0.41", "Cash Account Interest"), as a
+/// table of transactions. A row that takes a dividend back ("Reversal of
+/// DIV: ...") takes one such dividend out. `None` where there are none.
+fn paid_into_cash(table: &ImportTable, mapping: &ImportMapping) -> Option<ImportTable> {
+    let names: Vec<String> = headings(table, table.header)
+        .iter()
+        .map(|n| matchable(n))
+        .collect();
+    let at = |words: &[&str]| names.iter().position(|n| words.contains(&n.trim()));
+    let (day, what, amount) = (
+        mapping.column(ImportField::Date)?,
+        at(&["details", "description", "transaction", "narrative", "text"])?,
+        at(&["amount", "value"])?,
+    );
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    for (_, row) in data_rows(table, table.header) {
+        let cell = |c: usize| row.get(c).map_or("", |c| c.trim());
+        let text = cell(what);
+        let lower = text.to_lowercase();
+        if let Some(of) = lower.strip_prefix("reversal of ") {
+            // The latest such dividend of that amount is taken back.
+            let back = rows.iter().rposition(|r| {
+                r[3].to_lowercase() == of
+                    && number(&r[5], mapping.decimal_comma)
+                        .zip(number(cell(amount), mapping.decimal_comma))
+                        .is_some_and(|(a, b)| (a + b).abs() < 0.005)
+            });
+            if let Some(back) = back {
+                rows.remove(back);
+            }
+            continue;
+        }
+        let word = if lower.starts_with("div:") || lower.contains("dividend") {
+            "Dividend"
+        } else if lower.contains("interest") {
+            "Interest"
+        } else {
+            continue;
+        };
+        // "DIV: ABC.XLON.GB @ ...": the symbol is what stands before the
+        // first dot.
+        let symbol = text
+            .split_once(':')
+            .map(|(_, after)| after.trim())
+            .and_then(|after| after.split(['.', ' ']).next())
+            .filter(|s| {
+                word == "Dividend"
+                    && !s.is_empty()
+                    && s.len() <= 8
+                    && s.chars()
+                        .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+            })
+            .unwrap_or("");
+        rows.push(vec![
+            cell(day).to_string(),
+            word.to_string(),
+            symbol.to_string(),
+            text.to_string(),
+            String::new(),
+            cell(amount).to_string(),
+            String::new(),
+        ]);
+    }
+    if rows.is_empty() {
+        return None;
+    }
+    rows.insert(
+        0,
+        [
+            "Date",
+            "Action",
+            "Symbol",
+            "Description",
+            "Quantity",
+            "Amount",
+            "Currency",
+        ]
+        .map(String::from)
+        .to_vec(),
+    );
+    Some(ImportTable {
+        columns: 7,
+        header: Some(0),
+        statement_date: table.statement_date.clone(),
+        day_first: mapping.day_first.or(table.day_first),
+        subject: None,
+        rows,
+    })
 }
 
 /// A table of transactions and how it is to be read.
@@ -4887,6 +5008,7 @@ fn account_column(table: &ImportTable) -> Option<usize> {
         "account name",
         "account",
         "account number",
+        "account #",
         "account no",
         "account id",
         "konto",
