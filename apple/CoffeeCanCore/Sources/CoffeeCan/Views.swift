@@ -1586,7 +1586,7 @@ struct SettingsView: View {
             if shows(.thisProfile), !model.sample, !model.viewOnly, let sheet = model.spreadsheet {
                 // Deleting a profile for good (Isaac, 2026-12-06): its name typed first, so that it is meant.
                 let name = sheet.name.isEmpty ? "Untitled" : sheet.name
-                part("Danger zone") {
+                part("Danger zone", danger: true) {
                     Text("Delete \(name): its spreadsheet, with every holding and all its history, goes to the trash of your Google Drive, for everybody it is shared with too. Google keeps it there for 30 days.")
                         .font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                     Row {
@@ -1638,7 +1638,23 @@ struct SettingsView: View {
     }
 
     /// One part of the page: its name, a rule, and what is in it.
-    private func part<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+    @ViewBuilder
+    private func part<Content: View>(_ title: String, danger: Bool = false, @ViewBuilder content: () -> Content) -> some View {
+        if danger {
+            // Set apart by a light red border (Isaac, 2026-12-06), so that it is never taken for one more section.
+            VStack(alignment: .leading, spacing: 14) {
+                Text(title).font(.ui(size: 20, weight: .semibold)).tracking(-0.3).foregroundStyle(Ink.text)
+                content()
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Ink.alert.opacity(0.4), lineWidth: 1))
+        } else {
+            plainPart(title, content: content)
+        }
+    }
+
+    private func plainPart<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         // A line above each section (Isaac, 2026-12-05: the page was "too white" and a click could land in the
         // wrong section).
         VStack(alignment: .leading, spacing: 14) {
