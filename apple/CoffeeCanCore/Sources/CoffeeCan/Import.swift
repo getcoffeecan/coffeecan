@@ -54,7 +54,11 @@ struct ImportView: View {
         var used = false
         /// A date of the file's that reads two ways (03/07/2025), when none of its dates says which is the month.
         var doubt: String?
+        /// The holdings whose lots here can be read two ways: the user is asked which.
+        var asks: [String] = []
     }
+    /// What the user said of a holding's lot details: a list with known lots in it, or only what was missing.
+    @State private var lotsSaid: [String: LotsReading] = [:]
 
     /// Which way round such dates are, once the user has said: for every lot details file of this import.
     @State private var saidDayFirst: Bool?
@@ -867,45 +871,15 @@ struct ImportView: View {
         settleChanges()
     }
 
-    /// The list of changes: from the file as read, with any lot details put in where they fit.
-    /// Puts lots with their days in place of what a holding has without one. Fewer than that leave the rest as
-    /// it was, one lot without a day. Says why when they cannot be its lots.
-    private static func place(_ lots: [Entered], of symbol: String, in merged: inout ImportExtract) -> String? {
-        let places = merged.positions.indices.filter { at in
-            let row = merged.positions[at]
-            // Something with no symbol goes by its name.
-            let own = row.symbol.isEmpty ? row.name : row.symbol
-            return (own == symbol || own.hasSuffix(":" + symbol)) && row.bought == nil && row.quantity != nil
-        }
-        guard let first = places.first else { return "\(symbol) has nothing without a date here" }
-        let position = merged.positions[first]
-        let open = places.compactMap { merged.positions[$0].quantity }.reduce(0, +)
-        let costs = places.map { merged.positions[$0].cost }
-        let openCost = costs.allSatisfy { $0 != nil } ? costs.compactMap { $0 }.reduce(0, +) : nil
-        let total = lots.map(\.quantity).reduce(0, +)
-        guard total <= open + 1e-6 * max(abs(open), 1) else {
-            return "\(symbol): the lots add up to \(plain(total)), more than the \(plain(open)) without a date, so they are not used"
-        }
-        for at in places.reversed() { merged.positions.remove(at: at) }
-        var rows = lots.map { lot -> FileRow in
-            var row = position
-            row.quantity = lot.quantity
-            row.cost = lot.cost
-            row.bought = lot.bought
-            row.value = nil
-            return row
-        }
-        let rest = open - total
-        if rest > 1e-6 * max(abs(open), 1) {
-            var row = position
-            row.quantity = rest
-            let known = lots.allSatisfy { $0.cost != nil } ? lots.compactMap(\.cost).reduce(0, +) : nil
-            row.cost = openCost.flatMap { all in known.map { all - $0 } }.flatMap { $0 > 0 ? $0 : nil }
-            row.value = nil
-            rows.append(row)
-        }
-        merged.positions.insert(contentsOf: rows, at: min(first, merged.positions.count))
-        return nil
+    /// The list of changes: from the file as read, with any lot details put in where they fit. The fitting is the
+    /// core's (import.rs place_lots): a lot details download may list every lot of a holding, the ones the
+    /// transactions already gave among them, or only what was missing (Isaac, 2026-12-06).
+    private static func place(_ lots: [Entered], of symbol: String, reading: LotsReading?, in merged: inout ImportExtract) -> LotsPlaced {
+        let placed = importPlaceLots(extract: merged, key: symbol,
+                                     lots: lots.map { LotGiven(bought: $0.bought, quantity: $0.quantity, cost: $0.cost) },
+                                     reading: reading)
+        if placed.fit == .placed { merged = placed.extract }
+        return placed
     }
 
     private func settleChanges() {
@@ -915,10 +889,13 @@ struct ImportView: View {
             merged = importHeldNow(extract: merged, key: key, quantity: quantity)
         }
         for (symbol, lots) in entered.sorted(by: { $0.key < $1.key }) {
-            draftNote[symbol] = Self.place(lots, of: symbol, in: &merged)
+            // Typed for what has no date: only what was missing.
+            let placed = Self.place(lots, of: symbol, reading: .onlyMissing, in: &merged)
+            draftNote[symbol] = placed.fit == .placed ? nil : placed.note
         }
         for index in attached.indices {
             attached[index].used = false
+            attached[index].asks = []
             let rows = attached[index].rows
             guard !rows.isEmpty else { continue }
             // A lot details file may be of one holding, or name several in a column: holding by holding.
@@ -928,12 +905,10 @@ struct ImportView: View {
                     guard let bought = row.bought, let quantity = row.quantity else { return nil }
                     return Entered(bought: bought, quantity: quantity, cost: row.cost)
                 }
-                if let why = Self.place(lots, of: symbol, in: &merged) {
-                    notes.append(why)
-                } else {
-                    notes.append("\(symbol): \(lots.count) lot\(lots.count == 1 ? "" : "s")")
-                    attached[index].used = true
-                }
+                let placed = Self.place(lots, of: symbol, reading: lotsSaid[symbol], in: &merged)
+                notes.append(placed.note)
+                if placed.fit == .placed { attached[index].used = true }
+                if placed.fit == .ask { attached[index].asks.append(symbol) }
             }
             attached[index].note = notes.joined(separator: ". ")
         }
@@ -1353,8 +1328,17 @@ struct ImportView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(file.name).font(.ui(size: 12, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
-                        Text(file.note).font(.ui(size: 12)).foregroundStyle(file.used ? Ink.muted : Ink.alert)
+                        Text(file.note).font(.ui(size: 12)).foregroundStyle(file.used ? Ink.muted : file.asks.isEmpty ? Ink.alert : Ink.text)
                             .fixedSize(horizontal: false, vertical: true)
+                    }
+                    // Lots that could be ones the transactions already gave, or more bought the same day: asked, not
+                    // guessed (Isaac, 2026-12-06).
+                    ForEach(file.asks, id: \.self) { symbol in
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text("Are those").font(.ui(size: 12)).foregroundStyle(Ink.text)
+                            Chip(title: "The same lots: skip them", selected: false) { lotsSaid[symbol] = .withKnown; settleChanges() }
+                            Chip(title: "More lots: add them all", selected: false) { lotsSaid[symbol] = .onlyMissing; settleChanges() }
+                        }
                     }
                     if let doubt = file.doubt {
                         // Asked once: the answer goes for every file given here.
@@ -1364,7 +1348,7 @@ struct ImportView: View {
                             Chip(title: Self.spelled(doubt, dayFirst: true), selected: saidDayFirst == true) { sayDayFirst(true) }
                         }
                     }
-                    if !file.used, file.doubt == nil || saidDayFirst != nil, file.url != nil, !file.preview.isEmpty {
+                    if !file.used, file.asks.isEmpty, file.doubt == nil || saidDayFirst != nil, file.url != nil, !file.preview.isEmpty {
                         // Not placed: its first lines to know it by, and the holdings it could be the lots of.
                         VStack(alignment: .leading, spacing: 2) {
                             ForEach(Array(file.preview.enumerated()), id: \.offset) { _, line in
@@ -2103,6 +2087,7 @@ struct ImportView: View {
         bondText = [:]
         saidDayFirst = nil
         attached = []
+        lotsSaid = [:]
         drafts = [:]
         entered = [:]
         draftNote = [:]

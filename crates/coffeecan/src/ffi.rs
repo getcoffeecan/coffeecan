@@ -548,6 +548,18 @@ pub fn import_scrub_about(bytes: Vec<u8>) -> String {
     crate::scrub::about(&bytes)
 }
 
+/// Puts lots given for a holding (typed, or from a lot details download)
+/// into what the files made of it: see `import::place_lots`.
+#[uniffi::export]
+pub fn import_place_lots(
+    extract: crate::import::ImportExtract,
+    key: String,
+    lots: Vec<crate::import::LotGiven>,
+    reading: Option<crate::import::LotsReading>,
+) -> crate::import::LotsPlaced {
+    crate::import::place_lots(&extract, &key, &lots, reading)
+}
+
 /// The accounts the files given hold rows of, where more than one.
 #[uniffi::export]
 pub fn import_accounts_in(gathered: crate::import::ImportGathered) -> Vec<String> {

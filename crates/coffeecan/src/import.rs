@@ -1867,7 +1867,7 @@ fn data_rows(
 // MARK: What the file says
 
 /// One row of a holdings file, read.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct FileRow {
     /// Its line in the file, counted from one.
@@ -4244,6 +4244,279 @@ pub fn income(view: &PortfolioView, account: &str, extract: &ImportExtract) -> I
     }
 }
 
+/// A lot given for a holding beside the files: typed, or from a lot
+/// details download.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct LotGiven {
+    /// `YYYY-MM-DD`.
+    pub bought: String,
+    pub quantity: f64,
+    /// What the whole lot cost.
+    pub cost: Option<f64>,
+}
+
+/// What lots given for a holding are, where the user has said.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+pub enum LotsReading {
+    /// A list of the holding's lots that includes ones already known from
+    /// the transactions: those are passed over, the rest are new.
+    WithKnown,
+    /// Only what was missing: every one of them is a lot not yet known.
+    OnlyMissing,
+}
+
+/// How lots given for a holding were taken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+pub enum LotsFit {
+    /// Put in: `note` says how.
+    Placed,
+    /// They can be read two ways that give different lots: the user is to
+    /// say which ([`LotsReading`]). Nothing is changed.
+    Ask,
+    /// They cannot be this holding's: `note` says why. Nothing is changed.
+    Refused,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct LotsPlaced {
+    pub extract: ImportExtract,
+    pub fit: LotsFit,
+    pub note: String,
+}
+
+/// Puts lots given for a holding into what the files made of it. `key` is
+/// its symbol, or its name where it has none.
+///
+/// A lot details download usually lists every lot of the holding, also the
+/// ones the transactions already gave, and sometimes only what the user
+/// knows was missing; nothing in it says which. So:
+/// - lots that add up to the whole holding are its lots: they take the
+///   place of every row of it;
+/// - otherwise a lot of the same day and quantity as one already known is
+///   that lot, and is passed over; what is left goes in place of what has
+///   no date, and where it is less than that, the rest stays one lot without
+///   a date;
+/// - where lots match known ones and yet all of them would also fit in what
+///   has no date, both readings hold and the user is asked;
+/// - more than there is room for is refused, with the figures.
+pub fn place_lots(
+    extract: &ImportExtract,
+    key: &str,
+    lots: &[LotGiven],
+    reading: Option<LotsReading>,
+) -> LotsPlaced {
+    let answer =
+        |fit: LotsFit, note: String, extract: ImportExtract| LotsPlaced { extract, fit, note };
+    let refuse = |note: String| answer(LotsFit::Refused, note, extract.clone());
+    let short = |n: f64| {
+        let text = format!("{n:.6}");
+        text.trim_end_matches('0').trim_end_matches('.').to_string()
+    };
+    let places: Vec<usize> = extract
+        .positions
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| {
+            let own = if row.symbol.is_empty() {
+                &row.name
+            } else {
+                &row.symbol
+            };
+            (own == key || own.ends_with(&format!(":{key}"))) && row.quantity.is_some()
+        })
+        .map(|(at, _)| at)
+        .collect();
+    let lots: Vec<&LotGiven> = lots.iter().filter(|l| l.quantity > 0.0).collect();
+    let (Some(&first), false) = (places.first(), lots.is_empty()) else {
+        return refuse(format!("{key} is not among the holdings here"));
+    };
+    let quantity = |at: usize| extract.positions[at].quantity.unwrap_or(0.0);
+    let held: f64 = places.iter().map(|at| quantity(*at)).sum();
+    let near = |a: f64, b: f64| (a - b).abs() <= 1e-6 * held.abs().max(1.0);
+    let (dated, undated): (Vec<usize>, Vec<usize>) = places
+        .iter()
+        .partition(|at| extract.positions[**at].bought.is_some());
+    let open: f64 = undated.iter().map(|at| quantity(*at)).sum();
+    let given: f64 = lots.iter().map(|l| l.quantity).sum();
+
+    // Which of the lots given are ones already known: the same day and
+    // quantity, one for one; then, day by day, where what is left of the
+    // day adds up to the same on both sides (an order filled in two parts
+    // is one lot in some downloads and two in others).
+    let mut known_left: Vec<usize> = dated.clone();
+    let mut is_known = vec![false; lots.len()];
+    for (index, lot) in lots.iter().enumerate() {
+        if let Some(found) = known_left.iter().position(|at| {
+            extract.positions[*at].bought.as_deref() == Some(lot.bought.as_str())
+                && near(quantity(*at), lot.quantity)
+        }) {
+            known_left.remove(found);
+            is_known[index] = true;
+        }
+    }
+    let mut days: Vec<&str> = lots.iter().map(|l| l.bought.as_str()).collect();
+    days.sort_unstable();
+    days.dedup();
+    for day in days {
+        let theirs: f64 = lots
+            .iter()
+            .zip(&is_known)
+            .filter(|(l, known)| !**known && l.bought == day)
+            .map(|(l, _)| l.quantity)
+            .sum();
+        let ours: f64 = known_left
+            .iter()
+            .filter(|at| extract.positions[**at].bought.as_deref() == Some(day))
+            .map(|at| quantity(*at))
+            .sum();
+        if theirs > 0.0 && ours > 0.0 && near(theirs, ours) {
+            for (lot, known) in lots.iter().zip(is_known.iter_mut()) {
+                if lot.bought == day {
+                    *known = true;
+                }
+            }
+            known_left.retain(|at| extract.positions[*at].bought.as_deref() != Some(day));
+        }
+    }
+    let known = is_known.iter().filter(|k| **k).count();
+    let fresh: Vec<&LotGiven> = lots
+        .iter()
+        .zip(&is_known)
+        .filter(|(_, known)| !**known)
+        .map(|(l, _)| *l)
+        .collect();
+    let fresh_sum: f64 = fresh.iter().map(|l| l.quantity).sum();
+
+    // Rows for lots, after the holding's own row; `rest` stays without a date.
+    let model = extract.positions[*undated.first().unwrap_or(&first)].clone();
+    let rows_for = |put: &[&LotGiven], rest: f64, rest_cost: Option<f64>| {
+        let mut rows: Vec<FileRow> = put
+            .iter()
+            .map(|lot| FileRow {
+                quantity: Some(lot.quantity),
+                cost: lot.cost,
+                bought: Some(lot.bought.clone()),
+                value: None,
+                ..model.clone()
+            })
+            .collect();
+        if rest > 1e-6 * held.abs().max(1.0) {
+            rows.push(FileRow {
+                quantity: Some(rest),
+                cost: rest_cost.filter(|c| *c > 0.0),
+                bought: None,
+                value: None,
+                ..model.clone()
+            });
+        }
+        rows
+    };
+    let cost_of = |rows: &[usize]| -> Option<f64> {
+        rows.iter()
+            .map(|at| extract.positions[*at].cost)
+            .sum::<Option<f64>>()
+    };
+    let cost_given = |put: &[&LotGiven]| put.iter().map(|l| l.cost).sum::<Option<f64>>();
+    let replace = |taken: &[usize], rows: Vec<FileRow>| {
+        let mut out = extract.clone();
+        let at = taken.iter().copied().min().unwrap_or(first);
+        for index in taken.iter().rev() {
+            out.positions.remove(*index);
+        }
+        let at = at.min(out.positions.len());
+        out.positions.splice(at..at, rows);
+        out
+    };
+    let count = |n: usize| format!("{n} lot{}", if n == 1 { "" } else { "s" });
+
+    // All of them in place of what has no date.
+    let as_missing = || {
+        let rest_cost = cost_of(&undated).zip(cost_given(&lots)).map(|(a, b)| a - b);
+        answer(
+            LotsFit::Placed,
+            format!("{key}: {}", count(lots.len())),
+            replace(&undated, rows_for(&lots, open - given, rest_cost)),
+        )
+    };
+    // Those not already known in place of what has no date.
+    let as_rest = || {
+        let rest_cost = cost_of(&undated)
+            .zip(cost_given(&fresh))
+            .map(|(a, b)| a - b);
+        answer(
+            LotsFit::Placed,
+            format!(
+                "{key}: {} already known from the transactions, {} new",
+                count(known),
+                count(fresh.len())
+            ),
+            replace(&undated, rows_for(&fresh, open - fresh_sum, rest_cost)),
+        )
+    };
+    let missing_fits = given <= open || near(given, open);
+    let rest_fits = fresh_sum <= open || near(fresh_sum, open);
+
+    if given > held && !near(given, held) {
+        return refuse(format!(
+            "{key}: the lots add up to {}, more than the {} held, so they are not used",
+            short(given),
+            short(held)
+        ));
+    }
+    // The whole holding, lot for lot: these are its lots, whatever the
+    // transactions made of it.
+    if near(given, held) && reading != Some(LotsReading::OnlyMissing) {
+        return answer(
+            LotsFit::Placed,
+            format!("{key}: {}, all of it", count(lots.len())),
+            replace(&places, rows_for(&lots, 0.0, None)),
+        );
+    }
+    if open <= 1e-6 * held.abs().max(1.0) {
+        return refuse(format!("{key} has nothing without a date here"));
+    }
+    match reading {
+        Some(LotsReading::OnlyMissing) if missing_fits => as_missing(),
+        Some(LotsReading::OnlyMissing) => refuse(format!(
+            "{key}: the lots add up to {}; only {} is without a date",
+            short(given),
+            short(open)
+        )),
+        Some(LotsReading::WithKnown) | None if known == 0 && missing_fits => as_missing(),
+        Some(LotsReading::WithKnown) if rest_fits => as_rest(),
+        None if known > 0 && rest_fits && missing_fits => answer(
+            LotsFit::Ask,
+            format!(
+                "{key}: {} of these {} the transactions already gave",
+                known,
+                if known == 1 {
+                    "is the same as a lot"
+                } else {
+                    "are the same as lots"
+                }
+            ),
+            extract.clone(),
+        ),
+        None if known > 0 && rest_fits => as_rest(),
+        _ if known > 0 => refuse(format!(
+            "{key}: besides {} the transactions already gave, the lots add up to {}; only {} is without a date",
+            count(known),
+            short(fresh_sum),
+            short(open)
+        )),
+        _ => refuse(format!(
+            "{key}: the lots add up to {}; {} is without a date and {} is held, and none of them is a lot the transactions gave",
+            short(given),
+            short(open),
+            short(held)
+        )),
+    }
+}
+
 /// Sets how much of something is held, where the user knows and the files
 /// do not say (transactions with no positions beside them). `key` is its
 /// symbol, or its name where it has none. More than the rows come to: the
@@ -5536,6 +5809,168 @@ pub fn gather(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A holding of 100: two lots the transactions gave, and 40 that came
+    /// from another broker with no day.
+    fn partly_dated() -> ImportExtract {
+        let row = |bought: Option<&str>, quantity: f64, cost: Option<f64>| FileRow {
+            symbol: "ZZT".into(),
+            name: "Zz Top".into(),
+            quantity: Some(quantity),
+            cost,
+            bought: bought.map(str::to_string),
+            ..FileRow::default()
+        };
+        ImportExtract {
+            positions: vec![
+                row(Some("2024-03-01"), 25.0, Some(2500.0)),
+                row(Some("2024-06-01"), 35.0, Some(3900.0)),
+                row(None, 40.0, Some(3000.0)),
+            ],
+            ..ImportExtract::default()
+        }
+    }
+
+    fn given(lots: &[(&str, f64, f64)]) -> Vec<LotGiven> {
+        lots.iter()
+            .map(|(bought, quantity, cost)| LotGiven {
+                bought: bought.to_string(),
+                quantity: *quantity,
+                cost: Some(*cost),
+            })
+            .collect()
+    }
+
+    fn lots_of(extract: &ImportExtract) -> Vec<(Option<&str>, f64)> {
+        extract
+            .positions
+            .iter()
+            .map(|r| (r.bought.as_deref(), r.quantity.unwrap_or(0.0)))
+            .collect()
+    }
+
+    #[test]
+    fn lot_details_of_the_whole_holding_take_the_place_of_every_row() {
+        // The download lists all three lots, the two known ones among them.
+        let all = given(&[
+            ("2021-02-10", 40.0, 2800.0),
+            ("2024-03-01", 25.0, 2500.0),
+            ("2024-06-01", 35.0, 3900.0),
+        ]);
+        let placed = place_lots(&partly_dated(), "ZZT", &all, None);
+        assert_eq!(placed.fit, LotsFit::Placed);
+        assert_eq!(
+            lots_of(&placed.extract),
+            vec![
+                (Some("2021-02-10"), 40.0),
+                (Some("2024-03-01"), 25.0),
+                (Some("2024-06-01"), 35.0)
+            ]
+        );
+        assert_eq!(placed.extract.positions[0].cost, Some(2800.0));
+    }
+
+    #[test]
+    fn only_the_missing_lots_go_in_place_of_what_has_no_date() {
+        let missing = given(&[("2021-02-10", 30.0, 2100.0), ("2021-05-10", 10.0, 700.0)]);
+        let placed = place_lots(&partly_dated(), "ZZT", &missing, None);
+        assert_eq!(placed.fit, LotsFit::Placed);
+        assert_eq!(
+            lots_of(&placed.extract),
+            vec![
+                (Some("2024-03-01"), 25.0),
+                (Some("2024-06-01"), 35.0),
+                (Some("2021-02-10"), 30.0),
+                (Some("2021-05-10"), 10.0)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_list_that_repeats_known_lots_and_does_not_reach_the_whole_fills_what_it_can() {
+        // Known lots repeated, and 30 of the 40 that had no date: more
+        // than the 40 in all, so it can only be a list with known ones in it.
+        let some = given(&[
+            ("2024-03-01", 25.0, 2500.0),
+            ("2024-06-01", 35.0, 3900.0),
+            ("2021-02-10", 30.0, 2100.0),
+        ]);
+        let placed = place_lots(&partly_dated(), "ZZT", &some, None);
+        assert_eq!(placed.fit, LotsFit::Placed);
+        assert!(placed.note.contains("2 lots already known"));
+        assert_eq!(
+            lots_of(&placed.extract),
+            vec![
+                (Some("2024-03-01"), 25.0),
+                (Some("2024-06-01"), 35.0),
+                (Some("2021-02-10"), 30.0),
+                (None, 10.0)
+            ]
+        );
+        // What the rest cost is what the undated part cost less the new lot.
+        assert_eq!(placed.extract.positions[3].cost, Some(900.0));
+    }
+
+    #[test]
+    fn lots_that_could_be_known_ones_or_more_of_the_same_day_are_asked_about() {
+        // 25 on a day the transactions have 25: the same lot, or another?
+        let one = given(&[("2024-03-01", 25.0, 2500.0), ("2021-02-10", 10.0, 700.0)]);
+        let asked = place_lots(&partly_dated(), "ZZT", &one, None);
+        assert_eq!(asked.fit, LotsFit::Ask);
+        assert_eq!(asked.extract, partly_dated());
+        let with_known = place_lots(&partly_dated(), "ZZT", &one, Some(LotsReading::WithKnown));
+        assert_eq!(
+            lots_of(&with_known.extract),
+            vec![
+                (Some("2024-03-01"), 25.0),
+                (Some("2024-06-01"), 35.0),
+                (Some("2021-02-10"), 10.0),
+                (None, 30.0)
+            ]
+        );
+        let only = place_lots(&partly_dated(), "ZZT", &one, Some(LotsReading::OnlyMissing));
+        assert_eq!(
+            lots_of(&only.extract),
+            vec![
+                (Some("2024-03-01"), 25.0),
+                (Some("2024-06-01"), 35.0),
+                (Some("2024-03-01"), 25.0),
+                (Some("2021-02-10"), 10.0),
+                (None, 5.0)
+            ]
+        );
+    }
+
+    #[test]
+    fn an_order_filled_in_two_parts_is_still_the_lot_already_known() {
+        let split = given(&[
+            ("2024-03-01", 10.0, 1000.0),
+            ("2024-03-01", 15.0, 1500.0),
+            ("2024-06-01", 35.0, 3900.0),
+            ("2021-02-10", 30.0, 2100.0),
+        ]);
+        let placed = place_lots(&partly_dated(), "ZZT", &split, None);
+        assert_eq!(placed.fit, LotsFit::Placed);
+        assert_eq!(placed.extract.positions.len(), 4);
+        assert_eq!(placed.extract.positions[3].quantity, Some(10.0));
+    }
+
+    #[test]
+    fn lots_there_is_no_room_for_are_refused_with_the_figures() {
+        let too_many = given(&[("2021-02-10", 140.0, 9000.0)]);
+        let refused = place_lots(&partly_dated(), "ZZT", &too_many, None);
+        assert_eq!(refused.fit, LotsFit::Refused);
+        assert!(refused.note.contains("140") && refused.note.contains("100"));
+        // More than has no date, none of them known, and not the whole.
+        let odd = given(&[("2021-02-10", 55.0, 4000.0)]);
+        let refused = place_lots(&partly_dated(), "ZZT", &odd, None);
+        assert_eq!(refused.fit, LotsFit::Refused);
+        assert_eq!(refused.extract, partly_dated());
+        assert_eq!(
+            place_lots(&partly_dated(), "NOPE", &odd, None).fit,
+            LotsFit::Refused
+        );
+    }
 
     fn day(text: &str) -> i64 {
         dates::parse_iso(text).unwrap()
