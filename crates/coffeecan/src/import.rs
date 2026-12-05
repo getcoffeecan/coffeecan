@@ -2495,6 +2495,81 @@ pub struct ImportActivity {
     pub mapping: ImportMapping,
 }
 
+/// Puts tables of transactions that have the same headings together as one
+/// (a year's download each, given together), its rows in the order of their
+/// days, oldest first, so that what is shown is all that was found. A row
+/// that an earlier table already had, cell for cell, is left out: downloads
+/// whose periods overlap would count a purchase twice. Tables with headings
+/// of their own stay as they are.
+pub fn stitch(activity: &[ImportActivity]) -> Vec<ImportActivity> {
+    let heading = |a: &ImportActivity| -> Vec<String> {
+        a.mapping
+            .header
+            .and_then(|h| a.table.rows.get(h as usize))
+            .map(|row| row.iter().map(|c| c.trim().to_lowercase()).collect())
+            .unwrap_or_default()
+    };
+    let mut out: Vec<ImportActivity> = Vec::new();
+    let mut headings: Vec<Vec<String>> = Vec::new();
+    for one in activity {
+        let own = heading(one);
+        let at = headings
+            .iter()
+            .position(|h| !own.is_empty() && *h == own && one.mapping.kind == ImportKind::Activity);
+        let rows: Vec<Vec<String>> = data_rows(&one.table, one.mapping.header)
+            .map(|(_, row)| row.clone())
+            .collect();
+        match at {
+            Some(at) => {
+                let into = &mut out[at];
+                let known: std::collections::HashSet<Vec<String>> =
+                    into.table.rows.iter().skip(1).cloned().collect();
+                into.table
+                    .rows
+                    .extend(rows.into_iter().filter(|row| !known.contains(row)));
+                into.table.statement_date = into
+                    .table
+                    .statement_date
+                    .clone()
+                    .max(one.table.statement_date.clone());
+                into.table.day_first = into.table.day_first.or(one.table.day_first);
+                into.mapping.day_first = into.mapping.day_first.or(one.mapping.day_first);
+            }
+            None => {
+                // Headings first and the rows under them, whatever stood above.
+                let mut table = one.table.clone();
+                let mut mapping = one.mapping.clone();
+                if let Some(h) = one.mapping.header {
+                    let top = one.table.rows.get(h as usize).cloned().unwrap_or_default();
+                    table.rows = std::iter::once(top).chain(rows).collect();
+                    table.header = Some(0);
+                    mapping.header = Some(0);
+                }
+                headings.push(own);
+                out.push(ImportActivity { table, mapping });
+            }
+        }
+    }
+    for one in &mut out {
+        let Some(column) = one.mapping.column(ImportField::Date) else {
+            continue;
+        };
+        if one.mapping.header != Some(0) || one.mapping.kind != ImportKind::Activity {
+            continue;
+        }
+        let order = one.mapping.day_first.or(one.table.day_first);
+        let day = |row: &Vec<String>| row.get(column).and_then(|c| date(c, order));
+        let top = one.table.rows.remove(0);
+        // By day, what has none last; rows of a day stay in the order given.
+        one.table
+            .rows
+            .sort_by_key(|row| day(row).map_or((1, 0), |d| (0, d)));
+        one.table.rows.insert(0, top);
+        one.table.columns = one.table.rows.iter().map(Vec::len).max().unwrap_or(0) as u32;
+    }
+    out
+}
+
 /// What the import makes of the files given: the positions as read with
 /// their mapping (if there are any), with the lots that the transactions
 /// give put in place of each holding's one row.
@@ -5626,6 +5701,50 @@ Account Number,Trade Date,Process Date,Transaction Type,Transaction Description,
         // The same quantity, or something not in the reading, changes nothing.
         assert_eq!(held_now(&read_in, "Target Fund", 140.0), read_in);
         assert_eq!(held_now(&read_in, "Another", 5.0), read_in);
+    }
+
+    #[test]
+    fn tables_of_the_same_headings_are_put_together_in_the_order_of_their_days() {
+        let head = "Plan statement\nTrade Date,Transaction Type,Investment Name,Share Price,Shares,Net Amount\n";
+        let table = |rows: &str| {
+            let table = read(format!("{head}{rows}").as_bytes());
+            ImportActivity {
+                mapping: suggest(&table),
+                table,
+            }
+        };
+        let later = table("12/15/2025,Contribution,Fund,$21.00,10,$210.00\n09/15/2025,Contribution,Fund,$20.00,5,$100.00\n");
+        let earlier = table("09/15/2025,Contribution,Fund,$20.00,5,$100.00\n03/14/2024,Contribution,Fund,$10.00,100,\"$1,000.00\"\n");
+        let other = {
+            let table = read(
+                "Date,Action,Symbol,Quantity,Price,Amount\n06/01/2026,Buy,VTI,30,290,8700\n"
+                    .as_bytes(),
+            );
+            ImportActivity {
+                mapping: suggest(&table),
+                table,
+            }
+        };
+        let got = stitch(&[later.clone(), other.clone(), earlier]);
+        // The two of the same headings are one; the third stays by itself.
+        assert_eq!(got.len(), 2);
+        let days: Vec<&str> = got[0]
+            .table
+            .rows
+            .iter()
+            .skip(1)
+            .map(|r| r[0].as_str())
+            .collect();
+        // Oldest first, and the row both downloads had is there once.
+        assert_eq!(days, vec!["03/14/2024", "09/15/2025", "12/15/2025"]);
+        assert_eq!(got[0].mapping.header, Some(0));
+        assert_eq!(got[0].table.rows[0][0], "Trade Date");
+        assert_eq!(got[1].table.rows.len(), other.table.rows.len());
+        // Read as one, they give the lots of all three purchases.
+        let lots = open_lots(&trades(&got[0].table, &got[0].mapping).0);
+        assert_eq!(lots.values().next().unwrap().len(), 3);
+        // One table alone only loses what stood above its headings.
+        assert_eq!(stitch(&[later])[0].table.rows.len(), 3);
     }
 
     #[test]

@@ -564,6 +564,14 @@ pub fn import_income(
     crate::import::income(&view, &account, &extract)
 }
 
+/// Tables of transactions of the same headings as one, in the order of their days.
+#[uniffi::export]
+pub fn import_stitch(
+    activity: Vec<crate::import::ImportActivity>,
+) -> Vec<crate::import::ImportActivity> {
+    crate::import::stitch(&activity)
+}
+
 /// The words a table of transactions uses, with what each is taken for.
 #[uniffi::export]
 pub fn import_actions(

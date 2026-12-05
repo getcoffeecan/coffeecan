@@ -343,6 +343,9 @@ struct ImportView: View {
                 problem = "Positions were given already (\(positionsName)). Start again to give another file."
             }
         }
+        // Several files of the same headings (a year's download each) are one table, in the order of their days, so
+        // that the columns screen shows all that was found (Isaac, 2026-12-05: it showed the first file's one row).
+        activity = importStitch(activity: activity)
         settleFiles()
     }
 
