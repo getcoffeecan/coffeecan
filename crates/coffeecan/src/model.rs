@@ -345,6 +345,10 @@ fn plain_price_error(message: &str, key: &str, source: Option<PriceSource>) -> S
         format!(
             "Google Finance has no price for {key}. Check the symbol, and put its exchange before it, as in LON:VOD."
         )
+    } else if lower.contains("allow access") && lower.contains("external") {
+        // IMPORTDATA and its like fetch nothing until the spreadsheet's
+        // owner has agreed to it, once, in Google Sheets itself.
+        "Google Sheets has not been allowed to fetch this formula's data yet. Open the spreadsheet in a browser on a computer and choose Allow access, once.".to_string()
     } else {
         // Anything else Google says is kept as it said it.
         message.to_string()
@@ -1215,6 +1219,23 @@ pub fn build(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_formula_not_yet_allowed_to_fetch_says_what_to_do() {
+        // What Google Sheets puts in a cell whose IMPORTDATA has not been agreed to.
+        let said = plain_price_error(
+            "Please use a desktop web browser to allow access to fetch data from external urls.",
+            "PLAN",
+            Some(PriceSource::Formula),
+        );
+        assert!(said.contains("Allow access"), "{said}");
+        assert!(said.starts_with("Google Sheets has not been allowed"));
+        // Anything else is kept as Google said it.
+        assert_eq!(
+            plain_price_error("Some other error", "PLAN", Some(PriceSource::Formula)),
+            "Some other error"
+        );
+    }
     use crate::raw::{self, Meta};
     use crate::repair::{plan_identity, HOLDING_IDS, LOT_IDS};
 

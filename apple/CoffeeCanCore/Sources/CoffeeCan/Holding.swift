@@ -175,8 +175,10 @@ struct HoldingPage: View {
                     .lineLimit(1).minimumScaleFactor(0.5)
                 Text(view.viewCurrency).font(.ui(size: 18, weight: .medium)).foregroundStyle(Ink.faint)
             }
-            if let warning = holding.priceDate.map({ "Last known price, from \(Dates.show($0))" }) ?? holding.problem {
-                Text(warning).font(.body13).foregroundStyle(Ink.down)
+            // The last known price, and why today's is missing (Isaac, 2026-12-05: the date alone said nothing of
+            // what was wrong).
+            if let warning = holding.priceDate.map({ "Last known price, from \(Dates.show($0))." + (holding.problem.map { " " + $0 } ?? "") }) ?? holding.problem {
+                Text(warning).font(.body13).foregroundStyle(Ink.down).fixedSize(horizontal: false, vertical: true)
             }
             Stats {
                 if holding.dayChange != nil {

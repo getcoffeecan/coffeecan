@@ -1943,7 +1943,8 @@ struct HoldingRow: View {
     }
 
     private var warning: String? {
-        if let date = holding.priceDate { return "Last known price, from \(date)" }
+        // Why, too: the last known price alone left the user to wonder what was wrong (Isaac, 2026-12-05).
+        if let date = holding.priceDate { return "Last known price, from \(date)." + (holding.problem.map { " " + $0 } ?? "") }
         return holding.problem
     }
 
