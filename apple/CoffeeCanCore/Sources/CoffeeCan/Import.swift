@@ -136,6 +136,8 @@ struct ImportView: View {
     /// The positions file, when one was given, and what it is called.
     @State private var positionsTable: ImportTable?
     @State private var positionsName = ""
+    /// The main table is a bank's list that was given in the Transactions box: its name is shown there.
+    @State private var bankInTransactions = false
     /// Every table of transactions found in the files given, the names of those files, and what the files say
     /// of each security (its name, its exchange).
     @State private var activity: [ImportActivity] = []
@@ -210,10 +212,10 @@ struct ImportView: View {
             }
             }
             HStack(alignment: .top, spacing: 14) {
-                fileBox("Positions", given: positionsName.isEmpty ? [] : [positionsName],
+                fileBox("Positions", given: positionsName.isEmpty || bankInTransactions ? [] : [positionsName],
                         hint: "What the account holds today. Alone, each holding comes in at its quantity and cost, with no dates.",
                         targeted: $dropping) { give($0, asTransactions: false) }
-                fileBox("Transactions", given: activityNames,
+                fileBox("Transactions", given: activityNames + (bankInTransactions && !positionsName.isEmpty ? [positionsName] : []),
                         hint: "Every purchase and sale, as far back as the download goes. Alone, they give the account's holdings in the app their lots.",
                         targeted: $droppingActivity) { give($0, asTransactions: true) }
             }
@@ -340,6 +342,17 @@ struct ImportView: View {
                         hints[Self.key(row).uppercased()] = (quantity, row.price)
                     }
                     if file.activity.isEmpty { problem = "\(name) has no transactions in it." }
+                } else if read.kind == .balance, positionsTable == nil {
+                    // A bank's transactions with a running balance are transactions to whoever gives them, and
+                    // are read for the balance whichever box they are given in.
+                    positionsTable = held
+                    positionsName = name
+                    bankInTransactions = true
+                    let saved = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+                    statement = held.statementDate ?? saved.map(Dates.iso) ?? Dates.iso(Date())
+                } else if file.activity.isEmpty {
+                    // Never nothing at all: a file that is not taken says so.
+                    problem = "\(name) could not be read as transactions: it has no date and quantity on its rows."
                 }
             } else if positionsTable == nil {
                 positionsTable = held
@@ -2001,6 +2014,7 @@ struct ImportView: View {
         forLots = lots
         positionsTable = nil
         positionsName = ""
+        bankInTransactions = false
         activity = []
         activityNames = []
         instruments = []
