@@ -1062,14 +1062,26 @@ pub fn suggest_as(table: &ImportTable, said: Option<ImportKind>) -> ImportMappin
     // A balance and no quantity: a bank's list. A day, a quantity and what
     // was paid or done on each row: transactions. Otherwise holdings.
     // A column that says what each row did (Bought, Sold, Dividend) settles
-    // it: a positions file has none, whatever else its headings share.
+    // it: a positions file has none, whatever else its headings share. A
+    // heading that only has "type" in it ("Acct Type", "Security Type") is
+    // not that column where the file also says what each row is worth.
+    let said_action = activity
+        .iter()
+        .find(|u| u.field == ImportField::Action)
+        .and_then(|u| names.get(u.column as usize))
+        .is_some_and(|name| {
+            ["action", "transaction type", "activity type", "buy/sell"]
+                .iter()
+                .any(|word| has_word(name, word))
+                || !is(&holdings, ImportField::Value)
+        });
     let kind = if let Some(said) = said {
         said
     } else if is(&balance, ImportField::Balance) && !is(&holdings, ImportField::Quantity) {
         ImportKind::Balance
     } else if is(&activity, ImportField::Date)
         && is(&activity, ImportField::Quantity)
-        && (is(&activity, ImportField::Action)
+        && (said_action
             || ((is(&activity, ImportField::Price) || is(&activity, ImportField::Amount))
                 && !is(&holdings, ImportField::Value)
                 // A day each lot was bought is a list of lots, not of trades.
@@ -5702,6 +5714,29 @@ Account Number,Trade Date,Process Date,Transaction Type,Transaction Description,
         // The same quantity, or something not in the reading, changes nothing.
         assert_eq!(held_now(&read_in, "Target Fund", 140.0), read_in);
         assert_eq!(held_now(&read_in, "Another", 5.0), read_in);
+    }
+
+    #[test]
+    fn a_positions_file_with_dates_and_an_account_type_is_not_transactions() {
+        // A bank's positions download with many columns: a pricing date, an account type, a value.
+        let wide = read("Asset Class,Description,Ticker,Quantity,Price,Pricing Date,Value,Cost,Acquisition Date,Buy/Call Amount,Acct Type\n\
+Equity,SOME FUND,ABCDX,10,20,12/04/2026 07:00:00,200,150,,,Brokerage\n\
+Cash,US DOLLAR,,-5,1,,-5,,,,Brokerage\n\
+\n\
+Footnotes\n\
+1,This row is a note about the figures above\n".as_bytes());
+        let mapping = suggest(&wide);
+        assert_eq!(mapping.kind, ImportKind::Holdings);
+        let got = extract(&wide, &mapping);
+        assert!(got.problems.is_empty(), "{:?}", got.problems);
+        assert_eq!(got.positions[0].symbol, "ABCDX");
+        assert_eq!(got.positions[0].quantity, Some(10.0));
+        // Transactions that say what each row did stay transactions, with a value column or without.
+        let moves = read(
+            "Trade Date,Type,Symbol,Quantity,Price,Amount\n06/01/2026,Buy,VTI,30,290,8700\n"
+                .as_bytes(),
+        );
+        assert_eq!(suggest(&moves).kind, ImportKind::Activity);
     }
 
     #[test]

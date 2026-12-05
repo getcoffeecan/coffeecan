@@ -308,7 +308,14 @@ struct ImportView: View {
                 }
                 if !activityNames.contains(name) { activityNames.append(name) }
             }
-            guard let held else { continue }
+            guard let held else {
+                // Given as positions and read as transactions: said, since the Positions box stays empty (Isaac,
+                // 2026-12-05: a file "does not load ... but also does not give any error").
+                if !asTransactions {
+                    problem = "\(name) reads as transactions, so it is under Transactions. If it is what the account holds, say so on the next screen under More about how the file is read."
+                }
+                continue
+            }
             // A table of a holding's lots, given as transactions, is purchases.
             let read = importSuggest(table: held)
             let lots = read.kind == .holdings && read.columns.contains { $0.field == .purchaseDate }
