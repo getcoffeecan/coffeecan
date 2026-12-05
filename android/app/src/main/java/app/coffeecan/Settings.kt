@@ -98,7 +98,7 @@ fun SettingsPage(model: AppModel, view: PortfolioView) {
                     }
                     Row(Modifier.offset(x = (-10).dp).padding(bottom = 4.dp)) {
                         if (!current) QuietButton("Switch to it", strong = true) { model.open(sheet) }
-                        if (sheet.url.isNotEmpty()) QuietButton("Open in Google Sheets") { visit(sheet.url) }
+                        if (current && sheet.url.isNotEmpty()) QuietButton("Open in Google Sheets") { visit(sheet.url) }
                         if (!current) QuietButton("Remove") { model.removeProfile(sheet) }
                     }
                     Hairline()

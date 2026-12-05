@@ -1315,7 +1315,8 @@ struct SettingsView: View {
                                 if current { Text(model.viewOnly ? "Open now · view only" : "Open now").font(.ui(size: 12)).foregroundStyle(Ink.muted) }
                             }
                         } controls: {
-                            if let url = URL(string: sheet.url), !sheet.url.isEmpty {
+                            // Only for the one that is open (Isaac, 2026-12-06: the rows had too many links).
+                            if current, let url = URL(string: sheet.url), !sheet.url.isEmpty {
                                 Button("Open in Google Sheets") { openInBrowser(url) }.buttonStyle(QuietButtonStyle())
                             }
                             if !current {
