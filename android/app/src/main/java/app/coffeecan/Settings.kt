@@ -123,6 +123,8 @@ fun SettingsPage(model: AppModel, view: PortfolioView) {
             Words("Where things are held, who owns them and how they are taxed.")
             Aside("Manage accounts and owners") { model.show("Accounts") }
         }
+        // A copy out of the app, for anyone who can see it: a viewer's too.
+        Part("Export") { ExportPart(model, view) }
         Part("Display") {
             Label("Appearance")
             Chips { for ((key, title) in Appearance.choices) Chip(title, key == Appearance.choice) { Appearance.set(key, context) } }
