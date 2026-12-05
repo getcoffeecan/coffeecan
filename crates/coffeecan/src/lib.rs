@@ -12,6 +12,7 @@ pub mod dates;
 pub mod edits;
 pub mod error;
 pub mod estimate;
+pub mod export;
 #[cfg(feature = "ffi")]
 pub mod ffi;
 pub mod formulas;

@@ -572,6 +572,28 @@ pub fn import_stitch(
     crate::import::stitch(&activity)
 }
 
+/// A table of the portfolio to take out of the app.
+#[uniffi::export]
+pub fn export_table(
+    view: PortfolioView,
+    kind: crate::export::ExportKind,
+    filter: crate::export::ExportFilter,
+) -> crate::export::ExportTable {
+    crate::export::table(&view, kind, &filter)
+}
+
+/// A table as CSV.
+#[uniffi::export]
+pub fn export_csv(table: crate::export::ExportTable) -> String {
+    crate::export::csv(&table)
+}
+
+/// Tables as one spreadsheet file (XLSX), a sheet for each.
+#[uniffi::export]
+pub fn export_xlsx(tables: Vec<crate::export::ExportTable>) -> Vec<u8> {
+    crate::export::xlsx(&tables)
+}
+
 /// The words a table of transactions uses, with what each is taken for.
 #[uniffi::export]
 pub fn import_actions(

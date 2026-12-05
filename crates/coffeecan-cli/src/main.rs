@@ -54,6 +54,8 @@ usage: coffeecan <command>
                                save the figures given, then print the tax estimate
   history                      log today's snapshot if needed and print the history
   mcp [percentages]            serve the current sheet to an AI assistant over stdin and stdout (development)
+  export FILE.csv|FILE.xlsx [positions|lots|transactions|income] [owner=NAME]... [account=NAME]...
+                               write the current sheet's tables to a file (a kind as CSV, or all four as XLSX)
   import FILE [account=NAME] [sheet=ID] [kind=holdings|balance] [header=N|none] [dayfirst=true|false] [holding=SYMBOL]
          [FIELD=COLUMN]...     read a bank's or broker's CSV and say what taking it would change. Changes nothing.
                                Without account= only the file is read. COLUMN is a heading or a number from 1;
@@ -1089,6 +1091,53 @@ fn run(args: &[String]) -> Result<(), String> {
                 None => None,
             };
             explain_day(&every, &log, date);
+            Ok(())
+        }
+        // Writes the current sheet's tables to a file: a kind (positions, lots, transactions, income) as CSV, or
+        // all four as one spreadsheet file when the name ends in .xlsx. Reads only.
+        Some("export") => {
+            use coffeecan::export::{self, ExportFilter, ExportKind};
+            let Some(out) = args.get(1) else {
+                return Err("usage: coffeecan export FILE.csv|FILE.xlsx [positions|lots|transactions|income] [owner=NAME]... [account=NAME]...".into());
+            };
+            let filter = ExportFilter {
+                owners: args[2..]
+                    .iter()
+                    .filter_map(|a| a.strip_prefix("owner="))
+                    .map(str::to_string)
+                    .collect(),
+                accounts: args[2..]
+                    .iter()
+                    .filter_map(|a| a.strip_prefix("account="))
+                    .map(str::to_string)
+                    .collect(),
+            };
+            let kinds = [
+                ("positions", ExportKind::Positions),
+                ("lots", ExportKind::Lots),
+                ("transactions", ExportKind::Transactions),
+                ("income", ExportKind::Income),
+            ];
+            let reader = Engine::new(Arc::new(UreqTransport::new()), Arc::new(auth::FileTokens));
+            let view = reader.look(&current_or(None)?).map_err(fail)?;
+            if out.ends_with(".xlsx") {
+                let tables: Vec<_> = kinds
+                    .iter()
+                    .map(|(_, kind)| export::table(&view, *kind, &filter))
+                    .collect();
+                std::fs::write(out, export::xlsx(&tables)).map_err(|e| e.to_string())?;
+                for table in &tables {
+                    println!("{}: {} rows", table.title, table.rows.len());
+                }
+            } else {
+                let wanted = args[2..]
+                    .iter()
+                    .find_map(|a| kinds.iter().find(|(name, _)| name == a))
+                    .unwrap_or(&kinds[0]);
+                let table = export::table(&view, wanted.1, &filter);
+                std::fs::write(out, export::csv(&table)).map_err(|e| e.to_string())?;
+                println!("{}: {} rows", table.title, table.rows.len());
+            }
             Ok(())
         }
         // Writes a spreadsheet's portfolio and history as the sample the apps carry (crates/coffeecan/sample).
