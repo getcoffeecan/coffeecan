@@ -770,9 +770,24 @@ struct PortfolioScreen: View {
         if view.holdings.isEmpty {
             VStack(spacing: 14) {
                 Text("Nothing here yet").font(.ui(size: 17, weight: .medium)).foregroundStyle(Ink.text)
+                #if os(macOS)
+                // A file first (Isaac, 2026-12-05: quicker and more exact than typing, so it is what is offered
+                // first), and by hand beside it.
+                Text("Import an account from the file your bank or broker lets you download: every holding at once, with its dates and costs. Or add what you own and owe by hand.")
+                    .font(.body14).foregroundStyle(Ink.muted).multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 520)
+                // A spreadsheet shared to look at takes neither.
+                if !model.viewOnly {
+                    HStack(spacing: 10) {
+                        Button("Import from a file") { model.importing = true }.buttonStyle(PrimaryButtonStyle())
+                        Button("Add a holding by hand", action: add).buttonStyle(QuietButtonStyle(tint: Ink.text))
+                    }
+                }
+                #else
                 Text("Add what you own and what you owe: stocks, funds, crypto, property, cash, loans.")
                     .font(.body14).foregroundStyle(Ink.muted)
                 Button("Add your first holding", action: add).buttonStyle(PrimaryButtonStyle())
+                #endif
             }
             .frame(maxWidth: .infinity, minHeight: 240)
         } else {
