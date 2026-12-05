@@ -30,13 +30,18 @@ def cut(source: pathlib.Path, name: str, width: int, top: int = 0, foot: int = 0
 
 
 mac = STORE / "mac" / "raw"
-# The overview on the home page is its own capture where there is one (media/store/site/mac-overview.png, taken
-# again when the chart got its dates and scale): the store's set stays as it was uploaded.
-own = STORE / "site" / "mac-overview.png"
-cut(own if own.exists() else mac / "1-overview.png", "mac-overview", 2000)
+def source(raw: pathlib.Path, name: str) -> pathlib.Path:
+    """A picture's own capture (media/store/site/<name>.png) where there is one, else the store's raw one. Some were
+    taken again for the site alone, from one kept reading, when the charts got their dates and scales: the store's
+    sets stay as they were uploaded."""
+    own = STORE / "site" / f"{name}.png"
+    return own if own.exists() else raw
+
+
+cut(source(mac / "1-overview.png", "mac-overview"), "mac-overview", 2000)
 for shot, name in (("3-holding", "mac-holding"), ("4-performance", "mac-performance"), ("5-income", "mac-income"),
                    ("6-composition", "mac-composition"), ("8-review", "mac-review")):
-    cut(mac / f"{shot}.png", name, 1600)
+    cut(source(mac / f"{shot}.png", name), name, 1600)
 
 # The rebalancing picture is not a store shot: media/store/site/mac-rebalance.png is two captures of the demonstration
 # profile's Targets page while rebalancing (COFFEECAN_SHOW=rebalance with a COFFEECAN_PICK, the top and, with
@@ -57,10 +62,10 @@ if (STORE / "site" / "mac-owners.png").exists():
 iphone = STORE / "iphone-6.3" / "raw"
 for shot, name in (("1-overview", "iphone-overview"), ("3-holding", "iphone-holding"), ("6-composition", "iphone-allocation"),
                    ("7-rental", "iphone-rental")):
-    cut(iphone / f"{shot}.png", name, 660)
+    cut(source(iphone / f"{shot}.png", name), name, 660)
 
 # The Android captures are of a tall screen: the system's bar at the foot is left off.
 android = STORE / "play" / "raw"
 for shot, name in (("1-overview", "android-overview"), ("3-holding", "android-holding"), ("5-income", "android-income"),
                    ("8-review", "android-review")):
-    cut(android / f"{shot}.png", name, 660, foot=70)
+    cut(source(android / f"{shot}.png", name), name, 660, foot=70)
