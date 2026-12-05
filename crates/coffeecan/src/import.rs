@@ -4249,6 +4249,70 @@ pub fn income(view: &PortfolioView, account: &str, extract: &ImportExtract) -> I
         ) else {
             continue;
         };
+        // A pace to go by (a bond fund pays every month, most shares every
+        // quarter): what one unit got in its latest payments, at that pace
+        // for a year. Each payment is over what was held on its day, as far
+        // as the lots' days say, so that a holding added to since is not
+        // made to look as if it paid less.
+        let held_on = |day: i64| {
+            let then: f64 = holding
+                .lots
+                .iter()
+                .filter(|l| {
+                    l.purchase_date
+                        .as_deref()
+                        .and_then(dates::parse_iso)
+                        .is_none_or(|bought| bought <= day)
+                })
+                .filter_map(|l| l.quantity)
+                .sum();
+            if then > 0.0 {
+                then
+            } else {
+                holding.quantity
+            }
+        };
+        let mut by_month: std::collections::BTreeMap<i64, f64> = Default::default();
+        for (day, amount) in &dividends {
+            let iso = dates::iso(*day);
+            let (Some(year), Some(month)) = (
+                iso.get(..4).and_then(|y| y.parse::<i64>().ok()),
+                iso.get(5..7).and_then(|m| m.parse::<i64>().ok()),
+            ) else {
+                continue;
+            };
+            *by_month.entry(year * 12 + month - 1).or_default() += amount / held_on(*day);
+        }
+        let middle = |mut values: Vec<f64>| {
+            values.sort_by(|a, b| a.total_cmp(b));
+            let half = values.len() / 2;
+            if values.len() % 2 == 1 {
+                values[half]
+            } else {
+                (values[half - 1] + values[half]) / 2.0
+            }
+        };
+        if let Some(&latest) = by_month.keys().next_back() {
+            let at = |back: i64| by_month.get(&(latest - back)).copied();
+            let paced = if let (Some(a), Some(b), Some(c)) = (at(0), at(1), at(2)) {
+                // Every month: the middle one of the last three, twelve times.
+                Some((middle(vec![a, b, c]) * 12.0, Vec::new()))
+            } else if at(1).is_none() && at(2).is_none() && at(3).is_some() {
+                // Every quarter: the last four at most, and the months they come in.
+                let quarters: Vec<f64> = (0..4).filter_map(|q| at(q * 3)).collect();
+                let months = (0..4)
+                    .map(|q| ((latest - q * 3).rem_euclid(12) + 1) as u32)
+                    .collect::<std::collections::BTreeSet<u32>>();
+                Some((middle(quarters) * 4.0, months.into_iter().collect()))
+            } else {
+                None
+            };
+            if let Some((yearly, months)) = paced.filter(|(yearly, _)| *yearly > 0.0) {
+                entry.dividend = Some((yearly * 10_000.0).round() / 10_000.0);
+                entry.pay_months = months;
+                continue;
+            }
+        }
         // Most of a year of them, or there is no saying what a year pays.
         if last - first < 240 {
             continue;
@@ -7247,6 +7311,57 @@ Financial Instrument Information,Data,Stocks,ABCl,SOME LONDON COMPANY,2,GB000,AB
     }
 
     #[test]
+    fn a_fund_that_pays_at_a_pace_gets_its_dividend_from_its_latest_payments() {
+        let fund = |rows: &str| {
+            let table = read(
+                format!("Date,Action,Symbol,Description,Quantity,Price,Fees & Comm,Amount\n{rows}")
+                    .as_bytes(),
+            );
+            [ImportActivity {
+                mapping: suggest(&table),
+                table,
+            }]
+        };
+        // 100 held since before, 100 more bought in October.
+        let holds = view(serde_json::json!([
+            {"id": "b1", "key": "BNDX", "name": "", "reviewed": null, "price_source": "ticker", "quantity": 200.0,
+             "dividend": null, "yield_pct": null, "income_monthly": null, "bond": null, "asset_type": "Bonds", "debt": false,
+             "distributions": [],
+             "lots": [lot(100.0, "2025-01-10", "Trust"), lot(100.0, "2026-10-15", "Trust")]},
+        ]));
+        // Three months in a row, though only three months of them: a month's
+        // payment for one unit is 0.20, 0.21, 0.20.
+        let monthly = fund(
+            "11/20/2026,Cash Dividend,BNDX,SOME BOND ETF,,,,$40.00\n\
+10/14/2026,Cash Dividend,BNDX,SOME BOND ETF,,,,$21.00\n\
+09/20/2026,Cash Dividend,BNDX,SOME BOND ETF,,,,$20.00\n",
+        );
+        let got = income(
+            &holds,
+            "Trust",
+            &merge(&holds, "Trust", None, &monthly, &[]),
+        );
+        assert_eq!(got.holdings[0].dividend, Some(2.4));
+        assert!(got.holdings[0].pay_months.is_empty());
+        // Every quarter, two of them so far: 0.50 a unit each time.
+        let quarterly = fund(
+            "11/20/2026,Cash Dividend,BNDX,SOME BOND ETF,,,,$100.00\n\
+08/20/2026,Cash Dividend,BNDX,SOME BOND ETF,,,,$50.00\n",
+        );
+        let got = income(
+            &holds,
+            "Trust",
+            &merge(&holds, "Trust", None, &quarterly, &[]),
+        );
+        assert_eq!(got.holdings[0].dividend, Some(2.0));
+        assert_eq!(got.holdings[0].pay_months, vec![2, 5, 8, 11]);
+        // One payment is no pace.
+        let once = fund("11/20/2026,Cash Dividend,BNDX,SOME BOND ETF,,,,$100.00\n");
+        let got = income(&holds, "Trust", &merge(&holds, "Trust", None, &once, &[]));
+        assert_eq!(got.holdings[0].dividend, None);
+    }
+
+    #[test]
     fn cash_that_pays_every_month_gets_a_rate_from_its_latest_month() {
         // A money market fund held at a price of one: its balance and its
         // rate both moved over the year, so the latest month says most.
@@ -7341,8 +7456,9 @@ Financial Instrument Information,Data,Stocks,ABCl,SOME LONDON COMPANY,2,GB000,AB
         // May's is there already; November's is what arrived after the tax.
         assert_eq!((vti.added, vti.total), (4, 85.0 + 80.0 + 75.0 + 900.0));
         assert_eq!(vti.payments.len(), 5);
-        // A year's dividends over what is held, the special one left out of the estimate.
-        assert_eq!(vti.dividend, Some((85.0 + 80.0 + 80.0 + 75.0) / 100.0));
+        // Four quarters, 0.85, 0.80, 0.80 and (with the special one) 9.75 a
+        // unit: the middle of them, four times.
+        assert_eq!(vti.dividend, Some(3.3));
         assert_eq!(vti.pay_months, vec![2, 5, 8, 11]);
         // A fund kept under its symbol and the account's name, paid by a shortened word for a dividend.
         let fund = read(
