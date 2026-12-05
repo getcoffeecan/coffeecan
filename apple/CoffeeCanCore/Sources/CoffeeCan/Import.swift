@@ -118,6 +118,12 @@ struct ImportView: View {
     @State private var progress = ""
     @State private var problem: String?
     @State private var taken = 0
+    /// A symbol being typed for a name of the file, by that name.
+    @State private var aliasText: [String: String] = [:]
+    /// How much of a holding the user says is held, where only transactions say (by its symbol or name), and what
+    /// is being typed for it.
+    @State private var heldNow: [String: Double] = [:]
+    @State private var heldText: [String: String] = [:]
     /// Whether the dividends and interest in the transactions are recorded too, and what was: payments, the
     /// holdings they went to, and those with nowhere to go.
     @State private var withIncome = true
@@ -291,7 +297,12 @@ struct ImportView: View {
             }
             instruments += file.instruments
             if !file.activity.isEmpty {
-                activity += file.activity.map { ImportActivity(table: $0, mapping: importSuggest(table: $0)) }
+                // As kept before for this account (what its words mean, which way round its dates are), else as
+                // the headings say.
+                activity += file.activity.map { table in
+                    ImportActivity(table: table, mapping: importSetupFor(kept: view.importSetups, account: accountName, table: table)
+                                   ?? importSuggest(table: table))
+                }
                 if !activityNames.contains(name) { activityNames.append(name) }
             }
             guard let held else { continue }
@@ -411,10 +422,11 @@ struct ImportView: View {
                         }
                     }
                 }
-                if mapping.kind == .holdings, !mapping.columns.contains(where: { $0.field == .symbol || $0.field == .name }) {
+                if mapping.kind == .holdings || mapping.kind == .activity, !mapping.columns.contains(where: { $0.field == .symbol || $0.field == .name }) {
                     // A file of one holding's lots has no column for what it is: the user says, for each file.
                     VStack(alignment: .leading, spacing: 10) {
-                        label(more.isEmpty ? "No column says what each row is. The whole file is the lots of" : "Each file is the lots of")
+                        label(mapping.kind == .activity ? "No column says what each row is of. These transactions are all of"
+                              : more.isEmpty ? "No column says what each row is. The whole file is the lots of" : "Each file is the lots of")
                         if more.isEmpty {
                             Flow(spacing: 5) {
                                 ForEach(view.holdings.filter { holding in holding.lots.contains { $0.account.caseInsensitiveCompare(accountName) == .orderedSame } }, id: \.id) { holding in
@@ -430,6 +442,7 @@ struct ImportView: View {
                         }
                     }
                 }
+                wordsAsked
                 if let doubt = dateDoubt {
                     // Before anything is read by a guess: which is the month.
                     VStack(alignment: .leading, spacing: 8) {
@@ -442,6 +455,7 @@ struct ImportView: View {
                     }
                 }
                 let found = reading(table, mapping)
+                namesAsked(found)
                 ForEach(found.problems, id: \.self) { text in
                     Text(text).font(.body13).foregroundStyle(Ink.alert)
                 }
@@ -562,7 +576,8 @@ struct ImportView: View {
     /// have no positions file to be checked against.
     @ViewBuilder
     private func notes(_ lines: [String]) -> some View {
-        let warnings = lines.filter { $0.contains("more than the") || $0.contains("Check that against") }
+        // "Check that against what you hold" is no longer said here: each such holding has its "Held now" field.
+        let warnings = lines.filter { $0.contains("more than the") }
         if !warnings.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(Array(warnings.enumerated()), id: \.offset) { _, line in
@@ -780,7 +795,10 @@ struct ImportView: View {
 
     private func settleChanges() {
         guard var merged = base else { return }
-        // Lots typed for a holding first, then those of files.
+        // How much is held, where the user said; then lots typed for a holding, then those of files.
+        for (key, quantity) in heldNow.sorted(by: { $0.key < $1.key }) {
+            merged = importHeldNow(extract: merged, key: key, quantity: quantity)
+        }
         for (symbol, lots) in entered.sorted(by: { $0.key < $1.key }) {
             draftNote[symbol] = Self.place(lots, of: symbol, in: &merged)
         }
@@ -888,6 +906,110 @@ struct ImportView: View {
             if a != b, sample == nil { sample = row[column] }
         }
         return sample
+    }
+
+    /// The words the transactions use for what a row did, from the table shown and those read beside it: the
+    /// ones the app does not know, and the ones the user has said (Isaac, 2026-12-05: asked, and kept, in place
+    /// of the app guessing at "Exchange Out").
+    private var wordsFound: [ActionFound] {
+        var tables: [(ImportTable, ImportMapping)] = otherActivity.map { ($0.table, $0.mapping) }
+        if let table, let mapping, mapping.kind == .activity { tables.insert((table, mapping), at: 0) }
+        var out: [ActionFound] = []
+        for (table, mapping) in tables {
+            for found in importActions(table: table, mapping: mapping) where found.means == nil || found.said {
+                if let at = out.firstIndex(where: { $0.word == found.word }) { out[at].rows += found.rows } else { out.append(found) }
+            }
+        }
+        return out
+    }
+
+    private static let meanings: [(ImportAction, String)] = [
+        (.buy, "A purchase"), (.sell, "A sale"), (.movedIn, "Shares moved in"), (.movedOut, "Shares moved out"),
+        (.income, "Income"), (.ignore, "Nothing to keep"),
+    ]
+
+    @ViewBuilder
+    private var wordsAsked: some View {
+        let words = wordsFound
+        if !words.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                label("What these rows are")
+                ForEach(words, id: \.word) { found in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("\(found.shown), \(found.rows) row\(found.rows == 1 ? "" : "s")" + (found.means == nil ? ": left out until you say" : ""))
+                            .font(.ui(size: 13, weight: .medium)).foregroundStyle(found.means == nil ? Ink.alert : Ink.text)
+                        Flow(spacing: 5) {
+                            ForEach(Self.meanings, id: \.0) { means, title in
+                                Chip(title: title, selected: found.means == means) { say(found.word, means) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// What a word means, for every table of the import.
+    private func say(_ word: String, _ means: ImportAction) {
+        func set(_ mapping: inout ImportMapping) {
+            mapping.actions.removeAll { $0.word == word }
+            mapping.actions.append(ActionSaid(word: word, means: means))
+        }
+        if var own = mapping, own.kind == .activity {
+            set(&own)
+            mapping = own
+        }
+        for index in otherActivity.indices { set(&otherActivity[index].mapping) }
+        remembered = false
+    }
+
+    /// What the files name and give no symbol for (Isaac, 2026-12-05: marked, to be filled in once for every
+    /// row of that name). It goes by its name unless a symbol is given.
+    @ViewBuilder
+    private func namesAsked(_ found: ImportExtract) -> some View {
+        let given = mapping?.aliases ?? []
+        let names = Array(Set(found.positions.filter { $0.symbol.isEmpty && !$0.name.isEmpty }.map(\.name))).sorted().prefix(12)
+        if !names.isEmpty || !given.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                label("Without a symbol")
+                ForEach(Array(names), id: \.self) { name in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(name).font(.ui(size: 13)).foregroundStyle(Ink.text).lineLimit(1)
+                        Field(label: "", text: Binding(get: { aliasText[name] ?? "" }, set: { aliasText[name] = $0 }),
+                              prompt: "Its symbol, if it has one", uppercase: true, onSubmit: { giveSymbol(name) })
+                            .frame(width: 210)
+                        Button("Use") { giveSymbol(name) }.buttonStyle(QuietButtonStyle(tint: Ink.text))
+                            .disabled((aliasText[name] ?? "").trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                }
+                ForEach(given, id: \.from) { alias in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("\(alias.from) goes by \(alias.to)").font(.ui(size: 13)).foregroundStyle(Ink.muted).lineLimit(1)
+                        Button("Undo") { dropSymbol(alias.from) }.buttonStyle(QuietButtonStyle())
+                    }
+                }
+            }
+        }
+    }
+
+    /// A symbol for everything the files call by this name, in every table of the import.
+    private func giveSymbol(_ name: String) {
+        let symbol = (aliasText[name] ?? "").trimmingCharacters(in: .whitespaces).uppercased()
+        guard !symbol.isEmpty else { return }
+        mapping?.aliases.removeAll { $0.from.caseInsensitiveCompare(name) == .orderedSame }
+        mapping?.aliases.append(Alias(from: name, to: symbol))
+        for index in otherActivity.indices {
+            otherActivity[index].mapping.aliases.removeAll { $0.from.caseInsensitiveCompare(name) == .orderedSame }
+            otherActivity[index].mapping.aliases.append(Alias(from: name, to: symbol))
+        }
+        aliasText[name] = nil
+        remembered = false
+    }
+
+    private func dropSymbol(_ name: String) {
+        mapping?.aliases.removeAll { $0.from == name }
+        for index in otherActivity.indices { otherActivity[index].mapping.aliases.removeAll { $0.from == name } }
+        remembered = false
     }
 
     /// A date of the files on the columns screen that reads two ways with nothing said yet of which: in the table
@@ -1331,6 +1453,20 @@ struct ImportView: View {
                     Text(proposal.caution).font(.ui(size: 12)).foregroundStyle(proposal.confirm ? Ink.alert : Ink.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                if proposal.change == .add, let rowOfFile, positionsTable == nil, mapping?.kind == .activity, rowOfFile.quantity != nil {
+                    // Transactions alone do not say how much is held now: what they come to, for the user to put right.
+                    let key = Self.key(rowOfFile)
+                    let sum = (extract?.positions ?? []).filter { Self.key($0) == key }.compactMap(\.quantity).reduce(0, +)
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("Held now").font(.ui(size: 12)).foregroundStyle(Ink.muted)
+                        Field(label: "", text: Binding(get: { heldText[key] ?? Self.plain(sum) }, set: { heldText[key] = $0 }),
+                              prompt: Self.plain(sum), onSubmit: { sayHeld(key) })
+                            .frame(width: 130)
+                        if let typed = heldText[key], Double(typed.replacingOccurrences(of: ",", with: "")) != sum {
+                            Button("Use") { sayHeld(key) }.buttonStyle(QuietButtonStyle(tint: Ink.text))
+                        }
+                    }
+                }
                 let chosen = kind(of: proposal)
                 if proposal.change == .add, let rowOfFile, let chosen {
                     // What kind of holding it comes in as: the app's guess, to be changed with a click.
@@ -1459,6 +1595,16 @@ struct ImportView: View {
             symbolText[key] = nil
             settleChanges()
         }
+    }
+
+    /// How much of a holding is held, as typed: more than the transactions come to leaves the rest as a lot without
+    /// a day; fewer takes the oldest away.
+    private func sayHeld(_ key: String) {
+        guard let typed = heldText[key], let quantity = Double(typed.replacingOccurrences(of: ",", with: "").trimmingCharacters(in: .whitespaces)),
+              quantity > 0 else { return }
+        heldNow[key] = quantity
+        heldText[key] = nil
+        settleChanges()
     }
 
     /// What a row of the file is known by in `presets`.
@@ -1733,6 +1879,14 @@ struct ImportView: View {
         guard var mapping, let table else { return }
         mapping.headings = importHeadings(table: table, header: mapping.header)
         try await model.saveImportSetup(ImportSetup(account: accountName, mapping: mapping))
+        // The tables of transactions read beside it, where the user said something of them that the headings
+        // alone would not give back: what a word means, a symbol, which way round the dates are.
+        for other in otherActivity where !other.mapping.actions.isEmpty || !other.mapping.aliases.isEmpty || other.mapping.dayFirst != nil {
+            var kept = other.mapping
+            kept.headings = importHeadings(table: other.table, header: kept.header)
+            try await Task.sleep(for: .seconds(Self.pace))
+            try await model.saveImportSetup(ImportSetup(account: accountName, mapping: kept))
+        }
     }
 
     private func finish() {
@@ -1799,6 +1953,9 @@ struct ImportView: View {
         symbolNote = [:]
         assetTypes = [:]
         taken = 0
+        aliasText = [:]
+        heldNow = [:]
+        heldText = [:]
         withIncome = true
         recorded = (0, 0, 0)
         problem = nil
