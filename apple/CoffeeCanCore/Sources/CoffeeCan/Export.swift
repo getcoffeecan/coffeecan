@@ -1,13 +1,34 @@
 // Taking the portfolio out of the app as a file: what is held, lot by lot or summed, what was bought and sold,
 // and what was paid; for everyone or for the owners and accounts picked; as CSV, a spreadsheet file or a PDF.
-// The tables are the core's (export.rs); this file is the choices, the save panel and the PDF's pages.
-// The Mac only for now.
+// The tables are the core's (export.rs); this file is the choices, where the file goes (a save panel on the Mac,
+// the share sheet on an iPhone or iPad) and the PDF's pages.
 
-#if os(macOS)
-import AppKit
 import CoffeeCanCore
 import SwiftUI
 import UniformTypeIdentifiers
+#if os(macOS)
+import AppKit
+private typealias PageFont = NSFont
+private typealias PageColour = NSColor
+#else
+import UIKit
+private typealias PageFont = UIFont
+private typealias PageColour = UIColor
+
+/// The system's sheet for sending files somewhere: Files, Mail, AirDrop.
+private struct ShareSheet: UIViewControllerRepresentable {
+    let files: [URL]
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: files, applicationActivities: nil)
+    }
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
+private struct Shared: Identifiable {
+    let id = UUID()
+    let files: [URL]
+}
+#endif
 
 struct ExportSettings: View {
     let view: PortfolioView
@@ -28,6 +49,9 @@ struct ExportSettings: View {
     @State private var accounts: Set<String> = []
     @State private var format: Format = .csv
     @State private var said: String?
+    #if !os(macOS)
+    @State private var sharing: Shared?
+    #endif
 
     private var filter: ExportFilter { ExportFilter(owners: owners.sorted(), accounts: accounts.sorted()) }
 
@@ -83,6 +107,9 @@ struct ExportSettings: View {
                 Text(said ?? summary).font(.ui(size: 12)).foregroundStyle(Ink.faint).lineLimit(1)
             }
         }
+        #if !os(macOS)
+        .sheet(item: $sharing) { shared in ShareSheet(files: shared.files) }
+        #endif
         .onAppear {
             // COFFEECAN_EXPORT=folder writes every kind in every format there, in a development run.
             if Device.development, let folder = ProcessInfo.processInfo.environment["COFFEECAN_EXPORT"] {
@@ -94,9 +121,19 @@ struct ExportSettings: View {
     }
 
     private func row<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(title).font(.body13).foregroundStyle(Ink.text).frame(width: 52, alignment: .leading)
-            Flow(spacing: 5) { content() }
+        Group {
+            if Device.phone {
+                // On a narrow screen the label stands above its choices.
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(title).font(.body13).foregroundStyle(Ink.text)
+                    Flow(spacing: 5) { content() }
+                }
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    Text(title).font(.body13).foregroundStyle(Ink.text).frame(width: 52, alignment: .leading)
+                    Flow(spacing: 5) { content() }
+                }
+            }
         }
     }
 
@@ -130,10 +167,12 @@ struct ExportSettings: View {
     }
 
     private func export() {
-        let panel = NSSavePanel()
         let day = Dates.iso(Date())
         let what = chosen.count == 1 ? (chosen.first ?? "Export") : "Export"
-        panel.nameFieldStringValue = "\(profile) \(what) \(day).\(Self.ending(format))"
+        let name = "\(profile) \(what) \(day).\(Self.ending(format))"
+        #if os(macOS)
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = name
         if let type = UTType(filenameExtension: Self.ending(format)) { panel.allowedContentTypes = [type] }
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
@@ -142,6 +181,20 @@ struct ExportSettings: View {
         } catch {
             said = "It could not be saved: \(error.localizedDescription)"
         }
+        #else
+        // Written to a folder of the app's own that is emptied each time, then handed to the share sheet.
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("export", isDirectory: true)
+        try? FileManager.default.removeItem(at: folder)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try write(format, to: folder.appendingPathComponent(name))
+            let files = (try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)).sorted { $0.lastPathComponent < $1.lastPathComponent }
+            sharing = Shared(files: files)
+            said = nil
+        } catch {
+            said = "It could not be written: \(error.localizedDescription)"
+        }
+        #endif
     }
 
     /// Writes what is chosen. A CSV holds one table: with several chosen, each gets a file of its own, named for it.
@@ -167,7 +220,13 @@ struct ExportSettings: View {
 /// short; figures keep to one line. A table's headings stand at the top of every page it runs to.
 enum ExportPages {
     static func pdf(_ tables: [ExportTable], heading: String, narrowed: String) -> Data {
+        #if os(macOS)
         let paper = NSPrintInfo.shared.paperSize
+        #else
+        // Letter where it is the custom, else A4.
+        let letter = ["US", "CA", "MX", "PH", "CL", "CO"].contains(Locale.current.region?.identifier ?? "")
+        let paper = letter ? CGSize(width: 612, height: 792) : CGSize(width: 595, height: 842)
+        #endif
         let short = min(paper.width, paper.height), long = max(paper.width, paper.height)
         let margin: CGFloat = 36
         let gap: CGFloat = 8
@@ -175,8 +234,8 @@ enum ExportPages {
         var box = CGRect(x: 0, y: 0, width: short, height: long)
         guard let consumer = CGDataConsumer(data: data as CFMutableData),
               let context = CGContext(consumer: consumer, mediaBox: &box, nil) else { return Data() }
-        let plain = NSFont.systemFont(ofSize: 8)
-        let bold = NSFont.systemFont(ofSize: 8, weight: .semibold)
+        let plain = PageFont.systemFont(ofSize: 8)
+        let bold = PageFont.systemFont(ofSize: 8, weight: .semibold)
         // Money to the cent; a quantity or a price with what decimals it has, to four.
         let money = NumberFormatter()
         money.numberStyle = .decimal
@@ -192,23 +251,23 @@ enum ExportPages {
             case .empty: ""
             }
         }
-        let wide: (String, NSFont) -> CGFloat = { text, font in
+        let wide: (String, PageFont) -> CGFloat = { text, font in
             ceil((text as NSString).size(withAttributes: [.font: font]).width)
         }
         // The widest single word: a column is never narrower, so that no word is broken or cut.
-        let widestWord: (String, NSFont) -> CGFloat = { text, font in
+        let widestWord: (String, PageFont) -> CGFloat = { text, font in
             text.split(whereSeparator: { $0 == " " || $0 == "\n" }).map { wide(String($0), font) }.max() ?? 0
         }
-        let attributes: (NSFont, NSColor, Bool) -> [NSAttributedString.Key: Any] = { font, colour, toRight in
+        let attributes: (PageFont, PageColour, Bool) -> [NSAttributedString.Key: Any] = { font, colour, toRight in
             let style = NSMutableParagraphStyle()
             style.lineBreakMode = .byWordWrapping
             style.alignment = toRight ? .right : .left
             return [.font: font, .foregroundColor: colour, .paragraphStyle: style]
         }
-        let tall: (String, CGFloat, NSFont) -> CGFloat = { text, width, font in
+        let tall: (String, CGFloat, PageFont) -> CGFloat = { text, width, font in
             guard !text.isEmpty else { return 0 }
             let size = (text as NSString).boundingRect(with: CGSize(width: width, height: 10_000), options: [.usesLineFragmentOrigin],
-                                                       attributes: attributes(font, .black, false)).size
+                                                       attributes: attributes(font, .black, false), context: nil).size
             return ceil(size.height)
         }
         var number = 0
@@ -259,19 +318,33 @@ enum ExportPages {
                 var media = page
                 let info = [kCGPDFContextMediaBox as String: Data(bytes: &media, count: MemoryLayout<CGRect>.size)] as CFDictionary
                 context.beginPDFPage(info)
+                // The page is measured from its top down here; `y` is how far up from the foot the next thing
+                // starts. AppKit draws from the foot up; UIKit from the top down, on a page turned over for it.
+                #if os(macOS)
                 NSGraphicsContext.saveGraphicsState()
                 NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+                #else
+                context.saveGState()
+                context.translateBy(x: 0, y: page.height)
+                context.scaleBy(x: 1, y: -1)
+                UIGraphicsPushContext(context)
+                #endif
                 var y = page.height - margin
                 // Draws text in a box whose top is at `y`, and says how tall it came out.
-                let draw: (String, CGFloat, CGFloat, NSFont, NSColor, Bool) -> Void = { text, x, width, font, colour, toRight in
+                let draw: (String, CGFloat, CGFloat, PageFont, PageColour, Bool) -> Void = { text, x, width, font, colour, toRight in
                     let height = max(tall(text, width, font), 10)
-                    (text as NSString).draw(with: CGRect(x: x, y: y - height, width: width, height: height),
-                                            options: [.usesLineFragmentOrigin], attributes: attributes(font, colour, toRight))
+                    #if os(macOS)
+                    let top = y - height
+                    #else
+                    let top = page.height - y
+                    #endif
+                    (text as NSString).draw(with: CGRect(x: x, y: top, width: width, height: height),
+                                            options: [.usesLineFragmentOrigin], attributes: attributes(font, colour, toRight), context: nil)
                 }
                 let title = "\(heading)  ·  \(table.title)" + (narrowed.isEmpty ? "" : "  ·  \(narrowed)")
-                let titleFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
+                let titleFont = PageFont.systemFont(ofSize: 11, weight: .semibold)
                 draw(title, margin, room - 90, titleFont, .black, false)
-                draw(day, margin + room - 90, 90, NSFont.systemFont(ofSize: 9), .darkGray, true)
+                draw(day, margin + room - 90, 90, PageFont.systemFont(ofSize: 9), .darkGray, true)
                 y -= max(tall(title, room - 90, titleFont), 14) + 10
                 // The headings, on as many lines as they need.
                 let headTall = (0..<count).map { tall(table.headings[$0], widths[$0], bold) }.max() ?? 10
@@ -281,10 +354,15 @@ enum ExportPages {
                     x += widths[at] + gap
                 }
                 y -= headTall + 3
-                context.setStrokeColor(NSColor.gray.cgColor)
+                context.setStrokeColor(PageColour.gray.cgColor)
                 context.setLineWidth(0.5)
-                context.move(to: CGPoint(x: margin, y: y))
-                context.addLine(to: CGPoint(x: margin + min(room, widths.reduce(0, +) + gaps), y: y))
+                #if os(macOS)
+                let rule = y
+                #else
+                let rule = page.height - y
+                #endif
+                context.move(to: CGPoint(x: margin, y: rule))
+                context.addLine(to: CGPoint(x: margin + min(room, widths.reduce(0, +) + gaps), y: rule))
                 context.strokePath()
                 y -= 5
                 while index < cells.count {
@@ -303,8 +381,13 @@ enum ExportPages {
                     draw("Nothing to show for this choice.", margin, room, plain, .darkGray, false)
                 }
                 y = margin - 8
-                draw("Page \(number)", margin, room, NSFont.systemFont(ofSize: 8), .gray, true)
+                draw("Page \(number)", margin, room, PageFont.systemFont(ofSize: 8), .gray, true)
+                #if os(macOS)
                 NSGraphicsContext.restoreGraphicsState()
+                #else
+                UIGraphicsPopContext()
+                context.restoreGState()
+                #endif
                 context.endPDFPage()
             } while index < cells.count
         }
@@ -312,4 +395,3 @@ enum ExportPages {
         return data as Data
     }
 }
-#endif

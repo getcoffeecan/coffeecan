@@ -1367,11 +1367,11 @@ struct SettingsView: View {
                         .buttonStyle(QuietButtonStyle(tint: Ink.text)).padding(.leading, -10)
                 }
             }
-            // A copy out of the app, for anyone who can see it: a viewer's too.
+            #endif
+            // A copy out of the app, for anyone who can see it: a viewer's too. On every device.
             if let whole = model.view {
                 part("Export") { ExportSettings(view: whole, profile: model.spreadsheet?.name ?? "Coffee Can") }
             }
-            #endif
             part("Display") {
                 VStack(alignment: .leading, spacing: 8) {
                     label("Appearance")
