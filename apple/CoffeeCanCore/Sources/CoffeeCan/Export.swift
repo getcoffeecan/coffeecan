@@ -19,6 +19,9 @@ struct ExportSettings: View {
     private static let kinds: [(ExportKind, String)] = [
         (.positions, "Positions"), (.lots, "Positions with lots"), (.transactions, "Transactions"), (.income, "Income"),
     ]
+    /// Not one of the core's kinds of table: worked out from the history, as the Performance page does.
+    private static let performanceTitle = "Performance"
+    @EnvironmentObject private var model: AppModel
 
     @State private var chosen: Set<String> = ["Positions"]
     @State private var owners: Set<String> = []
@@ -29,11 +32,16 @@ struct ExportSettings: View {
     private var filter: ExportFilter { ExportFilter(owners: owners.sorted(), accounts: accounts.sorted()) }
 
     private var tables: [ExportTable] {
-        Self.kinds.filter { chosen.contains($0.1) }.map { kind, title in
+        var all = Self.kinds.filter { chosen.contains($0.1) }.map { kind, title -> ExportTable in
             var table = exportTable(view: view, kind: kind, filter: filter)
             table.title = title
             return table
         }
+        // Each lot from the day it was bought: the page's "since it was bought".
+        if chosen.contains(Self.performanceTitle) {
+            all.append(exportPerformance(view: view, history: model.history, filter: filter, from: nil))
+        }
+        return all
     }
 
     var body: some View {
@@ -44,6 +52,7 @@ struct ExportSettings: View {
                 ForEach(Self.kinds, id: \.1) { _, title in
                     Chip(title: title, selected: chosen.contains(title)) { toggle(&chosen, title) }
                 }
+                Chip(title: Self.performanceTitle, selected: chosen.contains(Self.performanceTitle)) { toggle(&chosen, Self.performanceTitle) }
             }
             if view.owners.count > 1 {
                 row("Whose") {
@@ -55,8 +64,9 @@ struct ExportSettings: View {
             }
             if view.accounts.count > 1 {
                 row("Where") {
-                    Chip(title: "Every account", selected: accounts.isEmpty) { accounts = [] }
-                    ForEach(view.accounts, id: \.id) { account in
+                    Chip(title: owners.isEmpty ? "Every account" : "All of theirs", selected: accounts.isEmpty) { accounts = [] }
+                    // Only the accounts of the owners picked (Isaac, 2026-12-05).
+                    ForEach(accountsOffered, id: \.id) { account in
                         Chip(title: account.name, selected: accounts.contains(account.name)) { toggle(&accounts, account.name) }
                     }
                 }
@@ -76,7 +86,7 @@ struct ExportSettings: View {
         .onAppear {
             // COFFEECAN_EXPORT=folder writes every kind in every format there, in a development run.
             if Device.development, let folder = ProcessInfo.processInfo.environment["COFFEECAN_EXPORT"] {
-                chosen = Set(Self.kinds.map(\.1))
+                chosen = Set(Self.kinds.map(\.1) + [Self.performanceTitle])
                 let base = URL(fileURLWithPath: folder).appendingPathComponent("export")
                 for kind in Format.allCases { try? write(kind, to: base.appendingPathExtension(Self.ending(kind))) }
             }
@@ -93,6 +103,16 @@ struct ExportSettings: View {
     private func toggle(_ set: inout Set<String>, _ name: String) {
         if set.contains(name) { set.remove(name) } else { set.insert(name) }
         said = nil
+        // An account picked earlier that the owners now picked have nothing in is no longer picked.
+        accounts = accounts.intersection(accountsOffered.map(\.name))
+    }
+
+    /// The accounts to pick from: all of them, or with owners picked, those in which one of them holds something.
+    private var accountsOffered: [AccountView] {
+        guard !owners.isEmpty else { return view.accounts }
+        var held = Set<String>()
+        for lot in view.holdings.flatMap(\.lots) where owners.contains(lot.owner) { held.insert(lot.account) }
+        return view.accounts.filter { held.contains($0.name) || owners.contains($0.owner) }
     }
 
     /// How many rows the choice comes to, before anything is written.

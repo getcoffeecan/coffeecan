@@ -582,6 +582,23 @@ pub fn export_table(
     crate::export::table(&view, kind, &filter)
 }
 
+/// How each holding has done, as a table to take out of the app.
+#[uniffi::export]
+pub fn export_performance(
+    view: PortfolioView,
+    history: Option<History>,
+    filter: crate::export::ExportFilter,
+    from: Option<String>,
+) -> crate::export::ExportTable {
+    crate::export::performance(
+        &view,
+        history.as_ref(),
+        &filter,
+        from.as_deref(),
+        crate::dates::today_utc(),
+    )
+}
+
 /// A table as CSV.
 #[uniffi::export]
 pub fn export_csv(table: crate::export::ExportTable) -> String {

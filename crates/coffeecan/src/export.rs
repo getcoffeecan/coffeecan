@@ -340,6 +340,85 @@ pub fn table(view: &PortfolioView, kind: ExportKind, filter: &ExportFilter) -> E
     }
 }
 
+/// How each holding has done: what was put in, what it is worth, what it has
+/// paid, the gain and the return, as the Performance page works them out,
+/// with a line for the whole at the end. `from` is the first day of the
+/// period; none measures each lot from the day it was bought. Lots that
+/// cannot be measured (no day, no cost) are not in it, as on that page.
+pub fn performance(
+    view: &PortfolioView,
+    history: Option<&crate::history::History>,
+    filter: &ExportFilter,
+    from: Option<&str>,
+    today: i64,
+) -> ExportTable {
+    use crate::performance::{Cut, HiddenLabel, PerformanceQuery};
+    // The owners and accounts not picked are left out of the figures.
+    let mut hidden: Vec<HiddenLabel> = Vec::new();
+    for lot in view.holdings.iter().flat_map(|h| h.lots.iter()) {
+        for (cut, label, wanted) in [
+            (Cut::Account, lot.account.trim(), &filter.accounts),
+            (Cut::Owner, lot.owner.trim(), &filter.owners),
+        ] {
+            if !ExportFilter::has(wanted, label)
+                && !hidden.iter().any(|h| h.cut == cut && h.label == label)
+            {
+                hidden.push(HiddenLabel {
+                    cut,
+                    label: label.to_string(),
+                });
+            }
+        }
+    }
+    let query = PerformanceQuery {
+        from: from.map(str::to_string),
+        by: Cut::Holding,
+        hidden,
+    };
+    let result = crate::performance::performance(view, history, &query, today);
+    let line = |symbol: &str, name: &str, m: &crate::performance::Measure| {
+        vec![
+            text(symbol),
+            text(name),
+            text(m.since.as_deref().unwrap_or("")),
+            number(Some(m.money_in)),
+            number(Some(m.value)),
+            number(Some(m.income)),
+            number(Some(m.gain)),
+            number(m.simple_pct),
+            number(m.annual_pct),
+        ]
+    };
+    let mut rows = Vec::new();
+    for row in result.groups.iter().flat_map(|g| g.holdings.iter()) {
+        let symbol = view
+            .holdings
+            .iter()
+            .find(|h| h.id == row.holding_id)
+            .map_or("", |h| h.key.as_str());
+        rows.push(line(symbol, &row.name, &row.measure));
+    }
+    if !rows.is_empty() {
+        rows.push(line("", "Total", &result.total));
+    }
+    let money = &view.view_currency;
+    ExportTable {
+        title: "Performance".into(),
+        headings: vec![
+            "Symbol".into(),
+            "Name".into(),
+            "Measured from".into(),
+            format!("Start and added ({money})"),
+            format!("Value ({money})"),
+            format!("Income ({money})"),
+            format!("Gain ({money})"),
+            "Return %".into(),
+            "A year %".into(),
+        ],
+        rows,
+    }
+}
+
 /// A figure as a file holds it: no grouping, a point for the decimals, and
 /// no more of them than it has.
 fn plain(value: f64) -> String {
@@ -682,6 +761,40 @@ mod tests {
         };
         assert!(table(&view, ExportKind::Lots, &none).rows.is_empty());
         assert!(table(&view, ExportKind::Income, &none).rows.is_empty());
+    }
+
+    #[test]
+    fn performance_lists_each_holding_and_ends_with_the_whole() {
+        let day = crate::dates::parse_iso("2026-12-04").unwrap();
+        let (view, history) = crate::sample::sample(day).unwrap();
+        let all = performance(&view, Some(&history), &ExportFilter::default(), None, day);
+        assert_eq!(all.headings.len(), all.rows[0].len());
+        let total = all.rows.last().unwrap();
+        assert_eq!(words(&total[1]), "Total");
+        // The whole is the sum of its parts: what was put in, and the gain.
+        for column in [3, 6] {
+            let parts: f64 = all.rows[..all.rows.len() - 1]
+                .iter()
+                .map(|row| figure(&row[column]))
+                .sum();
+            assert!(
+                (parts - figure(&total[column])).abs() < 1.0,
+                "column {column}"
+            );
+        }
+        // One owner's is less than everyone's.
+        let owner = view.owners.first().cloned().unwrap();
+        let one = performance(
+            &view,
+            Some(&history),
+            &ExportFilter {
+                owners: vec![owner],
+                accounts: Vec::new(),
+            },
+            None,
+            day,
+        );
+        assert!(figure(&one.rows.last().unwrap()[4]) < figure(&total[4]));
     }
 
     #[test]
