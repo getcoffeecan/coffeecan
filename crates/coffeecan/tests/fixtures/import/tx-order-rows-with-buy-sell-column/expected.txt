@@ -1,0 +1,30 @@
+transactions, table 1: Activity, headings on line 1, 8 rows under them
+  Action = type
+  Amount = total amount
+  Currency = account currency
+  Date = timestamp
+  Fees = fx fee amount
+  Name = title
+  Price = price per share in account currency
+  Quantity = quantity
+  Symbol = ticker
+  day first: not known; decimal comma: not said; statement date: -; subject: -
+  word "DIVIDEND" on 1 row: Income
+
+what it comes to:
+  note: ACME: 1 lot from the transactions, 11.5 in all. Check that against what you hold.
+  note: BOLT: 1 lot from the transactions, 1 in all. Check that against what you hold.
+  note: CRWN: 1 lot from the transactions, 50 in all. Check that against what you hold.
+  note: 4 of the transactions' rows were no purchase or sale and were left out.
+  ACME | Acme Corp | quantity 11.5 | cost 912.08 | bought 2026-01-20 | price 79 | value - | - | as Market | GBP
+  BOLT | Free share | quantity 1 | cost 5 | bought 2026-01-03 | price 5 | value - | - | as Market | GBP
+  CRWN | Crown Estates | quantity 50 | cost 90.45 | bought 2026-01-10 | price 1.91 | value - | - | as Market | GBP
+
+payments: 2, 1.43 in all
+  2026-03-27 | ACME | Dividend | 0.31
+  2026-02-01 | Interest | Interest | 1.12
+
+changes offered to an empty account:
+  Add ACME · Acme Corp | - -> 11.5 | ticked
+  Add BOLT · Free share | - -> 1 | ticked
+  Add CRWN · Crown Estates | - -> 50 | ticked

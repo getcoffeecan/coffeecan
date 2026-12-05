@@ -1,0 +1,36 @@
+transactions, table 1: Activity, headings on line 1, 5 rows under them
+  Action = type
+  Amount = amount
+  Currency = currencyprimary
+  Date = settledate
+  Name = description
+  Symbol = isin
+  day first: not known; decimal comma: not said; statement date: -; subject: -
+transactions, table 2: Activity, headings on line 1, 4 rows under them
+  Action = buy/sell
+  Amount = trademoney
+  Currency = currencyprimary
+  Date = tradedate
+  Price = tradeprice
+  Quantity = quantity
+  Symbol = isin
+  day first: not known; decimal comma: not said; statement date: -; subject: -
+  word "BUY" on 3 rows: Buy
+  word "SELL" on 1 row: Sell
+
+what it comes to:
+  note: CH0000000001: 1 lot from the transactions, 7 in all. Check that against what you hold.
+  note: US0000000001: 2 lots from the transactions, 150 in all. Check that against what you hold.
+  note: 5 of the transactions' rows were no purchase or sale and were left out.
+  CH0000000001 | CH0000000001 | quantity 7 | cost 1978.9 | bought 2026-05-22 | price 282.7 | value - | - | as Market | CHF
+  US0000000001 | US0000000001 | quantity 45 | cost 4220.1 | bought 2026-05-22 | price 101 | value - | - | as Market | USD
+  US0000000001 | US0000000001 | quantity 105 | cost 10019.1 | bought 2026-06-09 | price 101 | value - | - | as Market | USD
+
+payments: 3, 139.85 in all
+  2026-10-03 | USD CREDIT INT FOR SEP-2026 | Interest | 2.1
+  2026-09-13 | CH0000000001 | Dividend | 27.25
+  2026-06-23 | US0000000001 | Dividend | 110.5
+
+changes offered to an empty account:
+  Add CH0000000001 | - -> 7 | ticked
+  Add US0000000001 | - -> 150 | ticked

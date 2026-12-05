@@ -1,0 +1,26 @@
+transactions, table 1: Activity, headings on line 1, 5 rows under them
+  Action = type de transaction
+  Amount = montant de l'opération
+  AssetType = classe d'actif
+  Currency = devise du prix
+  Date = date de transaction
+  Fees = commission payée
+  Name = description
+  Price = prix
+  Quantity = quantité
+  Symbol = symbole
+  day first: not known; decimal comma: true; statement date: -; subject: -
+  word "VENTE" on 1 row: Sell
+  word "ACHAT" on 1 row: Buy
+  word "DIVIDENDE SOCIÉTÉ FIDUCIE" on 1 row: Income
+
+what it comes to:
+  note: XIC: 1 lot from the transactions, 9 in all. Check that against what you hold.
+  note: 3 of the transactions' rows were no purchase or sale and were left out.
+  XIC | INDICE PLAFONNE CANADIEN | quantity 9 | cost 345 | bought 2026-03-03 | price 40.1 | value - | Actions | as Market | CAN
+
+payments: 1, 2.53 in all
+  2026-09-29 | XIC | Dividend | 2.53
+
+changes offered to an empty account:
+  Add XIC · INDICE PLAFONNE CANADIEN | - -> 9 | ticked

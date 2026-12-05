@@ -14,7 +14,7 @@ transactions, table 1: Activity, headings on line 1, 4 rows under them
 what it comes to:
   note: ABCL: 1 lot from the transactions, 1000 in all. Check that against what you hold.
   note: 1 of the transactions' rows was no purchase or sale and was left out.
-  ABCL | ABCL | quantity 1000 | cost 1250 | bought 2026-07-01 | price 1.2 | value - | - | as Market | GBP
+  ABCL | ABCL | quantity 1000 | cost 1250 | bought 2026-07-01 | price 1.4 | value - | - | as Market | GBP
 
 payments: 1, 31.5 in all
   2026-10-01 | ABCL | Dividend | 31.5

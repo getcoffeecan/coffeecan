@@ -1,0 +1,15 @@
+Conto : CONTO COGNOME NOME ,,,,,,,,,,,
+Data estrazione : 2-1-2027 11:58:30,,,,,,,,,,,
+,,,,,,,,,,,
+Tutti i movimenti ordinati per Data Operazione,,,,,,,,,,,
+Dal : 01-01-2026,,,,,,,,,,,
+al : 01-01-2027,,,,,,,,,,,
+,,,,,,,,,,,
+Il file include i primi 3000 movimenti,,,,,,,,,,,
+,,,,,,,,,,,
+Data operazione,Data valuta,Tipo operazione,Ticker,Isin,Protocollo,Descrizione,Quantità,Importo euro,Importo Divisa,Divisa,Riferimento ordine
+30-12-2026,30-12-2026,Conferimento con bonifico,,,YYYYYYY,,0,1200,0,EUR,
+27-12-2026,27-12-2026,Provento etf,EMBX,IE0000000001,YYYYYYY,OBBLIGAZIONI EMERGENTI ETF,0,20.95,0,EUR,
+27-12-2026,27-12-2026,Rit.provento etf,EMBX,IE0000000001,YYYYYYY,OBBLIGAZIONI EMERGENTI ETF,0,-3.57,0,EUR,
+10-06-2026,12-06-2026,Vendita,EMBX,IE0000000001,YYYYYYY,OBBLIGAZIONI EMERGENTI ETF,-5,430.00,0,EUR,B0002
+14-03-2026,16-03-2026,Acquisto,EMBX,IE0000000001,YYYYYYY,OBBLIGAZIONI EMERGENTI ETF,25,-2100.00,0,EUR,B0001

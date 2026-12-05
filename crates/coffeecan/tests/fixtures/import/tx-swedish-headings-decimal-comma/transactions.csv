@@ -1,0 +1,7 @@
+Datum;Konto;Typ av transaktion;Värdepapper/beskrivning;Antal;Kurs;Belopp;Transaktionsvaluta;Courtage (SEK);Valutakurs;Instrumentvaluta;ISIN;Resultat
+2026-01-14;Savings;Uttag;Uttag till X;;;-5400;SEK;;;;;
+2026-01-13;Savings;Sälj;Global Indeks S;-52,033838;154,665276;8047,82;SEK;0;;SEK;NO0000000001;650,37
+2025-11-03;Savings;Utdelning;Nordbolaget AB;40;2,5;100;SEK;;;SEK;SE0000000002;
+2025-09-04;Savings;Köp;Global Indeks S;152,033838;142,12;-21607,05;SEK;0;;SEK;NO0000000001;
+2025-04-04;Savings;Köp;Nordbolaget AB;40;191,12;-7653,8;SEK;9;;SEK;SE0000000002;
+2025-04-01;Savings;Insättning;Insättning;;;30000;SEK;;;;;

@@ -1,0 +1,25 @@
+transactions, table 1: Activity, headings on line 1, 5 rows under them
+  Action = type
+  Amount = value
+  Currency = currency
+  Date = date
+  Fees = brokerage *
+  Name = name
+  Price = price *
+  Quantity = quantity
+  Symbol = code
+  day first: true; decimal comma: not said; statement date: 2025-01-01; subject: -
+  word "Buy" on 3 rows: Buy
+  word "Sell" on 1 row: Sell
+
+what it comes to:
+  note: ACME: 2 lots from the transactions, 25 in all. Check that against what you hold.
+  note: CRWN: 1 lot from the transactions, 100 in all. Check that against what you hold.
+  note: 1 of the transactions' rows was no purchase or sale and was left out.
+  ACME | Acme Corp | quantity 5 | cost 1250 | bought 2025-09-01 | price 300 | value - | - | as Market | USD
+  ACME | Acme Corp | quantity 20 | cost 5000 | bought 2025-10-13 | price 300 | value - | - | as Market | USD
+  CRWN | Crown Estates | quantity 100 | cost 182 | bought 2026-02-15 | price 1.8 | value - | - | as Market | GBP
+
+changes offered to an empty account:
+  Add ACME · Acme Corp | - -> 25 | ticked
+  Add CRWN · Crown Estates | - -> 100 | ticked

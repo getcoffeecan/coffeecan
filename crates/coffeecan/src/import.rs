@@ -538,11 +538,21 @@ impl ImportField {
     fn names(self) -> &'static [&'static str] {
         use ImportField::*;
         match self {
-            Symbol => &["symbol", "ticker", "isin", "cusip", "security id"],
+            Symbol => &[
+                "symbol",
+                "ticker",
+                "isin",
+                "cusip",
+                "security id",
+                "code",
+                "identifier",
+                "asset id",
+            ],
             Name => &[
                 // A name said to be the security's comes before a
                 // description, which may be of the transaction.
                 "security name",
+                "asset name",
                 "investment name",
                 "fund name",
                 "holding name",
@@ -552,8 +562,17 @@ impl ImportField {
                 "investment",
                 "instrument",
                 "asset",
+                "holdingname",
+                "title",
             ],
-            Quantity => &["quantity", "qty", "shares", "units", "nominal"],
+            Quantity => &[
+                "quantity",
+                "qty",
+                "no. of shares",
+                "shares",
+                "units",
+                "nominal",
+            ],
             Cost => &[
                 "cost basis total",
                 "total cost",
@@ -623,7 +642,10 @@ impl ImportField {
                 "post date",
                 "transaction date",
                 "value date",
+                "datetime",
+                "timestamp",
                 "date",
+                "time",
             ],
             Balance => &["running balance", "running bal", "balance", "bal"],
             Action => &[
@@ -631,18 +653,33 @@ impl ImportField {
                 "transaction type",
                 "activity type",
                 "buy/sell",
+                "buy / sell",
                 "side",
                 "activity",
                 "type",
+                "transaction",
             ],
-            Amount => &["net amount", "amount", "proceeds", "gross amount", "total"],
+            Amount => &[
+                "transaction amount",
+                "net amount",
+                "total amount",
+                "amount",
+                "proceeds",
+                "trade money",
+                "total trade value",
+                "gross amount",
+                "total",
+                "value",
+            ],
             Fees => &[
                 "comm/fee",
                 "fees & comm",
                 "commission",
                 "fees",
                 "fee",
+                "brokerage",
                 "charges",
+                "costs",
             ],
         }
     }
@@ -743,14 +780,28 @@ pub fn action_word(text: &str) -> String {
 /// where it knows none of them. Shares moved are `MovedIn` here whichever
 /// way: the row's quantity, or the word Out, says which.
 fn reads_as(action: &str) -> Option<ImportAction> {
-    let action = action.to_lowercase();
+    let action = folded(action);
     let says = |words: &[&str]| words.iter().any(|w| action.contains(w));
     let word = |wanted: &[&str]| {
         action
             .split(|c: char| !c.is_alphanumeric())
             .any(|w| wanted.contains(&w))
     };
-    if says(&["sell", "sold", "sale", "redeem", "redemption", "withdrawal"]) {
+    // Sales before purchases: "verkoop" has "koop" in it, "verkauf" "kauf".
+    if says(&[
+        "sell",
+        "sold",
+        "sale",
+        "redeem",
+        "redemption",
+        "withdrawal",
+        "position closed",
+        "close position",
+        "verkoop",
+        "verkauf",
+        "vendita",
+    ]) || word(&["vente", "venta", "salj"])
+    {
         Some(ImportAction::Sell)
     } else if says(&[
         "buy",
@@ -759,7 +810,11 @@ fn reads_as(action: &str) -> Option<ImportAction> {
         "reinvest",
         "acquire",
         "contribution",
-    ]) {
+        "open position",
+        "aankoop",
+        "acquisto",
+    ]) || word(&["koop", "kauf", "achat", "compra", "kop"])
+    {
         Some(ImportAction::Buy)
     } else if says(&[
         "journal",
@@ -780,12 +835,31 @@ fn reads_as(action: &str) -> Option<ImportAction> {
         "capital gain",
         "tax",
         "withh",
-    ]) || word(&["div", "divs", "dist"])
+        "utdelning",
+        "provento",
+        "zinsen",
+        "interes",
+        "interet",
+        "kallskatt",
+        "belasting",
+        "steuer",
+    ]) || word(&["div", "divs", "dist", "rente", "ranta", "cedola"])
     {
         Some(ImportAction::Income)
     } else {
         None
     }
+}
+
+/// What a row did, where the word in its column for that says nothing
+/// ("ORDER", "Trade") and another cell of the row is just "Buy" or "Sell".
+fn side_of(row: &[String]) -> Option<ImportAction> {
+    row.iter()
+        .find_map(|cell| match cell.trim().to_lowercase().as_str() {
+            "buy" | "bought" => Some(ImportAction::Buy),
+            "sell" | "sold" => Some(ImportAction::Sell),
+            _ => None,
+        })
 }
 
 /// One of the words a file's transactions use, for the user to be asked
@@ -867,6 +941,11 @@ pub fn actions(table: &ImportTable, mapping: &ImportMapping) -> Vec<ActionFound>
         }
         if !of_cash(row) {
             not_cash.insert(word.clone());
+        }
+        // A word that says nothing by itself ("ORDER") on a row that says
+        // Buy or Sell in another cell is read row by row: nothing to ask.
+        if mapping.said(text).is_none() && reads_as(text).is_none() && side_of(row).is_some() {
+            continue;
         }
         match out.iter_mut().find(|f| f.word == word) {
             Some(found) => found.rows += 1,
@@ -967,7 +1046,9 @@ impl ImportMapping {
                 if !has(ImportField::Symbol) && !has(ImportField::Name) && !one {
                     out.push("Say which column has the symbol, or the name.".to_string());
                 }
-                if !has(ImportField::Quantity) {
+                // A list of what was paid and nothing else needs no quantity.
+                let payments_only = has(ImportField::Action) && has(ImportField::Amount);
+                if !has(ImportField::Quantity) && !payments_only {
                     out.push("Say which column has the quantity.".to_string());
                 }
                 if !has(ImportField::Date) {
@@ -1072,6 +1153,157 @@ fn squeezed(text: &str) -> String {
         .join(" ")
 }
 
+/// Words of other languages that brokers head their columns with, and what
+/// they are in the words the fields are known by. Longer phrases first.
+const HEADING_WORDS: &[(&str, &str)] = &[
+    // Swedish
+    ("typ av transaktion", "transaction type"),
+    ("vardepapper/beskrivning", "description"),
+    ("vardepapper", "security"),
+    ("beskrivning", "description"),
+    ("antal", "quantity"),
+    ("belopp", "amount"),
+    ("courtage", "commission"),
+    ("transaktionsvaluta", "currency"),
+    // Dutch
+    ("type mutatie", "transaction type"),
+    ("transactietype", "transaction type"),
+    ("waarde (netto)", "net amount"),
+    ("isin code", "isin"),
+    ("naam", "name"),
+    ("aantal", "quantity"),
+    ("volume", "quantity"),
+    ("koers", "price"),
+    ("bedrag", "amount"),
+    ("omschrijving", "description"),
+    ("opmerking", "description"),
+    ("kosten", "fees"),
+    ("waarde", "value"),
+    // French
+    ("date de transaction", "trade date"),
+    ("date de reglement", "settlement date"),
+    ("type de transaction", "transaction type"),
+    ("classe d'actif", "asset class"),
+    ("montant de l'operation", "amount"),
+    ("commission payee", "commission"),
+    ("devise du prix", "currency"),
+    ("symbole", "symbol"),
+    ("quantite", "quantity"),
+    ("prix", "price"),
+    ("montant", "amount"),
+    ("libelle", "description"),
+    ("devise", "currency"),
+    // Italian
+    ("data operazione", "trade date"),
+    ("data valuta", "value date"),
+    ("tipo operazione", "transaction type"),
+    ("importo euro", "amount"),
+    ("descrizione", "description"),
+    ("quantita", "quantity"),
+    ("prezzo", "price"),
+    ("importo", "amount"),
+    ("divisa", "currency"),
+    // German
+    ("wertpapier", "security"),
+    ("bezeichnung", "description"),
+    ("stuck", "quantity"),
+    ("anzahl", "quantity"),
+    ("preis", "price"),
+    ("betrag", "amount"),
+    ("wahrung", "currency"),
+    ("gebuhren", "fees"),
+    ("gebuhr", "fees"),
+    ("kurswert", "value"),
+    ("kurs", "price"),
+    ("buchungstag", "date"),
+    // Spanish
+    ("fecha", "date"),
+    ("cantidad", "quantity"),
+    ("precio", "price"),
+    ("importe", "amount"),
+    ("moneda", "currency"),
+    ("descripcion", "description"),
+    ("simbolo", "symbol"),
+    ("comision", "commission"),
+    // Shared
+    ("datum", "date"),
+    ("valuta", "currency"),
+    ("typ", "type"),
+    ("tipo", "type"),
+];
+
+/// Letters without their marks, in small letters: "Quantité" is "quantite".
+fn folded(text: &str) -> String {
+    text.to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'à' | 'á' | 'â' | 'ä' | 'å' | 'ã' => 'a',
+            'è' | 'é' | 'ê' | 'ë' => 'e',
+            'ì' | 'í' | 'î' | 'ï' => 'i',
+            'ò' | 'ó' | 'ô' | 'ö' | 'õ' | 'ø' => 'o',
+            'ù' | 'ú' | 'û' | 'ü' => 'u',
+            'ç' => 'c',
+            'ñ' => 'n',
+            '’' => '\'',
+            c => c,
+        })
+        .collect()
+}
+
+/// A heading as it is matched: words run together taken apart
+/// ("TradeDate" is "trade date"), marks off the letters, and the words of
+/// other languages turned into the ones the fields are known by.
+fn matchable(raw: &str) -> String {
+    let mut apart = String::new();
+    let mut before: Option<char> = None;
+    for c in raw.trim().chars() {
+        if c.is_uppercase() && before.is_some_and(|b| b.is_lowercase()) {
+            apart.push(' ');
+        }
+        apart.push(c);
+        before = Some(c);
+    }
+    let mut text = squeezed(&folded(&apart));
+    for (theirs, ours) in HEADING_WORDS {
+        if has_word(&text, theirs) {
+            text = text.replacen(theirs, ours, 1);
+        }
+    }
+    text
+}
+
+/// Whether the figures of a table are written with a comma for the decimal
+/// mark: some cell can only be read so ("12,5", "1.234,56", "0,078433") and
+/// none can only be read the other way ("12.5", "1,234.56").
+fn decimal_comma_of(table: &ImportTable) -> Option<bool> {
+    let (mut comma, mut dot) = (false, false);
+    for (_, row) in data_rows(table, table.header) {
+        for cell in row {
+            let text: String = cell
+                .trim()
+                .trim_start_matches(['-', '+', '(', '$', '€', '£'])
+                .trim_end_matches([')', '%'])
+                .to_string();
+            if text.is_empty()
+                || !text
+                    .chars()
+                    .all(|c| c.is_ascii_digit() || c == ',' || c == '.')
+            {
+                continue;
+            }
+            let after = |mark: char| text.rfind(mark).map(|at| text.len() - at - 1);
+            match (after(','), after('.')) {
+                (Some(c), Some(d)) if c < d => comma = true,
+                (Some(c), Some(d)) if d < c => dot = true,
+                (Some(c), None) if c != 3 => comma = true,
+                (None, Some(d)) if d != 3 => dot = true,
+                _ => {}
+            }
+        }
+    }
+    (comma && !dot).then_some(true)
+}
+
 /// A first reading of a table: its kind, and a use for each column whose
 /// heading says what it is. The user corrects it from there.
 pub fn suggest(table: &ImportTable) -> ImportMapping {
@@ -1081,7 +1313,13 @@ pub fn suggest(table: &ImportTable) -> ImportMapping {
 /// As `suggest`, for a file the user has said the kind of (one given as
 /// transactions is read as transactions, whatever its headings look like).
 pub fn suggest_as(table: &ImportTable, said: Option<ImportKind>) -> ImportMapping {
-    let names = headings(table, table.header);
+    // The headings as a setup keeps them, and as they are matched.
+    let kept_names = headings(table, table.header);
+    let names: Vec<String> = table
+        .header
+        .and_then(|h| table.rows.get(h as usize))
+        .map(|row| row.iter().map(|c| matchable(c)).collect())
+        .unwrap_or_default();
     let pick = |kind: ImportKind| -> Vec<ColumnUse> {
         use ImportField::*;
         // Not the order they are offered in: a field whose words are part of
@@ -1112,8 +1350,17 @@ pub fn suggest_as(table: &ImportTable, said: Option<ImportKind>) -> ImportMappin
             let free = |column: usize, uses: &[ColumnUse]| {
                 !uses.iter().any(|u| u.column as usize == column)
             };
-            // The most telling word first, and the first free column that has it.
+            // The most telling word first: the column headed by just that
+            // word, else the first free column that has it ("Quantity"
+            // before "Exchange Quantity").
             let found = field.names().iter().find_map(|word| {
+                let exact = names
+                    .iter()
+                    .position(|name| name.trim() == *word)
+                    .filter(|column| free(*column, &uses));
+                if exact.is_some() {
+                    return exact;
+                }
                 names
                     .iter()
                     .enumerate()
@@ -1121,8 +1368,26 @@ pub fn suggest_as(table: &ImportTable, said: Option<ImportKind>) -> ImportMappin
                         free(*column, &uses)
                             // "Type" by itself says what a row did; in "Account
                             // Type" or "Security Type" it says something else.
-                            && if field == Action && *word == "type" {
-                                name.trim() == "type"
+                            && if field == Action && ["type", "transaction"].contains(word) {
+                                name.trim() == *word
+                            } else if field == Name {
+                                // "Instrument Currency" is no name.
+                                has_word(name, word)
+                                    && !["currency", "type", "id", "date"]
+                                        .iter()
+                                        .any(|w| has_word(name, w))
+                            } else if field == Fees {
+                                // A rate is not what was charged.
+                                has_word(name, word)
+                                    && !["bps", "rate", "%", "currency"]
+                                        .iter()
+                                        .any(|w| name.contains(w))
+                            } else if field == Amount && *word == "value" {
+                                name.trim() == "value"
+                            } else if field == Date && *word == "time" {
+                                // "Time" by itself, or the time of the
+                                // transaction; not a zone or a settlement.
+                                name.trim() == "time" || name.starts_with("transaction time")
                             } else if field == AssetType {
                                 // An account's type (cash, margin) is not what a
                                 // row is.
@@ -1145,9 +1410,47 @@ pub fn suggest_as(table: &ImportTable, said: Option<ImportKind>) -> ImportMappin
     };
     let holdings = pick(ImportKind::Holdings);
     let balance = pick(ImportKind::Balance);
+    let mut activity = pick(ImportKind::Activity);
+    // No heading says what each row did: the column whose cells say Buy and
+    // Sell does.
+    if !activity.iter().any(|u| u.field == ImportField::Action) {
+        let told = (0..names.len()).find(|column| {
+            !activity.iter().any(|u| u.column as usize == *column)
+                && data_rows(table, table.header).any(|(_, row)| {
+                    row.get(*column).is_some_and(|c| {
+                        c.split_whitespace().count() <= 3
+                            && matches!(reads_as(c), Some(ImportAction::Buy | ImportAction::Sell))
+                    })
+                })
+        });
+        if let Some(column) = told {
+            activity.push(ColumnUse {
+                column: column as u32,
+                field: ImportField::Action,
+            });
+        }
+    }
+    // A column that only says Buy or Sell beside one headed "Type" (Order,
+    // Dividend, Top up): the type says more, and the side is still read
+    // from the row where the type says nothing.
+    let sided = activity.iter().position(|u| {
+        u.field == ImportField::Action
+            && names
+                .get(u.column as usize)
+                .is_some_and(|n| ["buy/sell", "buy / sell", "side"].contains(&n.trim()))
+    });
+    let typed = names
+        .iter()
+        .position(|n| ["type", "transaction type"].contains(&n.trim()));
+    if let (Some(at), Some(column)) = (sided, typed) {
+        activity.retain(|u| u.column as usize != column);
+        let at = activity
+            .iter()
+            .position(|u| u.field == ImportField::Action)
+            .unwrap_or(at);
+        activity[at].column = column as u32;
+    }
     let is = |uses: &[ColumnUse], field| uses.iter().any(|u| u.field == field);
-    // A balance and no quantity: a bank's list. Otherwise holdings.
-    let activity = pick(ImportKind::Activity);
     // A balance and no quantity: a bank's list. A day, a quantity and what
     // was paid or done on each row: transactions. Otherwise holdings.
     // A column that says what each row did (Bought, Sold, Dividend) settles
@@ -1159,10 +1462,16 @@ pub fn suggest_as(table: &ImportTable, said: Option<ImportKind>) -> ImportMappin
         .find(|u| u.field == ImportField::Action)
         .and_then(|u| names.get(u.column as usize))
         .is_some_and(|name| {
-            name.trim() == "type"
-                || ["action", "transaction type", "activity type", "buy/sell"]
-                    .iter()
-                    .any(|word| has_word(name, word))
+            ["type", "transaction"].contains(&name.trim())
+                || [
+                    "action",
+                    "transaction type",
+                    "activity type",
+                    "buy/sell",
+                    "buy / sell",
+                ]
+                .iter()
+                .any(|word| has_word(name, word))
                 || !is(&holdings, ImportField::Value)
         });
     let kind = if let Some(said) = said {
@@ -1204,9 +1513,9 @@ pub fn suggest_as(table: &ImportTable, said: Option<ImportKind>) -> ImportMappin
         header: table.header,
         columns,
         day_first: None,
-        decimal_comma: None,
+        decimal_comma: decimal_comma_of(table),
         currency: None,
-        headings: names,
+        headings: kept_names,
         subject: None,
         actions: Vec::new(),
         aliases: Vec::new(),
@@ -1690,6 +1999,17 @@ pub fn extract(table: &ImportTable, mapping: &ImportMapping) -> ImportExtract {
 
 // MARK: Transactions
 
+/// A row's day from another column headed as a date, where its own has
+/// none (a dividend with a day of settlement and no day of trade).
+fn other_day(row: &[String], mapping: &ImportMapping) -> Option<i64> {
+    mapping
+        .headings
+        .iter()
+        .enumerate()
+        .filter(|(_, name)| has_word(&matchable(name), "date"))
+        .find_map(|(column, _)| date(row.get(column)?, mapping.day_first))
+}
+
 /// Stands before a name used where a symbol would be, for something that has
 /// none. Never shown: it is taken off again before a row leaves this file.
 const NAMED: &str = "\u{1}";
@@ -1803,10 +2123,18 @@ pub fn trades(table: &ImportTable, mapping: &ImportMapping) -> (Vec<Trade>, Vec<
         // words in it; with no word at all, by the sign of the quantity.
         let action = cell(row, ImportField::Action).to_lowercase();
         let said = mapping.said(&action);
-        let means = said.or_else(|| reads_as(&action));
+        let means = said
+            .or_else(|| reads_as(&action))
+            .or_else(|| side_of(row).filter(|_| !action.is_empty()));
         let sold = means == Some(ImportAction::Sell);
         let bought = means == Some(ImportAction::Buy);
         let moved = matches!(means, Some(ImportAction::MovedIn | ImportAction::MovedOut));
+        // The file says what each row did and this one says nothing: not
+        // guessed at.
+        if !lots && action.is_empty() && mapping.column(ImportField::Action).is_some() {
+            skip("does not say what it did");
+            continue;
+        }
         if !lots && !action.is_empty() && !sold && !bought && !moved {
             skip(&match means {
                 None => format!("not known what it is ({})", cell(row, ImportField::Action)),
@@ -1848,7 +2176,9 @@ pub fn trades(table: &ImportTable, mapping: &ImportMapping) -> (Vec<Trade>, Vec<
         } else {
             ImportField::Date
         };
-        let day = date(&cell(row, date_field), mapping.day_first).map(dates::iso);
+        let day = date(&cell(row, date_field), mapping.day_first)
+            .or_else(|| other_day(row, mapping))
+            .map(dates::iso);
         // In a list of lots the price is today's; what one cost is its own
         // column.
         let price = if lots {
@@ -1858,6 +2188,8 @@ pub fn trades(table: &ImportTable, mapping: &ImportMapping) -> (Vec<Trade>, Vec<
         };
         let fees = figure(row, ImportField::Fees).map_or(0.0, f64::abs);
         let money = figure(row, ImportField::Amount).map(f64::abs);
+        // No price on the row: what the money comes to for one.
+        let price = price.or_else(|| money.filter(|m| *m > 0.0).map(|m| m / quantity.abs()));
         // What a purchase cost: as the file's cost says; else the money of
         // the row (with what was charged, where the money leaves it out);
         // else the quantity at its price, with what was charged.
@@ -2219,11 +2551,12 @@ fn fit_trades(
                 quantity: None,
                 cost: None,
                 bought: None,
+                // The price of its latest day in the transactions.
                 price: trades
                     .iter()
-                    .filter(|t| &t.symbol == symbol)
-                    .filter_map(|t| t.price)
-                    .next_back()
+                    .filter(|t| &t.symbol == symbol && t.price.is_some())
+                    .max_by(|a, b| a.date.cmp(&b.date))
+                    .and_then(|t| t.price)
                     .map(f64::abs),
                 value: None,
                 currency: last.and_then(|t| t.currency.clone()),
@@ -3108,12 +3441,14 @@ pub fn payments(table: &ImportTable, mapping: &ImportMapping) -> Vec<Paid> {
     let mut out: Vec<Paid> = Vec::new();
     let mut taxes: Vec<(String, String, f64)> = Vec::new();
     for (line, row) in data_rows(table, mapping.header) {
-        let action = cell(row, ImportField::Action).to_lowercase();
+        let action = folded(&cell(row, ImportField::Action));
         let says = |words: &[&str]| words.iter().any(|w| action.contains(w));
         let Some(amount) = number(&cell(row, ImportField::Amount), mapping.decimal_comma) else {
             continue;
         };
-        let Some(day) = date(&cell(row, ImportField::Date), mapping.day_first).map(dates::iso)
+        let Some(day) = date(&cell(row, ImportField::Date), mapping.day_first)
+            .or_else(|| other_day(row, mapping))
+            .map(dates::iso)
         else {
             continue;
         };
@@ -3126,7 +3461,16 @@ pub fn payments(table: &ImportTable, mapping: &ImportMapping) -> Vec<Paid> {
         if said.is_some_and(|means| means != ImportAction::Income) {
             continue;
         }
-        if says(&["tax", "withh"]) {
+        if says(&[
+            "tax",
+            "withh",
+            "kallskatt",
+            "belasting",
+            "steuer",
+            "impot",
+            "ritenuta",
+            "rit.",
+        ]) {
             taxes.push((symbol, day, amount.abs()));
             continue;
         }
@@ -3142,9 +3486,13 @@ pub fn payments(table: &ImportTable, mapping: &ImportMapping) -> Vec<Paid> {
         };
         let kind = if says(&["cap gain", "capital gain"]) {
             "Capital gain"
-        } else if says(&["dividend", "distribution"]) || word(&["div", "divs", "dist"]) {
+        } else if says(&["dividend", "distribution", "utdelning", "provento"])
+            || word(&["div", "divs", "dist"])
+        {
             "Dividend"
-        } else if says(&["interest", "coupon"]) {
+        } else if says(&["interest", "coupon", "interet", "interes", "zinsen"])
+            || word(&["rente", "ranta", "cedola"])
+        {
             "Interest"
         } else if said == Some(ImportAction::Income) {
             "Dividend"
@@ -4506,7 +4854,13 @@ pub fn gather(
                     mapping: forced,
                 });
                 named(&mut out.activity_names, name);
-            } else if read.kind == ImportKind::Holdings {
+            } else if read.kind == ImportKind::Holdings
+                && (own_activity
+                    || extract(&held, &read)
+                        .positions
+                        .iter()
+                        .any(|row| row.quantity.is_some()))
+            {
                 for row in extract(&held, &read).positions {
                     let Some(quantity) = row.quantity else {
                         continue;
@@ -4534,10 +4888,14 @@ pub fn gather(
                 out.positions_name = name.to_string();
                 out.bank_in_transactions = true;
             } else if !own_activity {
-                // Never nothing at all: a file that is not taken says so.
-                out.problem = Some(format!(
-                    "{name} could not be read as transactions: it has no date and quantity on its rows."
-                ));
+                // Its headings are not known: taken as transactions all the
+                // same, for the user to say which column is what. Never a
+                // dead end.
+                out.activity.push(ImportActivity {
+                    table: held,
+                    mapping: forced,
+                });
+                named(&mut out.activity_names, name);
             }
         } else if out.positions.is_none() {
             out.positions = Some(held);
@@ -5802,7 +6160,7 @@ Financial Instrument Information,Data,Stocks,ABCl,SOME LONDON COMPANY,2,GB000,AB
 05/20/2026,Qualified Dividend,VTI,VANGUARD,,,,$80.00\n\
 02/20/2026,Qualified Dividend,VTI,VANGUARD,,,,$75.00\n\
 02/25/2026,Special Dividend,VTI,VANGUARD,,,,$900.00\n\
-10/30/2026,Credit Interest,,SCHWAB1 INT,,,,$1.25\n\
+10/30/2026,Credit Interest,,BANK INT,,,,$1.25\n\
 10/30/2026,Margin Interest,,DEBIT,,,,-$3.00\n\
 09/15/2026,Cash Dividend,GONE,SOLD SINCE,,,,$7.00\n\
 06/01/2026,Buy,VTI,VANGUARD,30,$290.00,,\"-$8,700.00\"\n"

@@ -1,0 +1,11 @@
+positions (positions.csv): Balance, headings on line 1, 3 rows under them
+  Balance = runningbalance
+  Date = date
+  day first: false; decimal comma: not said; statement date: -; subject: -
+
+what it comes to:
+  balance 3251.1 on 2026-07-31
+  (no symbol) | Test account | quantity - | cost - | bought - | price - | value 3251.1 | Cash, Checking | as Bank
+
+changes offered to an empty account:
+  Add Test account | - -> 3251.1 | ticked

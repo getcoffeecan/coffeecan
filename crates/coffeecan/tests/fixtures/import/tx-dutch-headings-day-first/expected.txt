@@ -1,0 +1,26 @@
+transactions, table 1: Activity, headings on line 1, 4 rows under them
+  Action = type mutatie
+  Amount = bedrag
+  Currency = valuta mutatie
+  Date = datum
+  Name = naam
+  Price = koers
+  Quantity = volume
+  Symbol = isin code
+  day first: true; decimal comma: true; statement date: -; subject: -
+  word "Koop Fondsen" on 2 rows: Buy
+  word "Verkoop Fondsen" on 1 row: Sell
+
+what it comes to:
+  note: NL0000000001: 1 lot from the transactions, 1.8726 in all. Check that against what you hold.
+  note: NL0000000002: 1 lot from the transactions, 2.0195 in all. Check that against what you hold.
+  note: 1 of the transactions' rows was no purchase or sale and was left out.
+  NL0000000001 | Euro Obligaties Indexfonds | quantity 1.8726 | cost 157.79 | bought 2026-02-08 | price 84.2637 | value - | - | as Market | EUR
+  NL0000000002 | Wereld Aandelen Indexfonds | quantity 2.0195 | cost 265.853 | bought 2026-01-26 | price 134.776 | value - | - | as Market | EUR
+
+payments: 1, 4.1 in all
+  2026-01-15 | NL0000000002 | Dividend | 4.1
+
+changes offered to an empty account:
+  Add NL0000000001 · Euro Obligaties Indexfonds | - -> 1.8726 | ticked
+  Add NL0000000002 · Wereld Aandelen Indexfonds | - -> 2.0195 | ticked

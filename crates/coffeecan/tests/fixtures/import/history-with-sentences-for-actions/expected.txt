@@ -17,9 +17,9 @@ what it comes to:
   note: ABCDX: 2 lots from the transactions, 10.155 in all. Check that against what you hold.
   note: ANCO: 1 lot from the transactions, 20 in all. Check that against what you hold.
   note: 3 of the transactions' rows were no purchase or sale and were left out.
-  ABCDX | SOME FUND | quantity 10 | cost 150 | bought 2026-03-03 | price 15 | value - | - | as Market
-  ABCDX | SOME FUND | quantity 0.155 | cost 3.1 | bought 2026-11-28 | price 15 | value - | - | as Market
-  ANCO | ANOTHER COMPANY INC | quantity 20 | cost 720 | bought 2026-06-10 | price 36 | value - | - | as Market
+  ABCDX | SOME FUND | quantity 10 | cost 150 | bought 2026-03-03 | price 20 | value - | - | as Market
+  ABCDX | SOME FUND | quantity 0.155 | cost 3.1 | bought 2026-11-28 | price 20 | value - | - | as Market
+  ANCO | ANOTHER COMPANY INC | quantity 20 | cost 720 | bought 2026-06-10 | price 41 | value - | - | as Market
 
 payments: 2, 4.22 in all
   2026-11-28 | ABCDX | Dividend | 3.1

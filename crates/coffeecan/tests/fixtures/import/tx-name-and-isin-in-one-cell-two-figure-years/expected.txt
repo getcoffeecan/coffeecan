@@ -1,0 +1,21 @@
+transactions, table 1: Activity, headings on line 1, 4 rows under them
+  Action = transaction type
+  Amount = total trade value
+  Date = trade date/time
+  Price = share price
+  Quantity = quantity
+  Symbol = security / isin
+  day first: true; decimal comma: not said; statement date: -; subject: -
+  word "Buy" on 3 rows: Buy
+  word "Sell" on 1 row: Sell
+
+what it comes to:
+  note: GILT INDEX / ISIN IE0000000002: 1 lot from the transactions, 6 in all. Check that against what you hold.
+  note: GLOBAL SHARES INDEX / ISIN IE0000000001: 2 lots from the transactions, 5.293649 in all. Check that against what you hold.
+  GILT INDEX / ISIN IE0000000002 | GILT INDEX / ISIN IE0000000002 | quantity 6 | cost 120 | bought 2026-02-21 | price 21 | value - | - | as Plain
+  GLOBAL SHARES INDEX / ISIN IE0000000001 | GLOBAL SHARES INDEX / ISIN IE0000000001 | quantity 2.6991 | cost 299.04 | bought 2025-12-23 | price 116 | value - | - | as Plain
+  GLOBAL SHARES INDEX / ISIN IE0000000001 | GLOBAL SHARES INDEX / ISIN IE0000000001 | quantity 2.5946 | cost 300.96 | bought 2026-01-23 | price 116 | value - | - | as Plain
+
+changes offered to an empty account:
+  Add GILT INDEX / ISIN IE0000000002 | - -> 6 | ticked
+  Add GLOBAL SHARES INDEX / ISIN IE0000000001 | - -> 5.2936 | ticked

@@ -1,0 +1,5 @@
+Security / ISIN,Transaction Type,Quantity,Share Price,Total Trade Value,Trade Date/Time,Settlement Date,Broker
+Global Shares Index / ISIN IE0000000001,Buy,2.699055,£110.79,£299.04,23/12/25 15:18:12,27/12/25,None
+Global Shares Index / ISIN IE0000000001,Buy,2.594594,£116.00,£300.96,23/01/26 15:00:08,27/01/26,None
+Gilt Index / ISIN IE0000000002,Buy,10,£20.00,£200.00,21/02/26 15:08:51,25/02/26,None
+Gilt Index / ISIN IE0000000002,Sell,4,£21.00,£84.00,21/03/26 15:07:55,25/03/26,None

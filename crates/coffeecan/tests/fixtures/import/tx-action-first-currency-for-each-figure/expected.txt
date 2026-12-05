@@ -1,0 +1,31 @@
+transactions, table 1: Activity, headings on line 1, 7 rows under them
+  Action = action
+  Amount = total
+  Currency = currency (price / share)
+  Date = time
+  Name = name
+  Price = price / share
+  Quantity = no. of shares
+  Symbol = ticker
+  day first: not known; decimal comma: not said; statement date: -; subject: -
+  word "Market buy" on 3 rows: Buy
+  word "Dividend (Dividend)" on 1 row: Income
+  word "Limit sell" on 1 row: Sell
+
+what it comes to:
+  note: ACME: 1 lot from the transactions, 2.5 in all. Check that against what you hold.
+  note: BOLT: 1 lot from the transactions, 6 in all. Check that against what you hold.
+  note: CRWN: 1 lot from the transactions, 50 in all. Check that against what you hold.
+  note: 3 of the transactions' rows were no purchase or sale and were left out.
+  ACME | Acme Corp | quantity 2.5 | cost 250 | bought 2026-01-06 | price 100 | value - | - | as Market | USD
+  BOLT | Bolt Industries | quantity 6 | cost 120 | bought 2026-02-10 | price 25 | value - | - | as Market | USD
+  CRWN | Crown Estates | quantity 50 | cost 9000 | bought 2026-05-04 | price 180 | value - | - | as Market | GBX
+
+payments: 2, 1.1 in all
+  2026-04-15 | (cash) | Interest | 0.42
+  2026-04-01 | ACME | Dividend | 0.68
+
+changes offered to an empty account:
+  Add ACME · Acme Corp | - -> 2.5 | ticked
+  Add BOLT · Bolt Industries | - -> 6 | ticked
+  Add CRWN · Crown Estates | - -> 50 | ticked

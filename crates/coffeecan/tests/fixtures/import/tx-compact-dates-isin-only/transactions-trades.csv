@@ -1,0 +1,5 @@
+"Buy/Sell","TradeDate","ISIN","Quantity","TradePrice","TradeMoney","CurrencyPrimary","IBCommission","IBCommissionCurrency"
+"BUY","20260522","CH0000000001","7","282.7","1978.9","CHF","-5","CHF"
+"BUY","20260522","US0000000001","95","93.78","8909.1","USD","-1","USD"
+"BUY","20260609","US0000000001","105","95.42","10019.1","USD","-1","USD"
+"SELL","20260915","US0000000001","-50","101.00","-5050","USD","-1","USD"

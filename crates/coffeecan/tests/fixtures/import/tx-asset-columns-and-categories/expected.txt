@@ -1,0 +1,25 @@
+transactions, table 1: Activity, headings on line 1, 6 rows under them
+  Action = transaction type
+  Amount = transaction amount
+  AssetType = transfer type
+  Currency = transaction currency
+  Date = transaction time (cet)
+  Name = asset name
+  Price = asset price
+  Quantity = asset quantity
+  Symbol = asset id
+  day first: not known; decimal comma: not said; statement date: -; subject: -
+  word "Sell Trade" on 1 row: Sell
+  word "Buy Trade" on 1 row: Buy
+
+what it comes to:
+  note: NL0000000001: 1 lot from the transactions, 30 in all. Check that against what you hold.
+  note: 4 of the transactions' rows were no purchase or sale and were left out.
+  NL0000000001 | Dutch Bank | quantity 30 | cost 332.4 | bought 2026-03-21 | price 12 | value - | - | as Market | EUR
+
+payments: 2, 13.8 in all
+  2026-07-01 | (cash) | Interest | 0.2
+  2026-05-02 | NL0000000001 | Dividend | 13.6
+
+changes offered to an empty account:
+  Add NL0000000001 · Dutch Bank | - -> 30 | ticked

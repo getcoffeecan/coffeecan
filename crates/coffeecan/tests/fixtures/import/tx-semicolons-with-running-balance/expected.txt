@@ -1,0 +1,32 @@
+transactions, table 1: Activity, headings on line 1, 8 rows under them
+  Action = transaction
+  Amount = net amount
+  Currency = currency
+  Date = date
+  Fees = costs
+  Name = name
+  Price = unit price
+  Quantity = quantity
+  Symbol = symbol
+  day first: true; decimal comma: not said; statement date: -; subject: -
+  word "Buy" on 2 rows: Buy
+  word "Debit" on 1 row: Ignore
+  word "Forex credit" on 1 row: Ignore
+  word "Forex debit" on 1 row: Ignore
+  word "Dividend" on 1 row: Income
+  word "Sell" on 1 row: Sell
+  word "Custody Fees" on 1 row: Ignore
+
+what it comes to:
+  note: ACME: 1 lot from the transactions, 200 in all. Check that against what you hold.
+  note: BOLT: 1 lot from the transactions, 100 in all. Check that against what you hold.
+  note: 5 of the transactions' rows were no purchase or sale and were left out.
+  ACME | ACME CORP | quantity 200 | cost 3975.96 | bought 2026-08-10 | price 19.85 | value - | - | as Market | USD
+  BOLT | BOLT INDUSTRIES | quantity 100 | cost 2003.3333 | bought 2026-03-03 | price 25 | value - | - | as Market | USD
+
+payments: 1, 14 in all
+  2026-07-02 | ACME | Dividend | 14
+
+changes offered to an empty account:
+  Add ACME · ACME CORP | - -> 200 | ticked
+  Add BOLT · BOLT INDUSTRIES | - -> 100 | ticked

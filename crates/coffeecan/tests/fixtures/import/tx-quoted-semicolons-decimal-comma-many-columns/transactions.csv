@@ -1,0 +1,5 @@
+"datetime";"date";"time";"price";"shares";"amount";"tax";"fee";"realizedgains";"type";"broker";"assettype";"identifier";"wkn";"originalcurrency";"currency";"fxrate";"holding";"holdingname";"holdingnickname";"exchange";"avgholdingperiod"; 
+"2026-08-02T07:00:00.001Z";"02.08.2026";"09:00:00";28,03;17,83803;500;0;0;;"Buy";"some_broker";"Security";"LU0000000001";"A0AAAA";;"EUR";;;"Global Prime ETF";;""; 
+"2026-08-02T07:00:00.000Z";"02.08.2026";"09:00:00";75,35;0,078433;5,91;0;0;;"Buy";"some_broker";"Security";"IE0000000002";"A1BBBB";;"EUR";;;"World Technology ETF";"";""; 
+"2026-09-15T07:00:00.000Z";"15.09.2026";"09:00:00";30,00;5;150;0;1;10,5;"Sell";"some_broker";"Security";"LU0000000001";"A0AAAA";;"EUR";;;"Global Prime ETF";;""; 
+"2026-10-01T07:00:00.000Z";"01.10.2026";"09:00:00";0,5;12,83803;6,42;1,7;0;;"Dividend";"some_broker";"Security";"LU0000000001";"A0AAAA";;"EUR";;;"Global Prime ETF";;""; 

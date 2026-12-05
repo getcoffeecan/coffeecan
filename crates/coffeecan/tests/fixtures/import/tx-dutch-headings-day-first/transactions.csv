@@ -1,0 +1,5 @@
+Portefeuille;Naam;Datum;Type mutatie;Valuta mutatie;Volume;Koers;Valuta koers;Valuta kosten €;Waarde;Bedrag;Isin code;Tijd;Beurs
+12345678;Euro Obligaties Indexfonds;08-02-2026;Koop Fondsen;EUR;1,8726;84,2637 ;EUR;0;157,79;-157,79;NL0000000001;11:46:03.004;Beurs A
+12345678;Wereld Aandelen Indexfonds;08-02-2026;Verkoop Fondsen;EUR;-1,2343;134,776 ;EUR;0;166,36;166,36;NL0000000002;11:46:02.924;Beurs A
+12345678;Wereld Aandelen Indexfonds;26-01-2026;Koop Fondsen;EUR;3,2538;131,6444 ;EUR;0;428,34;-428,34;NL0000000002;11:48:06.921;Beurs A
+12345678;Wereld Aandelen Indexfonds;15-01-2026;Contant dividend;EUR;;;EUR;0;4,10;4,10;NL0000000002;09:00:00.000;Beurs A

@@ -1,0 +1,6 @@
+Date de transaction,Date de règlement,Type de transaction,Classe d'actif,Symbole,Description,Marché,Quantité,Prix,Devise du prix,Commission payée,Montant de l'opération,Devise du compte
+-,2026-09-29,DIVIDENDE SOCIÉTÉ FIDUCIE,Actions,XIC,INDICE PLAFONNE CANADIEN,-,9,-,CAN,0,"2,53",CAN
+2026-06-12,2026-06-14,VENTE,Actions,XIC,INDICE PLAFONNE CANADIEN,CAN,-3,"40,10",CAN,"1,00","119,30",CAN
+2026-03-03,2026-03-05,ACHAT,Actions,XIC,INDICE PLAFONNE CANADIEN,CAN,12,"38,25",CAN,"1,00","-460,00",CAN
+-,2026-02-04,TAXE PRODUITS ET SERVICES,-,-,TPS FRAIS 2026,-,0,-,CAN,0,-5,CAN
+-,2026-01-15,COTISATION,-,-,COTISATION,-,0,-,CAN,0,1000,CAN

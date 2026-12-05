@@ -1,0 +1,22 @@
+transactions, table 1: Activity, headings on line 1, 5 rows under them
+  Action = tipo operazione
+  Amount = importo euro
+  Currency = divisa
+  Date = data operazione
+  Name = descrizione
+  Quantity = quantità
+  Symbol = ticker
+  day first: true; decimal comma: not said; statement date: 2027-01-01; subject: -
+  word "Vendita" on 1 row: Sell
+  word "Acquisto" on 1 row: Buy
+
+what it comes to:
+  note: EMBX: 1 lot from the transactions, 20 in all. Check that against what you hold.
+  note: 3 of the transactions' rows were no purchase or sale and were left out.
+  EMBX | OBBLIGAZIONI EMERGENTI ETF | quantity 20 | cost 1680 | bought 2026-03-14 | price 86 | value - | - | as Market | EUR
+
+payments: 1, 17.38 in all
+  2026-12-27 | EMBX | Dividend | 17.38
+
+changes offered to an empty account:
+  Add EMBX · OBBLIGAZIONI EMERGENTI ETF | - -> 20 | ticked

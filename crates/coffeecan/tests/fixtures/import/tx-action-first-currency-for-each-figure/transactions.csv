@@ -1,0 +1,8 @@
+Action,Time,ISIN,Ticker,Name,No. of shares,Price / share,Currency (Price / share),Exchange rate,Result,Currency (Result),Total,Currency (Total),Withholding tax,Currency (Withholding tax),Notes,ID,Currency conversion fee,Currency (Currency conversion fee)
+Deposit,2026-01-05 11:45:06.326,,,,,,,,,,1000.00,"EUR",,,"Transaction ID: AAAA1111",id-0001,,
+Market buy,2026-01-06 14:30:03.613,US0000000001,ACME,"Acme Corp",2.5000000000,100.00,USD,1.25000,,"EUR",200.30,"EUR",,,,id-0002,0.30,"EUR"
+Market buy,2026-02-10 14:30:06.892,US0000000002,BOLT,"Bolt Industries",10.0000000000,20.00,USD,1.25000,,"EUR",160.24,"EUR",,,,id-0003,0.24,"EUR"
+Limit sell,2026-03-12 15:02:11.100,US0000000002,BOLT,"Bolt Industries",4.0000000000,25.00,USD,1.25000,15.88,"EUR",79.88,"EUR",,,,id-0004,0.12,"EUR"
+Dividend (Dividend),2026-04-01 09:10:00.000,US0000000001,ACME,"Acme Corp",2.5000000000,0.40,USD,Not available,,,0.68,"EUR",0.15,USD,,id-0005,,
+Interest on cash,2026-04-15 02:00:00.000,,,,,,,,,,0.42,"EUR",,,,id-0006,,
+Market buy,2026-05-04 08:01:00.000,GB0000000003,CRWN,"Crown Estates",50.0000000000,180.00,GBX,0.01180,,"EUR",106.36,"EUR",,,,id-0007,0.16,"EUR"

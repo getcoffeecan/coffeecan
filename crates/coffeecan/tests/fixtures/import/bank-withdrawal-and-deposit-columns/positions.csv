@@ -1,0 +1,4 @@
+"Date","Status","Type","CheckNumber","Description","Withdrawal","Deposit","RunningBalance"
+"07/31/2026","Posted","INTADJUST","","Interest Paid","","$1.00","$3,251.10"
+"07/15/2026","Posted","ACH","","Electronic Withdrawal","$250.00","","$3,250.10"
+"07/01/2026","Posted","ACH","","Payroll","","$3,500.10","$3,500.10"

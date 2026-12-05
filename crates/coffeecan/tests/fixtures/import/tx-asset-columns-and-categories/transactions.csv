@@ -1,0 +1,7 @@
+Transaction Time (CET),Transaction Category,Transaction Type,Transfer Type,Transaction Amount,Transaction Currency,Cash Balance Amount,Asset Id,Asset Name,Asset Quantity,Asset Price,Asset Currency,Currency Pair,Exchange Rate,Profit And Loss Amount,Profit And Loss Currency,Dividend Currency,Dividend Gross Amount,Dividend Net Amount,Dividend Tax Amount,Transaction Description
+2026-01-18 12:15:23.606000,deposits,Sepa Deposit,,500,EUR,500,,,,,,,,,,,,,,
+2026-03-21 13:37:29.383000,trades,Buy Trade,,-443.20,EUR,56.80,NL0000000001,Dutch Bank,40,11.08,EUR,,,,,,,,,Transaction Amount: 443.20
+2026-03-21 13:37:29.384000,fees,Trading Fee,,-1.5,EUR,55.30,NL0000000001,Dutch Bank,,,,,,,,,,,,
+2026-05-02 09:00:00.000000,dividends,Cash Dividend,,13.60,EUR,68.90,NL0000000001,Dutch Bank,,,,,,,,EUR,16.00,13.60,2.40,
+2026-06-11 10:12:00.000000,trades,Sell Trade,,120.00,EUR,188.90,NL0000000001,Dutch Bank,10,12.00,EUR,,,8.50,EUR,,,,,Transaction Amount: 120.00
+2026-07-01 00:00:00.000000,interest,Interest Payment,,0.20,EUR,189.10,,,,,,,,,,,,,,

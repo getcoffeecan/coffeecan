@@ -27,7 +27,7 @@ what it comes to:
   MMFXX | SOME TREASURY MONEY FUND | quantity 41.1 | cost 41.1 | bought 2026-11-16 | price 1 | value - | - | as MoneyMarket
   NEWCO | NEW NAME INC | quantity 40 | cost 400 | bought 2026-02-18 | price - | value - | - | as Market
   VEA | VANGUARD DEVELOPED MARKETS ETF | quantity 100 | cost 5000 | bought 2026-01-30 | price 50 | value - | - | as Market
-  VTI | VANGUARD TOTAL STOCK MARKET ETF | quantity 20.5 | cost 5945 | bought 2026-06-01 | price 280 | value - | - | as Market
+  VTI | VANGUARD TOTAL STOCK MARKET ETF | quantity 20.5 | cost 5945 | bought 2026-06-01 | price 310 | value - | - | as Market
 
 payments: 6, 427.35 in all
   2026-11-20 | VTI | Dividend | 85
