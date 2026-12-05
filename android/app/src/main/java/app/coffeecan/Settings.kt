@@ -77,8 +77,27 @@ fun SettingsPage(model: AppModel, view: PortfolioView) {
     var confirmingSignOut by remember { mutableStateOf(false) }
     val visit = { address: String -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(address))) }; Unit }
 
+    // The page is a list of groups, each opening to its parts, as on the iPhone (Isaac, 2026-12-06: one scroll
+    // of every section was "very unruly"). What belongs to the open profile stands apart from what is the app's.
+    var group by remember { mutableStateOf<String?>(null) }
+    val groups = listOfNotNull("Profiles", "This profile".takeIf { !model.sample && !model.viewOnly }, "Import and export",
+        "Display and privacy", "Account", "Help")
+    androidx.activity.compose.BackHandler(enabled = group != null) { group = null }
+
     Screen(model, "Settings") {
-        // In the order of what is changed most often, as on the Mac (Isaac, 2026-12-05).
+        val shown = group
+        if (shown == null) {
+            Hairline()
+            for (entry in groups) {
+                Entry(entry, figure = "›", strong = true) { group = entry }
+                Hairline()
+            }
+            return@Screen
+        }
+        Row(Modifier.offset(x = (-10).dp)) { QuietButton("‹ Settings") { group = null } }
+        Text(shown, color = Ink.text, fontSize = 24.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.4).sp,
+             modifier = Modifier.padding(bottom = 22.dp))
+        if (shown == "Profiles") {
         if (model.sample) Part("Sample data") {
             Words("This is a made-up portfolio that comes with the app, so that you can look around before signing in. Nothing in it can be changed, and nothing is sent anywhere.")
             Aside("Sign in with Google to start your own") { model.leaveSample() }
@@ -119,12 +138,14 @@ fun SettingsPage(model: AppModel, view: PortfolioView) {
                 Aside("Show again", strong = false) { model.restoreRemovedProfiles() }
             }
         }
-        if (!model.viewOnly) Part("Accounts and owners") {
+        }
+        if (shown == "This profile" && !model.viewOnly) Part("Accounts and owners") {
             Words("Where things are held, who owns them and how they are taxed.")
             Aside("Manage accounts and owners") { model.show("Accounts") }
         }
         // A copy out of the app, for anyone who can see it: a viewer's too.
-        Part("Export") { ExportPart(model, view) }
+        if (shown == "Import and export") Part("Export") { ExportPart(model, view) }
+        if (shown == "Display and privacy") {
         Part("Display") {
             Label("Appearance")
             Chips { for ((key, title) in Appearance.choices) Chip(title, key == Appearance.choice) { Appearance.set(key, context) } }
@@ -163,6 +184,8 @@ fun SettingsPage(model: AppModel, view: PortfolioView) {
             }
             Words("The Review page asks what arrived of the dividends, interest and rent that were due. Where a holding's earlier payments come at a regular pace, it asks the day after the next one was due; otherwise once the month is over. The rest of the Review page is not affected.")
         }
+        }
+        if (shown == "Account") {
         if (License.state is LicenseState.Trial || License.state == LicenseState.Expired) {
             Part("Purchase") {
                 Words(if (License.readOnly) "Your free trial has ended. The app is read-only until it is unlocked with a one-time purchase."
@@ -189,7 +212,8 @@ fun SettingsPage(model: AppModel, view: PortfolioView) {
                 }
             }
         }
-        Part("Help") {
+        }
+        if (shown == "Help") Part("Help") {
             Words("Found something wrong, or missing something? The support page says where to report a bug, ask for a feature or write to us. It opens in your browser; nothing from your spreadsheet is sent.")
             Row(Modifier.offset(x = (-10).dp)) {
                 QuietButton("Help and support", strong = true) { visit("https://getcoffeecan.com/support") }
