@@ -1,0 +1,5 @@
+Timezone,Date,Time,Type,Currency,Amount,Quote Currency,Quote Price,Received / Paid Currency,Received / Paid Amount,Fee currency,Fee amount,Status,Transaction ID,Address
+Europe/Amsterdam,2026-11-30,11:37:41,withdrawal,ETH,-0.0107,,,,,ETH,0.001,Completed,id-0004,0x0000
+Europe/Amsterdam,2026-11-30,11:36:46.620,buy,ETH,0.0053543,EUR,1862.8,EUR,-10.00,EUR,0.026,Completed,id-0003,
+Europe/Amsterdam,2026-11-30,11:33:24,deposit,EUR,10,,,,,EUR,0,Completed,id-0002,NL00***00
+Europe/Amsterdam,2026-11-30,11:32:10.174,buy,ETH,0.00258836,EUR,1863,EUR,-4.83,EUR,0.0078,Completed,id-0001,

@@ -1,0 +1,11 @@
+positions (transactions.csv): Balance, headings on line 1, 4 rows under them
+  Balance = balance
+  Date = date
+  day first: not known; decimal comma: not said; statement date: -; subject: -
+
+what it comes to:
+  balance 771.2 on 2026-02-10
+  (no symbol) | Test account | quantity - | cost - | bought - | price - | value 771.2 | Cash, Checking | as Bank
+
+changes offered to an empty account:
+  Add Test account | - -> 771.2 | ticked

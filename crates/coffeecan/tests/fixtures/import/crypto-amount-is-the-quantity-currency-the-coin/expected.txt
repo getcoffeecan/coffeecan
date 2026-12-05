@@ -1,0 +1,16 @@
+transactions, table 1: Activity, headings on line 1, 4 rows under them
+  Action = type
+  Amount = amount
+  Currency = currency
+  Date = date
+  Fees = fee amount
+  Price = quote price
+  day first: not known; decimal comma: not said; statement date: -; subject: -
+  asks: Say which column has the symbol, or the name.
+
+what it comes to:
+  PROBLEM: There are no purchases or sales in the transactions given.
+  PROBLEM: Say which column has the symbol, or the name.
+
+changes offered to an empty account:
+  none

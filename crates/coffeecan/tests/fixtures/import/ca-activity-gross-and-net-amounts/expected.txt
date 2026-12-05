@@ -1,0 +1,24 @@
+transactions, table 1: Activity, headings on line 1, 4 rows under them
+  Action = action
+  Amount = net amount
+  Currency = currency
+  Date = transaction date
+  Fees = commission
+  Name = description
+  Price = price
+  Quantity = quantity
+  Symbol = symbol
+  day first: not known; decimal comma: not said; statement date: -; subject: -
+  word "Sell" on 1 row: Sell
+  word "Buy" on 1 row: Buy
+
+what it comes to:
+  note: XEQ.TO: 1 lot from the transactions, 6 in all. Check that against what you hold.
+  note: 2 of the transactions' rows were no purchase or sale and were left out.
+  XEQ.TO | CORE EQUITY ETF | quantity 6 | cost 242.97 | bought 2026-01-05 | price 42.5 | value - | - | as Market | CAD
+
+payments: 1, 1.2 in all
+  2026-03-01 | XEQ.TO | Dividend | 1.2
+
+changes offered to an empty account:
+  Add XEQ.TO · CORE EQUITY ETF | - -> 6 | ticked

@@ -1,0 +1,16 @@
+"Activity Export as of Mar 29, 2026 at 10:51:18 pm ET"
+
+"Account: 12345678 - TFSA"
+
+"Trades this month: 2"
+
+"7 Activities"
+
+"Date","Activity","Symbol","Symbol Description","Quantity","Price","Settlement Date","Account","Value","Currency","Description"
+"January 10, 2025","Buy","XEQ","CORE EQUITY ETF PORTFOLIO UNITS","10","40.00","January 14, 2025","12345678","-409.95","CAD","CORE EQUITY ETF PORTFOLIO UNITS UNSOLICITED"
+"February 5, 2025","Buy","ZNQ","NASDAQ 100 EQUITY INDEX ETF CAD UNITS","5","100.00","February 7, 2025","12345678","-500.00","CAD","NASDAQ 100 EQUITY INDEX ETF UNITS UNSOLICITED"
+"March 15, 2025","Sell","XEQ","CORE EQUITY ETF PORTFOLIO UNITS","4","42.50","March 18, 2025","12345678","160.05","CAD","CORE EQUITY ETF PORTFOLIO UNITS UNSOLICITED"
+"April 1, 2025","Distribution","XEQ","CORE EQUITY ETF PORTFOLIO UNITS","","0.10","April 1, 2025","12345678","0.60","CAD","CORE EQUITY ETF PORTFOLIO UNITS DIST ON 6 SHS"
+"May 2, 2025","Return of Capital","ZNQ","NASDAQ 100 EQUITY INDEX ETF CAD UNITS","","","May 2, 2025","12345678","0","CAD","RETURN OF CAPITAL ADJUSTMENT TO BOOK COST $.78"
+"June 15, 2025","Deposits & Contributions","","","","","June 15, 2025","12345678","500","CAD","CONTRIBUTION"
+"July 20, 2025","Fees","","","","","July 20, 2025","12345678","-25","CAD","QUARTERLY MAINTENANCE FEE"

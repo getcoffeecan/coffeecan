@@ -1,0 +1,26 @@
+transactions, table 1: Activity, headings on line 1, 7 rows under them
+  Action = activity
+  Amount = value
+  Currency = currency
+  Date = date
+  Name = symbol description
+  Price = price
+  Quantity = quantity
+  Symbol = symbol
+  day first: false; decimal comma: not said; statement date: 2026-03-29; subject: -
+  word "Buy" on 2 rows: Buy
+  word "Sell" on 1 row: Sell
+
+what it comes to:
+  note: XEQ: 1 lot from the transactions, 6 in all. Check that against what you hold.
+  note: ZNQ: 1 lot from the transactions, 5 in all. Check that against what you hold.
+  note: 4 of the transactions' rows were no purchase or sale and were left out.
+  XEQ | CORE EQUITY ETF PORTFOLIO UNITS | quantity 6 | cost 245.97 | bought 2025-01-10 | price 42.5 | value - | - | as Market | CAD
+  ZNQ | NASDAQ 100 EQUITY INDEX ETF CAD UNITS | quantity 5 | cost 500 | bought 2025-02-05 | price 100 | value - | - | as Market | CAD
+
+payments: 1, 0.6 in all
+  2025-04-01 | XEQ | Dividend | 0.6
+
+changes offered to an empty account:
+  Add XEQ · CORE EQUITY ETF PORTFOLIO UNITS | - -> 6 | ticked
+  Add ZNQ · NASDAQ 100 EQUITY INDEX ETF CAD UNITS | - -> 5 | ticked

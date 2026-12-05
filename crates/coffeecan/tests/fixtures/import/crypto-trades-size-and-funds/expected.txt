@@ -1,0 +1,21 @@
+transactions, table 1: Activity, headings on line 1, 3 rows under them
+  Action = side
+  Amount = funds
+  Date = tradecreatedat
+  Fees = fee
+  Price = price
+  Quantity = size
+  Symbol = symbol
+  day first: not known; decimal comma: not said; statement date: -; subject: -
+  word "buy" on 2 rows: Buy
+  word "sell" on 1 row: Sell
+
+what it comes to:
+  note: BTC-USDT: 1 lot from the transactions, 0.008 in all. Check that against what you hold.
+  note: ETH-USDT: 1 lot from the transactions, 0.5 in all. Check that against what you hold.
+  BTC-USDT | BTC-USDT | quantity 0.008 | cost 640 | bought 2026-01-10 | price 85000 | value - | - | as Market
+  ETH-USDT | ETH-USDT | quantity 0.5 | cost 1400 | bought 2026-01-20 | price 2800 | value - | - | as Market
+
+changes offered to an empty account:
+  Add BTC-USDT | - -> 0.008 | ticked
+  Add ETH-USDT | - -> 0.5 | ticked

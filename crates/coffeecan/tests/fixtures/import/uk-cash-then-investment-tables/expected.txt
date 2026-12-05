@@ -1,0 +1,27 @@
+said on giving the files: positions.csv reads as transactions, so it is under Transactions. If it is what the account holds, say so on the next screen under More about how the file is read.
+transactions, table 1: Activity, headings on line 1, 5 rows under them
+  Action = transactiondetails
+  Cost = cost
+  Date = date
+  Name = investmentname
+  Price = price
+  Quantity = quantity
+  day first: true; decimal comma: not said; statement date: -; subject: -
+  word "Bought 6.7700 Emerging Index Fund - Accumulation" on 1 row: Buy
+  word "Sold 1 Bar ETF - Accumulating (BAR)" on 1 row: Sell
+  word "Bought 294 Bar ETF - Accumulating (BAR)" on 1 row: Buy
+  word "Bought 1,550 Foo ETF Distributing (FOO)" on 1 row: Buy
+
+what it comes to:
+  note: BAR ETF - ACCUMULATING (BAR): 1 lot from the transactions, 293 in all. Check that against what you hold.
+  note: EMERGING INDEX FUND - ACCUMULATION: 1 lot from the transactions, 6.77 in all. Check that against what you hold.
+  note: FOO ETF DISTRIBUTING (FOO): 1 lot from the transactions, 1550 in all. Check that against what you hold.
+  note: 1 of the transactions' rows was no purchase or sale and was left out.
+  (no symbol) | Bar ETF - Accumulating (BAR) | quantity 293 | cost 29845.4185 | bought 2026-05-29 | price 104.06 | value - | - | as Plain
+  (no symbol) | Emerging Index Fund - Accumulation | quantity 6.77 | cost 1000.0644 | bought 2026-10-03 | price 147.72 | value - | - | as Plain
+  (no symbol) | Foo ETF Distributing (FOO) | quantity 1550 | cost 14982.06 | bought 2026-03-10 | price 9.6658 | value - | - | as Plain
+
+changes offered to an empty account:
+  Add Bar ETF - Accumulating (BAR) | - -> 293 | ticked
+  Add Emerging Index Fund - Accumulation | - -> 6.77 | ticked
+  Add Foo ETF Distributing (FOO) | - -> 1550 | ticked

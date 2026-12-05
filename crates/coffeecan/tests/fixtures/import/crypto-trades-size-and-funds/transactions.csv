@@ -1,0 +1,4 @@
+tradeCreatedAt,orderId,symbol,side,price,size,funds,fee,liquidity,feeCurrency,orderType
+2026-01-10 09:00:00,o0001,BTC-USDT,buy,80000,0.01,800,0.8,taker,USDT,limit
+2026-01-20 09:30:00,o0002,ETH-USDT,buy,2800,0.5,1400,1.4,taker,USDT,market
+2026-02-11 10:00:00,o0003,BTC-USDT,sell,85000,0.002,170,0.17,maker,USDT,limit

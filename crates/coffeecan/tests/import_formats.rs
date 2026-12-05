@@ -25,7 +25,12 @@ use std::path::Path;
 const TODAY: &str = "2026-12-05";
 
 fn short(value: f64) -> String {
-    let text = format!("{value:.4}");
+    // Four places, or enough to show a small figure (a coin's 0.00001082).
+    let text = if value != 0.0 && value.abs() < 0.01 {
+        format!("{value:.8}")
+    } else {
+        format!("{value:.4}")
+    };
     let text = text.trim_end_matches('0').trim_end_matches('.');
     if text == "-0" {
         "0".into()

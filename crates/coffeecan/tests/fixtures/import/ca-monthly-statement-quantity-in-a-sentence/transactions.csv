@@ -1,0 +1,5 @@
+date,transaction,description,amount,balance
+2026-01-02,CONT,Contribution (executed at 2026-01-02),1000.0,1000.0
+2026-01-05,BUY,"XEQ - Core Equity ETF: Bought 10.0000 shares (executed at 2026-01-05), FX Rate: 1.0",-400.0,600.0
+2026-01-20,DIV,"XEQ - Core Equity ETF: Cash dividend distribution, received on 2026-01-20, record date 2026-01-15",1.2,601.2
+2026-02-10,SELL,"XEQ - Core Equity ETF: Sold 4.0000 shares (executed at 2026-02-10), FX Rate: 1.0",170.0,771.2

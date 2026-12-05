@@ -1,0 +1,15 @@
+transactions, table 1: Activity, headings on line 1, 5 rows under them
+  Amount = value (£)
+  Date = trade date
+  Name = description
+  Price = unit cost (p)
+  Quantity = quantity
+  day first: true; decimal comma: not said; statement date: 2026-08-09; subject: -
+
+what it comes to:
+  note: DEVELOPED WORLD INDEX ETF: 1 lot from the transactions, 3563 in all. Check that against what you hold.
+  note: 3 of the transactions' rows were no purchase or sale and were left out.
+  (no symbol) | Developed World Index ETF | quantity 3563 | cost 117132.2312 | bought 2026-01-24 | price 45 | value - | - | as Plain
+
+changes offered to an empty account:
+  Add Developed World Index ETF | - -> 3563 | ticked

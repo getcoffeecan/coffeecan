@@ -312,6 +312,20 @@ pub fn number(text: &str, decimal_comma: Option<bool>) -> Option<f64> {
             }
             continue;
         }
+        // A unit run on to the figure (0.5BTC, 15000USDT) is left off.
+        let unit = piece
+            .chars()
+            .rev()
+            .take_while(|c| c.is_ascii_uppercase())
+            .count();
+        let piece = if (2..=5).contains(&unit)
+            && piece.len() > unit
+            && piece[..piece.len() - unit].ends_with(|c: char| c.is_ascii_digit())
+        {
+            &piece[..piece.len() - unit]
+        } else {
+            piece
+        };
         for c in piece.chars() {
             match c {
                 '0'..='9' | '.' | ',' => digits.push(c),
@@ -547,11 +561,16 @@ impl ImportField {
                 "code",
                 "identifier",
                 "asset id",
+                "asset",
+                "coin",
+                "pair",
+                "market",
             ],
             Name => &[
                 // A name said to be the security's comes before a
                 // description, which may be of the transaction.
                 "security name",
+                "symbol description",
                 "asset name",
                 "investment name",
                 "fund name",
@@ -572,6 +591,9 @@ impl ImportField {
                 "shares",
                 "units",
                 "nominal",
+                "executed",
+                "vol",
+                "size",
             ],
             Cost => &[
                 "cost basis total",
@@ -613,6 +635,7 @@ impl ImportField {
                 "close",
                 "quote",
                 "nav",
+                "unit cost",
             ],
             Value => &[
                 "market value",
@@ -636,16 +659,17 @@ impl ImportField {
                 "trade date",
                 "run date",
                 "activity date",
-                "settle date",
-                "settlement date",
                 "posting date",
                 "post date",
                 "transaction date",
-                "value date",
                 "datetime",
                 "timestamp",
                 "date",
+                "created at",
                 "time",
+                "settle date",
+                "settlement date",
+                "value date",
             ],
             Balance => &["running balance", "running bal", "balance", "bal"],
             Action => &[
@@ -669,6 +693,7 @@ impl ImportField {
                 "total trade value",
                 "gross amount",
                 "total",
+                "funds",
                 "value",
             ],
             Fees => &[
@@ -813,6 +838,10 @@ fn reads_as(action: &str) -> Option<ImportAction> {
         "open position",
         "aankoop",
         "acquisto",
+        // Coins received for holding or lending others: got on that day.
+        "staking",
+        "reward",
+        "airdrop",
     ]) || word(&["koop", "kauf", "achat", "compra", "kop"])
     {
         Some(ImportAction::Buy)
@@ -825,7 +854,8 @@ fn reads_as(action: &str) -> Option<ImportAction> {
         "exchange",
         "conversion",
         "split",
-    ]) {
+    ]) || word(&["send", "sent"])
+    {
         Some(ImportAction::MovedIn)
     } else if says(&[
         "dividend",
@@ -1257,7 +1287,7 @@ fn folded(text: &str) -> String {
 fn matchable(raw: &str) -> String {
     let mut apart = String::new();
     let mut before: Option<char> = None;
-    for c in raw.trim().chars() {
+    for c in raw.trim().replace('_', " ").chars() {
         if c.is_uppercase() && before.is_some_and(|b| b.is_lowercase()) {
             apart.push(' ');
         }
@@ -1377,14 +1407,30 @@ pub fn suggest_as(table: &ImportTable, said: Option<ImportKind>) -> ImportMappin
                                     && !["currency", "type", "id", "date"]
                                         .iter()
                                         .any(|w| has_word(name, w))
+                            } else if field == Symbol && ["asset", "coin", "market"].contains(word) {
+                                name.trim() == *word
+                            } else if field == Price {
+                                // "Price Currency" is no price.
+                                has_word(name, word)
+                                    && !name.trim().ends_with("price currency")
+                                    && !name.trim().starts_with("currency")
+                            } else if field == Cost && kind == ImportKind::Activity {
+                                // What one cost is its price, not the cost in all.
+                                has_word(name, word)
+                                    && !["unit", "per share", "(p)"].iter().any(|w| name.contains(w))
+                            } else if field == Currency {
+                                // The currency of what was charged is not the row's.
+                                has_word(name, word) && !name.contains("fee")
                             } else if field == Fees {
                                 // A rate is not what was charged.
                                 has_word(name, word)
-                                    && !["bps", "rate", "%", "currency"]
+                                    && !["bps", "rate", "%", "currency", "inclusive"]
                                         .iter()
                                         .any(|w| name.contains(w))
+                                    && !name.trim().starts_with("total")
                             } else if field == Amount && *word == "value" {
-                                name.trim() == "value"
+                                // "Value", "Value (£)": not "Value date".
+                                name.trim() == "value" || name.starts_with("value (")
                             } else if field == Date && *word == "time" {
                                 // "Time" by itself, or the time of the
                                 // transaction; not a zone or a settlement.
@@ -1393,7 +1439,9 @@ pub fn suggest_as(table: &ImportTable, said: Option<ImportKind>) -> ImportMappin
                                 // An account's type (cash, margin) is not what a
                                 // row is.
                                 has_word(name, word)
-                                    && !["account", "acct"].iter().any(|w| has_word(name, w))
+                                    && !["account", "acct", "activity", "order", "transfer", "transaction"]
+                                        .iter()
+                                        .any(|w| has_word(name, w))
                             } else {
                                 has_word(name, word)
                             }
@@ -1419,8 +1467,15 @@ pub fn suggest_as(table: &ImportTable, said: Option<ImportKind>) -> ImportMappin
             !activity.iter().any(|u| u.column as usize == *column)
                 && data_rows(table, table.header).any(|(_, row)| {
                     row.get(*column).is_some_and(|c| {
-                        c.split_whitespace().count() <= 3
-                            && matches!(reads_as(c), Some(ImportAction::Buy | ImportAction::Sell))
+                        // "Buy", "Market sell", or a sentence that begins
+                        // with the word ("Bought 294 ...").
+                        let first = c.split_whitespace().next().unwrap_or("");
+                        (c.split_whitespace().count() <= 3
+                            && matches!(reads_as(c), Some(ImportAction::Buy | ImportAction::Sell)))
+                            || matches!(
+                                reads_as(first),
+                                Some(ImportAction::Buy | ImportAction::Sell)
+                            )
                     })
                 })
         });
@@ -1463,7 +1518,7 @@ pub fn suggest_as(table: &ImportTable, said: Option<ImportKind>) -> ImportMappin
         .find(|u| u.field == ImportField::Action)
         .and_then(|u| names.get(u.column as usize))
         .is_some_and(|name| {
-            ["type", "transaction"].contains(&name.trim())
+            ["type", "transaction", "activity"].contains(&name.trim())
                 || [
                     "action",
                     "transaction type",
@@ -1475,13 +1530,21 @@ pub fn suggest_as(table: &ImportTable, said: Option<ImportKind>) -> ImportMappin
                 .any(|word| has_word(name, word))
                 || !is(&holdings, ImportField::Value)
         });
+    // A day of settlement is of a trade: what is held has none.
+    let settles = names
+        .iter()
+        .any(|n| has_word(n, "settle date") || has_word(n, "settlement date"));
+    // A balance for each of several coins is no bank's list.
+    let coins = names.iter().any(|n| ["asset", "coin"].contains(&n.trim()));
     let kind = if let Some(said) = said {
         said
-    } else if is(&balance, ImportField::Balance) && !is(&holdings, ImportField::Quantity) {
+    } else if is(&balance, ImportField::Balance) && !is(&holdings, ImportField::Quantity) && !coins
+    {
         ImportKind::Balance
     } else if is(&activity, ImportField::Date)
         && is(&activity, ImportField::Quantity)
         && (said_action
+            || settles
             || ((is(&activity, ImportField::Price) || is(&activity, ImportField::Amount))
                 && !is(&holdings, ImportField::Value)
                 // A day each lot was bought is a list of lots, not of trades.
@@ -2000,6 +2063,28 @@ pub fn extract(table: &ImportTable, mapping: &ImportMapping) -> ImportExtract {
 
 // MARK: Transactions
 
+/// A name without the deal a file writes after it ("Some Fund 1000 @
+/// 4500.00"), so that every trade of a thing goes by one name.
+fn without_deal(name: &str) -> String {
+    let Some((before, after)) = name.rsplit_once('@') else {
+        return name.to_string();
+    };
+    let figures = |t: &str| {
+        !t.trim().is_empty()
+            && t.trim()
+                .chars()
+                .all(|c| c.is_ascii_digit() || c == '.' || c == ',')
+    };
+    let Some((kept, amount)) = before.trim_end().rsplit_once(' ') else {
+        return name.to_string();
+    };
+    if figures(after) && figures(amount) {
+        kept.trim_end().to_string()
+    } else {
+        name.to_string()
+    }
+}
+
 /// A row's day from another column headed as a date, where its own has
 /// none (a dividend with a day of settlement and no day of trade).
 fn other_day(row: &[String], mapping: &ImportMapping) -> Option<i64> {
@@ -2076,6 +2161,20 @@ pub fn trades(table: &ImportTable, mapping: &ImportMapping) -> (Vec<Trade>, Vec<
         .and_then(|c| mapping.headings.get(c))
         .is_some_and(|h| h.contains("proceeds") || h.contains("gross"));
     let lots = mapping.kind == ImportKind::Holdings;
+    // No column says what each row did and no quantity is below nothing:
+    // money out is a purchase and money in a sale.
+    let by_money = !lots
+        && mapping.column(ImportField::Action).is_none()
+        && mapping.column(ImportField::Amount).is_some()
+        && !data_rows(table, mapping.header)
+            .any(|(_, row)| figure(row, ImportField::Quantity).is_some_and(|q| q < 0.0));
+    // A price given in pence ("Unit cost (p)") is a hundredth of that.
+    let pence = [ImportField::Price, ImportField::UnitCost].iter().any(|f| {
+        mapping
+            .column(*f)
+            .and_then(|c| mapping.headings.get(c))
+            .is_some_and(|h| h.contains("(p)") || has_word(h, "pence"))
+    });
     let one = mapping
         .subject
         .as_deref()
@@ -2102,9 +2201,10 @@ pub fn trades(table: &ImportTable, mapping: &ImportMapping) -> (Vec<Trade>, Vec<
             normalize_key(&one.map_or_else(|| cell(row, ImportField::Symbol), str::to_string));
         // The symbol the user gave for it; else its own; else, for a fund with
         // none (a college savings plan's portfolio), its name.
-        let symbol = match mapping.renamed(&symbol, &cell(row, ImportField::Name)) {
+        let name = without_deal(&cell(row, ImportField::Name));
+        let symbol = match mapping.renamed(&symbol, &name) {
             Some(given) => given,
-            None if symbol.is_empty() => Some(normalize_key(&cell(row, ImportField::Name)))
+            None if symbol.is_empty() => Some(normalize_key(&name))
                 .filter(|name| !name.is_empty())
                 .map(|name| format!("{NAMED}{name}"))
                 .unwrap_or_default(),
@@ -2162,6 +2262,16 @@ pub fn trades(table: &ImportTable, mapping: &ImportMapping) -> (Vec<Trade>, Vec<
             skip("no symbol");
             continue;
         }
+        if by_money {
+            match figure(row, ImportField::Amount) {
+                Some(money) if money > 0.0 => quantity = -quantity.abs(),
+                Some(money) if money < 0.0 => quantity = quantity.abs(),
+                _ => {
+                    skip("no money on the row");
+                    continue;
+                }
+            }
+        }
         if !lots && sold {
             quantity = -quantity.abs();
         } else if !lots && bought {
@@ -2178,6 +2288,8 @@ pub fn trades(table: &ImportTable, mapping: &ImportMapping) -> (Vec<Trade>, Vec<
                 quantity = -quantity.abs();
             } else if said == Some(ImportAction::MovedIn) || (said.is_none() && word("in")) {
                 quantity = quantity.abs();
+            } else if said.is_none() && (word("send") || word("sent")) {
+                quantity = -quantity.abs();
             } else if split && word("close") {
                 // A split written as the old shares closed and the new opened.
                 quantity = -quantity.abs();
@@ -2200,6 +2312,7 @@ pub fn trades(table: &ImportTable, mapping: &ImportMapping) -> (Vec<Trade>, Vec<
         } else {
             figure(row, ImportField::Price).or(figure(row, ImportField::UnitCost))
         };
+        let price = price.map(|p| if pence { p / 100.0 } else { p });
         let fees = figure(row, ImportField::Fees).map_or(0.0, f64::abs);
         let money = figure(row, ImportField::Amount).map(f64::abs);
         // No price on the row: what the money comes to for one.
@@ -2230,7 +2343,7 @@ pub fn trades(table: &ImportTable, mapping: &ImportMapping) -> (Vec<Trade>, Vec<
         out.push(Trade {
             line,
             symbol,
-            name: cell(row, ImportField::Name),
+            name,
             date: day,
             quantity,
             amount: if moved {

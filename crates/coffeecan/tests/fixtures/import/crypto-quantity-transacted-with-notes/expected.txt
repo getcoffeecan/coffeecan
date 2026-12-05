@@ -1,0 +1,27 @@
+transactions, table 1: Activity, headings on line 1, 6 rows under them
+  Action = transaction type
+  Amount = total (inclusive of fees and/or spread)
+  Currency = price currency
+  Date = timestamp
+  Fees = fees and/or spread
+  Price = price at transaction
+  Quantity = quantity transacted
+  Symbol = asset
+  day first: not known; decimal comma: not said; statement date: -; subject: -
+  word "Buy" on 2 rows: Buy
+  word "Staking Income" on 1 row: Buy
+  word "Send" on 1 row: MovedIn
+  word "Convert" on 1 row: ASKED ABOUT
+  word "Sell" on 1 row: Sell
+
+what it comes to:
+  note: BTC: 1 lot from the transactions, 0.008 in all. Check that against what you hold.
+  note: ETH: 2 lots from the transactions, 0.4005 in all. Check that against what you hold.
+  note: 1 of the transactions' rows was no purchase or sale and was left out.
+  BTC | BTC | quantity 0.008 | cost 649.6 | bought 2026-01-10 | price 85000 | value - | - | as Market | EUR
+  ETH | ETH | quantity 0.4 | cost 1136 | bought 2026-01-20 | price 3000 | value - | - | as Market | EUR
+  ETH | ETH | quantity 0.0005 | cost 1.5 | bought 2026-05-17 | price 3000 | value - | - | as Market | EUR
+
+changes offered to an empty account:
+  Add BTC | - -> 0.008 | ticked
+  Add ETH | - -> 0.4005 | ticked

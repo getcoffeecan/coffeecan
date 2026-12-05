@@ -1,0 +1,24 @@
+Sam's General investment,,,,,
+,,,,,
+Cash Transactions,,,,,
+,,,,,
+Date,Details,Amount,Balance,,
+08/03/2026,Deposit for investment purchases,15000,15000,,
+09/03/2026,"Bought 1,550 Foo ETF Distributing (FOO)",-14982.06,17.94,,
+01/04/2026,Cash Account Interest,0.41,18.35,,
+09/04/2026,DIV: FOO.XLON.GB @ GBP 0.4106,225.83,244.18,,
+25/05/2026,Deposit for Investment Purchases,30000,30244.18,,
+28/05/2026,Bought 294 Bar ETF - Accumulating (BAR),-29947.28,296.90,,
+17/07/2026,Sold 1 Bar ETF - Accumulating (BAR),104.06,400.96,,
+Balance,400.96,,,,
+,,,,,
+,,,,,
+,,,,,
+Investment Transactions,,,,,
+,,,,,
+Date,InvestmentName,TransactionDetails,Quantity,Price,Cost
+10/03/2026,Foo ETF Distributing (FOO),"Bought 1,550 Foo ETF Distributing (FOO)",1550,9.665845,14982.06
+29/05/2026,Bar ETF - Accumulating (BAR),Bought 294 Bar ETF - Accumulating (BAR),294,101.8614965,29947.28
+15/07/2026,Bar ETF - Accumulating (BAR),Sold 1 Bar ETF - Accumulating (BAR),1,104.06,104.06
+03/10/2026,Emerging Index Fund - Accumulation,Bought 6.7700 Emerging Index Fund - Accumulation,6.7700,147.72,1000.0644
+Cost,45825.34,,,,

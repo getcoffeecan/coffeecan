@@ -1,0 +1,6 @@
+transaction_date,settlement_date,account_id,account_type,activity_type,activity_sub_type,direction,symbol,name,currency,quantity,unit_price,commission,net_cash_amount
+2026-01-05,2026-01-07,AB1234567CAD,TFSA,Trade,BUY,LONG,XEQ,Core Equity ETF,CAD,10.0,40.00,0.00,-400.00
+2026-01-20,2026-01-20,AB1234567CAD,TFSA,Dividend,,,XEQ,Core Equity ETF,CAD,,,0.00,1.20
+2026-02-10,2026-02-12,AB1234567CAD,TFSA,Trade,SELL,LONG,XEQ,Core Equity ETF,CAD,4.0,42.50,0.00,170.00
+2026-02-15,2026-02-15,AB1234567CAD,TFSA,MoneyMovement,EFT,,,,CAD,,,0.00,500.00
+2026-03-01,2026-03-01,AB1234567CAD,TFSA,Interest,,,,,CAD,,,0.00,0.35

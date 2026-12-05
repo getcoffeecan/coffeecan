@@ -1,0 +1,23 @@
+transactions, table 1: Activity, headings on line 1, 5 rows under them
+  Action = activity_type
+  Amount = net_cash_amount
+  Currency = currency
+  Date = transaction_date
+  Fees = commission
+  Name = name
+  Price = unit_price
+  Quantity = quantity
+  Symbol = symbol
+  day first: not known; decimal comma: not said; statement date: -; subject: -
+
+what it comes to:
+  note: XEQ: 1 lot from the transactions, 6 in all. Check that against what you hold.
+  note: 3 of the transactions' rows were no purchase or sale and were left out.
+  XEQ | Core Equity ETF | quantity 6 | cost 240 | bought 2026-01-05 | price 42.5 | value - | - | as Market | CAD
+
+payments: 2, 1.55 in all
+  2026-03-01 | (cash) | Interest | 0.35
+  2026-01-20 | XEQ | Dividend | 1.2
+
+changes offered to an empty account:
+  Add XEQ · Core Equity ETF | - -> 6 | ticked

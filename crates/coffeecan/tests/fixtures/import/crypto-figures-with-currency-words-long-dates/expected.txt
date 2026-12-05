@@ -1,0 +1,21 @@
+transactions, table 1: Activity, headings on line 1, 5 rows under them
+  Action = type
+  Amount = value
+  Date = date
+  Fees = fees
+  Price = price
+  Quantity = quantity
+  Symbol = symbol
+  day first: not known; decimal comma: not said; statement date: -; subject: -
+  word "Buy" on 2 rows: Buy
+  word "Send" on 1 row: MovedIn
+  word "Receive" on 1 row: MovedIn
+  word "Sell" on 1 row: Sell
+
+what it comes to:
+  note: BTC: 2 lots from the transactions, 0.000561 in all. Check that against what you hold.
+  BTC | BTC | quantity 0.00054995 | cost 49.0353 | bought 2026-05-05 | price 137211.36 | value - | - | as Market
+  BTC | BTC | quantity 0.00001082 | cost 1 | bought 2026-06-01 | price 137211.36 | value - | - | as Market
+
+changes offered to an empty account:
+  Add BTC | - -> 0.00056077 | ticked

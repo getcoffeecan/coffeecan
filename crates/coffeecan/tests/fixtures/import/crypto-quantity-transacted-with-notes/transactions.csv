@@ -1,0 +1,7 @@
+ID,Timestamp,Transaction Type,Asset,Quantity Transacted,Price Currency,Price at Transaction,Subtotal,Total (inclusive of fees and/or spread),Fees and/or Spread,Notes
+aaaa0006,2026-05-17 16:57:02 UTC,Staking Income,ETH,0.0005,EUR,€3000.00,€1.50,€1.50,€0.00,
+aaaa0005,2026-04-07 19:26:56 UTC,Send,ETH,-0.1,EUR,€3300.00,-€330.00,-€330.00,€0.00,Sent 0.1 ETH
+aaaa0004,2026-03-05 06:33:40 UTC,Convert,BTC,0.001,EUR,€90000.00,€90.00,€91.50,,Converted 0.001 BTC to 40 XRP
+aaaa0003,2026-02-11 10:00:00 UTC,Sell,BTC,0.002,EUR,€85000.00,€170.00,€167.50,€2.50,Sold 0.002 BTC for 167.50 EUR
+aaaa0002,2026-01-20 09:30:00 UTC,Buy,ETH,0.5,EUR,€2800.00,€1400.00,€1420.00,€20.00,Bought 0.5 ETH for 1420 EUR
+aaaa0001,2026-01-10 09:00:00 UTC,Buy,BTC,0.01,EUR,€80000.00,€800.00,€812.00,€12.00,Bought 0.01 BTC for 812 EUR

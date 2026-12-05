@@ -1,7 +1,6 @@
 transactions, table 1: Activity, headings on line 1, 6 rows under them
   Action = transaction type
   Amount = transaction amount
-  AssetType = transfer type
   Currency = transaction currency
   Date = transaction time (cet)
   Name = asset name
