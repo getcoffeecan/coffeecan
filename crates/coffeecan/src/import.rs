@@ -823,7 +823,7 @@ pub fn actions(table: &ImportTable, mapping: &ImportMapping) -> Vec<ActionFound>
             }
         }
     }
-    out.sort_by(|a, b| b.rows.cmp(&a.rows));
+    out.sort_by_key(|found| std::cmp::Reverse(found.rows));
     out
 }
 
@@ -5019,14 +5019,7 @@ Financial Instrument Information,Data,Stocks,ABCl,SOME LONDON COMPANY,2,GB000,AB
 
     #[test]
     fn transactions_that_do_not_reach_back_far_enough_leave_the_rest_as_one_lot() {
-        // A broker's transactions with a word for what each row did; newest first; a dividend among them.
-        let text = "Date,Action,Symbol,Description,Quantity,Price,Fees & Comm,Amount\n\
-11/20/2026,Qualified Dividend,VTI,VANGUARD TOTAL STOCK MARKET ETF,,,,$12.40\n\
-10/15/2026,Sell,VTI,VANGUARD TOTAL STOCK MARKET ETF,10,$310.00,$0.05,\"$3,099.95\"\n\
-06/01/2026,Buy,VTI,VANGUARD TOTAL STOCK MARKET ETF,30,$290.00,,\"-$8,700.00\"\n\
-03/02/2026,Reinvest Shares,VTI,VANGUARD TOTAL STOCK MARKET ETF,0.5,$280.00,,-$140.00\n";
-        let table = read(text.as_bytes());
-        let mapping = suggest(&table);
+        let (table, mapping) = vti_transactions();
         assert_eq!(mapping.kind, ImportKind::Activity);
         let (found, skipped) = trades(&table, &mapping);
         assert_eq!(found.len(), 3);
@@ -5128,6 +5121,21 @@ Financial Instrument Information,Data,Stocks,ABCl,SOME LONDON COMPANY,2,GB000,AB
             (Some(300.0), Some("GBP"))
         );
 
+        // With no positions at all, what the transactions leave is offered, to be checked.
+        let got = extract(&table, &mapping);
+        assert!(got.partial);
+        assert_eq!(got.positions.len(), 1);
+        assert!((got.positions[0].quantity.unwrap() - 20.5).abs() < 1e-9);
+        assert!(
+            got.notes[0].contains("Check that against what you hold"),
+            "{:?}",
+            got.notes
+        );
+    }
+
+    #[test]
+    fn transactions_alone_are_fitted_to_what_the_app_holds() {
+        let (table, mapping) = vti_transactions();
         // Transactions alone, into an account that has the holding as one lot without a day: the
         // app's holding is what is held, and it gains the lot the transactions know of.
         let app = view(serde_json::json!([
@@ -5179,7 +5187,10 @@ Financial Instrument Information,Data,Stocks,ABCl,SOME LONDON COMPANY,2,GB000,AB
         // Into an account that has nothing, what the transactions leave is offered as new.
         let fresh = merge(&app, "Another", None, &one, &[]);
         assert!((fresh.positions[0].quantity.unwrap() - 20.5).abs() < 1e-9);
+    }
 
+    #[test]
+    fn shares_moved_without_money_come_and_go_by_the_sign_of_their_quantity() {
         // Shares transferred out are no longer held; shares journaled in are, with no day or cost.
         let moves = read(
             "Date,Action,Symbol,Description,Quantity,Price,Fees & Comm,Amount\n\
@@ -5205,7 +5216,10 @@ Financial Instrument Information,Data,Stocks,ABCl,SOME LONDON COMPANY,2,GB000,AB
             ),
             (None, 12.0, None)
         );
+    }
 
+    #[test]
+    fn dividends_and_interest_become_payments_and_are_not_added_twice() {
         // Dividends and interest in the transactions become payments of the holdings the app has.
         let paying = read(
             "Date,Action,Symbol,Description,Quantity,Price,Fees & Comm,Amount\n\
@@ -5278,7 +5292,10 @@ Financial Instrument Information,Data,Stocks,ABCl,SOME LONDON COMPANY,2,GB000,AB
         let mut after = holds.clone();
         after.holdings[0].distributions = vti.payments.clone();
         assert!(income(&after, "Schwab", &read_in).holdings.is_empty());
+    }
 
+    #[test]
+    fn a_journal_entry_and_its_reverse_change_nothing_and_a_new_name_keeps_the_lots() {
         // A journal entry out and in again changes nothing: the lot keeps its day and cost. A change
         // of name carries the lot over to the new symbol.
         let journal = read(
@@ -5310,7 +5327,10 @@ Financial Instrument Information,Data,Stocks,ABCl,SOME LONDON COMPANY,2,GB000,AB
                 cost: Some(400.0)
             }]
         );
+    }
 
+    #[test]
+    fn a_savings_plan_download_has_two_tables_and_a_fund_with_no_symbol() {
         // A college savings plan's download: what is held, an empty line, then the transactions,
         // with a name and no symbol anywhere. The fund goes by its name and gains its lots.
         let plan = "Fund Account Number,Fund Name,Price,Shares,Total Value\n\
@@ -5373,7 +5393,10 @@ Account Number,Trade Date,Process Date,Transaction Type,Transaction Description,
                 ),
             ]
         );
+    }
 
+    #[test]
+    fn which_figure_of_a_date_is_the_month_is_told_by_dates_alone() {
         // Which of a date's figures is the month is told by dates alone: a price of 18.00 or a
         // quantity of 25.5 says nothing (they once made 1/2/2025 the first of February).
         assert_eq!(day_first(&["1/2/2025", "18.00", "25.5", "150.5000"]), None);
@@ -5396,7 +5419,10 @@ Account Number,Trade Date,Process Date,Transaction Type,Transaction Description,
             date("1/2/2025", Some(false)).map(dates::iso).as_deref(),
             Some("2025-01-02")
         );
+    }
 
+    #[test]
+    fn an_exchange_of_one_fund_for_another_carries_the_lots_over() {
         // One fund exchanged for another (a savings plan's portfolio changed): what was bought of
         // the old is held as the new, with its days and costs, at the rate of the exchange. The
         // quantities carry no sign; the words Out and In say which way.
@@ -5428,7 +5454,11 @@ Account Number,Trade Date,Process Date,Transaction Type,Transaction Description,
                 ("2025-12-15".to_string(), 10.0, 210.0),
             ]
         );
+    }
 
+    #[test]
+    fn a_file_given_as_transactions_is_read_as_transactions() {
+        let (table, _) = vti_transactions();
         // A file given as transactions is read as transactions, whatever its headings.
         assert_eq!(
             suggest_as(&table, Some(ImportKind::Activity)).kind,
@@ -5439,17 +5469,18 @@ Account Number,Trade Date,Process Date,Transaction Type,Transaction Description,
                 .as_bytes(),
         );
         assert_eq!(suggest(&valued).kind, ImportKind::Activity);
+    }
 
-        // With no positions at all, what the transactions leave is offered, to be checked.
-        let got = extract(&table, &mapping);
-        assert!(got.partial);
-        assert_eq!(got.positions.len(), 1);
-        assert!((got.positions[0].quantity.unwrap() - 20.5).abs() < 1e-9);
-        assert!(
-            got.notes[0].contains("Check that against what you hold"),
-            "{:?}",
-            got.notes
-        );
+    /// A broker's transactions with a word for what each row did; newest first; a dividend among them.
+    fn vti_transactions() -> (ImportTable, ImportMapping) {
+        let text = "Date,Action,Symbol,Description,Quantity,Price,Fees & Comm,Amount\n\
+11/20/2026,Qualified Dividend,VTI,VANGUARD TOTAL STOCK MARKET ETF,,,,$12.40\n\
+10/15/2026,Sell,VTI,VANGUARD TOTAL STOCK MARKET ETF,10,$310.00,$0.05,\"$3,099.95\"\n\
+06/01/2026,Buy,VTI,VANGUARD TOTAL STOCK MARKET ETF,30,$290.00,,\"-$8,700.00\"\n\
+03/02/2026,Reinvest Shares,VTI,VANGUARD TOTAL STOCK MARKET ETF,0.5,$280.00,,-$140.00\n";
+        let table = read(text.as_bytes());
+        let mapping = suggest(&table);
+        (table, mapping)
     }
 
     /// Transactions with a word the app does not know, a fund with no symbol, and nothing said
