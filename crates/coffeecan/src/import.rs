@@ -2497,7 +2497,7 @@ pub struct ImportActivity {
 
 /// Puts tables of transactions that have the same headings together as one
 /// (a year's download each, given together), its rows in the order of their
-/// days, oldest first, so that what is shown is all that was found. A row
+/// days, the most recent first, so that what is shown is all that was found. A row
 /// that an earlier table already had, cell for cell, is left out: downloads
 /// whose periods overlap would count a purchase twice. Tables with headings
 /// of their own stay as they are.
@@ -2560,10 +2560,11 @@ pub fn stitch(activity: &[ImportActivity]) -> Vec<ImportActivity> {
         let order = one.mapping.day_first.or(one.table.day_first);
         let day = |row: &Vec<String>| row.get(column).and_then(|c| date(c, order));
         let top = one.table.rows.remove(0);
-        // By day, what has none last; rows of a day stay in the order given.
+        // By day, the most recent first (Isaac, 2026-12-05), what has none
+        // last; rows of a day stay in the order given.
         one.table
             .rows
-            .sort_by_key(|row| day(row).map_or((1, 0), |d| (0, d)));
+            .sort_by_key(|row| day(row).map_or((1, 0), |d| (0, -d)));
         one.table.rows.insert(0, top);
         one.table.columns = one.table.rows.iter().map(Vec::len).max().unwrap_or(0) as u32;
     }
@@ -5735,8 +5736,8 @@ Account Number,Trade Date,Process Date,Transaction Type,Transaction Description,
             .skip(1)
             .map(|r| r[0].as_str())
             .collect();
-        // Oldest first, and the row both downloads had is there once.
-        assert_eq!(days, vec!["03/14/2024", "09/15/2025", "12/15/2025"]);
+        // The most recent first, and the row both downloads had is there once.
+        assert_eq!(days, vec!["12/15/2025", "09/15/2025", "03/14/2024"]);
         assert_eq!(got[0].mapping.header, Some(0));
         assert_eq!(got[0].table.rows[0][0], "Trade Date");
         assert_eq!(got[1].table.rows.len(), other.table.rows.len());
