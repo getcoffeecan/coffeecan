@@ -123,6 +123,9 @@ struct ImportView: View {
     /// How much of a holding the user says is held, where only transactions say (by its symbol or name), and what
     /// is being typed for it.
     @State private var heldNow: [String: Double] = [:]
+    /// How much of each thing a file given as transactions says is held, and at what price, in a table of its own:
+    /// a suggestion for "Held now", by symbol or name in capitals.
+    @State private var hints: [String: (quantity: Double, price: Double?)] = [:]
     @State private var heldText: [String: String] = [:]
     /// Whether the dividends and interest in the transactions are recorded too, and what was: payments, the
     /// holdings they went to, and those with nowhere to go.
@@ -314,11 +317,23 @@ struct ImportView: View {
                 if own.subject == nil, !own.columns.contains(where: { $0.field == .symbol }) { own.subject = symbol(in: url) }
                 activity.append(ImportActivity(table: held, mapping: own))
                 if !activityNames.contains(name) { activityNames.append(name) }
-            } else if asTransactions, file.activity.isEmpty {
-                // Given as transactions, so read as transactions, whatever its headings look like (Isaac,
-                // 2026-12-05: one was taken for positions). The columns screen is where it is put right.
-                activity.append(ImportActivity(table: held, mapping: importSuggestAs(table: held, kind: .activity)))
-                if !activityNames.contains(name) { activityNames.append(name) }
+            } else if asTransactions {
+                // Given as transactions (Isaac, 2026-12-05): only its transactions are taken. A table of what is
+                // held in the same file is never the positions, which would stand in front of the transactions on
+                // the columns screen: it only suggests how much is held, for the user to put right. A file with
+                // one table whose headings are not known is read as transactions where it has a date to go by.
+                let forced = importSuggestAs(table: held, kind: .activity)
+                if file.activity.isEmpty, forced.columns.contains(where: { $0.field == .date }),
+                   forced.columns.contains(where: { $0.field == .quantity }) {
+                    activity.append(ImportActivity(table: held, mapping: forced))
+                    if !activityNames.contains(name) { activityNames.append(name) }
+                } else if read.kind == .holdings {
+                    for row in importExtract(table: held, mapping: read).positions {
+                        guard let quantity = row.quantity else { continue }
+                        hints[Self.key(row).uppercased()] = (quantity, row.price)
+                    }
+                    if file.activity.isEmpty { problem = "\(name) has no transactions in it." }
+                }
             } else if positionsTable == nil {
                 positionsTable = held
                 positionsName = name
@@ -392,7 +407,10 @@ struct ImportView: View {
     /// The columns for this file and account: as kept before, or else as the headings suggest.
     private func settle() {
         guard let table else { return }
-        if let kept = importSetupFor(kept: view.importSetups, account: accountName, table: table) {
+        // A setup kept for these headings, unless it is of the other kind of file: positions are never read by a
+        // setup for transactions (one kept by mistake asked a positions table for its date).
+        if let kept = importSetupFor(kept: view.importSetups, account: accountName, table: table),
+           (kept.kind == .activity) == (positionsTable == nil && !activity.isEmpty) {
             mapping = kept
             remembered = true
         } else {
@@ -746,6 +764,16 @@ struct ImportView: View {
                                        price: nil, value: found.balance, currency: mapping?.currency, assetType: "Cash, \(bankKind)", note: "")]
             // A bank's list is of the day of its last row.
             if let day = found.balanceDate { statement = day }
+        }
+        // Transactions alone: where the file said in a table of its own how much is held, that is the start for
+        // "Held now", and its price the holding's.
+        if positionsTable == nil, mapping?.kind == .activity {
+            for index in found.positions.indices {
+                let key = Self.key(found.positions[index])
+                guard let hint = hints[key.uppercased()] else { continue }
+                if heldNow[key] == nil { heldNow[key] = hint.quantity }
+                if let price = hint.price { found.positions[index].price = price }
+            }
         }
         base = found
         stage = .review
@@ -1470,6 +1498,8 @@ struct ImportView: View {
                             .frame(width: 130)
                         if let typed = heldText[key], Double(typed.replacingOccurrences(of: ",", with: "")) != sum {
                             Button("Use") { sayHeld(key) }.buttonStyle(QuietButtonStyle(tint: Ink.text))
+                        } else if let hint = hints[key.uppercased()], hint.quantity == sum {
+                            Text("as the file says").font(.ui(size: 12)).foregroundStyle(Ink.faint)
                         }
                     }
                 }
@@ -1960,6 +1990,7 @@ struct ImportView: View {
         assetTypes = [:]
         taken = 0
         aliasText = [:]
+        hints = [:]
         heldNow = [:]
         heldText = [:]
         withIncome = true
@@ -2008,9 +2039,16 @@ struct ImportView: View {
             taken = 4
             stage = .done
         }
-        guard let path = environment["COFFEECAN_IMPORT_FILE"] else { return }
-        // Several paths, with colons between them, are several files given together.
-        load(path.split(separator: ":").map { URL(fileURLWithPath: String($0)) })
+        // COFFEECAN_IMPORT_TX=paths gives files in the Transactions box; COFFEECAN_IMPORT_FILE in the Positions box.
+        if let given = environment["COFFEECAN_IMPORT_TX"] {
+            give(given.split(separator: ":").map { URL(fileURLWithPath: String($0)) }, asTransactions: true)
+        }
+        if let path = environment["COFFEECAN_IMPORT_FILE"] {
+            // Several paths, with colons between them, are several files given together.
+            load(path.split(separator: ":").map { URL(fileURLWithPath: String($0)) })
+        } else if environment["COFFEECAN_IMPORT_TX"] == nil {
+            return
+        }
         guard let table, let mapping else { return }
         column = 0
         switch environment["COFFEECAN_IMPORT_STAGE"] {
