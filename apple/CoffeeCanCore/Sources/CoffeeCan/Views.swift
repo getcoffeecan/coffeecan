@@ -1291,11 +1291,105 @@ struct SettingsView: View {
     @State private var deleting = false
     @State private var deleteProblem: String?
 
+    /// The groups the page is in (Isaac, 2026-12-06: thirteen sections on one scroll were "very unruly"; "it might
+    /// need own side bar and grouping"). What belongs to the open profile stands apart from what belongs to the app.
+    enum Group: String, CaseIterable {
+        case profiles = "Profiles", thisProfile = "This profile", data = "Import and export"
+        case display = "Display and privacy", assistant = "AI assistant", account = "Account", help = "Help"
+    }
+    /// The group shown. On a phone none to begin with: the page is then the list of groups.
+    @State private var group: Group? = Device.phone ? nil
+        : Group.allCases.first { $0.rawValue.caseInsensitiveCompare(ProcessInfo.processInfo.environment["COFFEECAN_SETTINGS"] ?? "") == .orderedSame } ?? .profiles
+
+    /// The groups there is something in, here and now.
+    private var groups: [Group] {
+        Group.allCases.filter { group in
+            switch group {
+            case .thisProfile: !model.sample && model.spreadsheet != nil
+            case .assistant:
+                #if os(macOS)
+                !model.sample
+                #else
+                false
+                #endif
+            case .data:
+                #if os(macOS)
+                true
+                #else
+                model.view != nil
+                #endif
+            default: true
+            }
+        }
+    }
+
+    private func shows(_ wanted: Group) -> Bool { group == wanted }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 34) {
-            Eyebrow("Settings")
-            // In the order of what is changed most often (Isaac, 2026-12-05): the spreadsheets and what is in them
-            // first, how the app looks and behaves next, the account and help last.
+            if Device.phone {
+                if let group {
+                    // A group's page, with the way back to the list.
+                    Button { self.group = nil } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "chevron.left").font(.system(size: 12, weight: .semibold))
+                            Text("Settings").font(.ui(size: 14, weight: .medium))
+                        }
+                        .foregroundStyle(Ink.muted).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    Text(group.rawValue).font(.ui(size: 24, weight: .semibold)).tracking(-0.4).foregroundStyle(Ink.text)
+                        .padding(.top, -16)
+                    sections
+                } else {
+                    Eyebrow("Settings")
+                    VStack(alignment: .leading, spacing: 0) {
+                        Hairline()
+                        ForEach(groups, id: \.self) { entry in
+                            Button { group = entry } label: {
+                                HStack {
+                                    Text(entry.rawValue).font(.ui(size: 16, weight: .medium)).foregroundStyle(Ink.text)
+                                    Spacer()
+                                    Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.faint)
+                                }
+                                .padding(.vertical, 16).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            Hairline()
+                        }
+                    }
+                }
+            } else {
+                Eyebrow("Settings")
+                HStack(alignment: .top, spacing: 44) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(groups, id: \.self) { entry in
+                            let selected = group == entry
+                            Button { group = entry } label: {
+                                Text(entry.rawValue).font(.ui(size: 14, weight: selected ? .medium : .regular))
+                                    .foregroundStyle(selected ? Ink.text : Ink.muted)
+                                    .padding(.horizontal, 12).padding(.vertical, 8)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(RoundedRectangle(cornerRadius: 8).fill(selected ? Ink.surface : .clear))
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .frame(width: 190).padding(.leading, -12)
+                    sections.frame(maxWidth: 640, alignment: .leading)
+                }
+            }
+        }
+        .frame(maxWidth: Device.phone ? 640 : 900, alignment: .leading)
+        .onChange(of: model.sample) { _, _ in if let group, !groups.contains(group) { self.group = Device.phone ? nil : .profiles } }
+    }
+
+    /// The parts of the group shown. They stand in the file in the order of what is changed most often (Isaac,
+    /// 2026-12-05); each is shown only in its group.
+    @ViewBuilder private var sections: some View {
+        VStack(alignment: .leading, spacing: 34) {
+            if shows(.profiles) {
             if model.sample {
                 part("Sample data") {
                     Text("This is a made-up portfolio that comes with the app, so that you can look around before signing in. Nothing in it can be changed, and nothing is sent anywhere.")
@@ -1356,6 +1450,8 @@ struct SettingsView: View {
                 }
             }
             }
+            }
+            if shows(.thisProfile) {
             if !model.sample, model.spreadsheet != nil {
                 part("Sharing") { SharingSettings(profile: model.spreadsheet.map { $0.name.isEmpty ? "this profile" : $0.name } ?? "this profile") }
             }
@@ -1367,6 +1463,8 @@ struct SettingsView: View {
                         .buttonStyle(QuietButtonStyle(tint: Ink.text)).padding(.leading, -10)
                 }
             }
+            }
+            if shows(.data) {
             #if os(macOS)
             if !model.viewOnly {
                 part("Import") {
@@ -1381,6 +1479,8 @@ struct SettingsView: View {
             if let whole = model.view {
                 part("Export") { ExportSettings(view: whole, profile: model.spreadsheet?.name ?? "Coffee Can") }
             }
+            }
+            if shows(.display) {
             part("Display") {
                 VStack(alignment: .leading, spacing: 8) {
                     label("Appearance")
@@ -1443,9 +1543,11 @@ struct SettingsView: View {
                         .font(.ui(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                 }
             }
+            }
             #if os(macOS)
-            if !model.sample { part("Connect an AI assistant") { AssistantSettings() } }
+            if shows(.assistant), !model.sample { part("Connect an AI assistant") { AssistantSettings() } }
             #endif
+            if shows(.account) {
             if license.state != .unlocked, license.state != .loading {
                 part("Purchase") {
                     Text(license.readOnly
@@ -1480,7 +1582,8 @@ struct SettingsView: View {
                 }
             }
             }
-            if !model.sample, !model.viewOnly, let sheet = model.spreadsheet {
+            }
+            if shows(.thisProfile), !model.sample, !model.viewOnly, let sheet = model.spreadsheet {
                 // Deleting a profile for good (Isaac, 2026-12-06): its name typed first, so that it is meant.
                 let name = sheet.name.isEmpty ? "Untitled" : sheet.name
                 part("Danger zone") {
@@ -1510,6 +1613,7 @@ struct SettingsView: View {
                     }
                 }
             }
+            if shows(.help) {
             part("Help") {
                 Text("Found something wrong, or missing something? The support page says where to report a bug, ask for a feature or write to us. It opens in your browser; nothing from your spreadsheet is sent.")
                     .font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
@@ -1521,8 +1625,8 @@ struct SettingsView: View {
                 }
                 .padding(.leading, -10)
             }
+            }
         }
-        .frame(maxWidth: 640, alignment: .leading)
     }
 
     private func label(_ text: String) -> some View {
