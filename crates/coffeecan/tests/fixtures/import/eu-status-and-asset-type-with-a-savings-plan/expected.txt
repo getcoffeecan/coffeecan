@@ -1,0 +1,26 @@
+transactions, table 1: Activity, headings on line 1, 6 rows under them
+  Action = type
+  Amount = amount
+  Currency = currency
+  Date = date
+  Fees = fee
+  Name = description
+  Price = price
+  Quantity = shares
+  Symbol = isin
+  day first: not known; decimal comma: true; statement date: -; subject: -
+  word "Buy" on 2 rows: Buy
+  word "Sell" on 1 row: Sell
+  word "Savings plan" on 1 row: Buy
+
+what it comes to:
+  note: IE0000000001: 2 lots from the transactions, 11.2603 in all. Check that against what you hold.
+  note: 3 of the transactions' rows were no purchase or sale and were left out.
+  IE0000000001 | World Index ETF | quantity 10 | cost 793.5 | bought 2026-06-01 | price 81 | value - | - | as Market | EUR
+  IE0000000001 | World Index ETF | quantity 1.2603 | cost 100 | bought 2026-07-01 | price 81 | value - | - | as Market | EUR
+
+payments: 1, 4.1 in all
+  2026-10-02 | IE0000000001 | Dividend | 4.1
+
+changes offered to an empty account:
+  Add IE0000000001 · World Index ETF | - -> 11.2603 | ticked

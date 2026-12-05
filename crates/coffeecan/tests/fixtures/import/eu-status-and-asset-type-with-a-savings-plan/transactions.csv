@@ -1,0 +1,7 @@
+date;time;status;reference;description;assetType;type;isin;shares;price;amount;fee;tax;currency
+2026-10-02;01:00:00;Executed;"WWEK 0000000006";"World Index ETF";Security;Distribution;IE0000000001;;;4,10;0,00;0,00;EUR
+2026-09-14;15:31:00;Executed;"SCALsin0000000005";"World Index ETF";Security;Sell;IE0000000001;-2;81,00;162,00;0,99;0,00;EUR
+2026-08-04;09:10:00;Cancelled;"SCALsin0000000004";"World Index ETF";Security;Buy;IE0000000001;5;80,00;-400,00;0,00;0,00;EUR
+2026-07-01;09:04:11;Executed;"SCALsin0000000003";"World Index ETF";Security;Savings plan;IE0000000001;1,2603;79,35;-100,00;0,00;0,00;EUR
+2026-06-01;09:04:11;Executed;"SCALsin0000000002";"World Index ETF";Security;Buy;IE0000000001;12;79,35;-952,20;0,99;0,00;EUR
+2026-05-28;11:00:00;Executed;"0000000001";"Deposit";Cash;Deposit;;;;1.500,00;0,00;0,00;EUR

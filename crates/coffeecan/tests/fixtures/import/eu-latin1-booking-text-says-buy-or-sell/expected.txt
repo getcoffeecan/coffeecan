@@ -1,0 +1,20 @@
+transactions, table 1: Activity, headings on line 1, 3 rows under them
+  Action = buchungsinformationen
+  Date = buchtag
+  Name = bezeichnung
+  Price = kurs
+  Quantity = nominal
+  Symbol = isin
+  day first: true; decimal comma: not said; statement date: -; subject: -
+  word "ORDER Kauf" on 2 rows: Buy
+  word "ORDER Verkauf" on 1 row: Sell
+
+what it comes to:
+  note: DE0000000002: 1 lot from the transactions, 10 in all. Check that against what you hold.
+  note: IE0000000001: 1 lot from the transactions, 10 in all. Check that against what you hold.
+  DE0000000002 | MÜNCHNER BEISPIEL AG | quantity 10 | cost 445 | bought 2026-07-01 | price 44.5 | value - | - | as Market
+  IE0000000001 | WELT INDEX ETF | quantity 10 | cost 793.5 | bought 2026-06-01 | price 81 | value - | - | as Market
+
+changes offered to an empty account:
+  Add DE0000000002 · MÜNCHNER BEISPIEL AG | - -> 10 | ticked
+  Add IE0000000001 · WELT INDEX ETF | - -> 10 | ticked

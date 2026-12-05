@@ -41,7 +41,16 @@ pub fn decode(bytes: &[u8]) -> String {
         [0xFE, 0xFF, rest @ ..] => utf16(false, rest),
         // No mark, and every other byte nothing: UTF-16 all the same.
         _ if bytes.len() >= 4 && bytes[1] == 0 && bytes[3] == 0 => utf16(true, bytes),
-        _ => String::from_utf8_lossy(bytes).into_owned(),
+        _ => match std::str::from_utf8(bytes) {
+            Ok(text) => text.to_string(),
+            // Not UTF-8: the one-byte letters many banks in Europe still
+            // write their files in (Latin-1, with the euro sign Windows
+            // puts at 0x80).
+            Err(_) => bytes
+                .iter()
+                .map(|b| if *b == 0x80 { '€' } else { *b as char })
+                .collect(),
+        },
     }
 }
 
@@ -729,6 +738,7 @@ impl ImportField {
                 "code",
                 "identifier",
                 "asset id",
+                "wkn",
                 "asset",
                 "coin",
                 "pair",
@@ -995,7 +1005,7 @@ fn reads_as(action: &str) -> Option<ImportAction> {
         "verkoop",
         "verkauf",
         "vendita",
-    ]) || word(&["vente", "venta", "venda", "vende", "salj"])
+    ]) || word(&["vente", "venta", "venda", "vende", "salj", "salt"])
     {
         Some(ImportAction::Sell)
     } else if says(&[
@@ -1008,11 +1018,13 @@ fn reads_as(action: &str) -> Option<ImportAction> {
         "open position",
         "aankoop",
         "acquisto",
+        "savings plan",
+        "sparplan",
         // Coins received for holding or lending others: got on that day.
         "staking",
         "reward",
         "airdrop",
-    ]) || word(&["koop", "kauf", "achat", "compra", "kop"])
+    ]) || word(&["koop", "kauf", "achat", "compra", "kop", "kopt"])
     {
         Some(ImportAction::Buy)
     } else if says(&[
@@ -1366,6 +1378,11 @@ const HEADING_WORDS: &[(&str, &str)] = &[
     ("belopp", "amount"),
     ("courtage", "commission"),
     ("transaktionsvaluta", "currency"),
+    ("affarsdag", "trade date"),
+    ("bokforingsdag", "posting date"),
+    ("transaktionstyp", "transaction type"),
+    ("total avgift", "fees"),
+    ("depa", "account"),
     // Dutch
     ("type mutatie", "transaction type"),
     ("transactietype", "transaction type"),
@@ -1426,6 +1443,9 @@ const HEADING_WORDS: &[(&str, &str)] = &[
     ("kurswert", "value"),
     ("kurs", "price"),
     ("buchungstag", "date"),
+    ("buchtag", "date"),
+    ("buchungsinformationen", "action"),
+    ("stuck/nom.", "quantity"),
     // Spanish
     ("fecha", "date"),
     ("cantidad", "quantity"),
@@ -1742,9 +1762,17 @@ pub fn suggest_as(table: &ImportTable, said: Option<ImportKind>) -> ImportMappin
     };
     // A column headed "Type" whose cells only say how the account holds the
     // row (cash, margin, short) is not what the row is.
+    // "Valuta" is the currency in some languages and the value date in
+    // another: a column of dates is no currency.
+    columns.retain(|u| {
+        u.field != ImportField::Currency
+            || !data_rows(table, table.header)
+                .filter_map(|(_, row)| row.get(u.column as usize))
+                .any(|c| date(c, Some(true)).is_some())
+    });
     columns.retain(|u| {
         u.field != ImportField::AssetType || {
-            let mut cells = data_rows(table, table.header)
+            let cells = data_rows(table, table.header)
                 .filter_map(|(_, row)| row.get(u.column as usize))
                 .map(|c| c.trim().to_lowercase())
                 .filter(|c| !c.is_empty());
@@ -1757,11 +1785,10 @@ pub fn suggest_as(table: &ImportTable, said: Option<ImportKind>) -> ImportMappin
             ];
             let all: Vec<String> = cells.collect();
             all.is_empty()
-                || (!all
-                    .iter()
-                    .all(|c| ["cash", "margin", "short"].contains(&c.as_str()))
-                    && (!exact
-                        || (all.iter().any(|c| kinds.iter().any(|k| c.contains(k)))
+                || (!all.iter().all(|c| {
+                    ["cash", "margin", "short", "security", "securities"].contains(&c.as_str())
+                }) && (!exact
+                    || (all.iter().any(|c| kinds.iter().any(|k| c.contains(k)))
                             // "Stocks/ETF purchase" says what the row did.
                             && !all.iter().any(|c| {
                                 matches!(
@@ -2300,6 +2327,24 @@ fn without_deal(name: &str) -> String {
     }
 }
 
+/// Whether a row says of itself that it did not happen: a column headed
+/// "Status" that reads cancelled, rejected, pending and the like.
+fn not_done(row: &[String], mapping: &ImportMapping) -> bool {
+    mapping
+        .headings
+        .iter()
+        .position(|name| name.trim() == "status")
+        .and_then(|column| row.get(column))
+        .is_some_and(|cell| {
+            let cell = folded(cell);
+            [
+                "cancel", "reject", "pending", "storn", "fail", "expired", "open",
+            ]
+            .iter()
+            .any(|w| cell.contains(w))
+        })
+}
+
 /// A row's day from another column headed as a date, where its own has
 /// none (a dividend with a day of settlement and no day of trade).
 fn other_day(row: &[String], mapping: &ImportMapping) -> Option<i64> {
@@ -2416,6 +2461,10 @@ pub fn trades(table: &ImportTable, mapping: &ImportMapping) -> (Vec<Trade>, Vec<
             normalize_key(&one.map_or_else(|| cell(row, ImportField::Symbol), str::to_string));
         // The symbol the user gave for it; else its own; else, for a fund with
         // none (a college savings plan's portfolio), its name.
+        if not_done(row, mapping) {
+            skip("cancelled, or not yet done");
+            continue;
+        }
         let name = without_deal(&cell(row, ImportField::Name));
         // No symbol of its own, and a name that ends with one in brackets
         // ("Some ETF Distributing (ABC)").
@@ -3925,6 +3974,9 @@ pub fn payments(table: &ImportTable, mapping: &ImportMapping) -> Vec<Paid> {
     let mut out: Vec<Paid> = Vec::new();
     let mut taxes: Vec<(String, String, f64)> = Vec::new();
     for (line, row) in data_rows(table, mapping.header) {
+        if not_done(row, mapping) {
+            continue;
+        }
         let action = folded(&cell(row, ImportField::Action));
         let says = |words: &[&str]| words.iter().any(|w| action.contains(w));
         let Some(amount) = number(&cell(row, ImportField::Amount), mapping.decimal_comma) else {

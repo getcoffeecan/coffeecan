@@ -1,0 +1,28 @@
+transactions, table 1: Activity, headings on line 1, 5 rows under them
+  Action = transaktionstyp
+  Amount = belopp
+  Currency = valuta
+  Date = affärsdag
+  Fees = total avgift
+  Name = värdepapper
+  Price = kurs
+  Quantity = antal
+  Symbol = isin
+  day first: not known; decimal comma: true; statement date: -; subject: -
+  word "KÖPT" on 2 rows: Buy
+  word "UTDELNING" on 1 row: Income
+  word "SÅLT" on 1 row: Sell
+
+what it comes to:
+  note: NO0000000001: 1 lot from the transactions, 100 in all. Check that against what you hold.
+  note: SE0000000002: 1 lot from the transactions, 40 in all. Check that against what you hold.
+  note: 2 of the transactions' rows were no purchase or sale and were left out.
+  NO0000000001 | Global Indeks S | quantity 100 | cost 14237.6579 | bought 2025-09-04 | price 154.67 | value - | - | as Market | SEK
+  SE0000000002 | Nordbolaget AB | quantity 40 | cost 7683.8 | bought 2025-04-04 | price 191.12 | value - | - | as Market | SEK
+
+payments: 1, 100 in all
+  2026-11-03 | SE0000000002 | Dividend | 100
+
+changes offered to an empty account:
+  Add NO0000000001 · Global Indeks S | - -> 100 | ticked
+  Add SE0000000002 · Nordbolaget AB | - -> 40 | ticked
