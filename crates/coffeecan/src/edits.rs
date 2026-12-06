@@ -1286,6 +1286,204 @@ pub fn mark_reviewed(
     Ok(requests)
 }
 
+/// Writes sold lots into the Closed tab, under what is there.
+fn write_closed(sheet: &Spreadsheet, rows: &[crate::closed::ClosedLot]) -> Result<Vec<Value>> {
+    let closed = the_tab(sheet, tab::CLOSED)?;
+    let mut requests = Vec::new();
+    let first = closed.rows.iter().map(|r| r.index + 1).max().unwrap_or(1);
+    if first + rows.len() > closed.row_count {
+        requests.push(layout::append_rows_request(
+            closed.sheet_id,
+            first + rows.len() - closed.row_count,
+        ));
+    }
+    fn text(value: &str) -> Cell<'_> {
+        if value.is_empty() {
+            Cell::Blank
+        } else {
+            Cell::Text(value)
+        }
+    }
+    for (offset, row) in rows.iter().enumerate() {
+        let payments = crate::closed::payments_cell(&row.payments);
+        let cells = [
+            ("holding", text(&row.holding)),
+            ("name", text(&row.name)),
+            ("type", text(&row.asset_type)),
+            ("subtype", text(&row.subtype)),
+            ("theme", text(&row.theme)),
+            ("account", text(&row.account)),
+            ("owner", text(&row.owner)),
+            ("tax_treatment", text(&row.tax_treatment)),
+            ("quantity", Cell::Number(row.quantity)),
+            (
+                "purchase_date",
+                row.purchase_date.as_deref().map_or(Cell::Blank, Cell::Text),
+            ),
+            ("cost_basis", optional_number(row.cost)),
+            ("sale_date", Cell::Text(&row.sale_date)),
+            ("proceeds", Cell::Number(row.proceeds)),
+            ("income", Cell::Number(row.income)),
+            ("payments", text(&payments)),
+            ("currency", text(&row.currency)),
+            ("note", text(&row.note)),
+        ];
+        for (key, cell) in cells {
+            let column = closed.column(key).ok_or_else(|| {
+                Error::Unexpected(format!("the Closed tab has lost its {key} column"))
+            })?;
+            requests.push(layout::set_cells_request(
+                closed.sheet_id,
+                first + offset,
+                column,
+                &[cell],
+            ));
+        }
+    }
+    Ok(requests)
+}
+
+/// Records something that was bought and sold before the app knew of it:
+/// a row of the Closed tab and nothing else. It was never a holding here, so
+/// nothing is taken from the portfolio and no history is written for it.
+pub fn add_closed(sheet: &Spreadsheet, lot: &crate::closed::ClosedLot) -> Result<Vec<Value>> {
+    let name = lot.name.trim();
+    if name.is_empty() {
+        return invalid("say what was sold");
+    }
+    check_date(Some(lot.sale_date.as_str()))?;
+    check_date(lot.purchase_date.as_deref())?;
+    if !lot.quantity.is_finite() || lot.quantity <= 0.0 {
+        return invalid("the quantity sold must be above zero");
+    }
+    if !lot.proceeds.is_finite() || lot.proceeds < 0.0 {
+        return invalid("the proceeds must be a number, zero or more");
+    }
+    if lot.cost.is_some_and(|c| !c.is_finite() || c < 0.0) {
+        return invalid("the cost must be a number, zero or more");
+    }
+    if !lot.income.is_finite() {
+        return invalid("the income must be a number");
+    }
+    if lot
+        .purchase_date
+        .as_deref()
+        .is_some_and(|bought| bought > lot.sale_date.as_str())
+    {
+        return invalid("the sale date is before it was bought");
+    }
+    let currency = lot.currency.trim().to_uppercase();
+    if !currency.is_empty() && !model::is_currency_code(&currency) {
+        return invalid(format!("'{currency}' is not a currency code, such as USD"));
+    }
+    let holding = if lot.holding.trim().is_empty() {
+        name
+    } else {
+        lot.holding.trim()
+    };
+    let row = crate::closed::ClosedLot {
+        holding: holding.to_string(),
+        name: name.to_string(),
+        asset_type: lot.asset_type.trim().to_string(),
+        subtype: lot.subtype.trim().to_string(),
+        theme: lot.theme.trim().to_string(),
+        account: lot.account.trim().to_string(),
+        owner: lot.owner.trim().to_string(),
+        tax_treatment: lot.tax_treatment.trim().to_string(),
+        // Only a total is known of what it paid.
+        payments: Vec::new(),
+        currency,
+        note: lot.note.trim().to_string(),
+        ..lot.clone()
+    };
+    write_closed(sheet, &[row])
+}
+
+/// The row of the Closed tab a sold lot stands on now, or a refusal in plain
+/// words when it is no longer what the app showed.
+fn closed_row(book: &Book, was: &crate::closed::ClosedLot) -> Result<usize> {
+    match crate::closed::row_of(&book.closed, was) {
+        Some(row) => Ok(row as usize),
+        None => invalid(
+            "This sale has been changed or removed since it was read. Refresh and try again.",
+        ),
+    }
+}
+
+/// Puts right a sold lot: what it was, when, and for how much. Its labels
+/// (name, account, owner) stay as they were when it was sold.
+pub fn update_closed(
+    sheet: &Spreadsheet,
+    book: &Book,
+    was: &crate::closed::ClosedLot,
+    now: &crate::closed::ClosedEdit,
+) -> Result<Vec<Value>> {
+    let row = closed_row(book, was)?;
+    check_date(Some(now.sale_date.as_str()))?;
+    check_date(now.purchase_date.as_deref())?;
+    if !now.quantity.is_finite() || now.quantity <= 0.0 {
+        return invalid("the quantity sold must be above zero");
+    }
+    if !now.proceeds.is_finite() || now.proceeds < 0.0 {
+        return invalid("the proceeds must be a number, zero or more");
+    }
+    if now.cost.is_some_and(|c| !c.is_finite() || c < 0.0) {
+        return invalid("the cost must be a number, zero or more");
+    }
+    if !now.income.is_finite() {
+        return invalid("the income must be a number");
+    }
+    if now
+        .purchase_date
+        .as_deref()
+        .is_some_and(|bought| bought > now.sale_date.as_str())
+    {
+        return invalid("the sale date is before the lot was bought");
+    }
+    let closed = the_tab(sheet, tab::CLOSED)?;
+    let mut writer = RowWriter::new(closed, row);
+    let note = now.note.trim();
+    writer.set("quantity", Cell::Number(now.quantity));
+    writer.set(
+        "purchase_date",
+        now.purchase_date.as_deref().map_or(Cell::Blank, Cell::Text),
+    );
+    writer.set("cost_basis", optional_number(now.cost));
+    writer.set("sale_date", Cell::Text(&now.sale_date));
+    writer.set("proceeds", Cell::Number(now.proceeds));
+    writer.set(
+        "note",
+        if note.is_empty() {
+            Cell::Blank
+        } else {
+            Cell::Text(note)
+        },
+    );
+    // A total typed over takes the place of the payments it was the sum of:
+    // they no longer add up to it.
+    if (now.income - was.income).abs() > 0.005 {
+        writer.set("income", Cell::Number(now.income));
+        writer.set("payments", Cell::Blank);
+    }
+    Ok(writer.requests)
+}
+
+/// Takes the record of a sale out of the Closed tab. Nothing else changes:
+/// what was sold is not put back.
+pub fn delete_closed(
+    sheet: &Spreadsheet,
+    book: &Book,
+    was: &crate::closed::ClosedLot,
+) -> Result<Vec<Value>> {
+    let row = closed_row(book, was)?;
+    let closed = the_tab(sheet, tab::CLOSED)?;
+    Ok(vec![layout::delete_rows_request(
+        closed.sheet_id,
+        row,
+        row + 1,
+    )])
+}
+
 /// Records the sale of lots of a holding, or of parts of them, on `date`.
 /// Each goes to the Closed tab as a row of its own, with its share of what
 /// the holding paid while it was held. A lot sold whole is deleted; one
@@ -1343,59 +1541,8 @@ pub fn close_lots(
     }
 
     // The rows for the Closed tab, written under what is there.
-    let closed = the_tab(sheet, tab::CLOSED)?;
     let rows = crate::closed::closed_rows(book, holding, &parts, date, note);
-    let mut requests = Vec::new();
-    let first = closed.rows.iter().map(|r| r.index + 1).max().unwrap_or(1);
-    if first + rows.len() > closed.row_count {
-        requests.push(layout::append_rows_request(
-            closed.sheet_id,
-            first + rows.len() - closed.row_count,
-        ));
-    }
-    fn text(value: &str) -> Cell<'_> {
-        if value.is_empty() {
-            Cell::Blank
-        } else {
-            Cell::Text(value)
-        }
-    }
-    for (offset, row) in rows.iter().enumerate() {
-        let payments = crate::closed::payments_cell(&row.payments);
-        let cells = [
-            ("holding", text(&row.holding)),
-            ("name", text(&row.name)),
-            ("type", text(&row.asset_type)),
-            ("subtype", text(&row.subtype)),
-            ("theme", text(&row.theme)),
-            ("account", text(&row.account)),
-            ("owner", text(&row.owner)),
-            ("tax_treatment", text(&row.tax_treatment)),
-            ("quantity", Cell::Number(row.quantity)),
-            (
-                "purchase_date",
-                row.purchase_date.as_deref().map_or(Cell::Blank, Cell::Text),
-            ),
-            ("cost_basis", optional_number(row.cost)),
-            ("sale_date", Cell::Text(&row.sale_date)),
-            ("proceeds", Cell::Number(row.proceeds)),
-            ("income", Cell::Number(row.income)),
-            ("payments", text(&payments)),
-            ("currency", text(&row.currency)),
-            ("note", text(&row.note)),
-        ];
-        for (key, cell) in cells {
-            let column = closed.column(key).ok_or_else(|| {
-                Error::Unexpected(format!("the Closed tab has lost its {key} column"))
-            })?;
-            requests.push(layout::set_cells_request(
-                closed.sheet_id,
-                first + offset,
-                column,
-                &[cell],
-            ));
-        }
-    }
+    let mut requests = write_closed(sheet, &rows)?;
 
     // Then what is left of the holding.
     let sold_whole = |lot: &Lot| {

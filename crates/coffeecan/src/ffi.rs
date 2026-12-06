@@ -1225,6 +1225,38 @@ impl CoffeeCan {
             .into())
     }
 
+    /// Records something bought and sold before the app knew of it. It is
+    /// never a holding: nothing leaves the portfolio, no history is written.
+    pub fn add_closed(
+        &self,
+        spreadsheet_id: String,
+        lot: crate::closed::ClosedLot,
+    ) -> Result<SyncResult> {
+        Ok(self.engine.add_closed(&spreadsheet_id, &lot)?.into())
+    }
+
+    /// Puts right a sold lot: `was` is the lot as the app showed it.
+    pub fn update_closed(
+        &self,
+        spreadsheet_id: String,
+        was: crate::closed::ClosedLot,
+        now: crate::closed::ClosedEdit,
+    ) -> Result<SyncResult> {
+        Ok(self
+            .engine
+            .update_closed(&spreadsheet_id, &was, &now)?
+            .into())
+    }
+
+    /// Takes the record of a sale out. What was sold is not put back.
+    pub fn delete_closed(
+        &self,
+        spreadsheet_id: String,
+        was: crate::closed::ClosedLot,
+    ) -> Result<SyncResult> {
+        Ok(self.engine.delete_closed(&spreadsheet_id, &was)?.into())
+    }
+
     /// Replaces the payments recorded for one holding with `payments`.
     pub fn save_distributions(
         &self,

@@ -3,7 +3,14 @@
 
 package app.coffeecan
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -304,6 +311,11 @@ fun ClosedPage(model: AppModel, view: PortfolioView) {
     var open by remember { mutableStateOf(setOf<String>()) }
     val cut = ClosedCuts.first { it.first == by }.second
     var facets by remember { mutableStateOf(Facets()) }
+    // The row of the Closed tab whose sold lot is open to be put right, and whether the form for a past sale is open.
+    var editing by remember { mutableStateOf<UInt?>(null) }
+    var adding by remember { mutableStateOf(false) }
+    // A sold lot can be put right where the spreadsheet can be written to.
+    val canEdit = !model.viewOnly && !model.sample
     // The labels there are to pick from, among what the owner shown has sold. A lot with no label goes by the kind's own word for that.
     val labels = remember(view, model.owner) {
         val lots = view.closed.filter { lot -> model.owner?.let { lot.owner.trim() == it.trim() } ?: true }
@@ -317,6 +329,12 @@ fun ClosedPage(model: AppModel, view: PortfolioView) {
     Screen(model, "Sold") {
         if (result.all == 0u) {
             Note("Nothing sold yet. When you sell something, open it and use “Record a sale” at the bottom of its page: it moves here with what it cost, what it fetched and what it paid you while you held it.")
+            if (canEdit) {
+                Note("Something you bought and sold before you had the app can be added here directly.")
+                Spacer(Modifier.height(10.dp))
+                if (adding) SoldEditor(model, view, null) { adding = false }
+                else QuietButton("Add a past sale", strong = true) { adding = true }
+            }
             return@Screen
         }
         Headline(Format.signedMoney(total.gain), "realised", "on ${total.measured} sold lot${if (total.measured == 1u) "" else "s"}", tone(total.gain))
@@ -326,7 +344,7 @@ fun ClosedPage(model: AppModel, view: PortfolioView) {
         Note("Gain is proceeds plus income received while held, less cost. The yearly return weighs each amount by its date. Amounts in other currencies are converted at today's rate.")
         val unmeasured = (total.lots - total.measured).toInt()
         if (unmeasured > 0) {
-            Note("$unmeasured sold lot${if (unmeasured == 1) " has" else "s have"} no cost or no purchase date, so ${if (unmeasured == 1) "it is" else "they are"} listed but not in the returns. You can fill these in on the Closed tab of your spreadsheet.")
+            Note("$unmeasured sold lot${if (unmeasured == 1) " has" else "s have"} no cost or no purchase date, so ${if (unmeasured == 1) "it is" else "they are"} listed but not in the returns.${if (canEdit) " Tap ${if (unmeasured == 1) "it" else "one"} to fill it in." else ""}")
         }
         Spacer(Modifier.height(18.dp))
         Field("", search, "Search: a name, an account, a year") { search = it }
@@ -334,6 +352,11 @@ fun ClosedPage(model: AppModel, view: PortfolioView) {
         FacetFilter(labels, facets) { facets = it }
         Spacer(Modifier.height(10.dp))
         GroupBy(ClosedCuts.map { it.first }, by) { name -> by = name; open = setOf(); model.remember("closed_by", name) }
+        if (canEdit) {
+            Spacer(Modifier.height(6.dp))
+            if (adding) SoldEditor(model, view, null) { adding = false }
+            else QuietButton("Add a past sale", strong = true) { adding = true; editing = null }
+        }
         Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             Eyebrow(by)
@@ -342,20 +365,26 @@ fun ClosedPage(model: AppModel, view: PortfolioView) {
         Hairline()
         if (result.groups.isEmpty()) Note(if (facets.isEmpty) "Nothing sold matches “$search”." else "Nothing sold matches.")
         for (group in result.groups) {
-            val shown = group.label in open
+            val shown = group.label in open || group.rows.any { editing != null && it.lot.row == editing }
             val known = group.measure.measured > 0u
             Entry((if (shown) "⌄  " else "›  ") + group.label.ifEmpty { "None" }, "${group.rows.size} sold lot${if (group.rows.size == 1) "" else "s"}",
                   if (known) Format.signedMoney(group.measure.gain) else "–", group.measure.simplePct?.let { Format.percent(it) } ?: "–",
                   if (known) tone(group.measure.gain) else Ink.faint, strong = true) { open = if (shown) open - group.label else open + group.label }
             ClosedMinis(group.measure)
-            if (shown) for (row in group.rows) ClosedLot(row, by == "Holding")
+            if (shown) for (row in group.rows) {
+                val known = canEdit && row.lot.row > 0u
+                ClosedLot(row, by == "Holding", if (known) ({ editing = if (editing == row.lot.row) null else row.lot.row }) else null)
+                if (known && editing == row.lot.row) {
+                    androidx.compose.runtime.key(row.lot.row) { SoldEditor(model, view, row.lot) { editing = null } }
+                }
+            }
             Hairline()
         }
     }
 }
 
 @Composable
-private fun ClosedLot(row: ClosedRow, byHolding: Boolean) {
+private fun ClosedLot(row: ClosedRow, byHolding: Boolean, open: (() -> Unit)?) {
     val lot = row.lot
     val name = lot.name.ifEmpty { lot.holding }
     val parts = mutableListOf("${Format.number(lot.quantity, 6)} sold")
@@ -367,6 +396,143 @@ private fun ClosedLot(row: ClosedRow, byHolding: Boolean) {
     val known = row.measure.measured > 0u
     Entry(if (byHolding) "Sold ${Dates.show(lot.saleDate)}" else "$name, sold ${Dates.show(lot.saleDate)}", parts.joinToString("  ·  "),
           if (known) Format.signedMoney(row.measure.gain) else "–", row.measure.simplePct?.let { Format.percent(it) } ?: "–",
-          if (known) tone(row.measure.gain) else Ink.faint, inset = true)
+          if (known) tone(row.measure.gain) else Ink.faint, inset = true, open = open)
     ClosedMinis(row.measure, inset = true)
+}
+
+/** A sold lot open to be put right, or to have its record taken out; with no lot, a sale made before the app knew of it. A port of SoldEditor in Closed.swift. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SoldEditor(model: AppModel, view: PortfolioView, lot: uniffi.coffeecan.ClosedLot?, done: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var saleDate by remember { mutableStateOf(lot?.let { Dates.show(it.saleDate) } ?: "") }
+    var proceeds by remember { mutableStateOf(lot?.let { plain(it.proceeds) } ?: "") }
+    var quantity by remember { mutableStateOf(lot?.let { plain(it.quantity) } ?: "1") }
+    var bought by remember { mutableStateOf(lot?.purchaseDate?.let { Dates.show(it) } ?: "") }
+    var cost by remember { mutableStateOf(lot?.cost?.let { plain(it) } ?: "") }
+    var income by remember { mutableStateOf(lot?.let { if (abs(it.income) < 0.005) "" else plain(it.income) } ?: "") }
+    var note by remember { mutableStateOf(lot?.note ?: "") }
+    // What it was, asked only of a sale that is being added.
+    var named by remember { mutableStateOf("") }
+    var assetType by remember { mutableStateOf("") }
+    var account by remember { mutableStateOf("") }
+    var owner by remember { mutableStateOf("") }
+    var currency by remember { mutableStateOf(lot?.currency ?: view.viewCurrency) }
+    var saving by remember { mutableStateOf(false) }
+    var confirmingDelete by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    val money = currency.trim().uppercase().let { if (it.isEmpty()) "" else ", $it" }
+
+    fun save() {
+        val sold = Dates.normal(saleDate) ?: run { problem = "The day it was sold is not a date. Write it as ${Dates.hint("2026-11-20")}."; return }
+        val since = bought.trim()
+        val purchased = if (since.isEmpty()) null else Dates.normal(since)
+        if (since.isNotEmpty() && purchased == null) { problem = "The day it was bought is not a date. Write it as ${Dates.hint("2024-03-15")}."; return }
+        val fetched = parseNumber(proceeds) ?: run { problem = "Say what it fetched."; return }
+        val amount = parseNumber(quantity) ?: run { problem = "Say how much was sold."; return }
+        if (cost.isNotBlank() && parseNumber(cost) == null) { problem = "The cost is not a number."; return }
+        if (income.isNotBlank() && parseNumber(income) == null) { problem = "The income is not a number."; return }
+        if (lot == null && named.isBlank()) { problem = "Say what it was."; return }
+        problem = null
+        saving = true
+        scope.launch {
+            try {
+                if (lot != null) {
+                    model.updateClosed(lot, uniffi.coffeecan.ClosedEdit(amount, purchased, parseNumber(cost), sold, fetched, parseNumber(income) ?: 0.0, note))
+                } else {
+                    val tax = view.accounts.firstOrNull { it.name == account }?.taxTreatment ?: ""
+                    model.addClosed(uniffi.coffeecan.ClosedLot(
+                        holding = named, name = named, assetType = assetType, subtype = "", theme = "", account = account, owner = owner,
+                        taxTreatment = tax, quantity = amount, purchaseDate = purchased, cost = parseNumber(cost), saleDate = sold,
+                        proceeds = fetched, income = parseNumber(income) ?: 0.0, payments = emptyList(), currency = currency, note = note,
+                        toView = null, row = 0u))
+                }
+                done()
+            } catch (error: Exception) {
+                problem = words(error)
+                saving = false
+            }
+        }
+    }
+
+    Column(Modifier.fillMaxWidth().padding(start = if (lot == null) 0.dp else 22.dp, top = 6.dp, bottom = 14.dp)
+               .border(1.dp, Ink.line, RoundedCornerShape(12.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (lot == null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Field("What it was", named, "A flat, a stock, a fund", Modifier.weight(1f), autofocus = true) { named = it }
+                Field("Currency", currency, view.viewCurrency, Modifier.width(96.dp), typing = Typing.Code) { currency = it }
+            }
+            Field("Asset type", assetType, "Optional") { assetType = it }
+            val types = (listOf("Stocks", "Funds", "Bonds", "Crypto", "Gold", "Cash", "Real estate", "Private equity") +
+                (view.holdings.map { it.assetType } + view.closed.map { it.assetType }).filter { it.isNotEmpty() && it != "Debt" }).distinct()
+            Chips { for (type in types) Chip(type, assetType == type) { assetType = if (assetType == type) "" else type } }
+            if (view.accounts.isNotEmpty()) {
+                Eyebrow("Account it was in")
+                Chips {
+                    for (held in view.accounts) Chip(held.name, account == held.name) {
+                        account = if (account == held.name) "" else held.name
+                        if (account == held.name && held.owner.isNotEmpty()) owner = held.owner
+                    }
+                }
+            }
+            if (view.owners.isNotEmpty()) {
+                Eyebrow("Whose it was")
+                Chips { for (person in view.owners) Chip(person, owner == person) { owner = if (owner == person) "" else person } }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Field("Sold on", saleDate, Dates.show("2026-11-20"), Modifier.weight(1f), typing = Typing.Date) { saleDate = it }
+            Field("Proceeds$money", proceeds, "What it fetched", Modifier.weight(1f), typing = Typing.Number) { proceeds = it }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Field("Bought on", bought, "Not known", Modifier.weight(1f), typing = Typing.Date) { bought = it }
+            Field("Cost$money", cost, "Not known", Modifier.weight(1f), typing = Typing.Number) { cost = it }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Field("Quantity", quantity, "1", Modifier.weight(1f), typing = Typing.Number) { quantity = it }
+            Field("Income while held", income, "None", Modifier.weight(1f), typing = Typing.Number) { income = it }
+        }
+        Field("Note", note, "Optional") { note = it }
+        problem?.let { Text(it, color = Ink.alert, fontSize = 13.sp) }
+        if (confirmingDelete && !deleting && lot != null) {
+            Text("Delete the record of this sale of ${lot.name.ifEmpty { lot.holding }}? Nothing goes back into your portfolio.",
+                 color = Ink.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).offset(x = (-10).dp), verticalAlignment = Alignment.CenterVertically) {
+                if (deleting) {
+                    Text("Deleting it from your spreadsheet…", color = Ink.muted, fontSize = 13.sp, modifier = Modifier.padding(start = 10.dp, top = 8.dp, bottom = 8.dp))
+                } else if (confirmingDelete) {
+                    QuietButton("Cancel", strong = true) { confirmingDelete = false }
+                } else if (lot != null && !saving) {
+                    QuietButton("Delete") { confirmingDelete = true; problem = null }
+                }
+                if (saving) Text("Saving to your spreadsheet", color = Ink.muted, fontSize = 12.sp, modifier = Modifier.padding(start = 10.dp))
+            }
+            if (confirmingDelete && lot != null) {
+                // The one filled button while the question stands: red, and it says what it does.
+                if (!deleting) Text("Delete", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clip(RoundedCornerShape(50)).background(Ink.alert).clickable {
+                        if (!deleting) {
+                            deleting = true
+                            problem = null
+                            scope.launch {
+                                try {
+                                    model.deleteClosed(lot)
+                                    done()
+                                } catch (error: Exception) {
+                                    problem = words(error)
+                                    deleting = false
+                                    confirmingDelete = false
+                                }
+                            }
+                        }
+                    }.padding(horizontal = 22.dp, vertical = 12.dp))
+            } else {
+                if (!saving) QuietButton("Cancel") { done() }
+                PrimaryButton(if (lot == null) "Add" else "Save", enabled = !saving) { save() }
+            }
+        }
+    }
 }

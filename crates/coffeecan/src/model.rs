@@ -820,6 +820,7 @@ fn build_closed(sheet: &Spreadsheet) -> Vec<crate::closed::ClosedLot> {
                 note: reader.text(row, "note"),
                 holding,
                 to_view: None,
+                row: row.index as u32,
             })
         })
         .collect()

@@ -21,6 +21,13 @@ struct ClosedView: View {
     @State private var expanded: Set<String> = []
     @State private var facets = Facets()
     @State private var filtering = false
+    /// The row of the Closed tab whose sold lot is open to be put right.
+    @State private var editing: UInt32?
+    /// Whether the form for something sold before the app knew of it is open.
+    @State private var adding = ProcessInfo.processInfo.environment["COFFEECAN_EDIT_SOLD"] == "add"
+
+    /// A sold lot can be put right where the spreadsheet can be written to.
+    private var canEdit: Bool { !model.viewOnly && !model.sample }
 
     private static let cuts: [(ClosedCut, String)] = [
         (.holding, "Holding"), (.year, "Year sold"), (.assetType, "Asset type"), (.subtype, "Subtype"),
@@ -71,11 +78,18 @@ struct ClosedView: View {
             if result.all == 0 {
                 Text("Nothing sold yet. When you sell something, open it and use “Record a sale” at the bottom of its page: it moves here with what it cost, what it fetched and what it paid you while you held it.")
                     .font(.body14).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: 560, minHeight: 140, alignment: .leading)
+                    .frame(maxWidth: 560, alignment: .leading).padding(.top, 40)
+                if canEdit {
+                    Text("Something you bought and sold before you had the app can be added here directly.")
+                        .font(.body14).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: 560, alignment: .leading).padding(.top, 10)
+                    addPast.padding(.top, 14)
+                }
             } else {
                 headline(result.total).padding(.top, 18).id(model.hideBalances)
                 notes(result).padding(.top, 18)
                 controls.padding(.top, 30)
+                if canEdit { addPast.padding(.top, 12) }
                 if result.total.lots == 0 {
                     Text(facets.isEmpty ? "Nothing sold matches “\(search)”." : "Nothing sold matches.").font(.body14).foregroundStyle(Ink.muted)
                         .frame(maxWidth: .infinity, minHeight: 120)
@@ -85,6 +99,10 @@ struct ClosedView: View {
             }
         }
         .onAppear {
+            // Development only: COFFEECAN_EDIT_SOLD=1 opens the first sold lot to be put right.
+            if ProcessInfo.processInfo.environment["COFFEECAN_EDIT_SOLD"] == "1" {
+                editing = result.groups.first?.rows.first?.lot.row
+            }
             // Development only: COFFEECAN_FILTER="Asset type:Stocks" starts narrowed, as in Performance.
             if let preset = ProcessInfo.processInfo.environment["COFFEECAN_FILTER"]?.split(separator: ":", maxSplits: 1).map(String.init),
                preset.count == 2, let dimension = Dimension.filters.first(where: { $0.rawValue == preset[0] }), facets.isEmpty {
@@ -130,12 +148,22 @@ struct ClosedView: View {
         var lines = ["Gain is proceeds plus income received while held, less cost. The yearly return weighs each amount by its date. Amounts in other currencies are converted at today's rate."]
         let unmeasured = result.total.lots - result.total.measured
         if unmeasured > 0 {
-            lines.append("\(unmeasured) sold lot\(unmeasured == 1 ? " has" : "s have") no cost or no purchase date, so \(unmeasured == 1 ? "it is" : "they are") listed but not in the returns. You can fill these in on the Closed tab of your spreadsheet.")
+            lines.append("\(unmeasured) sold lot\(unmeasured == 1 ? " has" : "s have") no cost or no purchase date, so \(unmeasured == 1 ? "it is" : "they are") listed but not in the returns. \(canEdit ? "\(Device.touch ? "Tap" : "Click") \(unmeasured == 1 ? "it" : "one") to fill it in." : "")")
         }
         return VStack(alignment: .leading, spacing: 4) {
             ForEach(lines, id: \.self) { line in
                 Text(line).font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
             }
+        }
+    }
+
+    /// The way to record a sale made before the app knew of the thing sold.
+    @ViewBuilder private var addPast: some View {
+        if adding {
+            SoldEditor(lot: nil, view: view) { adding = false }.frame(maxWidth: 820)
+        } else {
+            Button("Add a past sale") { adding = true; editing = nil }
+                .buttonStyle(QuietButtonStyle(tint: Ink.text)).padding(.leading, -10)
         }
     }
 
@@ -173,6 +201,7 @@ struct ClosedView: View {
             ForEach(result.groups, id: \.label) { group in
                 // A search opens everything it finds.
                 let isOpen = expanded.contains(group.label) || !search.trimmingCharacters(in: .whitespaces).isEmpty
+                    || group.rows.contains { editing != nil && $0.lot.row == editing }
                 ClosedLine(name: group.label.isEmpty ? "None" : group.label,
                            detail: "\(group.rows.count) sold lot\(group.rows.count == 1 ? "" : "s")",
                            cost: group.measure.cost, measure: group.measure, strong: true, chevron: isOpen) {
@@ -180,9 +209,17 @@ struct ClosedView: View {
                 }
                 if isOpen {
                     ForEach(Array(group.rows.enumerated()), id: \.offset) { _, row in
+                        let known = canEdit && row.lot.row > 0
                         ClosedLine(name: title(row), detail: detail(row),
                                    cost: (row.lot.cost ?? 0) * (row.lot.toView ?? 0), measure: row.measure,
-                                   strong: false, chevron: nil, action: nil)
+                                   strong: false, chevron: nil,
+                                   action: known ? { editing = editing == row.lot.row ? nil : row.lot.row } : nil)
+                        if known, editing == row.lot.row {
+                            SoldEditor(lot: row.lot, view: view) { editing = nil }
+                                .padding(.leading, Device.rowEdge + 26).padding(.trailing, Device.rowEdge)
+                                .padding(.top, 6).padding(.bottom, 16)
+                                .id(row.lot.row)
+                        }
                     }
                 }
                 Hairline()
@@ -213,6 +250,212 @@ struct ClosedView: View {
         if months < 24 { return "\(months) months" }
         let years = Double(days) / 365.25
         return "\(years.formatted(.number.precision(.fractionLength(1)))) years"
+    }
+}
+
+/// A sold lot open to be put right, or to have its record taken out: under
+/// its row, in the page.
+private struct SoldEditor: View {
+    /// The sold lot to put right, or none for a sale made before the app knew of it.
+    let lot: ClosedLot?
+    let view: PortfolioView
+    let done: () -> Void
+
+    @EnvironmentObject private var model: AppModel
+    @State private var saleDate: String
+    @State private var proceeds: String
+    @State private var quantity: String
+    @State private var bought: String
+    @State private var cost: String
+    @State private var income: String
+    @State private var note: String
+    // What it was, asked only of a sale that is being added.
+    @State private var named = ""
+    @State private var assetType = ""
+    @State private var account = ""
+    @State private var owner = ""
+    @State private var currency: String
+    @State private var saving = false
+    @State private var confirmingDelete = ProcessInfo.processInfo.environment["COFFEECAN_CONFIRM_DELETE"] == "1"
+    @State private var deleting = false
+    @State private var problem: String?
+
+    init(lot: ClosedLot?, view: PortfolioView, done: @escaping () -> Void) {
+        self.lot = lot
+        self.view = view
+        self.done = done
+        _saleDate = State(initialValue: lot.map { Dates.show($0.saleDate) } ?? "")
+        _proceeds = State(initialValue: lot.map { plain($0.proceeds) } ?? "")
+        _quantity = State(initialValue: lot.map { plain($0.quantity) } ?? "1")
+        _bought = State(initialValue: lot?.purchaseDate.map(Dates.show) ?? "")
+        _cost = State(initialValue: lot?.cost.map(plain) ?? "")
+        _income = State(initialValue: lot.map { abs($0.income) < 0.005 ? "" : plain($0.income) } ?? "")
+        _note = State(initialValue: lot?.note ?? "")
+        _currency = State(initialValue: lot?.currency ?? view.viewCurrency)
+    }
+
+    private var name: String { lot.map { $0.name.isEmpty ? $0.holding : $0.name } ?? named }
+
+    /// Asset types to pick with a click: the usual ones and whatever the portfolio uses.
+    private var types: [String] {
+        var out = ["Stocks", "Funds", "Bonds", "Crypto", "Gold", "Cash", "Real estate", "Private equity"]
+        for type in view.holdings.map(\.assetType) + view.closed.map(\.assetType)
+        where !type.isEmpty && !out.contains(type) && type != "Debt" { out.append(type) }
+        return out
+    }
+
+    /// What is asked of a sale being added: what it was, and whose.
+    @ViewBuilder private var what: some View {
+        HStack(alignment: .bottom, spacing: 10) {
+            Field(label: "What it was", text: $named, prompt: "A flat, a stock, a fund", autofocus: true)
+            Field(label: "Currency", text: $currency, prompt: view.viewCurrency).frame(width: 96)
+        }
+        VStack(alignment: .leading, spacing: 8) {
+            Field(label: "Asset type", text: $assetType, prompt: "Optional")
+            Flow(spacing: 5) {
+                ForEach(types, id: \.self) { type in
+                    Chip(title: type, selected: assetType == type) { assetType = assetType == type ? "" : type }
+                }
+            }
+        }
+        if !view.accounts.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Eyebrow("Account it was in")
+                Flow(spacing: 5) {
+                    ForEach(view.accounts, id: \.id) { held in
+                        Chip(title: held.name, selected: account == held.name) {
+                            account = account == held.name ? "" : held.name
+                            if account == held.name, !held.owner.isEmpty { owner = held.owner }
+                        }
+                    }
+                }
+            }
+        }
+        if !view.owners.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Eyebrow("Whose it was")
+                Flow(spacing: 5) {
+                    ForEach(view.owners, id: \.self) { person in
+                        Chip(title: person, selected: owner == person) { owner = owner == person ? "" : person }
+                    }
+                }
+            }
+        }
+    }
+
+    var body: some View {
+        let code = currency.trimmingCharacters(in: .whitespaces).uppercased()
+        let money = code.isEmpty ? "" : ", \(code)"
+        VStack(alignment: .leading, spacing: 12) {
+            if lot == nil { what }
+            let sold = Field(label: "Sold on", text: $saleDate, kind: .date, prompt: Dates.show("2026-11-20"))
+            let fetched = Field(label: "Proceeds\(money)", text: $proceeds, kind: .number, prompt: "What it fetched")
+            let amount = Field(label: "Quantity", text: $quantity, kind: .number, prompt: "1")
+            let since = Field(label: "Bought on", text: $bought, kind: .date, prompt: "Not known")
+            let paid = Field(label: "Cost\(money)", text: $cost, kind: .number, prompt: "Not known")
+            let earned = Field(label: "Income while held", text: $income, kind: .number, prompt: "None")
+            if Device.phone {
+                HStack(spacing: 10) { sold; fetched }
+                HStack(spacing: 10) { since; paid }
+                HStack(spacing: 10) { amount; earned }
+            } else {
+                HStack(spacing: 10) { sold.frame(width: 154); fetched; amount }
+                HStack(spacing: 10) { since.frame(width: 154); paid; earned }
+            }
+            Field(label: "Note", text: $note, prompt: "Optional")
+            if let problem {
+                Text(problem).font(.body13).foregroundStyle(Ink.alert).fixedSize(horizontal: false, vertical: true)
+            }
+            if confirmingDelete, !deleting, lot != nil {
+                Text("Delete the record of this sale of \(name)? Nothing goes back into your portfolio.")
+                    .font(.ui(size: 14, weight: .medium)).foregroundStyle(Ink.text).fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 4) {
+                if deleting {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("Deleting it from your spreadsheet").font(.body13).foregroundStyle(Ink.muted)
+                    }
+                    .padding(.leading, 10).padding(.vertical, 6)
+                } else if confirmingDelete {
+                    Button("Cancel") { confirmingDelete = false }.buttonStyle(QuietButtonStyle(tint: Ink.text))
+                } else if lot != nil {
+                    Button("Delete") { confirmingDelete = true; problem = nil }.buttonStyle(QuietButtonStyle()).disabled(saving)
+                }
+                Spacer()
+                if saving {
+                    Text("Saving to your spreadsheet").font(.ui(size: 12)).foregroundStyle(Ink.muted).padding(.trailing, 6)
+                }
+                if confirmingDelete {
+                    if !deleting {
+                        Button { delete() } label: {
+                            Text("Delete").font(.ui(size: 13, weight: .medium)).foregroundStyle(.white)
+                                .padding(.horizontal, 16).padding(.vertical, 8)
+                                .background(Capsule().fill(Ink.alert)).contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                } else {
+                    Button("Cancel", action: done).buttonStyle(QuietButtonStyle()).disabled(saving)
+                    Button(lot == nil ? "Add" : "Save", action: save).buttonStyle(PrimaryButtonStyle()).disabled(saving)
+                }
+            }
+            .padding(.leading, -10)
+        }
+        .padding(16)
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Ink.line, lineWidth: 1))
+    }
+
+    private func save() {
+        guard let sold = Dates.normal(saleDate) else { problem = "The day it was sold is not a date. Write it as \(Dates.hint("2026-11-20"))."; return }
+        let since = bought.trimmingCharacters(in: .whitespaces)
+        let purchased = since.isEmpty ? nil : Dates.normal(since)
+        if !since.isEmpty, purchased == nil { problem = "The day it was bought is not a date. Write it as \(Dates.hint("2024-03-15"))."; return }
+        guard let fetched = parseNumber(proceeds) else { problem = "Say what it fetched."; return }
+        guard let amount = parseNumber(quantity) else { problem = "Say how much was sold."; return }
+        let paid = cost.trimmingCharacters(in: .whitespaces)
+        if !paid.isEmpty, parseNumber(paid) == nil { problem = "The cost is not a number."; return }
+        let earned = income.trimmingCharacters(in: .whitespaces)
+        if !earned.isEmpty, parseNumber(earned) == nil { problem = "The income is not a number."; return }
+        if lot == nil, named.trimmingCharacters(in: .whitespaces).isEmpty { problem = "Say what it was."; return }
+        let now = ClosedEdit(quantity: amount, purchaseDate: purchased, cost: parseNumber(paid), saleDate: sold,
+                             proceeds: fetched, income: parseNumber(earned) ?? 0, note: note)
+        problem = nil
+        saving = true
+        Task {
+            do {
+                if let lot {
+                    try await model.updateClosed(lot, to: now)
+                } else {
+                    let tax = view.accounts.first { $0.name == account }?.taxTreatment ?? ""
+                    try await model.addClosed(ClosedLot(
+                        holding: named, name: named, assetType: assetType, subtype: "", theme: "", account: account,
+                        owner: owner, taxTreatment: tax, quantity: amount, purchaseDate: purchased, cost: parseNumber(paid),
+                        saleDate: sold, proceeds: fetched, income: parseNumber(earned) ?? 0, payments: [],
+                        currency: currency, note: note, toView: nil, row: 0))
+                }
+                done()
+            } catch {
+                problem = plainWords(error)
+                saving = false
+            }
+        }
+    }
+
+    private func delete() {
+        guard !deleting, let lot else { return }
+        deleting = true
+        problem = nil
+        Task {
+            do {
+                try await model.deleteClosed(lot)
+                done()
+            } catch {
+                problem = plainWords(error)
+                deleting = false
+                confirmingDelete = false
+            }
+        }
     }
 }
 

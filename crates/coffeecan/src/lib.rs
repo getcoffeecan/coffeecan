@@ -837,8 +837,31 @@ impl Engine {
             self.history_tabs(spreadsheet_id)?
         };
 
-        let (snapshot_rows, fx_rows) =
+        let (mut snapshot_rows, mut fx_rows) =
             self.read_log(spreadsheet_id, snapshots.sheet_id, fx.sheet_id)?;
+        // What was sold is not held after its sale: rows that say so (of
+        // something entered and then recorded as sold on a day long past)
+        // are taken out. Deleted holdings keep their past.
+        if !view_only && !book.closed.is_empty() {
+            let held = book.holdings.iter().map(|h| h.id.clone()).collect();
+            let every = history::every_row(&snapshot_rows, &snapshots);
+            let gone = history::rows_after_sale(&every, &held, &book.closed);
+            if !gone.is_empty() {
+                // Rows are only ever added at the end, so these numbers
+                // hold even if another device logs in the meantime.
+                for part in gone.chunks(500) {
+                    let requests = part
+                        .iter()
+                        .map(|(start, end)| {
+                            layout::delete_rows_request(snapshots.sheet_id, *start, *end)
+                        })
+                        .collect();
+                    self.write(spreadsheet_id, requests)?;
+                }
+                (snapshot_rows, fx_rows) =
+                    self.read_log(spreadsheet_id, snapshots.sheet_id, fx.sheet_id)?;
+            }
+        }
         let mut log = history::parse_log(&snapshot_rows, &snapshots, &fx_rows, &fx);
 
         let today = book
@@ -1322,6 +1345,31 @@ impl Engine {
     ) -> Result<Synced> {
         self.edit(spreadsheet_id, |sheet, book| {
             edits::close_lots(sheet, book, holding_id, date, sales, note)
+        })
+    }
+
+    /// Records something bought and sold before the app knew of it: a row
+    /// of the Closed tab, no holding and no history.
+    pub fn add_closed(&self, spreadsheet_id: &str, lot: &closed::ClosedLot) -> Result<Synced> {
+        self.edit(spreadsheet_id, |sheet, _| edits::add_closed(sheet, lot))
+    }
+
+    /// Puts right a sold lot, found again by what it said when it was read.
+    pub fn update_closed(
+        &self,
+        spreadsheet_id: &str,
+        was: &closed::ClosedLot,
+        now: &closed::ClosedEdit,
+    ) -> Result<Synced> {
+        self.edit(spreadsheet_id, |sheet, book| {
+            edits::update_closed(sheet, book, was, now)
+        })
+    }
+
+    /// Takes the record of a sale out. What was sold is not put back.
+    pub fn delete_closed(&self, spreadsheet_id: &str, was: &closed::ClosedLot) -> Result<Synced> {
+        self.edit(spreadsheet_id, |sheet, book| {
+            edits::delete_closed(sheet, book, was)
         })
     }
 

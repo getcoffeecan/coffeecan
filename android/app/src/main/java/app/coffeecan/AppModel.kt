@@ -737,6 +737,18 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     suspend fun closeLots(id: String, date: String, sales: List<uniffi.coffeecan.Sale>, note: String) =
         took(call { core, sheet -> core.closeLots(sheet, id, date, sales, note) })
 
+    /** Records something bought and sold before the app knew of it: no holding, no history. */
+    suspend fun addClosed(lot: uniffi.coffeecan.ClosedLot) =
+        took(call { core, sheet -> core.addClosed(sheet, lot) }, history = false)
+
+    /** Puts right a sold lot: `was` is the lot as it is shown. */
+    suspend fun updateClosed(was: uniffi.coffeecan.ClosedLot, now: uniffi.coffeecan.ClosedEdit) =
+        took(call { core, sheet -> core.updateClosed(sheet, was, now) }, history = false)
+
+    /** Takes the record of a sale out. What was sold is not put back. */
+    suspend fun deleteClosed(was: uniffi.coffeecan.ClosedLot) =
+        took(call { core, sheet -> core.deleteClosed(sheet, was) }, history = false)
+
     /**
      * Whether the holding was entered today: the app first logged it on the latest date of the history, or has not
      * logged it yet. Deleted the same day, it was most likely a mistake, and its past is offered for removal.

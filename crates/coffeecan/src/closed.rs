@@ -53,6 +53,57 @@ pub struct ClosedLot {
     /// View currency per unit of `currency`, today. Filled in for the view.
     #[serde(default)]
     pub to_view: Option<f64>,
+    /// Where the row stands in the Closed tab, the headings being row 0.
+    /// Nothing (0) for a lot that was not read from a spreadsheet.
+    #[serde(default)]
+    pub row: u32,
+}
+
+/// What can be put right on a sold lot after the sale. Amounts are in the
+/// lot's own currency.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct ClosedEdit {
+    pub quantity: f64,
+    /// `YYYY-MM-DD`, or none when it is not known.
+    pub purchase_date: Option<String>,
+    pub cost: Option<f64>,
+    /// `YYYY-MM-DD`.
+    pub sale_date: String,
+    pub proceeds: f64,
+    /// What it paid while held, in all.
+    pub income: f64,
+    pub note: String,
+}
+
+/// The row of the Closed tab that `was` is now: the sold lot the app showed,
+/// found again among what the spreadsheet holds at this moment. The row it
+/// stood on when it still reads the same, else another row that does (rows
+/// above it may have been taken out on another device), else none: it has
+/// been changed or removed since.
+pub fn row_of(closed: &[ClosedLot], was: &ClosedLot) -> Option<u32> {
+    let near = |a: f64, b: f64| (a - b).abs() <= 1e-6 * a.abs().max(b.abs()).max(1.0);
+    let same = |lot: &&ClosedLot| {
+        lot.row > 0
+            && lot.holding.trim() == was.holding.trim()
+            && lot.sale_date == was.sale_date
+            && lot.purchase_date == was.purchase_date
+            && lot.account.trim() == was.account.trim()
+            && lot.owner.trim() == was.owner.trim()
+            && near(lot.quantity, was.quantity)
+            && near(lot.proceeds, was.proceeds)
+            && match (lot.cost, was.cost) {
+                (Some(a), Some(b)) => near(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+    };
+    let found: Vec<&ClosedLot> = closed.iter().filter(same).collect();
+    found
+        .iter()
+        .find(|lot| lot.row == was.row)
+        .or(found.first())
+        .map(|lot| lot.row)
 }
 
 /// The payments as a cell holds them: `2026-03-01: 45; 2026-09-01: 60`.
@@ -190,6 +241,7 @@ pub fn closed_rows(
                 currency: holding.currency.clone(),
                 note: note.trim().to_string(),
                 to_view: None,
+                row: 0,
             }
         })
         .collect()
@@ -533,6 +585,35 @@ mod tests {
         );
         assert_eq!((found.total.lots, found.all), (1, 3));
         assert!(close(found.total.gain, -100.0));
+    }
+
+    #[test]
+    fn a_sold_lot_is_found_again_by_what_it_says() {
+        let lot = |row: u32, name: &str, proceeds: f64| ClosedLot {
+            row,
+            ..sold(
+                name,
+                "Stocks",
+                Some("2024-01-01"),
+                Some(100.0),
+                "2025-01-01",
+                proceeds,
+            )
+        };
+        let now = vec![
+            lot(1, "AAA", 150.0),
+            lot(2, "BBB", 80.0),
+            lot(3, "BBB", 80.0),
+        ];
+        // Where it stood, when it still reads the same.
+        assert_eq!(row_of(&now, &lot(3, "BBB", 80.0)), Some(3));
+        // A row above was taken out elsewhere: the app saw it one lower.
+        assert_eq!(row_of(&now, &lot(2, "AAA", 150.0)), Some(1));
+        // Changed or gone since it was read.
+        assert_eq!(row_of(&now, &lot(1, "AAA", 151.0)), None);
+        assert_eq!(row_of(&now, &lot(4, "CCC", 10.0)), None);
+        // A lot that never stood in a spreadsheet is no row.
+        assert_eq!(row_of(&[lot(0, "AAA", 150.0)], &lot(0, "AAA", 150.0)), None);
     }
 
     #[test]

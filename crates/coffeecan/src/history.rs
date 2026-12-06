@@ -617,6 +617,99 @@ pub fn stretches_of(every: &[(usize, SnapshotRow)], holding_id: &str) -> Vec<(us
     out
 }
 
+/// The rows of the Snapshots tab that say something was held after it had
+/// been sold, as stretches to delete (zero-based, the end not included,
+/// lowest in the sheet first, as [`stretches_of`]). Something entered with
+/// its day of purchase and then recorded as sold on a day long past was
+/// estimated, and perhaps logged, as held up to the day the sale was
+/// recorded: from the day after the sale those rows are wrong.
+///
+/// Only what was sold, never what was deleted. A row goes when its holding
+/// is no longer one of `held`, the Closed tab has a sale of the same thing,
+/// the row is dated after the latest such sale, the holding was already in
+/// the log by that day (bought again later, it is another holding), and
+/// that sale took all there was of it then.
+pub fn rows_after_sale(
+    every: &[(usize, SnapshotRow)],
+    held: &std::collections::HashSet<String>,
+    closed: &[crate::closed::ClosedLot],
+) -> Vec<(usize, usize)> {
+    // For each thing sold: the day of its latest sale and how much went then.
+    let mut sales: HashMap<String, (i64, f64)> = HashMap::new();
+    for lot in closed {
+        let Some(day) = dates::parse_iso(&lot.sale_date) else {
+            continue;
+        };
+        let sale = sales
+            .entry(crate::model::normalize_key(&lot.holding))
+            .or_insert((day, 0.0));
+        if day > sale.0 {
+            *sale = (day, 0.0);
+        }
+        if day == sale.0 {
+            sale.1 += lot.quantity.abs();
+        }
+    }
+    if sales.is_empty() {
+        return Vec::new();
+    }
+    let mut by_holding: BTreeMap<&str, Vec<&(usize, SnapshotRow)>> = BTreeMap::new();
+    for entry in every {
+        if !held.contains(&entry.1.holding_id) {
+            by_holding
+                .entry(entry.1.holding_id.as_str())
+                .or_default()
+                .push(entry);
+        }
+    }
+    let mut rows: Vec<usize> = Vec::new();
+    for entries in by_holding.values() {
+        let Some(&(sold_on, sold)) = entries
+            .last()
+            .and_then(|(_, row)| sales.get(&crate::model::normalize_key(&row.key)))
+        else {
+            continue;
+        };
+        // What there was of it on the last day logged up to the sale: the
+        // latest row of each account and owner, as the log is read.
+        let Some(last_day) = entries
+            .iter()
+            .map(|(_, row)| row.date)
+            .filter(|date| *date <= sold_on)
+            .max()
+        else {
+            continue;
+        };
+        let mut parts: BTreeMap<(&str, &str), f64> = BTreeMap::new();
+        for (_, row) in entries.iter().filter(|(_, row)| row.date == last_day) {
+            parts.insert(
+                (row.account.as_str(), row.owner.as_str()),
+                row.quantity.abs(),
+            );
+        }
+        let there: f64 = parts.values().sum();
+        if sold < there * (1.0 - 1e-6) {
+            continue;
+        }
+        rows.extend(
+            entries
+                .iter()
+                .filter(|(_, row)| row.date > sold_on)
+                .map(|(number, _)| number - 1),
+        );
+    }
+    rows.sort_unstable();
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    for row in rows {
+        match out.last_mut() {
+            Some((_, end)) if *end == row => *end = row + 1,
+            _ => out.push((row, row + 1)),
+        }
+    }
+    out.reverse();
+    out
+}
+
 /// A row as the chart counts it on its date.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Counted {
@@ -1572,6 +1665,89 @@ mod tests {
         assert_eq!(stretches_of(&every, "h_b"), vec![(5, 6), (2, 4)]);
         assert_eq!(stretches_of(&every, "h_a"), vec![(6, 8), (4, 5), (1, 2)]);
         assert_eq!(stretches_of(&every, "h_none"), vec![]);
+    }
+
+    #[test]
+    fn what_was_sold_is_not_held_after_its_sale() {
+        let sold = |key: &str, date: &str, quantity: f64| crate::closed::ClosedLot {
+            holding: key.into(),
+            sale_date: date.into(),
+            quantity,
+            ..Default::default()
+        };
+        let number = |rows: Vec<SnapshotRow>| -> Vec<(usize, SnapshotRow)> {
+            rows.into_iter()
+                .enumerate()
+                .map(|(at, row)| (at + 2, row))
+                .collect()
+        };
+        // A flat bought in 2022 and recorded as sold in June 2023: estimated
+        // as held to this day. Beside it, something deleted and something held.
+        let every = number(vec![
+            row("2022-03-01", "h_flat", "Real estate", 1.0, Some(200.0)),
+            row("2022-03-01", "h_gone", "Stocks", 5.0, Some(10.0)),
+            row("2023-05-31", "h_flat", "Real estate", 1.0, Some(240.0)),
+            row("2023-07-01", "h_flat", "Real estate", 1.0, Some(250.0)),
+            row("2023-07-01", "h_gone", "Stocks", 5.0, Some(12.0)),
+            row("2024-01-01", "h_flat", "Real estate", 1.0, Some(260.0)),
+            row("2024-01-01", "h_kept", "Stocks", 3.0, Some(9.0)),
+            row("2025-01-01", "h_flat", "Real estate", 1.0, Some(270.0)),
+        ]);
+        let held: std::collections::HashSet<String> = ["h_kept".to_string()].into();
+        let closed = vec![
+            sold("H_FLAT", "2023-06-01", 1.0),
+            sold("H_KEPT", "2023-06-01", 3.0),
+        ];
+        // The flat's rows after the sale (sheet rows 5, 7 and 9), and nothing
+        // of what was deleted or is still held.
+        assert_eq!(
+            rows_after_sale(&every, &held, &closed),
+            vec![(8, 9), (6, 7), (4, 5)]
+        );
+        // Nothing sold, nothing taken out.
+        assert_eq!(rows_after_sale(&every, &held, &[]), vec![]);
+
+        // Sold in part: what was left was really held afterwards.
+        let part = vec![sold("H_FLAT", "2023-06-01", 0.5)];
+        assert_eq!(rows_after_sale(&every, &held, &part), vec![]);
+
+        // Sold, and bought again later under a new holding since deleted:
+        // the second stretch was never sold.
+        let again = number(vec![
+            row("2022-03-01", "h_flat", "Real estate", 1.0, Some(200.0)),
+            SnapshotRow {
+                key: "H_FLAT".into(),
+                ..row("2025-01-01", "h_second", "Real estate", 1.0, Some(300.0))
+            },
+        ]);
+        assert_eq!(
+            rows_after_sale(&again, &held, &[sold("H_FLAT", "2023-06-01", 1.0)]),
+            vec![]
+        );
+
+        // Two accounts on the day before the sale, both sold on it.
+        let mut first = row("2023-05-31", "h_two", "Stocks", 4.0, Some(1.0));
+        first.account = "First".into();
+        let mut second = row("2023-05-31", "h_two", "Stocks", 6.0, Some(1.0));
+        second.account = "Second".into();
+        let mut after = row("2023-08-01", "h_two", "Stocks", 4.0, Some(1.0));
+        after.account = "First".into();
+        let two = number(vec![first, second, after]);
+        assert_eq!(
+            rows_after_sale(&two, &held, &[sold("H_TWO", "2023-06-01", 4.0)]),
+            vec![]
+        );
+        assert_eq!(
+            rows_after_sale(
+                &two,
+                &held,
+                &[
+                    sold("H_TWO", "2023-06-01", 4.0),
+                    sold("h_two", "2023-06-01", 6.0)
+                ]
+            ),
+            vec![(3, 4)]
+        );
     }
 
     #[test]

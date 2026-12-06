@@ -659,6 +659,72 @@ fn run(args: &[String]) -> Result<(), String> {
             );
             Ok(())
         }
+        // closed-add NAME SOLD PROCEEDS [BOUGHT] [COST]: something bought and
+        // sold before the app knew of it, straight into the Closed tab.
+        Some("closed-add") => {
+            let lot = coffeecan::closed::ClosedLot {
+                name: args.get(1).cloned().ok_or("what was sold?")?,
+                sale_date: args.get(2).cloned().ok_or("sold when?")?,
+                proceeds: args
+                    .get(3)
+                    .and_then(|p| p.parse().ok())
+                    .ok_or("for how much?")?,
+                purchase_date: args.get(4).cloned(),
+                cost: args.get(5).and_then(|c| c.parse().ok()),
+                quantity: 1.0,
+                currency: "USD".into(),
+                ..Default::default()
+            };
+            engine()
+                .add_closed(&current_or(None)?, &lot)
+                .map_err(fail)?;
+            println!("recorded the sale of {}", lot.name);
+            Ok(())
+        }
+        // closed-set ROW [proceeds=N] [cost=N] [note=TEXT] | closed-rm ROW: put
+        // right, or take out, the sold lot on that row of the Closed tab.
+        Some(word @ ("closed-set" | "closed-rm")) => {
+            let sheet = current_or(None)?;
+            let synced = engine().sync(&sheet, false).map_err(fail)?;
+            let row: u32 = args
+                .get(1)
+                .and_then(|r| r.parse().ok())
+                .ok_or("which row?")?;
+            let was = synced
+                .view
+                .closed
+                .iter()
+                .find(|lot| lot.row == row)
+                .ok_or("no sold lot on that row")?
+                .clone();
+            if word == "closed-rm" {
+                engine().delete_closed(&sheet, &was).map_err(fail)?;
+                println!("removed the sale of {} on row {row}", was.holding);
+                return Ok(());
+            }
+            let mut now = coffeecan::closed::ClosedEdit {
+                quantity: was.quantity,
+                purchase_date: was.purchase_date.clone(),
+                cost: was.cost,
+                sale_date: was.sale_date.clone(),
+                proceeds: was.proceeds,
+                income: was.income,
+                note: was.note.clone(),
+            };
+            for arg in &args[2..] {
+                match arg.split_once('=') {
+                    Some(("proceeds", v)) => now.proceeds = v.parse().map_err(|_| "proceeds?")?,
+                    Some(("cost", v)) => now.cost = v.parse().ok(),
+                    Some(("bought", v)) => now.purchase_date = Some(v.to_string()),
+                    Some(("income", v)) => now.income = v.parse().map_err(|_| "income?")?,
+                    Some(("note", v)) => now.note = v.to_string(),
+                    _ => return Err(format!("not understood: {arg}")),
+                }
+            }
+            engine().update_closed(&sheet, &was, &now).map_err(fail)?;
+            println!("changed the sale of {} on row {row}", was.holding);
+            Ok(())
+        }
         Some("closed") => {
             let synced = engine().sync(&current_or(None)?, false).map_err(fail)?;
             let search = args.get(1).cloned().unwrap_or_default();

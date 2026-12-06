@@ -712,6 +712,24 @@ final class AppModel: ObservableObject {
         })
     }
 
+    /// Records something bought and sold before the app knew of it: no holding, no history.
+    func addClosed(_ lot: ClosedLot) async throws {
+        try requireWritable()
+        apply(try await call { core, sheet in try core.addClosed(spreadsheetId: sheet, lot: lot) }, history: false)
+    }
+
+    /// Puts right a sold lot: `was` is the lot as it is shown.
+    func updateClosed(_ was: ClosedLot, to now: ClosedEdit) async throws {
+        try requireWritable()
+        apply(try await call { core, sheet in try core.updateClosed(spreadsheetId: sheet, was: was, now: now) }, history: false)
+    }
+
+    /// Takes the record of a sale out. What was sold is not put back.
+    func deleteClosed(_ was: ClosedLot) async throws {
+        try requireWritable()
+        apply(try await call { core, sheet in try core.deleteClosed(spreadsheetId: sheet, was: was) }, history: false)
+    }
+
     /// Replaces the payments recorded as received from one holding.
     func saveDistributions(holdingId: String, payments: [Distribution]) async throws {
         try requireWritable()
