@@ -130,10 +130,10 @@ def colour(red: int, green: int, blue: int) -> dict:
 ground_set = iconset.parent / "LaunchBackground.colorset"
 ground_set.mkdir(parents=True, exist_ok=True)
 (ground_set / "Contents.json").write_text(json.dumps({
-    # Ink.background in Theme.swift.
+    # Ink.background in Theme.swift, in the look everybody starts on (Tin).
     "colors": [
-        {"idiom": "universal", "color": colour(0xFC, 0xFC, 0xFB)},
-        {"idiom": "universal", "appearances": [{"appearance": "luminosity", "value": "dark"}], "color": colour(0x0E, 0x0E, 0x0F)},
+        {"idiom": "universal", "color": colour(0xFA, 0xF6, 0xEE)},
+        {"idiom": "universal", "appearances": [{"appearance": "luminosity", "value": "dark"}], "color": colour(0x15, 0x11, 0x0D)},
     ],
     "info": {"author": "xcode", "version": 1},
 }, indent=2) + "\n")

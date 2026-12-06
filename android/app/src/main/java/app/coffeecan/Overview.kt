@@ -158,7 +158,7 @@ fun Overview(model: AppModel, view: PortfolioView) {
                 if (updated != null) Text(updated, color = Ink.faint, fontSize = 12.sp)
             }
             Row(verticalAlignment = Alignment.Bottom) {
-                Text(Format.money(view.total.value), color = Ink.text, fontSize = 46.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-1.6).sp)
+                Text(Format.money(view.total.value), color = Ink.text, fontSize = 46.sp, fontFamily = Display, fontWeight = FontWeight.SemiBold, letterSpacing = (-1.6).sp)
                 Text(view.viewCurrency, color = Ink.faint, fontSize = 18.sp, fontWeight = FontWeight.Medium,
                      modifier = Modifier.padding(start = 10.dp, bottom = 9.dp))
             }

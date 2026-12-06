@@ -96,7 +96,7 @@ fun PerformancePage(model: AppModel, view: PortfolioView) {
         // Over less than a year, the return so far; from a year on, per year.
         val rate = total.yearly ?: total.periodPct ?: total.simplePct
         Row(verticalAlignment = Alignment.Bottom) {
-            Text(rate?.let { Format.percent(it) } ?: "–", color = Ink.text, fontSize = 46.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-1.6).sp)
+            Text(rate?.let { Format.percent(it) } ?: "–", color = Ink.text, fontSize = 46.sp, fontFamily = Display, fontWeight = FontWeight.SemiBold, letterSpacing = (-1.6).sp)
             Column(Modifier.padding(start = 12.dp, bottom = 8.dp)) {
                 Text(if (total.yearly != null) "a year" else "so far", color = Ink.muted, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                 total.since?.let { Text("since ${day(it)}", color = Ink.faint, fontSize = 13.sp) }

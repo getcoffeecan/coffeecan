@@ -1499,7 +1499,6 @@ struct SettingsView: View {
                         }
                     }
                 }
-                #if os(macOS)
                 VStack(alignment: .leading, spacing: 8) {
                     label("Look")
                     // A small picture of each, so that it is seen before it is chosen (Isaac, 2026-12-06).
@@ -1509,7 +1508,6 @@ struct SettingsView: View {
                         }
                     }
                 }
-                #endif
                 VStack(alignment: .leading, spacing: 8) {
                     label("Dates in the app")
                     Flow(spacing: 5) {

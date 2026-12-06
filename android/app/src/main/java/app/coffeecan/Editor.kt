@@ -98,7 +98,7 @@ fun Editor(model: AppModel, target: HoldingView?) {
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 10.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(existing?.name?.ifEmpty { existing.key } ?: "Add a holding", color = Ink.text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold,
+            Text(existing?.name?.ifEmpty { existing.key } ?: "Add a holding", color = Ink.text, fontSize = 20.sp, fontFamily = Display, fontWeight = FontWeight.SemiBold,
                  maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             QuietButton("Close", action = attemptClose)
         }

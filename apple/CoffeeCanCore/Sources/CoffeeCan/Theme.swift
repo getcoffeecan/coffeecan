@@ -189,8 +189,7 @@ extension Color {
 /// - Ledger: the faintly green paper of an accounts book, green-black ink, a deep green button, the serif again.
 /// - Slate: cooler and plainer, blue-grey paper and ink, a steel-blue button, no serif.
 ///
-/// The Mac starts on Tin; iPhone and iPad stay on Paper until Tin has been seen through there. COFFEECAN_LOOK=tin|paper
-/// forces one for a development run.
+/// Everybody starts on Tin. COFFEECAN_LOOK=tin|paper|ledger|slate forces one for a development run.
 enum Look: String, CaseIterable {
     case tin, paper, ledger, slate
 
@@ -237,11 +236,7 @@ enum Look: String, CaseIterable {
     static var saved: Look {
         if let forced = ProcessInfo.processInfo.environment["COFFEECAN_LOOK"].flatMap(Look.init(rawValue:)) { return forced }
         if let kept = UserDefaults.standard.string(forKey: key).flatMap(Look.init(rawValue:)) { return kept }
-        #if os(macOS)
         return .tin
-        #else
-        return .paper
-        #endif
     }
 
     /// The look on screen. Set through `AppModel.look`, which draws everything again.

@@ -57,7 +57,7 @@ fun ReviewPage(model: AppModel, view: PortfolioView) {
 
     Screen(model, "Review") {
         Row(verticalAlignment = Alignment.Bottom) {
-            Text("$count", color = Ink.text, fontSize = 46.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-1.6).sp)
+            Text("$count", color = Ink.text, fontSize = 46.sp, fontFamily = Display, fontWeight = FontWeight.SemiBold, letterSpacing = (-1.6).sp)
             Text(if (count == 1) "thing to look at" else "things to look at", color = Ink.muted, fontSize = 16.sp, fontWeight = FontWeight.Medium,
                  modifier = Modifier.padding(start = 12.dp, bottom = 9.dp))
         }

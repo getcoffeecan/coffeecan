@@ -33,6 +33,7 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Appearance.start(this)
+        Look.start(this)
         Lock.start(this)
         // Development only, and read before anything is opened: "range=All;income_by=Owner".
         model.preset = intent.getStringExtra("preset").orEmpty().split(";").mapNotNull { pair ->
@@ -46,6 +47,7 @@ class MainActivity : FragmentActivity() {
             // EDIT=<a holding's name or symbol>, or EDIT=new, opens the editor once the portfolio is read.
             Dates.Style.of(model.preset["dates"])?.let(model::setDates)
             model.preset["appearance"]?.let(Appearance::show)
+            model.preset["look"]?.let(Look.Companion::show)
             // PRESET="import=..." opens the import (Import.kt startForDevelopment says what it takes).
             if (model.preset["import"] != null) model.importing = true
             model.editing = intent.getStringExtra("edit")

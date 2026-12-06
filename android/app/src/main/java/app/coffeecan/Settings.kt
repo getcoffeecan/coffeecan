@@ -67,7 +67,7 @@ private fun Part(title: String, content: @Composable () -> Unit) {
     Column(Modifier.padding(bottom = 34.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Hairline()
         Spacer(Modifier.height(6.dp))
-        Text(title, color = Ink.text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.3).sp)
+        Text(title, color = Ink.text, fontSize = 20.sp, fontFamily = Display, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.3).sp)
         content()
     }
 }
@@ -78,6 +78,7 @@ private fun Label(text: String) = Text(text, color = Ink.text, fontSize = 13.sp)
 @Composable
 private fun Words(text: String) = Text(text, color = Ink.muted, fontSize = 13.sp, lineHeight = 18.sp)
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun SettingsPage(model: AppModel, view: PortfolioView) {
     val context = LocalContext.current
@@ -104,7 +105,7 @@ fun SettingsPage(model: AppModel, view: PortfolioView) {
             return@Screen
         }
         Row(Modifier.offset(x = (-10).dp)) { QuietButton("‹ Settings") { group = null } }
-        Text(titled(shown), color = Ink.text, maxLines = 1, fontSize = 24.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.4).sp,
+        Text(titled(shown), color = Ink.text, maxLines = 1, fontSize = 24.sp, fontFamily = Display, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.4).sp,
              modifier = Modifier.padding(bottom = 22.dp))
         if (shown == "Profiles") {
         if (model.sample) Part("Sample data") {
@@ -168,6 +169,11 @@ fun SettingsPage(model: AppModel, view: PortfolioView) {
         Part("Display") {
             Label("Appearance")
             Chips { for ((key, title) in Appearance.choices) Chip(title, key == Appearance.choice) { Appearance.set(key, context) } }
+            Label("Look")
+            // A small picture of each, so that it is seen before it is chosen.
+            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                for (look in Look.entries) LookPreview(look, look == Look.current) { Look.set(look, context) }
+            }
             // Kept in the spreadsheet, so not a viewer's to choose.
             if (!model.viewOnly) {
                 Label("Show amounts in")
@@ -239,6 +245,42 @@ fun SettingsPage(model: AppModel, view: PortfolioView) {
                 QuietButton("Terms") { visit("https://getcoffeecan.com/terms") }
             }
         }
+    }
+}
+
+// MARK: Looks
+
+/**
+ * A small picture of a look, to choose it by: its paper, a figure in its type, a few lines in its inks and its button,
+ * with its name under it. Drawn in the look's own colours, whichever look the app is in. As LookPreview in Theme.swift.
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun LookPreview(look: Look, selected: Boolean, choose: () -> Unit) {
+    val palette = if (Appearance.dark) look.dark else look.light
+    Column(Modifier.clickable(onClick = choose), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Column(Modifier.size(width = 148.dp, height = 108.dp).clip(RoundedCornerShape(10.dp)).background(palette.background)
+                .border(if (selected) 2.dp else 1.dp, if (selected) Ink.text else Ink.line, RoundedCornerShape(10.dp)).padding(11.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Box(Modifier.size(width = 34.dp, height = 3.dp).clip(RoundedCornerShape(2.dp)).background(palette.muted))
+                Box(Modifier.size(width = 30.dp, height = 12.dp).clip(RoundedCornerShape(50)).background(palette.accent))
+            }
+            Text("1,552,644", color = palette.text, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp, maxLines = 1,
+                 fontFamily = if (look.serif) androidx.compose.ui.text.font.FontFamily.Serif else null)
+            Text("+624,510", color = palette.up, fontSize = 9.sp, fontWeight = FontWeight.Medium, lineHeight = 10.sp)
+            Spacer(Modifier.height(6.dp))
+            for (row in 0..1) {
+                Box(Modifier.fillMaxWidth().height(1.dp).background(palette.line))
+                Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(Modifier.size(11.dp).clip(RoundedCornerShape(3.dp)).background(palette.surface))
+                    Box(Modifier.size(width = if (row == 0) 42.dp else 56.dp, height = 3.dp).clip(RoundedCornerShape(2.dp)).background(palette.text))
+                    Spacer(Modifier.weight(1f))
+                    Box(Modifier.size(width = 26.dp, height = 3.dp).clip(RoundedCornerShape(2.dp)).background(palette.muted))
+                }
+            }
+        }
+        Text(look.title + if (selected) "  ✓" else "", color = if (selected) Ink.text else Ink.muted, fontSize = 12.sp, fontWeight = FontWeight.Medium,
+             modifier = Modifier.padding(start = 2.dp))
     }
 }
 
@@ -328,7 +370,7 @@ private fun DangerZone(model: AppModel, name: String) {
     val meant = !deleting && typed.trim() == name
     Column(Modifier.fillMaxWidth().padding(bottom = 34.dp).border(1.dp, Ink.alert.copy(alpha = 0.35f), RoundedCornerShape(10.dp)).padding(16.dp),
            verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text("Danger zone", color = Ink.text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.3).sp)
+        Text("Danger zone", color = Ink.text, fontSize = 20.sp, fontFamily = Display, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.3).sp)
         // The name in bold: it is what has to be typed.
         Text(buildAnnotatedString {
             append("Delete ")

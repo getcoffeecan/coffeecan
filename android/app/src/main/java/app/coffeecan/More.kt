@@ -44,7 +44,7 @@ import uniffi.coffeecan.taxEstimate
 @Composable
 fun Headline(figure: String, what: String, detail: String, color: Color = Ink.text) {
     Row(verticalAlignment = Alignment.Bottom) {
-        Text(figure, color = color, fontSize = 46.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-1.6).sp, maxLines = 1)
+        Text(figure, color = color, fontSize = 46.sp, fontFamily = Display, fontWeight = FontWeight.SemiBold, letterSpacing = (-1.6).sp, maxLines = 1)
         Column(Modifier.padding(start = 12.dp, bottom = 8.dp)) {
             Text(what, color = Ink.muted, fontSize = 16.sp, fontWeight = FontWeight.Medium)
             if (detail.isNotEmpty()) Text(detail, color = Ink.faint, fontSize = 13.sp)

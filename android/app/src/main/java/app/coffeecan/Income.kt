@@ -64,7 +64,7 @@ fun IncomePage(model: AppModel, view: PortfolioView) {
     Screen(model, "Income") {
         Eyebrow("Income")
         Row(verticalAlignment = Alignment.Bottom) {
-            Text(Format.money(result.total), color = Ink.text, fontSize = 46.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-1.6).sp)
+            Text(Format.money(result.total), color = Ink.text, fontSize = 46.sp, fontFamily = Display, fontWeight = FontWeight.SemiBold, letterSpacing = (-1.6).sp)
             Column(Modifier.padding(start = 12.dp, bottom = 8.dp)) {
                 Text(if (shift <= -12) "received" else if (shift < 0) "received and expected" else "expected", color = Ink.muted, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                 Text(if (shift == 0) "in the next 12 months" else "${monthName(result.months.first())} to ${monthName(result.months.last())}", color = Ink.faint, fontSize = 13.sp)

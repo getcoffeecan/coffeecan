@@ -75,16 +75,16 @@ fun Screen(model: AppModel, title: String, content: @Composable ColumnScope.() -
             Eye(model.hideBalances) { model.hideBalances = !model.hideBalances }
             if (model.sample) {
                 // In place of Add: the way from the sample to one's own.
-                Text("Start yours", color = Ink.background, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-                     modifier = Modifier.padding(start = 2.dp, end = 6.dp).clip(RoundedCornerShape(50)).background(Ink.text)
+                Text("Start yours", color = Ink.onAccent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                     modifier = Modifier.padding(start = 2.dp, end = 6.dp).clip(RoundedCornerShape(50)).background(Ink.accent)
                          .clickable { model.leaveSample() }.padding(horizontal = 16.dp, vertical = 8.dp))
             } else if (model.viewOnly) {
                 // In place of Add: what the user may do with this profile, which somebody shared with them to view.
                 Text("View only", color = Ink.muted, fontSize = 13.sp, fontWeight = FontWeight.Medium,
                      modifier = Modifier.padding(start = 2.dp, end = 6.dp).clip(RoundedCornerShape(50)).background(Ink.surface).padding(horizontal = 12.dp, vertical = 8.dp))
             } else {
-                Text("Add", color = Ink.background, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-                     modifier = Modifier.padding(start = 2.dp, end = 6.dp).clip(RoundedCornerShape(50)).background(Ink.text)
+                Text("Add", color = Ink.onAccent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                     modifier = Modifier.padding(start = 2.dp, end = 6.dp).clip(RoundedCornerShape(50)).background(Ink.accent)
                          .clickable { if (License.readOnly) License.offering = true else model.editor = "new" }.padding(horizontal = 16.dp, vertical = 8.dp))
             }
         }

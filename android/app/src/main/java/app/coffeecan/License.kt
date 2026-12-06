@@ -267,7 +267,7 @@ fun PurchaseScreen(activity: Activity) {
             LicenseState.Expired -> "Your free trial has ended"
             is LicenseState.Trial -> "${state.daysLeft} day${if (state.daysLeft == 1) "" else "s"} left in your free trial"
             else -> "Unlock Coffee Can"
-        }, color = Ink.text, fontSize = 24.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.4).sp)
+        }, color = Ink.text, fontSize = 24.sp, fontFamily = Display, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.4).sp)
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             for (point in listOf(
                 "One purchase, yours to keep. No subscription.",

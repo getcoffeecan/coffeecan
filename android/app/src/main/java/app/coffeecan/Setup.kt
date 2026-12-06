@@ -85,7 +85,7 @@ fun Loading(text: String) {
 fun SignInScreen(model: AppModel) {
     Centered {
         BrandMark(96.dp)
-        Text("Coffee Can", color = Ink.text, fontSize = 30.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.6).sp)
+        Text("Coffee Can", color = Ink.text, fontSize = 30.sp, fontFamily = Display, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.6).sp)
         Text(
             "A private net worth tracker. Everything you enter lives in a spreadsheet in your own Google Drive. There is no Coffee Can server, and we can't see what you own.",
             color = Ink.muted, fontSize = 15.sp, lineHeight = 22.sp, textAlign = TextAlign.Center,
@@ -196,7 +196,7 @@ fun CreateSpreadsheetScreen(model: AppModel) {
     val common = listOf("USD", "EUR", "GBP", "CAD", "AUD", "CHF", "JPY", "AED", "INR", "SGD")
     Centered {
         BrandMark(72.dp)
-        Text("Set up your spreadsheet", color = Ink.text, fontSize = 24.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.4).sp)
+        Text("Set up your spreadsheet", color = Ink.text, fontSize = 24.sp, fontFamily = Display, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.4).sp)
         Text(
             "Coffee Can will add a spreadsheet to your Google Drive and keep everything there. You can open and edit it in Google Sheets whenever you like.",
             color = Ink.muted, fontSize = 15.sp, lineHeight = 22.sp, textAlign = TextAlign.Center,
@@ -243,7 +243,7 @@ fun Chip(title: String, selected: Boolean, action: () -> Unit) {
 fun ChooseSpreadsheetScreen(model: AppModel, sheets: List<SpreadsheetRef>) {
     Centered {
         BrandMark(72.dp)
-        Text("Which spreadsheet?", color = Ink.text, fontSize = 24.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.4).sp)
+        Text("Which spreadsheet?", color = Ink.text, fontSize = 24.sp, fontFamily = Display, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.4).sp)
         Text("These are the Coffee Can spreadsheets in your Google Drive. Each is its own profile.",
              color = Ink.muted, fontSize = 15.sp, lineHeight = 22.sp, textAlign = TextAlign.Center)
         Column(Modifier.fillMaxWidth()) {

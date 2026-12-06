@@ -154,7 +154,7 @@ fun ImportPage(model: AppModel) {
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 10.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Import from a file", color = Ink.text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text("Import from a file", color = Ink.text, fontSize = 20.sp, fontFamily = Display, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 if (s.report == null && s.stepName.isNotEmpty()) Small(s.stepName, lines = 1)
             }
             if (s.stage != Step.Working) QuietButton(if (s.stage == Step.Done) "Done" else "Cancel") { model.closeImport() }

@@ -111,13 +111,13 @@ fun HoldingPage(model: AppModel, view: PortfolioView, holding: HoldingView) {
             Spacer(Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 HoldingTile(holding, 30.dp)
-                Text(holding.name.ifEmpty { holding.key }, color = Ink.text, fontSize = 24.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.4).sp,
+                Text(holding.name.ifEmpty { holding.key }, color = Ink.text, fontSize = 24.sp, fontFamily = Display, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.4).sp,
                      maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
             if (holding.name.isNotEmpty() && holding.key.isNotEmpty() && holding.key != holding.name) Text(holding.key, color = Ink.muted, fontSize = 14.sp)
             Spacer(Modifier.height(14.dp))
             Row(verticalAlignment = Alignment.Bottom) {
-                Text(Format.money(holding.value), color = Ink.text, fontSize = 40.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-1.2).sp)
+                Text(Format.money(holding.value), color = Ink.text, fontSize = 40.sp, fontFamily = Display, fontWeight = FontWeight.SemiBold, letterSpacing = (-1.2).sp)
                 Text(view.viewCurrency, color = Ink.faint, fontSize = 16.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
             }
             holding.problem?.let { Text(it, color = Ink.alert, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp)) }
