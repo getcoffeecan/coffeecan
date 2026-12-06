@@ -9,6 +9,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.geometry.Offset
@@ -177,7 +178,11 @@ fun Menu(model: AppModel, view: uniffi.coffeecan.PortfolioView, due: Int, sideba
                 ProfileTile(model.spreadsheet, 30.dp)
                 Text(model.spreadsheet?.name?.ifEmpty { "Coffee Can" } ?: "Profile", color = Ink.muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            QuietButton("Settings", strong = model.page == "Settings") { model.show("Settings") }
+            // A cog, as on the Mac and the iPhone, not the word (Isaac, 2026-12-06).
+            androidx.compose.material3.Icon(
+                Icons.Filled.Settings, "Settings", tint = if (model.page == "Settings") Ink.text else Ink.muted,
+                modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { model.show("Settings") }.padding(9.dp).size(22.dp),
+            )
         }
     }
 }

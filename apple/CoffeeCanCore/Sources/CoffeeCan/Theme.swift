@@ -1029,3 +1029,61 @@ struct HoldingTile: View {
         .background(RoundedRectangle(cornerRadius: size * 0.28).fill(hue.opacity(0.14)))
     }
 }
+
+
+/// A small picture of a look, to choose it by: its paper, a figure in its type, a few lines in its inks and its
+/// button, with its name under it. Drawn in the look's own colours, whichever look the app is in.
+struct LookPreview: View {
+    let look: Look
+    let selected: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    private func ink(_ pair: (UInt32, UInt32)) -> Color { Color(light: pair.0, dark: pair.1) }
+
+    var body: some View {
+        let palette = look.palette
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 7) {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(alignment: .top) {
+                        RoundedRectangle(cornerRadius: 1.5).fill(ink(palette.muted)).frame(width: 34, height: 3)
+                        Spacer()
+                        Capsule().fill(ink(palette.accent)).frame(width: 30, height: 12)
+                    }
+                    Text("1,552,644")
+                        .font(.system(size: 19, weight: .semibold, design: look.serif ? .serif : .default))
+                        .tracking(-0.6).monospacedDigit().foregroundStyle(ink(palette.text)).lineLimit(1)
+                        .padding(.top, 5)
+                    Text("+624,510").font(.system(size: 9, weight: .medium)).monospacedDigit().foregroundStyle(Ink.up)
+                        .padding(.top, 1)
+                    Spacer(minLength: 5)
+                    VStack(spacing: 5) {
+                        ForEach(0..<2, id: \.self) { row in
+                            Rectangle().fill(ink(palette.line)).frame(height: 1)
+                            HStack(spacing: 6) {
+                                RoundedRectangle(cornerRadius: 3).fill(ink(palette.surface)).frame(width: 11, height: 11)
+                                RoundedRectangle(cornerRadius: 1.5).fill(ink(palette.text)).frame(width: row == 0 ? 42 : 56, height: 3)
+                                Spacer()
+                                RoundedRectangle(cornerRadius: 1.5).fill(ink(palette.muted)).frame(width: 26, height: 3)
+                            }
+                        }
+                    }
+                }
+                .padding(11)
+                .frame(width: 148, height: 108, alignment: .topLeading)
+                .background(RoundedRectangle(cornerRadius: 10).fill(ink(palette.background)))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(selected ? Ink.text : Ink.line, lineWidth: selected ? 2 : 1))
+                HStack(spacing: 5) {
+                    Text(look.title).font(.ui(size: 12, weight: .medium)).foregroundStyle(selected || hovering ? Ink.text : Ink.muted)
+                    if selected { Image(systemName: "checkmark").font(.ui(size: 9, weight: .bold)).foregroundStyle(Ink.text) }
+                }
+                .padding(.leading, 2)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+    }
+}

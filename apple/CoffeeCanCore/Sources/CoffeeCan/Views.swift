@@ -1502,9 +1502,10 @@ struct SettingsView: View {
                 #if os(macOS)
                 VStack(alignment: .leading, spacing: 8) {
                     label("Look")
-                    HStack(spacing: 5) {
+                    // A small picture of each, so that it is seen before it is chosen (Isaac, 2026-12-06).
+                    Flow(spacing: 12) {
                         ForEach(Look.allCases, id: \.self) { choice in
-                            Chip(title: choice.title, selected: model.look == choice) { model.look = choice }
+                            LookPreview(look: choice, selected: model.look == choice) { model.look = choice }
                         }
                     }
                 }
