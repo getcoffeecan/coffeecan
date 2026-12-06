@@ -140,6 +140,17 @@ fun Overview(model: AppModel, view: PortfolioView) {
     var search by remember { mutableStateOf("") }
 
     Screen(model, "Overview") {
+            // Nothing held yet: a file is the quicker and the more exact way in.
+            if (view.holdings.isEmpty() && model.view?.holdings?.isEmpty() == true && !model.viewOnly && !model.sample) {
+                Text("Start with a file from your broker or bank: it brings in an account's holdings with their dates and costs.",
+                     color = Ink.muted, fontSize = 13.sp, lineHeight = 18.sp)
+                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PrimaryButton("Import from a file") { model.openImport() }
+                    QuietButton("Add a holding by hand", strong = true) { if (License.readOnly) License.offering = true else model.editor = "new" }
+                }
+                Spacer(Modifier.height(26.dp))
+            }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Eyebrow("Net worth")
                 // How old the figures are: the last time the spreadsheet was read.

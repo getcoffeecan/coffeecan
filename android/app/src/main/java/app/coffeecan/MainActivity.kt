@@ -46,6 +46,8 @@ class MainActivity : FragmentActivity() {
             // EDIT=<a holding's name or symbol>, or EDIT=new, opens the editor once the portfolio is read.
             if (model.preset["dates"] == "us") model.setDates(true)
             model.preset["appearance"]?.let(Appearance::show)
+            // PRESET="import=..." opens the import (Import.kt startForDevelopment says what it takes).
+            if (model.preset["import"] != null) model.importing = true
             model.editing = intent.getStringExtra("edit")
             model.opening = intent.getStringExtra("holding")
         }
@@ -114,6 +116,8 @@ private fun Root(model: AppModel, activity: android.app.Activity, unlock: () -> 
                         val holding = model.holding?.let { id -> view.holdings.firstOrNull { it.id == id } }
                         val due = remember(view, model.skippedPayments, model.paymentPrompts) { dueCount(view, model) }
                         val page: @Composable () -> Unit = { when {
+                            // The import is a page of its own, on the whole portfolio whoever is picked.
+                            model.importing && !model.viewOnly && !model.sample -> ImportPage(model)
                             model.editor != null -> Editor(model, all.holdings.firstOrNull { it.id == model.editor })
                             model.menu && !Device.wide -> Menu(model, all, due)
                             holding != null -> HoldingPage(model, view, holding)

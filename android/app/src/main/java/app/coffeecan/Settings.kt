@@ -144,6 +144,11 @@ fun SettingsPage(model: AppModel, view: PortfolioView) {
             Aside("Manage accounts and owners") { model.show("Accounts") }
         }
         // A copy out of the app, for anyone who can see it: a viewer's too.
+        // Bringing an account in from its broker's or bank's file: not a viewer's, and not in the sample.
+        if (shown == "Import and export" && !model.viewOnly && !model.sample) Part("Import") {
+            Words("Bring an account in line with a CSV file from your broker or bank: its positions, its transactions, or both. Nothing is written until you agree to it.")
+            Aside("Import from a CSV file") { model.openImport() }
+        }
         if (shown == "Import and export") Part("Export") { ExportPart(model, view) }
         if (shown == "Display and privacy") {
         Part("Display") {

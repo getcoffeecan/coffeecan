@@ -60,6 +60,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         holding = null
         editor = null
         menu = false
+        closeImport()
     }
 
     /** The holding whose page is open over the current view, by id. */
@@ -335,6 +336,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             holding = null
             editor = null
             owner = null
+            // An import that was open belongs to the profile that was left.
+            closeImport()
         }
         spreadsheet = sheet
         if (!sample) rememberProfile(sheet)
@@ -590,8 +593,63 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private fun took(result: uniffi.coffeecan.SyncResult, history: Boolean = true) {
         spreadsheet?.let { noteAccess(result.viewOnly, it.id) }
         view = result.view
-        if (history) updateHistory()
+        if (history && !gathering) updateHistory()
     }
+
+    // MARK: Import
+
+    /** The import from a file is open: a page of its own, over whatever page was there. */
+    var importing by mutableStateOf(false)
+
+    /** What the open import has been told so far. Kept here so that turning the device does not lose it. */
+    var importer: ImportState? = null
+
+    fun openImport() {
+        if (viewOnly || sample) return
+        if (License.readOnly) {
+            License.offering = true
+            return
+        }
+        importer = null
+        menu = false
+        holding = null
+        importing = true
+    }
+
+    fun closeImport() {
+        importing = false
+        importer = null
+    }
+
+    /** True while a run of changes is made that reads the history once at its end. */
+    private var gathering = false
+
+    /** A run of changes with one reading of the history at the end, not one after every change. */
+    suspend fun together(work: suspend () -> Unit) {
+        gathering = true
+        try {
+            work()
+        } finally {
+            gathering = false
+            updateHistory()
+        }
+    }
+
+    /** Reads the portfolio again, to see what a change whose answer was lost has left. */
+    suspend fun reread() {
+        val core = core ?: return
+        val sheet = spreadsheet ?: return
+        val synced = withContext(Dispatchers.IO) { core.sync(sheet.id, false) }
+        noteAccess(synced.viewOnly, sheet.id)
+        view = synced.view
+    }
+
+    suspend fun saveImportSetup(setup: uniffi.coffeecan.ImportSetup) =
+        took(call { core, sheet -> core.saveImportSetup(sheet, setup) }, history = false)
+
+    /** Says hand-typed values stand as of today, and waits for it. */
+    suspend fun reviewedNow(holdingIds: List<String>) =
+        took(call { core, sheet -> core.markReviewed(sheet, holdingIds) }, history = false)
 
     suspend fun addHolding(holding: uniffi.coffeecan.NewHolding, lots: List<uniffi.coffeecan.NewLot>) =
         took(call { core, sheet -> core.addHolding(sheet, holding, lots) }.result)
