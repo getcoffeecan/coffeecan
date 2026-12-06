@@ -283,7 +283,8 @@ pub const TABS: &[TabSpec] = &[
     // own once the holding is gone.
     TabSpec {
         key: tab::CLOSED,
-        title: "Closed",
+        // "Closed" until 2026-12-07. The tab is found by its tag, whatever its title.
+        title: "Sold",
         initial_rows: 200,
         columns: &[
             col("holding", "Holding"),

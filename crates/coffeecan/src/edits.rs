@@ -226,6 +226,18 @@ fn check_number(name: &str, value: f64) -> Result<f64> {
     }
 }
 
+/// What a lot cost is what was paid for it: nothing at the least. Money
+/// taken out later against it (a refinancing) is a debt, not a lower cost,
+/// and a cost below nothing gives no return to work out.
+fn check_cost(cost: f64) -> Result<f64> {
+    if check_number("cost basis", cost)? < 0.0 {
+        return invalid(
+            "the cost cannot be below zero: enter what was paid, and money borrowed against it as a debt",
+        );
+    }
+    Ok(cost)
+}
+
 /// The account as the sheet spells it, for a name the user gave. An empty
 /// name means no account.
 fn known_account(book: &Book, name: &str) -> Result<String> {
@@ -263,7 +275,7 @@ fn check_lot(lot: &NewLot) -> Result<()> {
         fine_ounces(pieces)?;
     }
     if let Some(cost) = lot.cost_basis {
-        check_number("cost basis", cost)?;
+        check_cost(cost)?;
     }
     check_date(lot.purchase_date.as_deref())
 }
@@ -901,6 +913,28 @@ pub fn delete_holding(sheet: &Spreadsheet, book: &Book, id: &str) -> Result<Vec<
                 .map(|row| layout::delete_rows_request(lots_tab.sheet_id, row - 1, row)),
         );
     }
+    // The payments recorded for it go with it: with the holding gone they
+    // are shown nowhere, and a later holding of the same name would take
+    // them for its own. What was sold carries its share of them already.
+    if let Some(paid) = sheet.tab(tab::DISTRIBUTIONS) {
+        if let Some(column) = paid.column("holding") {
+            let key = model::normalize_key(&holding.key);
+            let mut rows: Vec<usize> = paid
+                .data_rows()
+                .filter(|row| {
+                    row.cell(column)
+                        .text()
+                        .is_some_and(|name| model::normalize_key(&name) == key)
+                })
+                .map(|row| row.index)
+                .collect();
+            rows.sort_unstable_by(|a, b| b.cmp(a));
+            requests.extend(
+                rows.into_iter()
+                    .map(|row| layout::delete_rows_request(paid.sheet_id, row, row + 1)),
+            );
+        }
+    }
     Ok(requests)
 }
 
@@ -973,7 +1007,7 @@ pub fn update_lot(
     }
     if let Some(cost) = patch.cost_basis {
         if let Some(number) = cost {
-            check_number("cost basis", number)?;
+            check_cost(number)?;
         }
         writer.set("cost_basis", optional_number(cost));
     }
