@@ -209,7 +209,7 @@ struct IncomeView: View {
                 }
             } else {
                 // The name takes about a quarter of the width, within limits.
-                let nameWidth = min(240, max(150, geometry.size.width * 0.23))
+                let nameWidth = min(240, max(150, geometry.size.width * 0.28))
                 let cell = max(34, (geometry.size.width - nameWidth - totalWidth - 24) / CGFloat(shown))
                 rows(result, real: real, nameWidth: nameWidth, cell: cell, part: .all)
             }
