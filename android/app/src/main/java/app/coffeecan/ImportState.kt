@@ -183,9 +183,30 @@ class ImportState(private val model: AppModel) {
     /** Which table the columns screen shows: none for the first, else one of the tables read beside it. */
     var shownActivity by mutableStateOf<Int?>(null)
 
+    /** Opened on one holding's lot details, from its editor: its rows are that holding's lots and nothing else's. */
+    var forLots by mutableStateOf(false)
+
+    /**
+     * Opened from a holding's editor with its lot details file already chosen: straight to the columns, the holding
+     * named, its account picked where its lots are all in one. As Import.swift's startFromEditor.
+     */
+    fun startFromEditor(request: AppModel.LotsRequest) {
+        if (table != null) return
+        request.account?.let {
+            account = it
+            forLots = true
+        }
+        give(listOf(request.file), asTransactions = false)
+        val now = mapping ?: return
+        if (table == null) return
+        // Its rows are this holding's, whatever the file's title says, unless the file names its holdings itself.
+        if (now.columns.none { it.field == ImportField.SYMBOL || it.field == ImportField.NAME }) mapping = now.copy(subject = request.holding)
+        if (accountName.isNotEmpty()) stage = Step.Columns
+    }
+
     val stepName: String
         get() = when (stage) {
-            Step.File -> "1 of 3, the file"
+            Step.File -> if (forLots) "lot details" else "1 of 3, the file"
             Step.Columns -> "2 of 3, the columns"
             Step.Review -> "3 of 3, the changes"
             else -> ""
@@ -290,7 +311,7 @@ class ImportState(private val model: AppModel) {
         }
         val held = importExtract(table, mapping)
         // Positions alone go the same way, so that lots the app already has are not counted as missing their days.
-        if (mapping.kind != ImportKind.HOLDINGS || held.problems.isNotEmpty()) return held
+        if (mapping.kind != ImportKind.HOLDINGS || forLots || held.problems.isNotEmpty()) return held
         return importMerge(view, accountName, held, otherActivity, instruments)
     }
 
@@ -980,6 +1001,7 @@ class ImportState(private val model: AppModel) {
 
     /** Back to the start for more files of the same account. */
     fun again() {
+        forLots = false
         positionsTable = null
         positionsName = ""
         shownActivity = null

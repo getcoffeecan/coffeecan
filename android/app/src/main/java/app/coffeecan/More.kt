@@ -135,7 +135,10 @@ fun TaxesPage(model: AppModel, view: PortfolioView) {
                 Field("Long-term gain or loss", longGains, "A loss as -5,000") { longGains = it }
                 Field("Itemised deductions", deduction, "Empty for the standard one", typing = Typing.Number) { deduction = it }
                 Hint("Realised in the year: short-term is what you held a year or less, long-term over a year. Type a loss as a negative number.")
-                if (inputs != saved) {
+                if (inputs != saved && model.viewOnly) {
+                    // A viewer may try figures: they are counted above and kept nowhere.
+                    Hint("The figures above use what you typed. They are not kept: this profile is shared with you to view.")
+                } else if (inputs != saved) {
                     Hint("The figures above already use what you typed. Saving keeps it in your spreadsheet's Settings tab.")
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         PrimaryButton(if (saving) "Saving" else "Save", enabled = !saving) {

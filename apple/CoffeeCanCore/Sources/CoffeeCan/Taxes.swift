@@ -159,7 +159,11 @@ struct TaxesView: View {
                 }
                 Text("Realised in the year: short-term is what you held a year or less, long-term over a year. Type a loss as a negative number.")
                     .font(.ui(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
-                if inputs != saved {
+                if inputs != saved, model.viewOnly {
+                    // A viewer may try figures: they are counted above and kept nowhere.
+                    Text("The figures above use what you typed. They are not kept: this profile is shared with you to view.")
+                        .font(.ui(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                } else if inputs != saved {
                     let explained = Text("The figures above already use what you typed. Saving keeps it in your spreadsheet's Settings tab.")
                         .font(.ui(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 6) {

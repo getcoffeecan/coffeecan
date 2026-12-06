@@ -318,14 +318,39 @@ fun HoldingPage(model: AppModel, view: PortfolioView, holding: HoldingView) {
 
             if (holding.lots.isNotEmpty()) {
                 val units = holding.commitment == null && plan == null && !(holding.priceSource == "manual" && holding.quantity == 1.0) && !property && !holding.debt
-                Section(when {
+                val title = when {
                     holding.commitment != null -> "Capital calls"
                     plan != null -> "Payments made"
                     gold -> "Items"
                     holding.lots.size == 1 -> "1 lot"
                     else -> "${holding.lots.size} lots"
-                })
-                for (lot in holding.lots.sortedByDescending { it.purchaseDate ?: "" }) {
+                }
+                // A tap on a heading orders the lots by it, another turns the order round (as Holding.swift on a
+                // phone): the first heading is the day bought, oldest first to begin with; the other the value.
+                // Until one is tapped the latest stand first. A lot without the figure comes last either way.
+                var lotSort by remember(holding.id) { mutableStateOf(model.preset["lotsort"].takeIf { model.development }) }
+                var lotAscending by remember(holding.id) { mutableStateOf(lotSort == "date") }
+                Spacer(Modifier.height(28.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    for ((column, words) in listOf("date" to title, "value" to if (holding.debt) "Owed" else "Value")) {
+                        Eyebrow((if (lotSort == column) (if (lotAscending) "↑ " else "↓ ") else "") + words,
+                                Modifier.clickable {
+                                    if (lotSort == column) lotAscending = !lotAscending else { lotSort = column; lotAscending = column == "date" }
+                                }.padding(vertical = 8.dp))
+                    }
+                }
+                Hairline()
+                val figure: (uniffi.coffeecan.LotView) -> Double? = { lot ->
+                    if (lotSort == "date") lot.purchaseDate?.let { runCatching { java.time.LocalDate.parse(it).toEpochDay().toDouble() }.getOrNull() }
+                    else if (lot.fee) null
+                    else row?.lots?.firstOrNull { it.lotId == lot.id }?.value
+                        ?: holding.value?.takeIf { holding.quantity != 0.0 }?.let { it * (lot.quantity ?: 0.0) / holding.quantity }
+                }
+                val ordered = if (lotSort == null) holding.lots.sortedByDescending { it.purchaseDate ?: "" } else {
+                    val (with, without) = holding.lots.partition { figure(it) != null }
+                    (if (lotAscending) with.sortedBy { figure(it) } else with.sortedByDescending { figure(it) }) + without
+                }
+                for (lot in ordered) {
                     val found = row?.lots?.firstOrNull { it.lotId == lot.id }
                     val measure = found?.measure
                     val parts = buildList {

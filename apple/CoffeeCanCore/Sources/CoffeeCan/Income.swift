@@ -331,7 +331,8 @@ struct IncomeView: View {
             }
             Hairline()
             ForEach(rows, id: \.holdingId) { row in
-                MissingLine(row: row, busy: marking.contains(row.holdingId), open: { edit(row.holdingId) }) { markAsPayingNothing(row) }
+                MissingLine(row: row, busy: marking.contains(row.holdingId), open: { edit(row.holdingId) },
+                            payNothing: model.viewOnly ? nil : { markAsPayingNothing(row) })
                 Hairline()
             }
         }
@@ -465,7 +466,8 @@ private struct MissingLine: View {
     /// Being saved as paying nothing.
     let busy: Bool
     let open: () -> Void
-    let payNothing: () -> Void
+    /// None for a viewer, who can change nothing: the button is not shown.
+    let payNothing: (() -> Void)?
     @State private var hovering = false
 
     var body: some View {
@@ -474,7 +476,9 @@ private struct MissingLine: View {
                 HStack(spacing: 0) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(row.name).font(.ui(size: 14)).foregroundStyle(Ink.text).lineLimit(1)
-                        Text(row.wanting == "rate"
+                        Text(payNothing == nil
+                             ? (row.wanting == "rate" ? "No interest rate entered." : "No income entered.")
+                             : row.wanting == "rate"
                              ? "No interest rate entered. Open it to add one."
                              : "No income entered. Open it to add a yield or a yearly amount.")
                             .font(.ui(size: 12)).foregroundStyle(Ink.muted).lineLimit(Device.phone ? 3 : 1)
@@ -489,6 +493,7 @@ private struct MissingLine: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            if let payNothing {
             Button(busy ? "Saving" : row.wanting == "rate" ? "Pays no interest" : "Pays no income", action: payNothing)
                 .buttonStyle(QuietButtonStyle())
                 .disabled(busy)
@@ -497,6 +502,7 @@ private struct MissingLine: View {
                 .help(row.wanting == "rate"
                       ? "Sets its interest rate to 0 and takes it off this list"
                       : "Marks it as paying no income and takes it off this list")
+            }
         }
         .padding(.leading, Device.rowEdge)
         .background(RoundedRectangle(cornerRadius: 10).fill(hovering ? Ink.surface : .clear))

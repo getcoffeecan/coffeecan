@@ -112,13 +112,24 @@ private fun read(context: Context, uris: List<Uri>, failed: (String) -> Unit): L
     } else Picked(name, bytes, modified)
 }
 
+/** One file chosen elsewhere in the app (a holding's lot details, from its editor), read as the import reads its own. */
+fun pickedFile(context: Context, uri: Uri, failed: (String) -> Unit): Picked? = read(context, listOf(uri), failed).firstOrNull()
+
 /** Any kind of file: a CSV is called many things by the apps that hand it over. */
-private val AnyFile = arrayOf("*/*")
+val AnyFile = arrayOf("*/*")
 
 @Composable
 fun ImportPage(model: AppModel) {
     val context = LocalContext.current
-    val s = remember { model.importer ?: ImportState(model).also { model.importer = it } }
+    val s = remember {
+        model.importer ?: ImportState(model).also { made ->
+            model.importer = made
+            model.lotsRequest?.let { request ->
+                model.lotsRequest = null
+                made.startFromEditor(request)
+            }
+        }
+    }
     val positions = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) read(context, uris) { s.problem = it }.takeIf { it.size == uris.size }?.let { s.give(it, asTransactions = false) }
     }
@@ -630,7 +641,7 @@ private fun BondLine(s: ImportState, row: FileRow) {
 /** One ask for every holding that came in without its days: type the lots, give lot details files, or leave it. */
 @Composable
 private fun UndatedBox(s: ImportState, chooseLots: () -> Unit) {
-    val undated = s.undated()
+    val undated = if (s.forLots) emptyList() else s.undated()
     if (undated.isEmpty() && s.attached.isEmpty() && s.entered.isEmpty()) return
     Block(12) {
         Lbl("Without a date of purchase")
@@ -817,6 +828,11 @@ private fun startForDevelopment(context: Context, model: AppModel, s: ImportStat
         File(folder, name.trim()).takeIf { it.isFile }?.let { Picked(it.name, it.readBytes(), it.lastModified()) }
     }
     val asked = model.preset["import"] ?: return
+    // import_lots_of=KEY: the file as a holding's lot details chosen from its editor, in the account named.
+    model.preset["import_lots_of"]?.let { key ->
+        files(asked).firstOrNull()?.let { s.startFromEditor(AppModel.LotsRequest(key, model.preset["import_account"], it)) }
+        return
+    }
     s.newAccount = model.preset["import_account"] ?: ""
     if (s.view.accounts.any { it.name == s.newAccount }) {
         s.account = s.newAccount

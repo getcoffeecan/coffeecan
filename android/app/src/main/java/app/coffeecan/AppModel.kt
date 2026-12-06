@@ -668,6 +668,28 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     fun closeImport() {
         importing = false
         importer = null
+        lotsRequest = null
+    }
+
+    /** A holding's lot details file, chosen from its editor: the import opens on it with the holding named. */
+    class LotsRequest(val holding: String, val account: String?, val file: Picked)
+
+    var lotsRequest: LotsRequest? = null
+
+    /** Opens the import on a holding's lots, from its editor, which closes (Isaac, 2026-12-04, on the Mac first). */
+    fun importLots(of: uniffi.coffeecan.HoldingView, file: Picked) {
+        if (viewOnly || sample) return
+        if (License.readOnly) {
+            License.offering = true
+            return
+        }
+        val accounts = of.lots.map { it.account }.filter { it.isNotEmpty() }.toSet()
+        importer = null
+        lotsRequest = LotsRequest(of.key, accounts.singleOrNull(), file)
+        editor = null
+        holding = null
+        menu = false
+        importing = true
     }
 
     /** True while a run of changes is made that reads the history once at its end. */

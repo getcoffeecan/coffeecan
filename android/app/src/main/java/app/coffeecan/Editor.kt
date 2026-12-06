@@ -498,6 +498,17 @@ private fun LotsSection(model: AppModel, s: EditorState) {
                 else -> "Add a lot"
             }) { s.lots += LotDraft.like(s.lots.lastOrNull()) }
         }
+        val held = s.existing
+        if (held != null && !s.simpleEntry && !s.isGold && !s.isPrivate && !s.isOffPlan && !s.isDebt && !model.viewOnly && !model.sample) {
+            // The lots as the broker has them, in place of typing each: the import, opened on this holding.
+            val context = androidx.compose.ui.platform.LocalContext.current
+            var trouble by remember { mutableStateOf<String?>(null) }
+            val choose = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+                if (uri != null) pickedFile(context, uri) { trouble = it }?.let { model.importLots(held, it) }
+            }
+            Aside("Import its lots from a file", strong = false) { choose.launch(AnyFile) }
+            trouble?.let { Hint(it, Ink.alert) }
+        }
         if (s.isOffPlan) {
             Hint(s.scheduleSummary(), if (s.scheduleTooMuch) Ink.alert else Ink.muted)
             Eyebrow("Fees and taxes", Modifier.padding(top = 10.dp))
