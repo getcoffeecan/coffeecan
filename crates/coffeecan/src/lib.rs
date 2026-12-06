@@ -23,6 +23,7 @@ pub mod income;
 pub mod layout;
 pub mod mcp;
 pub mod model;
+pub mod names;
 pub mod performance;
 pub mod private;
 pub mod raw;

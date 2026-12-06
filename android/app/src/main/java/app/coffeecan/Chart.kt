@@ -234,7 +234,7 @@ val uniffi.coffeecan.HoldingView.symbolLeads: Boolean
             key.all { (it.isLetter() && it.isUpperCase()) || it.isDigit() || it in ".:-" }
     }
 val uniffi.coffeecan.HoldingView.rowTitle: String get() = if (symbolLeads) key else name.ifEmpty { key }
-val uniffi.coffeecan.HoldingView.rowUnder: String get() = if (symbolLeads) name else ""
+val uniffi.coffeecan.HoldingView.rowUnder: String get() = if (symbolLeads) uniffi.coffeecan.shortName(name) else ""
 
 /** What heads the row of a holding known by its id, and the name to put under it. */
 fun uniffi.coffeecan.PortfolioView?.heading(id: String, name: String): Pair<String, String> {

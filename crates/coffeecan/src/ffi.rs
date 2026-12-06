@@ -696,6 +696,13 @@ pub fn is_bond_fund(name: String) -> bool {
     crate::import::is_bond_fund(&name)
 }
 
+/// A security's name as it is shown under its symbol: without the endings that
+/// say what kind of paper it is, and in ordinary case. For the screen only.
+#[uniffi::export]
+pub fn short_name(name: String) -> String {
+    crate::names::short_name(&name)
+}
+
 /// Whether a row of a file can be followed by its symbol.
 #[uniffi::export]
 pub fn import_has_ticker(row: crate::import::FileRow) -> bool {

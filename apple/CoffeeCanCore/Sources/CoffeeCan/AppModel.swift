@@ -898,7 +898,9 @@ extension HoldingView {
     /// What heads its row.
     var rowTitle: String { symbolLeads ? key : (name.isEmpty ? key : name) }
     /// Its name, where the symbol heads the row.
-    var rowUnder: String? { symbolLeads ? name : nil }
+    /// Shortened and put in ordinary case for the row only: the name kept in the spreadsheet is what a later
+    /// import finds the holding by, and is never changed.
+    var rowUnder: String? { symbolLeads ? shortName(name: name) : nil }
 }
 
 extension PortfolioView {

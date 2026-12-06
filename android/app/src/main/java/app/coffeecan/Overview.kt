@@ -263,7 +263,7 @@ private fun HoldingRow(row: Part, sort: String, open: () -> Unit) {
         Column(Modifier.weight(1f).padding(end = 12.dp)) {
             Text(holding.rowTitle, color = Ink.text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (holding.symbolLeads) {
-                Text(holding.name, color = Ink.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(holding.rowUnder, color = Ink.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             } else if (holding.name.isNotEmpty() && holding.key.isNotEmpty() && holding.key != holding.name) {
                 Text(holding.key, color = Ink.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
