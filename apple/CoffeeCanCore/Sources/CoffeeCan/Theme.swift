@@ -855,9 +855,9 @@ struct Under: View {
             if rest.isEmpty {
                 Text(name).font(.ui(size: size)).foregroundStyle(color).lineLimit(1)
             } else if rest.count <= 44 {
-                HStack(spacing: 0) {
+                NameThenRest {
                     Text(name).lineLimit(1).truncationMode(.tail)
-                    Text("  ·  " + rest).lineLimit(1).fixedSize().layoutPriority(1)
+                    Text("  ·  " + rest).lineLimit(1)
                 }
                 .font(.ui(size: size)).monospacedDigit().foregroundStyle(color)
             } else {
@@ -871,5 +871,32 @@ struct Under: View {
             Text(rest).font(.ui(size: size)).monospacedDigit().foregroundStyle(color)
                 .lineLimit(lines).multilineTextAlignment(.leading)
         }
+    }
+}
+
+/// A name and what follows it on one line. What follows is whole wherever the line has room for it beside a
+/// fair part of the name; in a narrow column it has at most six tenths, so the name is never cut to nothing
+/// (Isaac, 2026-12-06: on Income only the dot between them was left).
+private struct NameThenRest: Layout {
+    private func widths(_ subviews: Subviews, in width: CGFloat?) -> (CGFloat, CGFloat) {
+        guard subviews.count == 2 else { return (0, 0) }
+        let name = subviews[0].sizeThatFits(.unspecified).width
+        let rest = subviews[1].sizeThatFits(.unspecified).width
+        guard let width, width.isFinite, name + rest > width else { return (name, rest) }
+        let forRest = min(rest, max(width * 0.6, width - name))
+        return (max(0, width - forRest), forRest)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let (name, rest) = widths(subviews, in: proposal.width)
+        let height = subviews.map { $0.sizeThatFits(.unspecified).height }.max() ?? 0
+        return CGSize(width: name + rest, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 2 else { return }
+        let (name, rest) = widths(subviews, in: bounds.width)
+        subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.minY), proposal: ProposedViewSize(width: name, height: bounds.height))
+        subviews[1].place(at: CGPoint(x: bounds.minX + name, y: bounds.minY), proposal: ProposedViewSize(width: rest, height: bounds.height))
     }
 }

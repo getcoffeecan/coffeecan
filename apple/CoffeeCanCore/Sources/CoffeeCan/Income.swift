@@ -222,7 +222,8 @@ struct IncomeView: View {
     /// The table, or on a phone one side of it: the names or the months.
     private func rows(_ result: Income, real: UInt32, nameWidth: CGFloat, cell: CGFloat, part: IncomeLine.Part) -> some View {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 0) {
+                // On the months' own line, not half-way down to the year under them.
+                HStack(alignment: .firstTextBaseline, spacing: 0) {
                     if part != .months {
                         Eyebrow(by.title).frame(width: nameWidth, alignment: .leading)
                     }
