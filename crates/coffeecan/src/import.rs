@@ -227,7 +227,243 @@ fn date_within(line: &str, day_first: Option<bool>) -> Option<i64> {
 pub fn read(bytes: &[u8]) -> ImportTable {
     let mut table = read_as_written(bytes);
     spell_out(&mut table);
+    coins_out(&mut table);
     table
+}
+
+const FIAT: &[&str] = &[
+    "USD", "EUR", "GBP", "CAD", "AUD", "CHF", "JPY", "SEK", "NOK", "DKK", "PLN",
+];
+/// Coins that stand for a dollar: a price in one is a price in dollars.
+const DOLLAR_COINS: &[&str] = &["USDT", "USDC", "BUSD", "DAI", "TUSD"];
+const COINS: &[&str] = &[
+    "BTC", "ETH", "SOL", "ADA", "XRP", "DOGE", "LTC", "DOT", "LINK", "BCH", "XLM", "AVAX", "MATIC",
+    "UNI", "ATOM", "XMR", "ETC", "ALGO", "TRX", "SHIB", "BNB",
+];
+
+/// A coin's or a currency's code as it is usually written: one exchange puts
+/// an X before a coin and a Z before a currency (XXBT, XETH, ZEUR) and has
+/// names of its own for two coins.
+fn coin_code(code: &str) -> String {
+    let code = code.trim().to_uppercase();
+    let code = match code.as_str() {
+        c if c.len() == 4 && (c.starts_with('X') || c.starts_with('Z')) => c[1..].to_string(),
+        _ => code,
+    };
+    match code.as_str() {
+        "XBT" => "BTC".into(),
+        "XDG" => "DOGE".into(),
+        _ => code,
+    }
+}
+
+/// The currency a code prices in, where it is one: itself, or the dollar for
+/// a coin that stands for one.
+fn priced_in(code: &str) -> Option<String> {
+    let code = coin_code(code);
+    if FIAT.contains(&code.as_str()) {
+        Some(code)
+    } else if DOLLAR_COINS.contains(&code.as_str()) {
+        Some("USD".into())
+    } else {
+        None
+    }
+}
+
+/// The symbol Google Finance has a price under for a coin an exchange lists
+/// as a pair ("BTC-USDT", "ETH/EUR", "XXBTZEUR", "BTCUSDT"): the coin and the
+/// currency run together, BTCUSD. None for what is not such a pair, so a
+/// share with a class ("BRK-B") is left alone.
+pub fn coin_symbol(symbol: &str) -> Option<String> {
+    let symbol = symbol.trim().to_uppercase();
+    let apart: Vec<&str> = symbol.split(['-', '/', '_']).collect();
+    let (coin, money) = match apart[..] {
+        [coin, money] => (coin_code(coin), priced_in(money)?),
+        [whole] => {
+            // No mark between them: a known coin, then a currency.
+            let cut = (2..whole.len().saturating_sub(2))
+                .filter(|at| whole.is_char_boundary(*at))
+                .find(|at| {
+                    COINS.contains(&coin_code(&whole[..*at]).as_str())
+                        && priced_in(&whole[*at..]).is_some()
+                })?;
+            (coin_code(&whole[..cut]), priced_in(&whole[cut..])?)
+        }
+        _ => return None,
+    };
+    let fits = (2..=6).contains(&coin.len())
+        && coin.chars().all(|c| c.is_ascii_alphanumeric())
+        && coin.chars().any(|c| c.is_ascii_alphabetic())
+        && priced_in(&coin).is_none();
+    fits.then(|| format!("{coin}{money}"))
+}
+
+/// Two shapes an exchange for coins writes its trades in, turned into
+/// columns the reader knows (added at the end, as `spell_out` adds its own;
+/// the file's own columns stay as they were):
+///
+/// - a ledger with a row for each side of a trade, the two joined by a
+///   reference: what was paid on one row, what was got on the other. The
+///   coin's row gets Symbol (the pair, "BTC-EUR"), Side, Quantity and Total
+///   (the money, with what was charged on a purchase and less it on a sale);
+/// - a list where "Currency" is the coin and "Amount" how much of it, with
+///   the money in a "Quote Currency": Symbol and Quantity are spelled out.
+fn coins_out(table: &mut ImportTable) {
+    let Some(top) = table.header.map(|h| h as usize) else {
+        return;
+    };
+    let names: Vec<String> = table.rows[top].iter().map(|c| matchable(c)).collect();
+    let find = |wanted: &[&str]| names.iter().position(|n| wanted.contains(&n.as_str()));
+    let any = |words: &[&str]| names.iter().any(|n| words.iter().any(|w| has_word(n, w)));
+    if any(&[
+        "symbol", "ticker", "pair", "isin", "quantity", "shares", "units", "vol", "size",
+    ]) {
+        return;
+    }
+    let (Some(asset), Some(amount)) = (find(&["asset", "coin", "currency"]), find(&["amount"]))
+    else {
+        return;
+    };
+    let width = table.rows.iter().map(Vec::len).max().unwrap_or(0);
+    let cell = |row: &[String], at: usize| {
+        row.get(at)
+            .map(|c| c.trim().to_string())
+            .unwrap_or_default()
+    };
+    // What each row gets: symbol, side, quantity, total.
+    let mut added: std::collections::HashMap<usize, [String; 4]> = Default::default();
+    let quote = names
+        .iter()
+        .position(|n| has_word(n, "quote") && has_word(n, "currency"));
+    let reference = names
+        .iter()
+        .position(|n| n == "refid" || n == "ref id" || has_word(n, "reference") || n == "ref");
+    if let Some(quote) = quote {
+        for (at, row) in table.rows.iter().enumerate().skip(top + 1) {
+            let (coin, money) = (coin_code(&cell(row, asset)), cell(row, quote));
+            if coin.is_empty() || priced_in(&coin).is_some() {
+                continue;
+            }
+            let symbol = match priced_in(&money) {
+                Some(money) => format!("{coin}-{money}"),
+                None => coin,
+            };
+            added.insert(at, [symbol, String::new(), String::new(), String::new()]);
+        }
+    } else if let Some(reference) = reference {
+        let fee = find(&["fee", "fees"]);
+        let mut by_ref: std::collections::BTreeMap<String, Vec<usize>> = Default::default();
+        for (at, row) in table.rows.iter().enumerate().skip(top + 1) {
+            let key = cell(row, reference);
+            if !key.is_empty() {
+                by_ref.entry(key).or_default().push(at);
+            }
+        }
+        for rows in by_ref.values() {
+            let [a, b] = rows[..] else { continue };
+            let side = |at: usize| {
+                let row = &table.rows[at];
+                (cell(row, asset), number(&cell(row, amount), None))
+            };
+            let ((asset_a, Some(amount_a)), (asset_b, Some(amount_b))) = (side(a), side(b)) else {
+                continue;
+            };
+            // One side money, the other not, one going out as the other comes in.
+            let (coin_at, coin, got, money_at, money, paid) =
+                match (priced_in(&asset_a), priced_in(&asset_b)) {
+                    (None, Some(money)) => (a, asset_a, amount_a, b, money, amount_b),
+                    (Some(money), None) => (b, asset_b, amount_b, a, money, amount_a),
+                    _ => continue,
+                };
+            if got == 0.0 || paid == 0.0 || (got > 0.0) == (paid > 0.0) {
+                continue;
+            }
+            let charged = fee
+                .and_then(|f| number(&cell(&table.rows[money_at], f), None))
+                .unwrap_or(0.0)
+                .abs();
+            let total = if got > 0.0 {
+                paid.abs() + charged
+            } else {
+                paid.abs() - charged
+            };
+            let plain = |n: f64| {
+                let text = format!("{n:.8}");
+                text.trim_end_matches('0').trim_end_matches('.').to_string()
+            };
+            added.insert(
+                coin_at,
+                [
+                    format!("{}-{money}", coin_code(&coin)),
+                    if got > 0.0 { "Buy" } else { "Sell" }.to_string(),
+                    plain(got.abs()),
+                    plain(total),
+                ],
+            );
+        }
+        // A coin that came by itself (a reward, a deposit of coins) keeps
+        // its own word and says how much.
+        for (at, row) in table.rows.iter().enumerate().skip(top + 1) {
+            let coin = cell(row, asset);
+            if added.contains_key(&at) || coin.is_empty() || priced_in(&coin).is_some() {
+                continue;
+            }
+            if by_ref
+                .get(&cell(row, reference))
+                .is_some_and(|rows| rows.len() == 1)
+            {
+                if let Some(got) = number(&cell(row, amount), None).filter(|n| *n != 0.0) {
+                    let _ = got;
+                    added.insert(
+                        at,
+                        [
+                            coin_code(&coin),
+                            String::new(),
+                            cell(row, amount),
+                            String::new(),
+                        ],
+                    );
+                }
+            }
+        }
+    }
+    if added.is_empty() {
+        return;
+    }
+    // The ledger's own "type" and "amount" are of a row, not of a trade:
+    // they give way to the columns spelled out, under other headings. In a
+    // list with a quote currency the amount is the quantity, and is headed so.
+    let ledger = quote.is_none();
+    let kind = find(&["type"]);
+    for (at, row) in table.rows.iter_mut().enumerate() {
+        row.resize(width, String::new());
+        if at < top {
+            continue;
+        }
+        if at == top {
+            if ledger {
+                row[amount] = "Change".into();
+                if let Some(kind) = kind {
+                    row[kind] = "Entry".into();
+                }
+                row.extend(["Symbol", "Action", "Quantity", "Amount"].map(String::from));
+            } else {
+                row[amount] = "Quantity".into();
+                row.push("Symbol".into());
+            }
+            continue;
+        }
+        let [symbol, side, quantity, total] = added.remove(&at).unwrap_or_default();
+        row.push(symbol);
+        if ledger {
+            // What is no trade keeps the ledger's own word for it.
+            let said = kind.map(|k| row[k].trim().to_string()).unwrap_or_default();
+            row.push(if side.is_empty() { said } else { side });
+            row.push(quantity);
+            row.push(total);
+        }
+    }
+    table.columns = table.rows.iter().map(Vec::len).max().unwrap_or(0) as u32;
 }
 
 /// A trade written as a sentence in one cell ("Buy 10 @ 35.50 EUR", "Koop
@@ -1810,6 +2046,44 @@ pub fn suggest_as(table: &ImportTable, said: Option<ImportKind>) -> ImportMappin
         actions: Vec::new(),
         aliases: Vec::new(),
     };
+    // No heading says which column names what each row is of, and one
+    // column nothing else took holds symbols and nothing but ("ABC",
+    // "ABC/USD", under a heading such as "Details"): that is the column.
+    if mapping.kind != ImportKind::Balance
+        && mapping.column(ImportField::Symbol).is_none()
+        && mapping.column(ImportField::Name).is_none()
+    {
+        let like_symbol = |cell: &str| {
+            let (code, money) = cell.split_once('/').unwrap_or((cell, "USD"));
+            (1..=8).contains(&code.len())
+                && code.starts_with(|c: char| c.is_ascii_uppercase())
+                && code
+                    .chars()
+                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '.')
+                && money.len() == 3
+                && money.chars().all(|c| c.is_ascii_uppercase())
+        };
+        let found = (0..table.columns as usize)
+            .filter(|at| mapping.columns.iter().all(|u| u.column as usize != *at))
+            .find(|at| {
+                let cells: Vec<&str> = data_rows(table, mapping.header)
+                    .filter_map(|(_, row)| row.get(*at).map(|c| c.trim()))
+                    .filter(|c| !c.is_empty() && *c != "-")
+                    .collect();
+                let distinct: std::collections::HashSet<&&str> = cells.iter().collect();
+                cells.len() >= 2
+                    && distinct.len() >= 2
+                    && cells.iter().all(|c| like_symbol(c))
+                    // Not a column of currencies.
+                    && cells.iter().any(|c| c.contains('/') || !FIAT.contains(c))
+            });
+        if let Some(at) = found {
+            mapping.columns.push(ColumnUse {
+                column: at as u32,
+                field: ImportField::Symbol,
+            });
+        }
+    }
     // No column says what each row is: the file is one holding's lots, and
     // its title may say whose.
     if mapping.kind == ImportKind::Holdings
@@ -2241,8 +2515,11 @@ pub fn extract(table: &ImportTable, mapping: &ImportMapping) -> ImportExtract {
         let currency = Some(cell(row, ImportField::Currency).to_uppercase())
             .filter(|c| c.len() == 3 && c.bytes().all(|b| b.is_ascii_alphabetic()))
             .or(mapping.currency.clone());
-        let with_dot = Some(symbol.replace('/', "."))
-            .filter(|_| symbol.contains('/') && !symbol.starts_with('/'));
+        // A coin listed as a pair goes by the coin and its currency run together.
+        let with_dot = coin_symbol(&symbol).or_else(|| {
+            Some(symbol.replace('/', "."))
+                .filter(|_| symbol.contains('/') && !symbol.starts_with('/'))
+        });
         out.positions.push(FileRow {
             line,
             label: said,
@@ -2398,6 +2675,20 @@ pub struct Trade {
     pub split: bool,
 }
 
+/// A share written with the currency it trades in after a stroke
+/// ("ABC/USD", where the row says it is a stock or a fund) goes by the
+/// symbol alone. A coin's pair is left as it is.
+fn listed_symbol(symbol: &str, kind: &str) -> String {
+    match symbol.split_once('/') {
+        Some((code, money))
+            if asset_type(kind) == "Stocks" && !code.is_empty() && FIAT.contains(&money.trim()) =>
+        {
+            code.trim().to_string()
+        }
+        _ => symbol.to_string(),
+    }
+}
+
 /// Reads a table's rows as purchases and sales. A table of transactions
 /// says which is which by a word (Buy, Sold) or by the sign of the quantity;
 /// rows that are neither (a dividend, a fee, a transfer of cash) are left
@@ -2457,8 +2748,10 @@ pub fn trades(table: &ImportTable, mapping: &ImportMapping) -> (Vec<Trade>, Vec<
                 reason: reason.to_string(),
             })
         };
-        let symbol =
-            normalize_key(&one.map_or_else(|| cell(row, ImportField::Symbol), str::to_string));
+        let symbol = listed_symbol(
+            &normalize_key(&one.map_or_else(|| cell(row, ImportField::Symbol), str::to_string)),
+            &cell(row, ImportField::AssetType),
+        );
         // The symbol the user gave for it; else its own; else, for a fund with
         // none (a college savings plan's portfolio), its name.
         if not_done(row, mapping) {
@@ -2751,6 +3044,43 @@ pub fn open_lots(trades: &[Trade]) -> std::collections::BTreeMap<String, Vec<Ope
             );
         }
     }
+    // A split that also changes the symbol (a reverse split under a new
+    // code): the old shares taken out under one symbol and the new put in
+    // under another, the same day. The lots go over with their days and
+    // costs, at the rate of the split. Only where the day has one such pair.
+    let split_rows: Vec<usize> = (0..ordered.len()).filter(|i| ordered[*i].split).collect();
+    for &j in &split_rows {
+        let come = ordered[j];
+        if come.quantity <= 0.0 || day(come).is_none() {
+            continue;
+        }
+        let same_day: Vec<usize> = split_rows
+            .iter()
+            .copied()
+            .filter(|i| *i != j && ordered[*i].date == come.date)
+            .collect();
+        // The new symbol has only this row that day, and one other symbol
+        // has only shares going out.
+        if same_day.iter().any(|i| ordered[*i].symbol == come.symbol) {
+            continue;
+        }
+        let outs: Vec<usize> = same_day
+            .iter()
+            .copied()
+            .filter(|i| ordered[*i].quantity < 0.0)
+            .collect();
+        let [i] = outs[..] else { continue };
+        let gone = ordered[i];
+        if same_day
+            .iter()
+            .any(|k| *k != i && ordered[*k].symbol == gone.symbol)
+            || same_day.len() != 1
+        {
+            continue;
+        }
+        dropped.insert(j);
+        renamed.insert(i, (come.symbol.clone(), come.quantity / -gone.quantity));
+    }
     let mut out: std::collections::BTreeMap<String, Vec<OpenLot>> = Default::default();
     let mut split_done: std::collections::HashSet<usize> = Default::default();
     for (at, trade) in ordered.iter().enumerate() {
@@ -2758,7 +3088,7 @@ pub fn open_lots(trades: &[Trade]) -> std::collections::BTreeMap<String, Vec<Ope
             continue;
         }
         let lots = out.entry(trade.symbol.clone()).or_default();
-        if trade.split {
+        if trade.split && !renamed.contains_key(&at) {
             // All the split's rows of that day together (the shares added;
             // or the old closed and the new opened) are what it changes the
             // holding by. Spread over the lots held, whose costs stay.
@@ -2946,7 +3276,9 @@ fn fit_trades(
     let mut lots = open_lots(trades);
     let instrument = |symbol: &str| instruments.iter().find(|i| i.symbol == symbol);
     let google = |symbol: &str| {
-        let known = instrument(symbol)?;
+        let Some(known) = instrument(symbol) else {
+            return coin_symbol(symbol);
+        };
         let listed = if known.listed_as.is_empty() {
             symbol
         } else {
@@ -3988,7 +4320,10 @@ pub fn payments(table: &ImportTable, mapping: &ImportMapping) -> Vec<Paid> {
         else {
             continue;
         };
-        let symbol = normalize_key(&cell(row, ImportField::Symbol));
+        let symbol = listed_symbol(
+            &normalize_key(&cell(row, ImportField::Symbol)),
+            &cell(row, ImportField::AssetType),
+        );
         let symbol = mapping
             .renamed(&symbol, &cell(row, ImportField::Name))
             .unwrap_or(symbol);
@@ -4621,6 +4956,200 @@ pub fn place_lots(
             short(held)
         )),
     }
+}
+
+// MARK: What the list of changes asks about
+
+/// The kind the user chose for a row of the file, by the row's symbol or,
+/// where it has none, its name.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct KindSaid {
+    pub key: String,
+    pub preset: ImportPreset,
+}
+
+/// What a row goes by among the changes: its symbol, or its name where it
+/// has none (a college savings plan's portfolio).
+pub fn row_key(row: &FileRow) -> String {
+    if row.symbol.is_empty() {
+        row.name.clone()
+    } else {
+        row.symbol.clone()
+    }
+}
+
+/// Cash has no lots to ask for: it earns no return on its price, so when it
+/// came makes no difference. A bank account, a deposit, a money market fund
+/// (as the user said, else as the row reads), or anything whose asset type
+/// is cash.
+pub fn is_cash(row: &FileRow, said: &[KindSaid]) -> bool {
+    let key = row_key(row);
+    let kind = said
+        .iter()
+        .find(|k| k.key == key)
+        .map(|k| k.preset)
+        .unwrap_or_else(|| preset_of(row));
+    matches!(
+        kind,
+        ImportPreset::Bank | ImportPreset::MoneyMarket | ImportPreset::Deposit
+    ) || row.asset_type.to_lowercase().contains("cash")
+}
+
+/// A holding some of which came in without a day of purchase.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct ImportUndated {
+    /// Its symbol, or its name where it has none.
+    pub symbol: String,
+    /// Empty where the name is what it goes by.
+    pub name: String,
+    /// How much of it has no day.
+    pub quantity: f64,
+}
+
+/// The holdings of a reading that have something without a day of
+/// purchase, in the file's order, with how much: what the user is asked,
+/// once, to type lots or give lot details for. Cash is not among them.
+pub fn undated(extract: &ImportExtract, said: &[KindSaid]) -> Vec<ImportUndated> {
+    let mut out: Vec<ImportUndated> = Vec::new();
+    for row in &extract.positions {
+        let key = row_key(row);
+        let Some(quantity) = row.quantity else {
+            continue;
+        };
+        if row.bought.is_some() || key.is_empty() || is_cash(row, said) {
+            continue;
+        }
+        match out.iter_mut().find(|u| u.symbol == key) {
+            Some(known) => known.quantity += quantity,
+            None => out.push(ImportUndated {
+                symbol: key,
+                name: if row.symbol.is_empty() {
+                    String::new()
+                } else {
+                    row.name.clone()
+                },
+                quantity,
+            }),
+        }
+    }
+    out
+}
+
+/// True while some holding of the reading has no lot to its name: a row
+/// with a quantity and no day it was bought, or no cost. Cash does not count.
+pub fn lots_missing(extract: &ImportExtract, said: &[KindSaid]) -> bool {
+    extract.positions.iter().any(|row| {
+        row.quantity.is_some()
+            && (row.bought.is_none() || row.cost.is_none())
+            && !is_cash(row, said)
+    })
+}
+
+/// A date from the table's column of dates that could be either way round,
+/// when no date there settles it ("05/09/2025" where none has a figure over
+/// twelve). None when one does, or when the dates are not written as
+/// figures with a mark between: nothing to ask.
+pub fn doubtful_date(table: &ImportTable, mapping: &ImportMapping) -> Option<String> {
+    let column = mapping
+        .column(ImportField::PurchaseDate)
+        .or(mapping.column(ImportField::Date))?;
+    let mut sample: Option<String> = None;
+    for (_, row) in data_rows(table, mapping.header) {
+        let Some(cell) = row.get(column) else {
+            continue;
+        };
+        let parts: Vec<Option<u32>> = cell
+            .split(['/', '-', '.'])
+            .take(3)
+            .map(|part| {
+                let figures: String = part.chars().take_while(char::is_ascii_digit).collect();
+                figures.parse().ok()
+            })
+            .collect();
+        let [Some(a), Some(b), _] = parts[..] else {
+            continue;
+        };
+        // A year first is no doubt at all.
+        if a > 31 || b > 31 || a.to_string().len() > 2 {
+            continue;
+        }
+        if a > 12 || b > 12 {
+            return None;
+        }
+        if a != b && sample.is_none() {
+            sample = Some(cell.clone());
+        }
+    }
+    sample
+}
+
+/// A lot as the user typed it on the list of changes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct LotTyped {
+    /// The day as typed.
+    pub date: String,
+    /// The same as `YYYY-MM-DD`, where the app could read it (dates are
+    /// typed in the format chosen in the app).
+    pub bought: Option<String>,
+    pub quantity: String,
+    /// What the whole lot cost. May be empty.
+    pub cost: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+pub enum LotsTyped {
+    /// The lots, to be placed (`place_lots`). None where every row was empty.
+    Lots { lots: Vec<LotGiven> },
+    /// Why they cannot be used, in words for the user.
+    Refused { reason: String },
+}
+
+/// Checks the lots typed for a holding of which `open` has no day: every
+/// row with something on it needs a date and a quantity, and together they
+/// may not be more than what is open. `example` is a date as the app
+/// writes one, for the message. Rows left empty are passed over.
+pub fn typed_lots(rows: &[LotTyped], open: f64, example: &str) -> LotsTyped {
+    let refused = |reason: String| LotsTyped::Refused { reason };
+    let plain = |n: f64| {
+        let text = format!("{n:.6}");
+        text.trim_end_matches('0').trim_end_matches('.').to_string()
+    };
+    let mut lots = Vec::new();
+    for row in rows {
+        let day = row.date.trim();
+        if day.is_empty() && row.quantity.trim().is_empty() {
+            continue;
+        }
+        let Some(bought) = row.bought.clone().filter(|b| dates::parse_iso(b).is_some()) else {
+            let what = if day.is_empty() {
+                "A lot has no date".to_string()
+            } else {
+                format!("{day} is not a date")
+            };
+            return refused(format!("{what}. Write it like {example}."));
+        };
+        let Some(quantity) = number(&row.quantity, None).filter(|q| *q > 0.0) else {
+            return refused("Each lot needs its quantity.".into());
+        };
+        lots.push(LotGiven {
+            bought,
+            quantity,
+            cost: number(&row.cost, None).filter(|c| *c > 0.0),
+        });
+    }
+    let total: f64 = lots.iter().map(|l| l.quantity).sum();
+    if total > open + 1e-6 * open.max(1.0) {
+        return refused(format!(
+            "These add up to {}; only {} is without a date.",
+            plain(total),
+            plain(open)
+        ));
+    }
+    LotsTyped::Lots { lots }
 }
 
 /// Sets how much of something is held, where the user knows and the files
@@ -7070,6 +7599,15 @@ Financial Instrument Information,Data,Stocks,ABCl,SOME LONDON COMPANY,2,GB000,AB
         assert_eq!(file.instruments.len(), 2);
         assert_eq!(google_symbol("LSE", "ABC").as_deref(), Some("LON:ABC"));
         assert_eq!(google_symbol("NASDAQ", "AAPL"), None);
+        // Coins listed as pairs go by the coin and its currency run together.
+        assert_eq!(coin_symbol("BTC-USDT").as_deref(), Some("BTCUSD"));
+        assert_eq!(coin_symbol("eth/eur").as_deref(), Some("ETHEUR"));
+        assert_eq!(coin_symbol("XXBTZEUR").as_deref(), Some("BTCEUR"));
+        assert_eq!(coin_symbol("ETHUSDT").as_deref(), Some("ETHUSD"));
+        // A share with a class, a plain symbol and one currency for another are not coins.
+        assert_eq!(coin_symbol("BRK-B"), None);
+        assert_eq!(coin_symbol("AAPL"), None);
+        assert_eq!(coin_symbol("EUR-USD"), None);
 
         let held = extract(positions, &suggest(positions));
         assert_eq!(held.positions.len(), 1);
@@ -7134,6 +7672,195 @@ Financial Instrument Information,Data,Stocks,ABCl,SOME LONDON COMPANY,2,GB000,AB
         let found = reconcile(&view, "Broker", &got, Some("2026-12-03"));
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].change, ImportChange::Lots);
+    }
+
+    fn row(
+        symbol: &str,
+        name: &str,
+        quantity: Option<f64>,
+        bought: Option<&str>,
+        cost: Option<f64>,
+    ) -> FileRow {
+        FileRow {
+            line: 1,
+            label: String::new(),
+            symbol: symbol.into(),
+            name: name.into(),
+            quantity,
+            cost,
+            bought: bought.map(str::to_string),
+            price: None,
+            value: None,
+            currency: None,
+            asset_type: String::new(),
+            note: String::new(),
+            bond: false,
+            maturity: None,
+            coupon: None,
+            google: None,
+        }
+    }
+
+    fn reading(rows: Vec<FileRow>) -> ImportExtract {
+        ImportExtract {
+            positions: rows,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn what_has_no_day_is_listed_once_for_each_holding_and_cash_is_not() {
+        let mut sweep = row("ZZMM", "Example Money Market Fund", Some(900.0), None, None);
+        sweep.asset_type = "Cash & Money Market".into();
+        let found = reading(vec![
+            row(
+                "AAA",
+                "Example One",
+                Some(10.0),
+                Some("2024-01-02"),
+                Some(100.0),
+            ),
+            row("AAA", "Example One", Some(5.0), None, None),
+            row("BBB", "Example Two", Some(7.0), None, Some(70.0)),
+            row("BBB", "Example Two", Some(3.0), None, None),
+            row("", "Example Portfolio", Some(4.0), None, None),
+            row("CCC", "Example Three", None, None, None),
+            sweep,
+        ]);
+        let listed = undated(&found, &[]);
+        assert_eq!(
+            listed,
+            vec![
+                ImportUndated {
+                    symbol: "AAA".into(),
+                    name: "Example One".into(),
+                    quantity: 5.0
+                },
+                ImportUndated {
+                    symbol: "BBB".into(),
+                    name: "Example Two".into(),
+                    quantity: 10.0
+                },
+                // What has no symbol goes by its name.
+                ImportUndated {
+                    symbol: "Example Portfolio".into(),
+                    name: String::new(),
+                    quantity: 4.0
+                },
+            ]
+        );
+        assert!(lots_missing(&found, &[]));
+        // What the user said is a bank account is cash, whatever it reads as.
+        let said = [KindSaid {
+            key: "BBB".into(),
+            preset: ImportPreset::Bank,
+        }];
+        assert!(undated(&found, &said).iter().all(|u| u.symbol != "BBB"));
+        // Every line with its day and cost: nothing is missing.
+        let whole = reading(vec![row(
+            "AAA",
+            "",
+            Some(10.0),
+            Some("2024-01-02"),
+            Some(100.0),
+        )]);
+        assert!(!lots_missing(&whole, &[]));
+        assert!(undated(&whole, &[]).is_empty());
+    }
+
+    #[test]
+    fn lots_typed_need_a_date_and_a_quantity_and_may_not_be_more_than_is_open() {
+        let typed = |date: &str, bought: Option<&str>, quantity: &str, cost: &str| LotTyped {
+            date: date.into(),
+            bought: bought.map(str::to_string),
+            quantity: quantity.into(),
+            cost: cost.into(),
+        };
+        let good = typed_lots(
+            &[
+                typed("3/15/2021", Some("2021-03-15"), "1,000", "$2,500.50"),
+                typed("", None, "", ""),
+                typed("4/1/2022", Some("2022-04-01"), "5", ""),
+            ],
+            2000.0,
+            "3/15/2021",
+        );
+        assert_eq!(
+            good,
+            LotsTyped::Lots {
+                lots: vec![
+                    LotGiven {
+                        bought: "2021-03-15".into(),
+                        quantity: 1000.0,
+                        cost: Some(2500.5)
+                    },
+                    LotGiven {
+                        bought: "2022-04-01".into(),
+                        quantity: 5.0,
+                        cost: None
+                    },
+                ]
+            }
+        );
+        let reason = |result: LotsTyped| match result {
+            LotsTyped::Refused { reason } => reason,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            reason(typed_lots(
+                &[typed("soon", None, "5", "")],
+                10.0,
+                "3/15/2021"
+            )),
+            "soon is not a date. Write it like 3/15/2021."
+        );
+        assert_eq!(
+            reason(typed_lots(&[typed("", None, "5", "")], 10.0, "3/15/2021")),
+            "A lot has no date. Write it like 3/15/2021."
+        );
+        assert_eq!(
+            reason(typed_lots(
+                &[typed("x", Some("2021-03-15"), "", "")],
+                10.0,
+                "x"
+            )),
+            "Each lot needs its quantity."
+        );
+        assert_eq!(
+            reason(typed_lots(
+                &[typed("x", Some("2021-03-15"), "12.5", "")],
+                10.0,
+                "x"
+            )),
+            "These add up to 12.5; only 10 is without a date."
+        );
+        // Nothing typed is nothing to place, and no complaint.
+        assert_eq!(
+            typed_lots(&[typed(" ", None, "", "")], 10.0, "x"),
+            LotsTyped::Lots { lots: vec![] }
+        );
+    }
+
+    #[test]
+    fn a_date_is_in_doubt_only_where_no_date_of_the_file_settles_it() {
+        let table = |text: &str| read(text.as_bytes());
+        let ask = |text: &str| {
+            let table = table(text);
+            doubtful_date(&table, &suggest(&table))
+        };
+        let head = "Open Date,Quantity,Cost Basis\n";
+        assert_eq!(
+            ask(&format!("{head}05/09/2025,10,100\n03/03/2025,5,50\n")).as_deref(),
+            Some("05/09/2025")
+        );
+        // One date with a day over twelve says which way round they all are.
+        assert_eq!(
+            ask(&format!("{head}05/09/2025,10,100\n05/21/2025,5,50\n")),
+            None
+        );
+        // The year first, or the same figure twice: no doubt.
+        assert_eq!(ask(&format!("{head}2025-05-09,10,100\n")), None);
+        assert_eq!(ask(&format!("{head}03/03/2025,10,100\n")), None);
     }
 
     #[test]

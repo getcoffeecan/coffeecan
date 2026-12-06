@@ -47,25 +47,62 @@ fun words(error: Throwable): String = when (error) {
 }
 
 object Dates {
-    /** When set, dates are typed and shown the American way, 10/16/2019. The spreadsheet always holds year-month-day. */
-    var us = false
+    /**
+     * How dates are typed and shown (Isaac, 2026-12-06: day first and spelled months too, and a start that follows
+     * the device's region). The spreadsheet always holds year-month-day. As Dates in Editing.swift.
+     */
+    enum class Style(val key: String, val example: String) {
+        Iso("iso", "2019-10-16"), Us("us", "10/16/2019"), DayFirst("dayFirst", "16/10/2019"), Words("words", "16 Oct 2019");
+
+        companion object {
+            fun of(key: String?): Style? = entries.firstOrNull { it.key == key }
+
+            /** Where nothing was chosen: as the device's region writes dates. */
+            val regional: Style get() = if (monthFirstRegion) Us else if (yearFirstRegion) Iso else DayFirst
+        }
+    }
+
+    var style = Style.Iso
+
+    private val region: String get() = java.util.Locale.getDefault().country
+    private val monthFirstRegion get() = region in setOf("US", "PH", "PR", "GU", "VI", "AS", "MP", "UM", "FM", "PW", "MH")
+    private val yearFirstRegion get() = region in setOf("CN", "JP", "KR", "KP", "TW", "HU", "LT", "SE", "MN", "CA")
+    private val Months = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
     fun today(): String = LocalDate.now().toString()
 
-    /** Reads a date as typed. Year-month-day is always understood; month/day/year only when that is the chosen format. */
+    /**
+     * Reads a date as typed. Year-month-day is always understood, and so is a month written as a word. Figures with
+     * strokes or dots are read in the order of the chosen format; where that format spells the month, in the order
+     * of the device's region.
+     */
     fun parse(text: String): LocalDate? {
         val typed = text.trim()
         runCatching { return LocalDate.parse(typed) }
-        if (!us) return null
-        val parts = typed.split("/").map { it.toIntOrNull() }
-        if (parts.size != 3) return null
-        val month = parts[0] ?: return null
-        val day = parts[1] ?: return null
-        var year = parts[2] ?: return null
+        val words = typed.split(' ', ',', '.', '/', '-').filter { it.isNotEmpty() }
+        if (words.size != 3) return null
+        fun month(word: String): Int? =
+            if (word.length < 3) null else Months.indexOfFirst { word.lowercase().startsWith(it.lowercase()) }.takeIf { it >= 0 }?.plus(1)
+        val day: Int?
+        val monthNumber: Int?
+        val second = month(words[1])
+        val first = month(words[0])
+        when {
+            second != null -> { day = words[0].toIntOrNull(); monthNumber = second }
+            first != null -> { day = words[1].toIntOrNull(); monthNumber = first }
+            else -> {
+                if (style == Style.Iso || typed.contains(' ')) return null
+                val monthFirst = style == Style.Us || (style == Style.Words && monthFirstRegion)
+                day = words[if (monthFirst) 1 else 0].toIntOrNull()
+                monthNumber = words[if (monthFirst) 0 else 1].toIntOrNull()
+            }
+        }
+        var year = words[2].toIntOrNull() ?: return null
+        if (day == null || monthNumber == null) return null
         // Two digits: 69 and under is this century.
         if (year < 100) year += if (year < 70) 2000 else 1900
         if (year !in 1000..9999) return null
-        return runCatching { LocalDate.of(year, month, day) }.getOrNull()
+        return runCatching { LocalDate.of(year, monthNumber, day) }.getOrNull()
     }
 
     /** A date as typed, as the spreadsheet holds it. */
@@ -73,12 +110,22 @@ object Dates {
 
     /** A year-month-day date in the chosen format. */
     fun show(text: String): String {
-        if (!us) return text
+        if (style == Style.Iso) return text
         val date = runCatching { LocalDate.parse(text) }.getOrNull() ?: return text
-        return "${date.monthValue}/${date.dayOfMonth}/${date.year}"
+        return when (style) {
+            Style.Iso -> text
+            Style.Us -> "${date.monthValue}/${date.dayOfMonth}/${date.year}"
+            Style.DayFirst -> "${date.dayOfMonth}/${date.monthValue}/${date.year}"
+            Style.Words -> "${date.dayOfMonth} ${Months[date.monthValue - 1]} ${date.year}"
+        }
     }
 
-    fun hint(example: String): String = "${if (us) "month/day/year" else "year-month-day"}, like ${show(example)}"
+    fun hint(example: String): String = when (style) {
+        Style.Iso -> "year-month-day"
+        Style.Us -> "month/day/year"
+        Style.DayFirst -> "day/month/year"
+        Style.Words -> "day, month and year"
+    } + ", like ${show(example)}"
 }
 
 /** A number typed by the user. Accepts thousands separators. */

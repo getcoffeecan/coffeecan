@@ -493,6 +493,7 @@ struct ReviewView: View {
         switch kind {
         case "no_price": "No price today, so not counted anywhere"
         case "no_cost_or_date": "A purchase with no cost or no date, so left out of the returns"
+        case "no_maturity": "A bond or deposit with no day of maturity: open it and choose what it is"
         default: "No income entered: add a yield or mark it as paying none"
         }
     }

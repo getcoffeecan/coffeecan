@@ -947,7 +947,7 @@ struct ImportView: View {
     /// no cost. A file each of whose lines has both gave its lots already, and is asked for nothing more (Isaac,
     /// 2026-12-05). Rows that are amounts (cash) have no lots to give. Counted after any lot details were put in.
     private var lotsMissing: Bool {
-        (extract ?? base)?.positions.contains { $0.quantity != nil && ($0.bought == nil || $0.cost == nil) && !isCash($0) } ?? false
+(extract ?? base).map { importLotsMissing(extract: $0, said: kindsSaid) } ?? false
     }
 
     /// Reads lot details files as they come, with no screen of columns: what the headings say, or a setup kept before.
@@ -977,9 +977,12 @@ struct ImportView: View {
         // Dates that read two ways, and none in the file that says which is the month (one lot bought on
         // 03/07/2025): the user is asked, once for all the files, and until then the file waits (Isaac, 2026-12-04:
         // asked, not guessed and not left out).
+        // Where the account's own files have said which way round their dates are (by a date that settles it, or
+        // by the user's answer for them), a lot details file of the same account follows them and is not asked
+        // about again (Isaac, 2026-12-06).
         let doubt = Self.doubtfulDate(table, mapping)
         if doubt != nil {
-            guard let saidDayFirst else {
+            guard let saidDayFirst = saidDayFirst ?? self.mapping?.dayFirst ?? otherActivity.compactMap(\.mapping.dayFirst).first else {
                 return Attached(name: name, url: url, preview: preview, rows: [], note: "its dates can be read two ways", doubt: doubt)
             }
             mapping.dayFirst = saidDayFirst
@@ -998,16 +1001,7 @@ struct ImportView: View {
     /// A date from the file's column of purchase dates that could be either way round, when no date there settles
     /// it. `nil` when one does, or when the dates are not written as figures with a mark between.
     static func doubtfulDate(_ table: ImportTable, _ mapping: ImportMapping) -> String? {
-        guard let column = mapping.columns.first(where: { $0.field == .purchaseDate || $0.field == .date }).map({ Int($0.column) }) else { return nil }
-        let first = mapping.header.map { Int($0) + 1 } ?? 0
-        var sample: String?
-        for row in table.rows.dropFirst(first) where column < row.count {
-            let parts = row[column].split(whereSeparator: { "/-.".contains($0) }).prefix(3).map { Int($0.prefix(while: \.isNumber)) }
-            guard parts.count == 3, let a = parts[0], let b = parts[1], a <= 31, b <= 31, String(a).count <= 2 else { continue }
-            if a > 12 || b > 12 { return nil }
-            if a != b, sample == nil { sample = row[column] }
-        }
-        return sample
+        importDoubtfulDate(table: table, mapping: mapping)
     }
 
     /// The words the transactions use for what a row did, from the table shown and those read beside it: the
@@ -1198,24 +1192,17 @@ struct ImportView: View {
     private var unplaced: [String] { undated.map(\.symbol) }
 
     /// The holdings some of which came in without a day of purchase, and how much of each.
-    private var undated: [(symbol: String, name: String, quantity: Double)] {
-        var order: [String] = []
-        var found: [String: (String, Double)] = [:]
-        for row in extract?.positions ?? [] where row.bought == nil && !isCash(row) {
-            // By its symbol, or by its name where it has none (a college savings plan's portfolio).
-            let key = row.symbol.isEmpty ? row.name : row.symbol
-            guard let quantity = row.quantity, !key.isEmpty else { continue }
-            if found[key] == nil { order.append(key) }
-            found[key] = (row.symbol.isEmpty ? "" : row.name, (found[key]?.1 ?? 0) + quantity)
-        }
-        return order.map { (symbol: $0, name: found[$0]?.0 ?? "", quantity: found[$0]?.1 ?? 0) }
+    private var undated: [ImportUndated] {
+        extract.map { importUndated(extract: $0, said: kindsSaid) } ?? []
     }
+
+    /// The kinds the user chose for rows of the file, as the core takes them.
+    private var kindsSaid: [KindSaid] { presets.map { KindSaid(key: $0.key, preset: $0.value) } }
 
     /// Cash has no lots to ask for (Isaac, 2026-12-05: it earns no return on its price, so when it came makes no
     /// difference): a bank account, a deposit, a money market fund, or anything whose asset type is cash.
     private func isCash(_ row: FileRow) -> Bool {
-        let kind = presets[Self.key(row)] ?? importPreset(row: row)
-        return [.bank, .moneyMarket, .deposit].contains(kind) || row.assetType.lowercased().contains("cash")
+        importIsCash(row: row, said: kindsSaid)
     }
 
     /// One ask for every holding that came in without its days (Isaac, 2026-12-05), before the changes are taken:
@@ -1275,34 +1262,21 @@ struct ImportView: View {
 
     /// Takes the lots typed for a holding, added to any typed for it before.
     private func useDrafts(_ symbol: String) {
-        let figure: (String) -> Double? = {
-            Double($0.replacingOccurrences(of: ",", with: "").replacingOccurrences(of: "$", with: "").trimmingCharacters(in: .whitespaces))
+        // The checking is the core's (import.rs typed_lots); the day is read here, in the format chosen in the app.
+        let typed = (drafts[symbol] ?? []).map {
+            LotTyped(date: $0.date, bought: Dates.normal($0.date), quantity: $0.quantity, cost: $0.cost)
         }
-        var lots: [Entered] = []
-        for row in drafts[symbol] ?? [] {
-            let day = row.date.trimmingCharacters(in: .whitespaces)
-            if day.isEmpty, row.quantity.trimmingCharacters(in: .whitespaces).isEmpty { continue }
-            guard let bought = Dates.normal(day) else {
-                draftNote[symbol] = "\(day.isEmpty ? "A lot has no date" : day + " is not a date"). Write it like \(Dates.show("2021-03-15"))."
-                return
-            }
-            guard let quantity = figure(row.quantity), quantity > 0 else {
-                draftNote[symbol] = "Each lot needs its quantity."
-                return
-            }
-            lots.append(Entered(bought: bought, quantity: quantity, cost: figure(row.cost).flatMap { $0 > 0 ? $0 : nil }))
-        }
-        guard !lots.isEmpty else { return }
         let open = undated.first { $0.symbol == symbol }?.quantity ?? 0
-        let total = lots.map(\.quantity).reduce(0, +)
-        guard total <= open + 1e-6 * max(open, 1) else {
-            draftNote[symbol] = "These add up to \(Self.plain(total)); only \(Self.plain(open)) is without a date."
-            return
+        switch importTypedLots(rows: typed, open: open, example: Dates.show("2021-03-15")) {
+        case .refused(let reason):
+            draftNote[symbol] = reason
+        case .lots(let lots):
+            guard !lots.isEmpty else { return }
+            entered[symbol, default: []] += lots.map { Entered(bought: $0.bought, quantity: $0.quantity, cost: $0.cost) }
+            drafts[symbol] = nil
+            draftNote[symbol] = nil
+            settleChanges()
         }
-        entered[symbol, default: []] += lots
-        drafts[symbol] = nil
-        draftNote[symbol] = nil
-        settleChanges()
     }
 
     /// On the list of changes, under it: where to give lot details, and what each file given came to.

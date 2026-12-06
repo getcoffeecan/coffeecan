@@ -245,6 +245,23 @@ pub fn review(view: &PortfolioView, today: i64) -> Review {
             .map(named)
             .collect(),
     );
+    // A bond or a deposit kept as a plain value: without its day of maturity it
+    // pays nothing in the forecast and never comes up as maturing. A fund of
+    // bonds has none to give.
+    gap(
+        "no_maturity",
+        view.holdings
+            .iter()
+            .filter(|h| !h.debt && typed_by_hand(h) && h.quantity != 0.0)
+            .filter(|h| {
+                let kind = h.asset_type.trim();
+                let subtype = h.subtype.trim().to_ascii_lowercase();
+                (kind.eq_ignore_ascii_case("bonds") && !subtype.contains("fund"))
+                    || (kind.eq_ignore_ascii_case("cash") && subtype == "cds")
+            })
+            .map(named)
+            .collect(),
+    );
     let query = IncomeQuery {
         start: None,
         months: 1,
@@ -499,8 +516,16 @@ mod tests {
         let mut bank = holding("Bank", "Cash", "manual", 1.0, 100.0);
         bank.reviewed = Some("2026-11-29".into());
         bank.lots[0].purchase_date = None;
+        // A bond that came in as a plain value, with no day of maturity; a fund of bonds has none.
+        let mut bare_bond = holding("Note 2030", "Bonds", "manual", 1.0, 100.0);
+        bare_bond.reviewed = Some("2026-11-29".into());
+        bare_bond.yield_pct = Some(0.0);
+        let mut bond_fund = holding("Bond fund", "Bonds", "manual", 1.0, 100.0);
+        bond_fund.subtype = "Funds".into();
+        bond_fund.reviewed = Some("2026-11-29".into());
+        bond_fund.yield_pct = Some(0.0);
         let view = PortfolioView {
-            holdings: vec![undated, unpriced, silent, bank],
+            holdings: vec![undated, unpriced, silent, bank, bare_bond, bond_fund],
             ..Default::default()
         };
         let result = review(&view, today);
@@ -519,6 +544,7 @@ mod tests {
             vec![
                 ("no_price", vec!["BBB"]),
                 ("no_cost_or_date", vec!["AAA"]),
+                ("no_maturity", vec!["Note 2030"]),
                 ("no_income", vec!["CCC"]),
             ]
         );

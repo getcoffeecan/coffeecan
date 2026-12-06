@@ -1,4 +1,5 @@
 positions (positions.csv): Holdings, headings on line none, 2 rows under them
+  Symbol = ?
   day first: not known; decimal comma: not said; statement date: -; subject: AAPL
   asks: Say which column has the quantity, or the value.
 

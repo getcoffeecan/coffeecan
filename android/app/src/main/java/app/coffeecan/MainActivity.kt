@@ -44,7 +44,7 @@ class MainActivity : FragmentActivity() {
         if (savedInstanceState == null && model.development) {
             intent.getStringExtra("show")?.let { asked -> Pages.firstOrNull { it.equals(asked, ignoreCase = true) }?.let(model::show) }
             // EDIT=<a holding's name or symbol>, or EDIT=new, opens the editor once the portfolio is read.
-            if (model.preset["dates"] == "us") model.setDates(true)
+            Dates.Style.of(model.preset["dates"])?.let(model::setDates)
             model.preset["appearance"]?.let(Appearance::show)
             // PRESET="import=..." opens the import (Import.kt startForDevelopment says what it takes).
             if (model.preset["import"] != null) model.importing = true

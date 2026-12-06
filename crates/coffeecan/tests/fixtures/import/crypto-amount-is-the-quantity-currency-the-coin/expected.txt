@@ -1,16 +1,22 @@
 transactions, table 1: Activity, headings on line 1, 4 rows under them
   Action = type
-  Amount = amount
+  Amount = received / paid amount
   Currency = currency
   Date = date
   Fees = fee amount
   Price = quote price
+  Quantity = quantity
+  Symbol = symbol
   day first: not known; decimal comma: not said; statement date: -; subject: -
-  asks: Say which column has the symbol, or the name.
+  word "buy" on 2 rows: Buy
+  word "withdrawal" on 1 row: Sell
+  word "deposit" on 1 row: Ignore
 
 what it comes to:
-  PROBLEM: There are no purchases or sales in the transactions given.
-  PROBLEM: Say which column has the symbol, or the name.
+  note: ETH-EUR: 2 lots from the transactions, 0.007943 in all. Check that against what you hold.
+  note: 1 of the transactions' rows was no purchase or sale and was left out.
+  ETH-EUR | ETH-EUR | quantity 0.0053543 | cost 10 | bought 2026-11-30 | price 1863 | value - | - | as Market | ETH | Google: ETHEUR
+  ETH-EUR | ETH-EUR | quantity 0.00258836 | cost 4.83 | bought 2026-11-30 | price 1863 | value - | - | as Market | ETH | Google: ETHEUR
 
 changes offered to an empty account:
-  none
+  Add ETH-EUR | - -> 0.00794266 | ticked

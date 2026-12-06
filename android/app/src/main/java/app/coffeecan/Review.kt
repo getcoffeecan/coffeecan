@@ -109,6 +109,7 @@ fun ReviewPage(model: AppModel, view: PortfolioView) {
                 Note(when (gap.kind) {
                     "no_price" -> "No price today, so not counted anywhere"
                     "no_cost_or_date" -> "A purchase with no cost or no date, so left out of the returns"
+                    "no_maturity" -> "A bond or deposit with no day of maturity: open it and choose what it is"
                     else -> "No income entered: add a yield or mark it as paying none"
                 })
                 for (holding in gap.holdings) Entry(holding.name) { model.holding = holding.holdingId }

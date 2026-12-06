@@ -1,14 +1,23 @@
 transactions, table 1: Activity, headings on line 1, 6 rows under them
-  Action = type
+  Action = action
   Amount = amount
   Date = time
   Fees = fee
-  Symbol = asset
+  Name = asset
+  Quantity = quantity
+  Symbol = symbol
   day first: not known; decimal comma: not said; statement date: -; subject: -
+  word "staking" on 1 row: Buy
+  word "Sell" on 1 row: Sell
+  word "Buy" on 1 row: Buy
 
 what it comes to:
-  PROBLEM: There are no purchases or sales in the transactions given.
-  note: 6 of the transactions' rows were no purchase or sale and were left out.
+  note: BTC-EUR: 1 lot from the transactions, 0.008 in all. Check that against what you hold.
+  note: ETH: 1 lot from the transactions, 0.0005 in all. Check that against what you hold.
+  note: 3 of the transactions' rows were no purchase or sale and were left out.
+  BTC-EUR | XXBT | quantity 0.008 | cost 641.664 | bought 2026-01-10 | price 84780 | value - | - | as Market | Google: BTCEUR
+  ETH | XETH | quantity 0.0005 | cost - | bought 2026-03-01 | price - | value - | - | as Market
 
 changes offered to an empty account:
-  none
+  Add BTC-EUR · XXBT | - -> 0.008 | ticked
+  Add ETH · XETH | - -> 0.0005 | ticked

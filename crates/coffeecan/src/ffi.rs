@@ -683,6 +683,49 @@ pub fn import_held_now(
     crate::import::held_now(&extract, &key, quantity)
 }
 
+/// The holdings of a reading with something that has no day of purchase.
+#[uniffi::export]
+pub fn import_undated(
+    extract: crate::import::ImportExtract,
+    said: Vec<crate::import::KindSaid>,
+) -> Vec<crate::import::ImportUndated> {
+    crate::import::undated(&extract, &said)
+}
+
+/// Whether a row is cash, which is asked for no lots.
+#[uniffi::export]
+pub fn import_is_cash(row: crate::import::FileRow, said: Vec<crate::import::KindSaid>) -> bool {
+    crate::import::is_cash(&row, &said)
+}
+
+/// Whether some holding of the reading has no lot to its name.
+#[uniffi::export]
+pub fn import_lots_missing(
+    extract: crate::import::ImportExtract,
+    said: Vec<crate::import::KindSaid>,
+) -> bool {
+    crate::import::lots_missing(&extract, &said)
+}
+
+/// A date of the table that reads two ways with nothing in it to say which.
+#[uniffi::export]
+pub fn import_doubtful_date(
+    table: crate::import::ImportTable,
+    mapping: crate::import::ImportMapping,
+) -> Option<String> {
+    crate::import::doubtful_date(&table, &mapping)
+}
+
+/// The lots typed for a holding, checked: see `import::typed_lots`.
+#[uniffi::export]
+pub fn import_typed_lots(
+    rows: Vec<crate::import::LotTyped>,
+    open: f64,
+    example: String,
+) -> crate::import::LotsTyped {
+    crate::import::typed_lots(&rows, open, &example)
+}
+
 /// The kind of holding a row of a file most likely is.
 #[uniffi::export]
 pub fn import_preset(row: crate::import::FileRow) -> crate::import::ImportPreset {

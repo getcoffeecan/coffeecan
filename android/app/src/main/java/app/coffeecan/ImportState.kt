@@ -16,6 +16,14 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import uniffi.coffeecan.ActionFound
+import uniffi.coffeecan.KindSaid
+import uniffi.coffeecan.LotTyped
+import uniffi.coffeecan.LotsTyped
+import uniffi.coffeecan.importUndated
+import uniffi.coffeecan.importIsCash
+import uniffi.coffeecan.importLotsMissing
+import uniffi.coffeecan.importDoubtfulDate
+import uniffi.coffeecan.importTypedLots
 import uniffi.coffeecan.ActionSaid
 import uniffi.coffeecan.Alias
 import uniffi.coffeecan.CoffeeCanException
@@ -557,7 +565,9 @@ class ImportState(private val model: AppModel) {
         // for all the files, and until then the file waits.
         val doubt = doubtfulDate(table, mapping)
         if (doubt != null) {
-            val said = saidDayFirst ?: return Attached(file.name, file, preview, note = "its dates can be read two ways", doubt = doubt)
+            // Where the account's own files have said which way round their dates are, a lot details file of the
+            // same account follows them and is not asked about again.
+            val said = saidDayFirst ?: this.mapping?.dayFirst ?: otherActivity.firstNotNullOfOrNull { it.mapping.dayFirst } ?: return Attached(file.name, file, preview, note = "its dates can be read two ways", doubt = doubt)
             mapping = mapping.copy(dayFirst = said)
         }
         val found = importExtract(table, mapping)
@@ -600,24 +610,14 @@ class ImportState(private val model: AppModel) {
     data class Undated(val symbol: String, val name: String, val quantity: Double)
 
     /** The holdings some of which came in without a day of purchase, and how much of each. */
-    fun undated(): List<Undated> {
-        val found = LinkedHashMap<String, Undated>()
-        for (row in extract?.positions ?: emptyList()) {
-            if (row.bought != null || isCash(row)) continue
-            // By its symbol, or by its name where it has none (a college savings plan's portfolio).
-            val key = row.symbol.ifEmpty { row.name }
-            val quantity = row.quantity ?: continue
-            if (key.isEmpty()) continue
-            found[key] = Undated(key, if (row.symbol.isEmpty()) "" else row.name, (found[key]?.quantity ?: 0.0) + quantity)
-        }
-        return found.values.toList()
-    }
+    fun undated(): List<Undated> =
+        extract?.let { found -> importUndated(found, kindsSaid()).map { Undated(it.symbol, it.name, it.quantity) } } ?: emptyList()
+
+    /** The kinds the user chose for rows of the file, as the core takes them. */
+    private fun kindsSaid(): List<KindSaid> = presets.map { KindSaid(it.key, it.value) }
 
     /** Cash has no lots to ask for: a bank account, a deposit, a money market fund, or anything whose asset type is cash. */
-    fun isCash(row: FileRow): Boolean {
-        val kind = presets[key(row)] ?: importPreset(row)
-        return kind in listOf(ImportPreset.BANK, ImportPreset.MONEY_MARKET, ImportPreset.DEPOSIT) || row.assetType.lowercase().contains("cash")
-    }
+    fun isCash(row: FileRow): Boolean = importIsCash(row, kindsSaid())
 
     fun draft(symbol: String, at: Int, change: (Draft) -> Draft) {
         val rows = drafts[symbol] ?: return
@@ -627,34 +627,19 @@ class ImportState(private val model: AppModel) {
 
     /** Takes the lots typed for a holding, added to any typed for it before. */
     fun useDrafts(symbol: String) {
-        fun figure(text: String) = text.replace(",", "").replace("$", "").trim().toDoubleOrNull()
-        val lots = mutableListOf<Entered>()
-        for (row in drafts[symbol] ?: emptyList()) {
-            val day = row.date.trim()
-            if (day.isEmpty() && row.quantity.isBlank()) continue
-            val bought = Dates.normal(day)
-            if (bought == null) {
-                draftNote = draftNote + (symbol to "${if (day.isEmpty()) "A lot has no date" else "$day is not a date"}. Write it like ${Dates.show("2021-03-15")}.")
-                return
-            }
-            val quantity = figure(row.quantity)
-            if (quantity == null || quantity <= 0) {
-                draftNote = draftNote + (symbol to "Each lot needs its quantity.")
-                return
-            }
-            lots += Entered(bought, quantity, figure(row.cost)?.takeIf { it > 0 })
-        }
-        if (lots.isEmpty()) return
+        // The checking is the core's (import.rs typed_lots); the day is read here, in the format chosen in the app.
+        val typed = (drafts[symbol] ?: emptyList()).map { LotTyped(it.date, Dates.normal(it.date), it.quantity, it.cost) }
         val open = undated().firstOrNull { it.symbol == symbol }?.quantity ?: 0.0
-        val total = lots.sumOf { it.quantity }
-        if (total > open + 1e-6 * maxOf(open, 1.0)) {
-            draftNote = draftNote + (symbol to "These add up to ${plain(total)}; only ${plain(open)} is without a date.")
-            return
+        when (val checked = importTypedLots(typed, open, Dates.show("2021-03-15"))) {
+            is LotsTyped.Refused -> draftNote = draftNote + (symbol to checked.reason)
+            is LotsTyped.Lots -> {
+                if (checked.lots.isEmpty()) return
+                entered = entered + (symbol to ((entered[symbol] ?: emptyList()) + checked.lots.map { Entered(it.bought, it.quantity, it.cost) }))
+                drafts = drafts - symbol
+                draftNote = draftNote - symbol
+                settleChanges()
+            }
         }
-        entered = entered + (symbol to ((entered[symbol] ?: emptyList()) + lots))
-        drafts = drafts - symbol
-        draftNote = draftNote - symbol
-        settleChanges()
     }
 
     fun rowOf(proposal: ImportProposal): FileRow? = proposal.position?.let { extract?.positions?.getOrNull(it.toInt()) }
@@ -996,8 +981,7 @@ class ImportState(private val model: AppModel) {
     }
 
     /** True while some holding of the file has no lot to its name: a row with a quantity and no day or no cost. */
-    fun lotsMissing(): Boolean =
-        (extract ?: base)?.positions?.any { it.quantity != null && (it.bought == null || it.cost == null) && !isCash(it) } ?: false
+    fun lotsMissing(): Boolean = (extract ?: base)?.let { importLotsMissing(it, kindsSaid()) } ?: false
 
     /** Back to the start for more files of the same account. */
     fun again() {
@@ -1208,22 +1192,7 @@ class ImportState(private val model: AppModel) {
          * A date from the file's column of dates that could be either way round, when no date there settles it.
          * None when one does, or when the dates are not written as figures with a mark between.
          */
-        fun doubtfulDate(table: ImportTable, mapping: ImportMapping): String? {
-            val column = mapping.columns.firstOrNull { it.field == ImportField.PURCHASE_DATE || it.field == ImportField.DATE }?.column?.toInt() ?: return null
-            val first = mapping.header?.let { it.toInt() + 1 } ?: 0
-            var sample: String? = null
-            for (row in table.rows.drop(first)) {
-                val cell = row.getOrNull(column) ?: continue
-                val found = parts(cell)
-                if (found.size != 3) continue
-                val a = found[0] ?: continue
-                val b = found[1] ?: continue
-                if (a > 31 || b > 31 || a.toString().length > 2) continue
-                if (a > 12 || b > 12) return null
-                if (a != b && sample == null) sample = cell
-            }
-            return sample
-        }
+        fun doubtfulDate(table: ImportTable, mapping: ImportMapping): String? = importDoubtfulDate(table, mapping)
 
         private val Spelled = DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.getDefault())
 

@@ -1,0 +1,21 @@
+transactions, table 1: Activity, headings on line 1, 5 rows under them
+  Action = action
+  Amount = amount
+  Date = date
+  Fees = fees & comm
+  Name = description
+  Price = price
+  Quantity = quantity
+  Symbol = symbol
+  day first: false; decimal comma: not said; statement date: -; subject: -
+  word "Buy" on 3 rows: Buy
+  word "Reverse Split" on 2 rows: MovedIn
+
+what it comes to:
+  note: NEWQ: 3 lots from the transactions, 33 in all. Check that against what you hold.
+  NEWQ | NEWQ TEST HOLDINGS NEW | quantity 20 | cost 1000 | bought 2026-02-01 | price 50 | value - | - | as Market
+  NEWQ | NEWQ TEST HOLDINGS NEW | quantity 10 | cost 600 | bought 2026-04-05 | price 50 | value - | - | as Market
+  NEWQ | NEWQ TEST HOLDINGS NEW | quantity 3 | cost 150 | bought 2026-11-02 | price 50 | value - | - | as Market
+
+changes offered to an empty account:
+  Add NEWQ · NEWQ TEST HOLDINGS NEW | - -> 33 | ticked

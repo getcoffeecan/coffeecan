@@ -90,8 +90,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         skippedPayments = settings.getStringSet("skipped_payments", emptySet())?.toSet() ?: emptySet()
         loadProfiles()
         Format.hidden = settings.getBoolean("hide_balances", false)
-        usDates = settings.getBoolean("us_dates", false)
-        Dates.us = usDates
+        // What was chosen: by its own key, else by the older one that only knew two formats, else by the region.
+        dateStyle = Dates.Style.of(settings.getString("date_style", null))
+            ?: if (settings.contains("us_dates")) (if (settings.getBoolean("us_dates", false)) Dates.Style.Us else Dates.Style.Iso) else Dates.Style.regional
+        Dates.style = dateStyle
         paymentPrompts = settings.getBoolean("payment_prompts", true)
         val dev = DevTokens(File(context.filesDir, "dev"))
         val sheet = dev.currentSpreadsheetId()
@@ -568,14 +570,14 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             if (!development) settings.edit().putBoolean("hide_balances", value).apply()
         }
 
-    /** Dates typed and shown the American way. */
-    var usDates by mutableStateOf(false)
+    /** How dates are typed and shown. */
+    var dateStyle by mutableStateOf(Dates.Style.Iso)
         private set
 
-    fun setDates(us: Boolean) {
-        usDates = us
-        Dates.us = us
-        if (!development) settings.edit().putBoolean("us_dates", us).apply()
+    fun setDates(style: Dates.Style) {
+        dateStyle = style
+        Dates.style = style
+        if (!development) settings.edit().putString("date_style", style.key).apply()
     }
 
     /** Whether Review asks about payments that were due. */

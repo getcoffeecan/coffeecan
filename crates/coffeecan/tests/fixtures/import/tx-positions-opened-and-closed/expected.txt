@@ -4,14 +4,19 @@ transactions, table 1: Activity, headings on line 1, 6 rows under them
   AssetType = asset type
   Date = date
   Quantity = units
+  Symbol = details
   day first: true; decimal comma: not said; statement date: -; subject: -
-  asks: Say which column has the symbol, or the name.
   word "Open Position" on 2 rows: Buy
   word "Position closed" on 1 row: Sell
 
 what it comes to:
-  PROBLEM: There are no purchases or sales in the transactions given.
-  PROBLEM: Say which column has the symbol, or the name.
+  note: ACME: 1 lot from the transactions, 5 in all. Check that against what you hold.
+  note: 3 of the transactions' rows were no purchase or sale and were left out.
+  ACME | ACME | quantity 5 | cost 500 | bought 2026-01-15 | price 100 | value - | Stocks | as Market
+
+payments: 2, 0.25 in all
+  2026-01-02 | ACME | Dividend | 0.17
+  2026-01-01 | (cash) | Interest | 0.08
 
 changes offered to an empty account:
-  none
+  Add ACME | - -> 5 | ticked

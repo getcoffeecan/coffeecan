@@ -27,16 +27,25 @@ final class AppModel: ObservableObject {
     @Published var status = ""
     @Published var working = false
     @Published var problem: String?
-    /// Dates are typed and shown as 10/16/2019 while this is on. Remembered
-    /// between launches. The spreadsheet holds year-month-day either way.
-    @Published var usDates = UserDefaults.standard.bool(forKey: "usDates") {
+    /// How dates are typed and shown. Remembered between launches; until one is chosen it follows the device's
+    /// region. The spreadsheet holds year-month-day either way.
+    @Published var dateStyle = AppModel.keptDateStyle() {
         didSet {
-            Dates.us = usDates
+            Dates.style = dateStyle
             // A development run that forces it must not change the real setting.
-            if ProcessInfo.processInfo.environment["COFFEECAN_US_DATES"] == nil {
-                UserDefaults.standard.set(usDates, forKey: "usDates")
+            let environment = ProcessInfo.processInfo.environment
+            if environment["COFFEECAN_US_DATES"] == nil, environment["COFFEECAN_DATES"] == nil {
+                UserDefaults.standard.set(dateStyle.rawValue, forKey: "dateStyle")
             }
         }
+    }
+
+    /// What was chosen: by its own key, else by the older one that only knew two formats, else by the region.
+    private static func keptDateStyle() -> Dates.Style {
+        let defaults = UserDefaults.standard
+        if let kept = defaults.string(forKey: "dateStyle").flatMap(Dates.Style.init(rawValue:)) { return kept }
+        if defaults.object(forKey: "usDates") != nil { return defaults.bool(forKey: "usDates") ? .us : .iso }
+        return .regional
     }
     /// Whether the Review page asks for payments to be recorded as they
     /// fall due. On unless the user turns it off. Remembered between launches.
@@ -284,8 +293,10 @@ final class AppModel: ObservableObject {
     func start() {
         if ProcessInfo.processInfo.environment["COFFEECAN_HIDE"] != nil { hideBalances = true }
         Format.hidden = hideBalances
-        if ProcessInfo.processInfo.environment["COFFEECAN_US_DATES"] != nil { usDates = true }
-        Dates.us = usDates
+        // COFFEECAN_US_DATES=1 forces month first; COFFEECAN_DATES=iso|us|dayFirst|words any of them.
+        if ProcessInfo.processInfo.environment["COFFEECAN_US_DATES"] != nil { dateStyle = .us }
+        if let forced = ProcessInfo.processInfo.environment["COFFEECAN_DATES"].flatMap(Dates.Style.init(rawValue:)) { dateStyle = forced }
+        Dates.style = dateStyle
         guard stage == .signedOut else { return }
         if startForDevelopment() { return }
         if let restored = GoogleSession.restore() {

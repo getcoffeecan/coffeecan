@@ -661,7 +661,7 @@ struct PortfolioScreen: View {
                     } else {
                     switch section {
                     // Redrawn when balances are hidden or shown.
-                    case .overview: Group { content(view) }.id("\(model.hideBalances) \(model.usDates)")
+                    case .overview: Group { content(view) }.id("\(model.hideBalances) \(model.dateStyle.rawValue)")
                     case .composition: CompositionView(view: view, whole: whole) { edit($0) }.padding(.top, pageTop)
                     case .performance: PerformanceView(view: view) { edit($0) }.padding(.top, pageTop)
                     case .income: IncomeView(view: view) { edit($0) }.padding(.top, pageTop)
@@ -1501,9 +1501,10 @@ struct SettingsView: View {
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     label("Dates in the app")
-                    HStack(spacing: 5) {
-                        Chip(title: "2019-10-16", selected: !model.usDates) { model.usDates = false }
-                        Chip(title: "10/16/2019", selected: model.usDates) { model.usDates = true }
+                    Flow(spacing: 5) {
+                        ForEach(Dates.Style.allCases, id: \.self) { style in
+                            Chip(title: style.example, selected: model.dateStyle == style) { model.dateStyle = style }
+                        }
                     }
                 }
             }

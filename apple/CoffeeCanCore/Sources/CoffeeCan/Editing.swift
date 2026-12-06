@@ -39,26 +39,63 @@ enum Dates {
         return formatter
     }()
 
-    /// When set, dates are typed and shown the American way, 10/16/2019.
-    /// The spreadsheet always holds year-month-day. Set through
-    /// `AppModel.usDates`.
-    nonisolated(unsafe) static var us = false
+    /// How dates are typed and shown (Isaac, 2026-12-06: day first and spelled months too, and a start that follows
+    /// the device's region). The spreadsheet always holds year-month-day. Set through `AppModel.dateStyle`.
+    enum Style: String, CaseIterable {
+        case iso, us, dayFirst, words
+
+        /// The same day in each, for the chips in Settings.
+        var example: String {
+            switch self {
+            case .iso: "2019-10-16"
+            case .us: "10/16/2019"
+            case .dayFirst: "16/10/2019"
+            case .words: "16 Oct 2019"
+            }
+        }
+
+        /// Where nothing was chosen: as the device's region writes dates.
+        static var regional: Style { monthFirstRegion ? .us : yearFirstRegion ? .iso : .dayFirst }
+    }
+
+    nonisolated(unsafe) static var style = Style.iso
+
+    private static var region: String { Locale.current.region?.identifier ?? "" }
+    private static var monthFirstRegion: Bool { ["US", "PH", "PR", "GU", "VI", "AS", "MP", "UM", "FM", "PW", "MH"].contains(region) }
+    private static var yearFirstRegion: Bool { ["CN", "JP", "KR", "KP", "TW", "HU", "LT", "SE", "MN", "CA"].contains(region) }
+
+    private static let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
     static func iso(_ date: Date) -> String { formatter.string(from: date) }
 
-    /// Reads a date as typed. Year-month-day is always understood; month/day/year
-    /// only when that is the chosen format, since 3/4 means two things.
+    /// Reads a date as typed. Year-month-day is always understood, and so is a month written as a word
+    /// (16 Oct 2019, October 16, 2019). Figures with strokes or dots are read in the order of the chosen format,
+    /// since 3/4 means two things; where that format spells the month, in the order of the device's region.
     static func parse(_ text: String) -> Date? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if let date = formatter.date(from: text) { return date }
-        guard us else { return nil }
-        let parts = text.split(separator: "/", omittingEmptySubsequences: false).map { Int($0) }
-        guard parts.count == 3, let month = parts[0], let day = parts[1], var year = parts[2],
-              (1...12).contains(month), (1...31).contains(day) else { return nil }
+        let words = text.split(whereSeparator: { " ,./-".contains($0) }).map(String.init)
+        guard words.count == 3 else { return nil }
+        func month(_ word: String) -> Int? {
+            guard word.count >= 3 else { return nil }
+            return months.firstIndex { word.lowercased().hasPrefix($0.lowercased()) }.map { $0 + 1 }
+        }
+        var day: Int?, monthNumber: Int?
+        if let named = month(words[1]) {
+            (day, monthNumber) = (Int(words[0]), named)
+        } else if let named = month(words[0]) {
+            (day, monthNumber) = (Int(words[1]), named)
+        } else {
+            guard style != .iso, !text.contains(" ") else { return nil }
+            let monthFirst = style == .us || (style == .words && monthFirstRegion)
+            (day, monthNumber) = monthFirst ? (Int(words[1]), Int(words[0])) : (Int(words[0]), Int(words[1]))
+        }
+        guard let day, let monthNumber, var year = Int(words[2]),
+              (1...12).contains(monthNumber), (1...31).contains(day) else { return nil }
         // Two digits: 69 and under is this century.
         if year < 100 { year += year < 70 ? 2000 : 1900 }
         guard (1000...9999).contains(year) else { return nil }
-        let written = String(format: "%04d-%02d-%02d", year, month, day)
+        let written = String(format: "%04d-%02d-%02d", year, monthNumber, day)
         // Refuses the 31st of a short month, which would roll over.
         guard let date = formatter.date(from: written), formatter.string(from: date) == written else { return nil }
         return date
@@ -69,14 +106,26 @@ enum Dates {
 
     /// A year-month-day date in the chosen format, for fields, examples and rows.
     static func show(_ text: String) -> String {
-        guard us, let date = formatter.date(from: text) else { return text }
+        guard style != .iso, let date = formatter.date(from: text) else { return text }
         let parts = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: date)
-        return "\(parts.month ?? 0)/\(parts.day ?? 0)/\(parts.year ?? 0)"
+        let (year, month, day) = (parts.year ?? 0, parts.month ?? 1, parts.day ?? 0)
+        switch style {
+        case .iso: return text
+        case .us: return "\(month)/\(day)/\(year)"
+        case .dayFirst: return "\(day)/\(month)/\(year)"
+        case .words: return "\(day) \(months[max(0, min(11, month - 1))]) \(year)"
+        }
     }
 
     /// How to write a date, for a message: the format's name and an example.
     static func hint(_ example: String) -> String {
-        "\(us ? "month/day/year" : "year-month-day"), like \(show(example))"
+        let name = switch style {
+        case .iso: "year-month-day"
+        case .us: "month/day/year"
+        case .dayFirst: "day/month/year"
+        case .words: "day, month and year"
+        }
+        return "\(name), like \(show(example))"
     }
 }
 

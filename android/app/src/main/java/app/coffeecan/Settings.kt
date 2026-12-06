@@ -175,8 +175,7 @@ fun SettingsPage(model: AppModel, view: PortfolioView) {
             }
             Label("Dates in the app")
             Chips {
-                Chip("2019-10-16", !model.usDates) { model.setDates(false) }
-                Chip("10/16/2019", model.usDates) { model.setDates(true) }
+                for (style in Dates.Style.entries) Chip(style.example, model.dateStyle == style) { model.setDates(style) }
             }
             Label("Balances")
             Chips {

@@ -13,8 +13,8 @@ transactions, table 1: Activity, headings on line 1, 3 rows under them
 what it comes to:
   note: BTC-USDT: 1 lot from the transactions, 0.008 in all. Check that against what you hold.
   note: ETH-USDT: 1 lot from the transactions, 0.5 in all. Check that against what you hold.
-  BTC-USDT | BTC-USDT | quantity 0.008 | cost 640 | bought 2026-01-10 | price 85000 | value - | - | as Market
-  ETH-USDT | ETH-USDT | quantity 0.5 | cost 1400 | bought 2026-01-20 | price 2800 | value - | - | as Market
+  BTC-USDT | BTC-USDT | quantity 0.008 | cost 640 | bought 2026-01-10 | price 85000 | value - | - | as Market | Google: BTCUSD
+  ETH-USDT | ETH-USDT | quantity 0.5 | cost 1400 | bought 2026-01-20 | price 2800 | value - | - | as Market | Google: ETHUSD
 
 changes offered to an empty account:
   Add BTC-USDT | - -> 0.008 | ticked
