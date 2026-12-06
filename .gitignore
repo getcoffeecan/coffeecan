@@ -57,6 +57,9 @@ apple/CoffeeCanCore/Sources/CoffeeCanCore/CoffeeCan.generated.swift
 # The website (tracked in the private repo)
 site/
 
+# Scripts for the website and the stores' listings (screenshots, captions, banners): private
+tools/
+
 # The name and logo are not open source: masters, what is cut from them and
 # store screenshots are tracked in the private repo. scripts/make-brand.py
 # draws a stand-in where the masters are missing.
