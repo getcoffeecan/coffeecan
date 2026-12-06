@@ -226,7 +226,13 @@ fun Pill(title: String, chosen: Boolean, action: () -> Unit) {
 
 /** Followed by a symbol that is not its name: its rows are headed by the symbol, the name going in the small line under it. */
 val uniffi.coffeecan.HoldingView.symbolLeads: Boolean
-    get() = priceSource == "ticker" && key.isNotEmpty() && name.isNotEmpty() && name != key && !key.equals(GoldSymbol, ignoreCase = true)
+    get() {
+        if (key.isEmpty() || name.isEmpty() || name == key || key.equals(GoldSymbol, ignoreCase = true)) return false
+        if (priceSource == "ticker") return true
+        // Kept at a typed price under what reads as a symbol (a money market fund): the same. Not a bond, whose key is a code.
+        return bond == null && key.length <= 12 && key.any { it.isLetter() } &&
+            key.all { (it.isLetter() && it.isUpperCase()) || it.isDigit() || it in ".:-" }
+    }
 val uniffi.coffeecan.HoldingView.rowTitle: String get() = if (symbolLeads) key else name.ifEmpty { key }
 val uniffi.coffeecan.HoldingView.rowUnder: String get() = if (symbolLeads) name else ""
 

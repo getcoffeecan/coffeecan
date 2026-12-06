@@ -888,8 +888,12 @@ extension HoldingView {
     /// Followed by a symbol that is not its name: its rows are headed by the symbol, the name going in the
     /// small line under it (Isaac, 2026-12-06: fund names are long; the symbol is what is looked for).
     var symbolLeads: Bool {
-        priceSource == "ticker" && !key.isEmpty && !name.isEmpty && name != key
-            && key.caseInsensitiveCompare(goldSymbol) != .orderedSame
+        guard !key.isEmpty, !name.isEmpty, name != key, key.caseInsensitiveCompare(goldSymbol) != .orderedSame else { return false }
+        if priceSource == "ticker" { return true }
+        // Kept at a typed price under what reads as a symbol (a money market fund): the same.
+        // Not a bond, whose key is a code nobody knows it by.
+        return bond == nil && key.count <= 12 && key.contains(where: \.isLetter)
+            && key.allSatisfy { ($0.isLetter && $0.isUppercase) || $0.isNumber || ".:-".contains($0) }
     }
     /// What heads its row.
     var rowTitle: String { symbolLeads ? key : (name.isEmpty ? key : name) }
