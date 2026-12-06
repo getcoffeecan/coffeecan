@@ -202,10 +202,18 @@ struct ClosedView: View {
                 // A search opens everything it finds.
                 let isOpen = expanded.contains(group.label) || !search.trimmingCharacters(in: .whitespaces).isEmpty
                     || group.rows.contains { editing != nil && $0.lot.row == editing }
+                // A group of one sold lot opens straight to its form: there is nothing else in it to see.
+                let only = group.rows.count == 1 && canEdit && group.rows[0].lot.row > 0 ? group.rows[0].lot.row : nil
                 ClosedLine(name: group.label.isEmpty ? "None" : group.label,
                            detail: "\(group.rows.count) sold lot\(group.rows.count == 1 ? "" : "s")",
-                           cost: group.measure.cost, measure: group.measure, strong: true, chevron: isOpen) {
-                    expanded.formSymmetricDifference([group.label])
+                           cost: group.measure.cost, measure: group.measure, strong: true, chevron: isOpen,
+                           editWord: only.map { editing == $0 ? "Close" : "Edit" }) {
+                    if let only {
+                        editing = editing == only ? nil : only
+                        expanded.remove(group.label)
+                    } else {
+                        expanded.formSymmetricDifference([group.label])
+                    }
                 }
                 if isOpen {
                     ForEach(Array(group.rows.enumerated()), id: \.offset) { _, row in
@@ -213,6 +221,7 @@ struct ClosedView: View {
                         ClosedLine(name: title(row), detail: detail(row),
                                    cost: (row.lot.cost ?? 0) * (row.lot.toView ?? 0), measure: row.measure,
                                    strong: false, chevron: nil,
+                                   editWord: known ? (editing == row.lot.row ? "Close" : "Edit") : nil,
                                    action: known ? { editing = editing == row.lot.row ? nil : row.lot.row } : nil)
                         if known, editing == row.lot.row {
                             SoldEditor(lot: row.lot, view: view) { editing = nil }
@@ -467,6 +476,8 @@ private struct ClosedLine: View {
     let measure: ClosedMeasure
     let strong: Bool
     let chevron: Bool?
+    /// On a sold lot that can be put right: the word that says so.
+    var editWord: String? = nil
     let action: (() -> Void)?
     @State private var hovering = false
 
@@ -482,8 +493,16 @@ private struct ClosedLine: View {
                         .frame(width: 26, alignment: .leading)
                 }
                 let named = VStack(alignment: .leading, spacing: 3) {
-                    Text(name).font(.ui(size: strong ? 15 : 14, weight: strong ? .medium : .regular))
-                        .foregroundStyle(Ink.text).lineLimit(1)
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text(name).font(.ui(size: strong ? 15 : 14, weight: strong ? .medium : .regular))
+                            .foregroundStyle(Ink.text).lineLimit(1)
+                        // Says that the row opens: nothing else on it would.
+                        if let editWord {
+                            Text(editWord).font(.ui(size: 12, weight: .medium)).foregroundStyle(hovering ? Ink.text : Ink.muted)
+                                .padding(.horizontal, 9).padding(.vertical, 3)
+                                .overlay(Capsule().stroke(Ink.line, lineWidth: 1))
+                        }
+                    }
                     if !detail.isEmpty {
                         Text(detail).font(.ui(size: 12)).foregroundStyle(Ink.muted).lineLimit(Device.phone ? 3 : 1)
                             .multilineTextAlignment(.leading)

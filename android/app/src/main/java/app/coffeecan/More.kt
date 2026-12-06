@@ -367,13 +367,20 @@ fun ClosedPage(model: AppModel, view: PortfolioView) {
         for (group in result.groups) {
             val shown = group.label in open || group.rows.any { editing != null && it.lot.row == editing }
             val known = group.measure.measured > 0u
-            Entry((if (shown) "⌄  " else "›  ") + group.label.ifEmpty { "None" }, "${group.rows.size} sold lot${if (group.rows.size == 1) "" else "s"}",
+            // A group of one sold lot opens straight to its form: there is nothing else in it to see.
+            val only = group.rows.singleOrNull()?.lot?.row?.takeIf { canEdit && it > 0u }
+            Entry((if (shown) "⌄  " else "›  ") + group.label.ifEmpty { "None" },
+                  "${group.rows.size} sold lot${if (group.rows.size == 1) "" else "s"}" + if (only != null && editing != only) "  ·  Tap to edit or delete" else "",
                   if (known) Format.signedMoney(group.measure.gain) else "–", group.measure.simplePct?.let { Format.percent(it) } ?: "–",
-                  if (known) tone(group.measure.gain) else Ink.faint, strong = true) { open = if (shown) open - group.label else open + group.label }
+                  if (known) tone(group.measure.gain) else Ink.faint, strong = true) {
+                if (only != null) { editing = if (editing == only) null else only; open = open - group.label }
+                else open = if (shown) open - group.label else open + group.label
+            }
             ClosedMinis(group.measure)
             if (shown) for (row in group.rows) {
                 val known = canEdit && row.lot.row > 0u
-                ClosedLot(row, by == "Holding", if (known) ({ editing = if (editing == row.lot.row) null else row.lot.row }) else null)
+                ClosedLot(row, by == "Holding", if (known) ({ editing = if (editing == row.lot.row) null else row.lot.row }) else null,
+                          editing == row.lot.row)
                 if (known && editing == row.lot.row) {
                     androidx.compose.runtime.key(row.lot.row) { SoldEditor(model, view, row.lot) { editing = null } }
                 }
@@ -384,7 +391,7 @@ fun ClosedPage(model: AppModel, view: PortfolioView) {
 }
 
 @Composable
-private fun ClosedLot(row: ClosedRow, byHolding: Boolean, open: (() -> Unit)?) {
+private fun ClosedLot(row: ClosedRow, byHolding: Boolean, open: (() -> Unit)?, opened: Boolean) {
     val lot = row.lot
     val name = lot.name.ifEmpty { lot.holding }
     val parts = mutableListOf("${Format.number(lot.quantity, 6)} sold")
@@ -393,6 +400,8 @@ private fun ClosedLot(row: ClosedRow, byHolding: Boolean, open: (() -> Unit)?) {
     if (lot.account.isNotEmpty()) parts += lot.account
     if (lot.note.isNotEmpty()) parts += lot.note
     if (row.measure.measured == 0u) parts += "not in the returns"
+    // Says that the row opens: nothing else on it would.
+    if (open != null) parts += if (opened) "Tap to close" else "Tap to edit or delete"
     val known = row.measure.measured > 0u
     Entry(if (byHolding) "Sold ${Dates.show(lot.saleDate)}" else "$name, sold ${Dates.show(lot.saleDate)}", parts.joinToString("  ·  "),
           if (known) Format.signedMoney(row.measure.gain) else "–", row.measure.simplePct?.let { Format.percent(it) } ?: "–",
