@@ -53,10 +53,13 @@ struct ClosedView: View {
         return trimmed.isEmpty ? dimension.unlabelled : trimmed
     }
 
+    /// What the sold lots can be narrowed by: the other pages' kinds, and the subtype.
+    private static let narrowing: [Dimension] = [.type, .subtype, .theme, .account, .owner, .tax]
+
     /// The labels there are to pick from, for each kind.
     private var labels: [Dimension: [String]] {
         var out: [Dimension: [String]] = [:]
-        for dimension in Dimension.filters {
+        for dimension in Self.narrowing {
             out[dimension] = Set(lots.map { Self.label($0, dimension) }).sorted()
         }
         return out
@@ -67,7 +70,7 @@ struct ClosedView: View {
         func picked(_ dimension: Dimension) -> [String] {
             facets.picked(dimension).map { $0 == dimension.unlabelled ? "" : $0 }
         }
-        return ClosedFilter(assetTypes: picked(.type), themes: picked(.theme), accounts: picked(.account),
+        return ClosedFilter(assetTypes: picked(.type), subtypes: picked(.subtype), themes: picked(.theme), accounts: picked(.account),
                             owners: picked(.owner), taxes: picked(.tax))
     }
 
@@ -105,9 +108,11 @@ struct ClosedView: View {
             }
             // Development only: COFFEECAN_FILTER="Asset type:Stocks" starts narrowed, as in Performance.
             if let preset = ProcessInfo.processInfo.environment["COFFEECAN_FILTER"]?.split(separator: ":", maxSplits: 1).map(String.init),
-               preset.count == 2, let dimension = Dimension.filters.first(where: { $0.rawValue == preset[0] }), facets.isEmpty {
+               preset.count == 2, let dimension = Self.narrowing.first(where: { $0.rawValue == preset[0] }), facets.isEmpty {
                 for label in preset[1].split(separator: ",") { facets.toggle(dimension, String(label)) }
             }
+            // Development only: COFFEECAN_FILTERING=1 shows the rows of labels from the start.
+            if ProcessInfo.processInfo.environment["COFFEECAN_FILTERING"] == "1" { filtering = true }
         }
     }
 
@@ -173,7 +178,7 @@ struct ClosedView: View {
         VStack(alignment: .leading, spacing: 12) {
             Field(label: "", text: $search, prompt: Device.phone ? "Search: a name, an account, a year" : "Search: a name, an account, an owner, a year, a word from a note")
                 .frame(maxWidth: 460)
-            FacetFilter(labels: labels, facets: $facets, open: $filtering)
+            FacetFilter(labels: labels, facets: $facets, open: $filtering, among: Self.narrowing)
             GroupBy(options: Self.cuts, selection: $by)
         }
     }
@@ -281,6 +286,8 @@ private struct SoldEditor: View {
     // What it was, asked only of a sale that is being added.
     @State private var named = ""
     @State private var assetType = ""
+    @State private var subtype = ""
+    @State private var theme = ""
     @State private var account = ""
     @State private var owner = ""
     @State private var currency: String
@@ -326,6 +333,10 @@ private struct SoldEditor: View {
                     Chip(title: type, selected: assetType == type) { assetType = assetType == type ? "" : type }
                 }
             }
+        }
+        HStack(spacing: 10) {
+            Field(label: "Subtype", text: $subtype, prompt: "Optional")
+            Field(label: "Theme", text: $theme, prompt: "Optional")
         }
         if !view.accounts.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
@@ -438,7 +449,7 @@ private struct SoldEditor: View {
                 } else {
                     let tax = view.accounts.first { $0.name == account }?.taxTreatment ?? ""
                     try await model.addClosed(ClosedLot(
-                        holding: named, name: named, assetType: assetType, subtype: "", theme: "", account: account,
+                        holding: named, name: named, assetType: assetType, subtype: subtype, theme: theme, account: account,
                         owner: owner, taxTreatment: tax, quantity: amount, purchaseDate: purchased, cost: parseNumber(paid),
                         saleDate: sold, proceeds: fetched, income: parseNumber(earned) ?? 0, payments: [],
                         currency: currency, note: note, toView: nil, row: 0))

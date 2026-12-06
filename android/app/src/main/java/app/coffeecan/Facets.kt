@@ -95,10 +95,10 @@ data class Facets(val picked: Map<Dimension, Set<String>> = emptyMap()) {
 
 /** The filter of a view: one quiet line saying what it is narrowed to, which opens to a row of labels for each dimension. */
 @Composable
-fun FacetFilter(labels: Map<Dimension, List<String>>, facets: Facets, change: (Facets) -> Unit) {
+fun FacetFilter(labels: Map<Dimension, List<String>>, facets: Facets, among: List<Dimension> = Dimension.filters, change: (Facets) -> Unit) {
     var open by remember { mutableStateOf(false) }
     // Only a dimension with more than one label is worth narrowing.
-    val dimensions = Dimension.filters.filter { (labels[it]?.size ?: 0) > 1 }
+    val dimensions = among.filter { (labels[it]?.size ?: 0) > 1 }
     if (dimensions.isEmpty()) return
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.offset(x = (-10).dp)) {

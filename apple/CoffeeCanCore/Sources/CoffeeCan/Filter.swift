@@ -55,12 +55,14 @@ struct FacetFilter<Trailing: View>: View {
     let labels: [Dimension: [String]]
     @Binding var facets: Facets
     @Binding var open: Bool
+    /// What can be narrowed by, in order.
+    var among: [Dimension] = Dimension.filters
     /// Other controls that share the line.
     @ViewBuilder var trailing: Trailing
 
     /// Only a dimension with more than one label is worth narrowing.
     private var dimensions: [Dimension] {
-        Dimension.filters.filter { (labels[$0]?.count ?? 0) > 1 }
+        among.filter { (labels[$0]?.count ?? 0) > 1 }
     }
 
     var body: some View {
@@ -121,8 +123,8 @@ struct FacetFilter<Trailing: View>: View {
 }
 
 extension FacetFilter where Trailing == EmptyView {
-    init(labels: [Dimension: [String]], facets: Binding<Facets>, open: Binding<Bool>) {
-        self.init(labels: labels, facets: facets, open: open) { EmptyView() }
+    init(labels: [Dimension: [String]], facets: Binding<Facets>, open: Binding<Bool>, among: [Dimension] = Dimension.filters) {
+        self.init(labels: labels, facets: facets, open: open, among: among) { EmptyView() }
     }
 }
 

@@ -294,6 +294,9 @@ private fun ClosedMinis(measure: ClosedMeasure, inset: Boolean = false) {
           "A year" to (measure.annualPct?.let { Format.percent(it) } ?: "–"), inset = inset)
 }
 
+/** What the sold lots can be narrowed by: the other pages' kinds, and the subtype. */
+private val SoldNarrowing = listOf(Dimension.Type, Dimension.Subtype, Dimension.Theme, Dimension.Account, Dimension.Owner, Dimension.Tax)
+
 private fun closedLabel(lot: uniffi.coffeecan.ClosedLot, dimension: Dimension): String = when (dimension) {
     Dimension.Type -> lot.assetType
     Dimension.Subtype -> lot.subtype
@@ -319,10 +322,10 @@ fun ClosedPage(model: AppModel, view: PortfolioView) {
     // The labels there are to pick from, among what the owner shown has sold. A lot with no label goes by the kind's own word for that.
     val labels = remember(view, model.owner) {
         val lots = view.closed.filter { lot -> model.owner?.let { lot.owner.trim() == it.trim() } ?: true }
-        Dimension.filters.associateWith { dimension -> lots.map { closedLabel(it, dimension) }.distinct().sorted() }
+        SoldNarrowing.associateWith { dimension -> lots.map { closedLabel(it, dimension) }.distinct().sorted() }
     }
     fun picked(dimension: Dimension) = facets.picked(dimension).map { if (it == dimension.unlabelled) "" else it }
-    val only = ClosedFilter(picked(Dimension.Type), picked(Dimension.Theme), picked(Dimension.Account), picked(Dimension.Owner), picked(Dimension.Tax))
+    val only = ClosedFilter(picked(Dimension.Type), picked(Dimension.Subtype), picked(Dimension.Theme), picked(Dimension.Account), picked(Dimension.Owner), picked(Dimension.Tax))
     val result = remember(view, cut, search, model.owner, facets) { closedReport(view, cut, search, model.owner, only) }
     val total = result.total
 
@@ -349,7 +352,7 @@ fun ClosedPage(model: AppModel, view: PortfolioView) {
         Spacer(Modifier.height(18.dp))
         Field("", search, "Search: a name, an account, a year") { search = it }
         Spacer(Modifier.height(10.dp))
-        FacetFilter(labels, facets) { facets = it }
+        FacetFilter(labels, facets, SoldNarrowing) { facets = it }
         Spacer(Modifier.height(10.dp))
         GroupBy(ClosedCuts.map { it.first }, by) { name -> by = name; open = setOf(); model.remember("closed_by", name) }
         if (canEdit) {
@@ -424,6 +427,8 @@ private fun SoldEditor(model: AppModel, view: PortfolioView, lot: uniffi.coffeec
     // What it was, asked only of a sale that is being added.
     var named by remember { mutableStateOf("") }
     var assetType by remember { mutableStateOf("") }
+    var subtype by remember { mutableStateOf("") }
+    var theme by remember { mutableStateOf("") }
     var account by remember { mutableStateOf("") }
     var owner by remember { mutableStateOf("") }
     var currency by remember { mutableStateOf(lot?.currency ?: view.viewCurrency) }
@@ -452,7 +457,7 @@ private fun SoldEditor(model: AppModel, view: PortfolioView, lot: uniffi.coffeec
                 } else {
                     val tax = view.accounts.firstOrNull { it.name == account }?.taxTreatment ?: ""
                     model.addClosed(uniffi.coffeecan.ClosedLot(
-                        holding = named, name = named, assetType = assetType, subtype = "", theme = "", account = account, owner = owner,
+                        holding = named, name = named, assetType = assetType, subtype = subtype, theme = theme, account = account, owner = owner,
                         taxTreatment = tax, quantity = amount, purchaseDate = purchased, cost = parseNumber(cost), saleDate = sold,
                         proceeds = fetched, income = parseNumber(income) ?: 0.0, payments = emptyList(), currency = currency, note = note,
                         toView = null, row = 0u))
@@ -476,6 +481,10 @@ private fun SoldEditor(model: AppModel, view: PortfolioView, lot: uniffi.coffeec
             val types = (listOf("Stocks", "Funds", "Bonds", "Crypto", "Gold", "Cash", "Real estate", "Private equity") +
                 (view.holdings.map { it.assetType } + view.closed.map { it.assetType }).filter { it.isNotEmpty() && it != "Debt" }).distinct()
             Chips { for (type in types) Chip(type, assetType == type) { assetType = if (assetType == type) "" else type } }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Field("Subtype", subtype, "Optional", Modifier.weight(1f)) { subtype = it }
+                Field("Theme", theme, "Optional", Modifier.weight(1f)) { theme = it }
+            }
             if (view.accounts.isNotEmpty()) {
                 Eyebrow("Account it was in")
                 Chips {

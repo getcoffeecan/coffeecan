@@ -315,6 +315,7 @@ pub struct ClosedReport {
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct ClosedFilter {
     pub asset_types: Vec<String>,
+    pub subtypes: Vec<String>,
     pub themes: Vec<String>,
     pub accounts: Vec<String>,
     pub owners: Vec<String>,
@@ -327,6 +328,7 @@ impl ClosedFilter {
             picked.is_empty() || picked.iter().any(|p| p.trim() == label.trim())
         };
         among(&self.asset_types, &lot.asset_type)
+            && among(&self.subtypes, &lot.subtype)
             && among(&self.themes, &lot.theme)
             && among(&self.accounts, &lot.account)
             && among(&self.owners, &lot.owner)
