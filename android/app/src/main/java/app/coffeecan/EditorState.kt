@@ -1202,9 +1202,15 @@ class EditorState(private val model: AppModel, target: HoldingView?) {
         }
     }
 
+    /** While the holding is being deleted: the buttons give way to a line that says so. */
+    var deleting by mutableStateOf(false)
+        private set
+
     suspend fun delete(withHistory: Boolean = false): Boolean {
         val holding = existing ?: return false
+        if (deleting) return false
         saving = true
+        deleting = true
         try {
             model.deleteHolding(holding.id, withHistory)
             return true
@@ -1218,6 +1224,7 @@ class EditorState(private val model: AppModel, target: HoldingView?) {
             return false
         } finally {
             saving = false
+            deleting = false
         }
     }
 }

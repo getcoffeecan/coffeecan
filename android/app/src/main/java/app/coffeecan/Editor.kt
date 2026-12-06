@@ -31,6 +31,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -123,7 +125,9 @@ fun Editor(model: AppModel, target: HoldingView?) {
                     PrimaryButton("Keep editing") { confirmingClose = false }
                 }
             } else {
-                if (confirmingDelete && existing != null) {
+                if (confirmingDelete && existing != null && !s.deleting) {
+                    // Asked as a question, with its own two answers, so that the first press on Delete is seen to have done something.
+                    Text("Delete ${existing.name.ifEmpty { existing.key }}? Its lots go with it.", color = Ink.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                     // Something really held stays in the chart after it is gone; something entered by mistake should not.
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Its past in the chart", color = Ink.text, fontSize = 13.sp)
@@ -133,10 +137,13 @@ fun Editor(model: AppModel, target: HoldingView?) {
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Row(Modifier.weight(1f).offset(x = (-10).dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (existing != null) {
+                        if (s.deleting) {
+                            // In place of the buttons, so that it is not pressed again.
+                            Text(if (deleteHistory) "Deleting it and its past from your spreadsheet…" else "Deleting it from your spreadsheet…",
+                                 color = Ink.muted, fontSize = 13.sp, modifier = Modifier.padding(start = 10.dp, top = 8.dp, bottom = 8.dp))
+                        } else if (existing != null) {
                             if (confirmingDelete) {
-                                QuietButton("Delete it and its lots", strong = true) { scope.launch { if (s.delete(deleteHistory)) close() } }
-                                QuietButton("Keep") { confirmingDelete = false; deleteHistory = false }
+                                QuietButton("Cancel", strong = true) { confirmingDelete = false; deleteHistory = false }
                             } else if (!s.saving) {
                                 QuietButton("Delete") {
                                     confirmingDelete = true
@@ -145,10 +152,17 @@ fun Editor(model: AppModel, target: HoldingView?) {
                                 }
                             }
                         }
-                        if (s.saving) Text("Saving to your spreadsheet", color = Ink.muted, fontSize = 12.sp, modifier = Modifier.padding(start = 10.dp))
+                        if (s.saving && !s.deleting) Text("Saving to your spreadsheet", color = Ink.muted, fontSize = 12.sp, modifier = Modifier.padding(start = 10.dp))
                     }
-                    PrimaryButton(if (existing == null) "Add" else "Save", enabled = !s.saving && !s.checking) {
-                        scope.launch { if (s.save()) close() }
+                    if (confirmingDelete && existing != null) {
+                        // The one filled button while the question stands: red, and it says what it does.
+                        if (!s.deleting) Text("Delete", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.clip(RoundedCornerShape(50)).background(Ink.alert)
+                                .clickable { scope.launch { if (s.delete(deleteHistory)) close() } }.padding(horizontal = 22.dp, vertical = 12.dp))
+                    } else {
+                        PrimaryButton(if (existing == null) "Add" else "Save", enabled = !s.saving && !s.checking) {
+                            scope.launch { if (s.save()) close() }
+                        }
                     }
                 }
             }

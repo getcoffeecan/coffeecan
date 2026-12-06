@@ -478,6 +478,9 @@ struct HoldingEditor: View {
     @State private var confirmingDelete = ProcessInfo.processInfo.environment["COFFEECAN_CONFIRM_DELETE"] == "1"
     /// Whether deleting also takes the holding out of the history. Kept unless asked for.
     @State private var deleteHistory = false
+    /// While the holding is being deleted: the buttons give way to a line that says so, so that it is not pressed
+    /// again (Isaac, 2026-12-06: the button stayed as it was, "as if it did not work").
+    @State private var deleting = false
 
     private let catalog = CoffeeCanCore.catalog()
 
@@ -1199,7 +1202,11 @@ struct HoldingEditor: View {
                 }
             }
             if !confirmingClose {
-            if confirmingDelete, existing != nil {
+            if confirmingDelete, let holding = existing, !deleting {
+                // Asked as a question, with its own two answers, so that the first press on Delete is seen to have
+                // done something (Isaac, 2026-12-06: the button seemed to stay and want a second click).
+                Text("Delete \(holding.name.isEmpty ? holding.key : holding.name)? Its lots go with it.")
+                    .font(.ui(size: 14, weight: .medium)).foregroundStyle(Ink.text).fixedSize(horizontal: false, vertical: true)
                 // Something really held stays in the chart after it is gone; something entered by mistake should not.
                 HStack(spacing: 8) {
                     Text("Its past in the chart").font(.body13).foregroundStyle(Ink.text)
@@ -1209,10 +1216,17 @@ struct HoldingEditor: View {
                 }
             }
             HStack(spacing: 4) {
-                if existing != nil {
+                if deleting {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text(deleteHistory ? "Deleting it and its past from your spreadsheet" : "Deleting it from your spreadsheet")
+                            .font(.body13).foregroundStyle(Ink.muted)
+                    }
+                    .padding(.leading, 10).padding(.vertical, 6)
+                } else if existing != nil {
                     if confirmingDelete {
-                        Button("Delete it and its lots") { delete() }.buttonStyle(QuietButtonStyle(tint: Ink.alert))
-                        Button("Keep") { confirmingDelete = false; deleteHistory = false }.buttonStyle(QuietButtonStyle())
+                        Button("Cancel") { confirmingDelete = false; deleteHistory = false }.buttonStyle(QuietButtonStyle(tint: Ink.text))
+                            .keyboardShortcut(.cancelAction)
                     } else {
                         Button("Delete") {
                             confirmingDelete = true
@@ -1223,13 +1237,25 @@ struct HoldingEditor: View {
                     }
                 }
                 Spacer()
-                if saving {
+                if saving, !deleting {
                     Text("Saving to your spreadsheet").font(.ui(size: 12)).foregroundStyle(Ink.muted).padding(.trailing, 6)
                 }
-                Button(existing == nil ? "Add" : "Save", action: save)
-                    .buttonStyle(PrimaryButtonStyle())
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(saving || checking)
+                if confirmingDelete, existing != nil {
+                    // The one filled button while the question stands: red, and it says what it does.
+                    if !deleting {
+                        Button { delete() } label: {
+                            Text("Delete").font(.ui(size: 13, weight: .medium)).foregroundStyle(.white)
+                                .padding(.horizontal, 16).padding(.vertical, 8)
+                                .background(Capsule().fill(Ink.alert)).contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                } else {
+                    Button(existing == nil ? "Add" : "Save", action: save)
+                        .buttonStyle(PrimaryButtonStyle())
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(saving || checking)
+                }
             }
             .padding(.leading, existing == nil ? 0 : -10)
             }
@@ -2293,8 +2319,9 @@ struct HoldingEditor: View {
     }
 
     private func delete() {
-        guard let holding = existing else { return }
+        guard let holding = existing, !deleting else { return }
         saving = true
+        deleting = true
         Task {
             do {
                 try await model.deleteHolding(id: holding.id, withHistory: deleteHistory)
@@ -2310,6 +2337,7 @@ struct HoldingEditor: View {
                 }
             }
             saving = false
+            deleting = false
         }
     }
 }
