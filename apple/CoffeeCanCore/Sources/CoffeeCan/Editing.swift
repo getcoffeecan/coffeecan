@@ -2191,7 +2191,7 @@ struct HoldingEditor: View {
                     hint("This records the sale of all of it.")
                 }
                 Field(label: "Note", text: $saleNote, prompt: "Optional: why you sold, for later")
-                hint("What is sold moves to Sold with its cost, the sale and its share of every payment recorded above, and leaves your portfolio. Other changes on this page are not saved by this button.")
+                hint("What is sold moves to Sold with its cost, the sale and its share of every payment recorded above, and leaves your portfolio. Payments typed above are saved with it; other changes on this page are not.")
                 HStack(spacing: 6) {
                     Button(saving ? "Saving" : "Record the sale") { sell(holding) }
                         .buttonStyle(PrimaryButtonStyle()).disabled(saving)
@@ -2236,9 +2236,15 @@ struct HoldingEditor: View {
         do {
             guard let date = Dates.normal(saleDate) else { throw FormError("Write the sale date as \(Dates.hint("2026-11-20")).") }
             let parts = try sales(holding)
+            // Payments typed on this page and not yet saved go in first: the sale takes its share of them with it
+            // (Isaac, 2026-12-07: he typed them, recorded the sale, and the sold lot had no income).
+            let received = try recordedPayments()
             saving = true
             Task {
                 do {
+                    if received != holding.distributions {
+                        try await model.saveDistributions(holdingId: holding.id, payments: received)
+                    }
                     try await model.closeLots(holdingId: holding.id, date: date, sales: parts, note: saleNote)
                     dismiss()
                 } catch CoffeeCanError.InvalidInput(let message) {

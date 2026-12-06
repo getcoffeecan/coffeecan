@@ -1192,7 +1192,11 @@ class EditorState(private val model: AppModel, target: HoldingView?) {
         saving = true
         try {
             val date = Dates.normal(saleDate) ?: throw FormError("Write the sale date as ${Dates.hint("2026-11-20")}.")
-            model.closeLots(holding.id, date, sales(holding), saleNote)
+            val parts = sales(holding)
+            // Payments typed on this page and not yet saved go in first: the sale takes its share of them with it.
+            val received = recordedPayments()
+            if (received != holding.distributions) model.saveDistributions(holding.id, received)
+            model.closeLots(holding.id, date, parts, saleNote)
             return true
         } catch (error: Exception) {
             problem = words(error)
