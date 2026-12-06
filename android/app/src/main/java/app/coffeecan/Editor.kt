@@ -188,19 +188,20 @@ private fun PriceSection(s: EditorState, lookUp: () -> Unit) {
                 }
                 AlreadyHeld(s, s.symbol)
                 // A fund or an ETF of bonds: followed by its symbol, of asset type Bonds, with a yield under Income.
-                if (s.existing == null) {
-                    val on = s.assetType == "Bonds" && s.subtype == "Funds"
-                    Chips {
-                        Chip("Bond fund or ETF", on) {
-                            if (on) { s.assetType = ""; s.subtype = "" } else { s.assetType = "Bonds"; s.subtype = "Funds" }
-                        }
+                // It stands on the line of the suggestions, not on one of its own.
+                val bondFund = s.assetType == "Bonds" && s.subtype == "Funds"
+                val bondChip: @Composable () -> Unit = {
+                    if (s.existing == null) Chip("Bond fund or ETF", bondFund) {
+                        if (bondFund) { s.assetType = ""; s.subtype = "" } else { s.assetType = "Bonds"; s.subtype = "Funds" }
                     }
                 }
                 val check = s.check
                 if (check != null) {
+                    Chips { bondChip() }
                     CheckResult(check)
                 } else {
                     Chips {
+                        bondChip()
                         for (item in s.catalog.symbols) Chip(item.label, false) {
                             s.symbol = item.symbol
                             if (s.assetType.isEmpty()) s.assetType = item.assetType

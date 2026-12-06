@@ -643,22 +643,23 @@ struct HoldingEditor: View {
                 // A fund or an ETF of bonds (Isaac, 2026-12-06): followed by its symbol like a share, and of asset
                 // type Bonds, with a yield under Income and no day it matures. Picked by itself where Google's name
                 // for the symbol says so.
-                if existing == nil {
-                    let on = assetType == "Bonds" && subtype == "Funds"
-                    Chip(title: "Bond fund or ETF", selected: on) {
-                        if on {
-                            assetType = ""
-                            subtype = ""
-                        } else {
-                            assetType = "Bonds"
-                            subtype = "Funds"
-                        }
+                // It stands on the line of the suggestions, not on one of its own (Isaac, 2026-12-06).
+                let bondFund = assetType == "Bonds" && subtype == "Funds"
+                let bondChip = Chip(title: "Bond fund or ETF", selected: bondFund) {
+                    if bondFund {
+                        assetType = ""
+                        subtype = ""
+                    } else {
+                        assetType = "Bonds"
+                        subtype = "Funds"
                     }
                 }
                 if let check {
+                    if existing == nil { bondChip }
                     checkResult(check)
                 } else {
                     Flow(spacing: 6) {
+                        if existing == nil { bondChip }
                         ForEach(catalog.symbols, id: \.symbol) { item in
                             Chip(title: item.label) {
                                 symbol = item.symbol
