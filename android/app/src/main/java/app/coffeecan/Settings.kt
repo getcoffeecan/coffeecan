@@ -7,6 +7,7 @@ package app.coffeecan
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,7 +33,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -39,6 +44,8 @@ import kotlinx.coroutines.launch
 import uniffi.coffeecan.AccountChanges
 import uniffi.coffeecan.AccountView
 import uniffi.coffeecan.PortfolioView
+import uniffi.coffeecan.ShareRole
+import uniffi.coffeecan.Sharing
 import uniffi.coffeecan.SpreadsheetRef
 
 /** The colours things are told apart by, in the order they are handed out. */
@@ -79,7 +86,7 @@ fun SettingsPage(model: AppModel, view: PortfolioView) {
 
     // The page is a list of groups, each opening to its parts, as on the iPhone (Isaac, 2026-12-06: one scroll
     // of every section was "very unruly"). What belongs to the open profile stands apart from what is the app's.
-    var group by remember { mutableStateOf<String?>(null) }
+    var group by remember { mutableStateOf<String?>(model.preset["settings"].takeIf { model.development }) }
     val groups = listOfNotNull("Profiles", "This profile".takeIf { !model.sample && !model.viewOnly }, "Import and export",
         "Display and privacy", "Account", "Help")
     androidx.activity.compose.BackHandler(enabled = group != null) { group = null }
@@ -105,7 +112,7 @@ fun SettingsPage(model: AppModel, view: PortfolioView) {
             Aside("Sign in with Google to start your own") { model.leaveSample() }
         }
         if (!model.sample) Part("Profiles") {
-            Words("Each profile is its own spreadsheet in your Google Drive, with its own holdings and history. To share one, share its spreadsheet in Google Sheets: as an editor to let somebody change it, as a viewer to let them only look.")
+            Words("Each profile is its own spreadsheet in your Google Drive, with its own holdings and history.")
             Column {
                 Hairline()
                 for (sheet in model.profiles) {
@@ -141,9 +148,14 @@ fun SettingsPage(model: AppModel, view: PortfolioView) {
             }
         }
         }
-        if (shown == "This profile" && !model.viewOnly) Part("Accounts and owners") {
-            Words("Where things are held, who owns them and how they are taxed.")
-            Aside("Manage accounts and owners") { model.show("Accounts") }
+        if (shown == "This profile" && !model.viewOnly) {
+            val name = model.spreadsheet?.name?.takeIf { it.isNotEmpty() } ?: "Untitled"
+            Part("Sharing") { SharingPart(model, name) }
+            Part("Accounts and owners") {
+                Words("Where things are held, who owns them and how they are taxed.")
+                Aside("Manage accounts and owners") { model.show("Accounts") }
+            }
+            DangerZone(model, name)
         }
         // A copy out of the app, for anyone who can see it: a viewer's too.
         // Bringing an account in from its broker's or bank's file: not a viewer's, and not in the sample.
@@ -228,6 +240,112 @@ fun SettingsPage(model: AppModel, view: PortfolioView) {
                 QuietButton("Terms") { visit("https://getcoffeecan.com/terms") }
             }
         }
+    }
+}
+
+// MARK: Sharing
+
+/** What Google's email to the person carries, so that they know where to open it. */
+private const val ShareNote = "I'm sharing my Coffee Can portfolio with you. To open it in the app: get Coffee Can at getcoffeecan.com, sign in with this Google account, and choose \"Open one shared with you\"."
+
+/**
+ * Sharing the open profile's spreadsheet from the app, as Sharing.swift does: the app adds a person as a viewer
+ * or an editor, Google emails them in the user's name. Only people are added here, never a link for anyone.
+ */
+@Composable
+private fun SharingPart(model: AppModel, profile: String) {
+    val scope = rememberCoroutineScope()
+    var sharing by remember { mutableStateOf<Sharing?>(null) }
+    var email by remember { mutableStateOf("") }
+    var role by remember { mutableStateOf(ShareRole.VIEWER) }
+    var working by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    var said by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(model.spreadsheet?.id) {
+        sharing = null; problem = null; said = null
+        try { sharing = model.sharing() } catch (error: Throwable) { problem = words(error) }
+    }
+    fun change(then: String? = null, work: suspend () -> Sharing) {
+        if (working) return
+        working = true; problem = null; said = null
+        scope.launch {
+            try { sharing = work(); said = then } catch (error: Throwable) { problem = words(error) }
+            working = false
+        }
+    }
+    val invite = {
+        val address = email.trim()
+        val picked = role
+        if (address.isNotEmpty()) change("Google has emailed $address. In Coffee Can they choose \"Open one shared with you\".") {
+            model.share(address, picked, ShareNote).also { email = "" }
+        }
+    }
+
+    val now = sharing
+    Words(if (now?.canShare == false) "Only somebody who may share $profile can change who sees it."
+          else "Share $profile with somebody's Google account. They see the whole spreadsheet, every owner's holdings, in their own Coffee Can.")
+    if (now != null && now.people.isNotEmpty()) Column {
+        Hairline()
+        for (person in now.people) {
+            val name = person.name.ifEmpty { person.email }
+            val what = when (person.role) {
+                ShareRole.OWNER -> "Owner"
+                ShareRole.EDITOR -> "Editor: can change it"
+                ShareRole.VIEWER -> "Viewer: can only look"
+            }
+            Column(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp)) {
+                Text(if (person.me) "$name (you)" else name, color = Ink.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Text(if (person.email.isEmpty() || person.email == person.name) what else "${person.email}  ·  $what", color = Ink.muted, fontSize = 12.sp)
+                if (now.canShare && person.role != ShareRole.OWNER && !person.me) Row(Modifier.offset(x = (-10).dp)) {
+                    if (person.person) QuietButton(if (person.role == ShareRole.VIEWER) "Make editor" else "Make viewer") {
+                        change { model.setShareRole(person.id, if (person.role == ShareRole.VIEWER) ShareRole.EDITOR else ShareRole.VIEWER) }
+                    }
+                    QuietButton("Remove") { change { model.unshare(person.id) } }
+                }
+            }
+            Hairline()
+        }
+    }
+    if (now?.canShare == true) {
+        Field("", email, prompt = "Their Google account's email") { email = it }
+        Chips {
+            Chip("Viewer", role == ShareRole.VIEWER) { role = ShareRole.VIEWER }
+            Chip("Editor", role == ShareRole.EDITOR) { role = ShareRole.EDITOR }
+        }
+        PrimaryButton(if (working) "Sharing" else "Share", enabled = !working && email.isNotBlank(), action = invite)
+    }
+    problem?.let { Text(it, color = Ink.alert, fontSize = 12.sp, lineHeight = 17.sp) }
+        ?: said?.let { Text(it, color = Ink.muted, fontSize = 12.sp, lineHeight = 17.sp) }
+}
+
+/** Deleting the open profile for good: its name typed first, so that it is meant. In a light red border. */
+@Composable
+private fun DangerZone(model: AppModel, name: String) {
+    val scope = rememberCoroutineScope()
+    var typed by remember { mutableStateOf("") }
+    var deleting by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    val meant = !deleting && typed.trim() == name
+    Column(Modifier.fillMaxWidth().padding(bottom = 34.dp).border(1.dp, Ink.alert.copy(alpha = 0.35f), RoundedCornerShape(10.dp)).padding(16.dp),
+           verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Text("Danger zone", color = Ink.text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.3).sp)
+        // The name in bold: it is what has to be typed.
+        Text(buildAnnotatedString {
+            append("Delete ")
+            withStyle(SpanStyle(color = Ink.text, fontWeight = FontWeight.Bold)) { append(name) }
+            append(": its spreadsheet, with every holding and all its history, goes to the trash of your Google Drive, for everybody it is shared with too. Google keeps it there for 30 days.")
+        }, color = Ink.muted, fontSize = 13.sp, lineHeight = 18.sp)
+        Field("", typed, prompt = "Type $name to delete it") { typed = it }
+        Text(if (deleting) "Deleting" else "Delete this profile", color = if (meant) Ink.alert else Ink.faint, fontSize = 14.sp, fontWeight = FontWeight.Medium,
+             modifier = Modifier.offset(x = (-10).dp).clip(RoundedCornerShape(8.dp)).clickable(enabled = meant) {
+                 deleting = true; problem = null
+                 scope.launch {
+                     try { model.deleteOpenProfile(); typed = "" } catch (error: Throwable) { problem = words(error) }
+                     deleting = false
+                 }
+             }.padding(horizontal = 10.dp, vertical = 8.dp))
+        problem?.let { Text(it, color = Ink.alert, fontSize = 12.sp, lineHeight = 17.sp) }
     }
 }
 

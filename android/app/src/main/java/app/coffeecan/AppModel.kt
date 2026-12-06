@@ -439,6 +439,55 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         saveProfiles()
     }
 
+    // MARK: Sharing and deleting the open profile
+
+    private suspend fun <T> drive(work: (CoffeeCan, String) -> T): T {
+        val core = core ?: throw IllegalStateException("Not signed in.")
+        val sheet = spreadsheet ?: throw IllegalStateException("No spreadsheet is open.")
+        return withContext(Dispatchers.IO) { work(core, sheet.id) }
+    }
+
+    /** Who the open profile's spreadsheet is shared with. Google's own list: nothing of it is kept. */
+    suspend fun sharing(): uniffi.coffeecan.Sharing =
+        if (sample) uniffi.coffeecan.Sharing(emptyList(), false) else drive { core, sheet -> core.sharing(sheet) }
+
+    suspend fun share(email: String, role: uniffi.coffeecan.ShareRole, note: String) = drive { core, sheet -> core.share(sheet, email, role, note) }
+
+    suspend fun setShareRole(entry: String, role: uniffi.coffeecan.ShareRole) = drive { core, sheet -> core.setShareRole(sheet, entry, role) }
+
+    suspend fun unshare(entry: String) = drive { core, sheet -> core.unshare(sheet, entry) }
+
+    /**
+     * Deletes the open profile: its spreadsheet goes to the trash of the user's Google Drive (Isaac, 2026-12-06:
+     * a danger zone, the name typed first). The next profile opens, or the screen that makes one.
+     */
+    suspend fun deleteOpenProfile() {
+        val sheet = spreadsheet ?: return
+        if (sample) return
+        // A development run is on the dev sheet, which is not to be thrown away from a screen.
+        if (development) throw IllegalStateException("A development run does not delete its spreadsheet.")
+        drive { core, id -> core.deleteSpreadsheet(id) }
+        profiles = profiles.filter { it.id != sheet.id }
+        removedProfiles = removedProfiles - sheet.id
+        settings.edit().putStringSet("shared_profiles", (settings.getStringSet("shared_profiles", emptySet()) ?: emptySet()) - sheet.id).apply()
+        saveProfiles()
+        closeImport()
+        spreadsheet = null
+        view = null
+        history = null
+        shownHistory = null
+        holding = null
+        editor = null
+        owner = null
+        viewOnly = false
+        page = "Overview"
+        val next = profiles.firstOrNull()
+        if (next != null) open(next) else {
+            settings.edit().remove("sheet_id").remove("sheet_name").remove("sheet_url").apply()
+            stage = Stage.NeedsSpreadsheet
+        }
+    }
+
     fun restoreRemovedProfiles() {
         removedProfiles = emptySet()
         saveProfiles()
