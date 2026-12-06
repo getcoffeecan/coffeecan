@@ -617,23 +617,16 @@ pub fn stretches_of(every: &[(usize, SnapshotRow)], holding_id: &str) -> Vec<(us
     out
 }
 
-/// The rows of the Snapshots tab that say something was held after it had
-/// been sold, as stretches to delete (zero-based, the end not included,
-/// lowest in the sheet first, as [`stretches_of`]). Something entered with
-/// its day of purchase and then recorded as sold on a day long past was
-/// estimated, and perhaps logged, as held up to the day the sale was
-/// recorded: from the day after the sale those rows are wrong.
-///
-/// Only what was sold, never what was deleted. A row goes when its holding
-/// is no longer one of `held`, the Closed tab has a sale of the same thing,
-/// the row is dated after the latest such sale, the holding was already in
-/// the log by that day (bought again later, it is another holding), and
-/// that sale took all there was of it then.
-pub fn rows_after_sale(
-    every: &[(usize, SnapshotRow)],
+/// The holdings that are gone because they were sold, each with the day of
+/// the sale: no longer one of `held`, with a sale of the same thing in the
+/// Closed tab, already in the log by that day (bought again later, it is
+/// another holding), and the sale took all there was of it then. Never what
+/// was only deleted. `rows` in the order of the sheet.
+pub fn sold_until<'a>(
+    rows: impl Iterator<Item = &'a SnapshotRow>,
     held: &std::collections::HashSet<String>,
     closed: &[crate::closed::ClosedLot],
-) -> Vec<(usize, usize)> {
+) -> HashMap<String, i64> {
     // For each thing sold: the day of its latest sale and how much went then.
     let mut sales: HashMap<String, (i64, f64)> = HashMap::new();
     for lot in closed {
@@ -650,55 +643,107 @@ pub fn rows_after_sale(
             sale.1 += lot.quantity.abs();
         }
     }
+    let mut out = HashMap::new();
     if sales.is_empty() {
-        return Vec::new();
+        return out;
     }
-    let mut by_holding: BTreeMap<&str, Vec<&(usize, SnapshotRow)>> = BTreeMap::new();
-    for entry in every {
-        if !held.contains(&entry.1.holding_id) {
+    let mut by_holding: BTreeMap<&str, Vec<&SnapshotRow>> = BTreeMap::new();
+    for row in rows {
+        if !held.contains(&row.holding_id) {
             by_holding
-                .entry(entry.1.holding_id.as_str())
+                .entry(row.holding_id.as_str())
                 .or_default()
-                .push(entry);
+                .push(row);
         }
     }
-    let mut rows: Vec<usize> = Vec::new();
-    for entries in by_holding.values() {
-        let Some(&(sold_on, sold)) = entries
+    for (id, rows) in by_holding {
+        let Some(&(sold_on, sold)) = rows
             .last()
-            .and_then(|(_, row)| sales.get(&crate::model::normalize_key(&row.key)))
+            .and_then(|row| sales.get(&crate::model::normalize_key(&row.key)))
         else {
             continue;
         };
-        // What there was of it on the last day logged up to the sale: the
-        // latest row of each account and owner, as the log is read.
-        let Some(last_day) = entries
-            .iter()
-            .map(|(_, row)| row.date)
-            .filter(|date| *date <= sold_on)
-            .max()
-        else {
+        // What there was of it on the last day it is logged as held up to
+        // the sale: the latest row of each account and owner. Rows of
+        // nothing are the estimate taken back, not a day it was held.
+        let there_was = || {
+            rows.iter()
+                .filter(|r| r.date <= sold_on && r.quantity != 0.0)
+        };
+        let Some(last_day) = there_was().map(|r| r.date).max() else {
             continue;
         };
         let mut parts: BTreeMap<(&str, &str), f64> = BTreeMap::new();
-        for (_, row) in entries.iter().filter(|(_, row)| row.date == last_day) {
+        for row in there_was().filter(|r| r.date == last_day) {
             parts.insert(
                 (row.account.as_str(), row.owner.as_str()),
                 row.quantity.abs(),
             );
         }
         let there: f64 = parts.values().sum();
-        if sold < there * (1.0 - 1e-6) {
-            continue;
+        if sold >= there * (1.0 - 1e-6) {
+            out.insert(id.to_string(), sold_on);
         }
+    }
+    out
+}
+
+/// The rows of the Snapshots tab that are wrong about something that was
+/// sold, as stretches to delete (zero-based, the end not included, lowest in
+/// the sheet first, as [`stretches_of`]). Something entered with its day of
+/// purchase and then recorded as sold on a day long past was estimated, and
+/// perhaps logged, as held up to the day the sale was recorded: from the
+/// day after the sale those rows are wrong. And where the estimate of the
+/// days it was held has since been taken back (rows of nothing, written
+/// last, as is done for a holding that is gone), those rows go too, so that
+/// the days it was held count again.
+///
+/// Only what was sold ([`sold_until`]), never what was deleted.
+pub fn rows_after_sale(
+    every: &[(usize, SnapshotRow)],
+    held: &std::collections::HashSet<String>,
+    closed: &[crate::closed::ClosedLot],
+) -> Vec<(usize, usize)> {
+    let sold = sold_until(every.iter().map(|(_, row)| row), held, closed);
+    if sold.is_empty() {
+        return Vec::new();
+    }
+    // The day each was bought, where the sale says: nothing is put back
+    // before it.
+    let bought = |key: &str, sold_on: i64| -> Option<i64> {
+        closed
+            .iter()
+            .filter(|lot| crate::model::normalize_key(&lot.holding) == key)
+            .filter(|lot| dates::parse_iso(&lot.sale_date) == Some(sold_on))
+            .filter_map(|lot| lot.purchase_date.as_deref().and_then(dates::parse_iso))
+            .min()
+    };
+    let mut rows: Vec<usize> = Vec::new();
+    for (id, sold_on) in &sold {
+        let own: Vec<&(usize, SnapshotRow)> = every
+            .iter()
+            .filter(|(_, row)| row.holding_id == *id)
+            .collect();
         rows.extend(
-            entries
-                .iter()
-                .filter(|(_, row)| row.date > sold_on)
+            own.iter()
+                .filter(|(_, row)| row.date > *sold_on)
+                .map(|(number, _)| number - 1),
+        );
+        // The estimate taken back: the rows of nothing that come last.
+        let from = own
+            .last()
+            .and_then(|(_, row)| bought(&crate::model::normalize_key(&row.key), *sold_on));
+        rows.extend(
+            own.iter()
+                .rev()
+                .filter(|(_, row)| row.date <= *sold_on)
+                .take_while(|(_, row)| row.source == Source::Estimate && row.quantity == 0.0)
+                .filter(|(_, row)| from.is_none_or(|from| row.date >= from))
                 .map(|(number, _)| number - 1),
         );
     }
     rows.sort_unstable();
+    rows.dedup();
     let mut out: Vec<(usize, usize)> = Vec::new();
     for row in rows {
         match out.last_mut() {
@@ -1724,6 +1769,29 @@ mod tests {
             rows_after_sale(&again, &held, &[sold("H_FLAT", "2023-06-01", 1.0)]),
             vec![]
         );
+
+        // The estimate of the days it was held, taken back since: those rows
+        // of nothing go, and the days count again. Not what was deleted.
+        let estimate = |date: &str, id: &str, quantity: f64| SnapshotRow {
+            source: Source::Estimate,
+            ..row(date, id, "Real estate", quantity, Some(200.0))
+        };
+        let back = number(vec![
+            estimate("2022-03-01", "h_flat", 1.0),
+            estimate("2023-05-31", "h_flat", 1.0),
+            estimate("2022-03-01", "h_gone", 5.0),
+            estimate("2022-03-01", "h_flat", 0.0),
+            estimate("2023-05-31", "h_flat", 0.0),
+            estimate("2022-03-01", "h_gone", 0.0),
+        ]);
+        assert_eq!(
+            rows_after_sale(&back, &held, &[sold("H_FLAT", "2023-06-01", 1.0)]),
+            vec![(4, 6)]
+        );
+        // Nothing is put back before the day the sale says it was bought.
+        let mut dated = sold("H_FLAT", "2023-06-01", 1.0);
+        dated.purchase_date = Some("2023-01-01".into());
+        assert_eq!(rows_after_sale(&back, &held, &[dated]), vec![(5, 6)]);
 
         // Two accounts on the day before the sale, both sold on it.
         let mut first = row("2023-05-31", "h_two", "Stocks", 4.0, Some(1.0));

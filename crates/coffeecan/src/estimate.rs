@@ -168,6 +168,13 @@ fn differs(a: f64, b: f64) -> bool {
     (a - b).abs() > 1e-9 * a.abs().max(b.abs()).max(1.0)
 }
 
+/// The holdings that are gone because they were sold: their estimate
+/// stands, as the days they were held.
+fn sold(log: &Log, book: &Book) -> HashMap<String, i64> {
+    let held = book.holdings.iter().map(|h| h.id.clone()).collect();
+    crate::history::sold_until(log.rows.iter(), &held, &book.closed)
+}
+
 /// Decides which holdings need estimating and what that needs. `None` when
 /// the estimate matches the lots as they are.
 pub fn plan(log: &Log, book: &Book, today: i64) -> Option<Plan> {
@@ -231,8 +238,12 @@ pub fn plan(log: &Log, book: &Book, today: i64) -> Option<Plan> {
         holdings.push((holding.id.clone(), days));
     }
     // Estimated rows of holdings that are gone are taken back out as well.
+    // Not of what was sold: it was held until its sale.
+    let sold = sold(log, book);
     let orphans = estimated.iter().any(|(id, rows)| {
-        !book.holdings.iter().any(|h| h.id == *id) && rows.values().any(|r| r.quantity != 0.0)
+        !book.holdings.iter().any(|h| h.id == *id)
+            && !sold.contains_key(*id)
+            && rows.values().any(|r| r.quantity != 0.0)
     });
     if holdings.is_empty() && !orphans {
         return None;
@@ -401,7 +412,8 @@ pub fn rows(
         })
         .collect();
     let again = |id: &str| plan.holdings.iter().any(|(planned, _)| planned == id);
-    let gone = |id: &str| !book.holdings.iter().any(|h| h.id == id);
+    let sold = sold(log, book);
+    let gone = |id: &str| !book.holdings.iter().any(|h| h.id == id) && !sold.contains_key(id);
     let zeroed: Vec<SnapshotRow> = log
         .rows
         .iter()
