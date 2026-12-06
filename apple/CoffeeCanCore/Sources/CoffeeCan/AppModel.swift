@@ -27,6 +27,14 @@ final class AppModel: ObservableObject {
     @Published var status = ""
     @Published var working = false
     @Published var problem: String?
+    /// The look of the app (Theme.swift Look). Remembered between launches; a change draws everything again.
+    @Published var look = Look.current {
+        didSet {
+            Look.current = look
+            if ProcessInfo.processInfo.environment["COFFEECAN_LOOK"] == nil { UserDefaults.standard.set(look.rawValue, forKey: Look.key) }
+        }
+    }
+
     /// How dates are typed and shown. Remembered between launches; until one is chosen it follows the device's
     /// region. The spreadsheet holds year-month-day either way.
     @Published var dateStyle = AppModel.keptDateStyle() {

@@ -17,10 +17,10 @@ struct RootView: View {
         GeometryReader { window in
             let wide = window.size.width >= Device.wideAtLeast.width && window.size.height >= Device.wideAtLeast.height
             let _ = (Device.wide = wide)
-            screen.id(wide)
+            screen.id("\(wide) \(model.look.rawValue)")
         }
         #else
-        screen
+        screen.id(model.look)
         #endif
     }
 
@@ -1499,6 +1499,16 @@ struct SettingsView: View {
                         }
                     }
                 }
+                #if os(macOS)
+                VStack(alignment: .leading, spacing: 8) {
+                    label("Look")
+                    HStack(spacing: 5) {
+                        ForEach(Look.allCases, id: \.self) { choice in
+                            Chip(title: choice.title, selected: model.look == choice) { model.look = choice }
+                        }
+                    }
+                }
+                #endif
                 VStack(alignment: .leading, spacing: 8) {
                     label("Dates in the app")
                     Flow(spacing: 5) {

@@ -180,17 +180,57 @@ extension Color {
     }
 }
 
+/// The look of the app: its paper, its ink, its accent and its type (Isaac, 2026-12-06, to get away from the plain
+/// look every such app has). A look changes colour and type only, never where things are.
+///
+/// - Tin, after the tin in the logo: warm paper, espresso ink, the label's amber for the one filled button, and a
+///   serif for figures and titles.
+/// - Paper: the neutral look the app had before.
+///
+/// The Mac starts on Tin; iPhone and iPad stay on Paper until Tin has been seen through there. COFFEECAN_LOOK=tin|paper
+/// forces one for a development run.
+enum Look: String, CaseIterable {
+    case tin, paper
+
+    static let key = "look"
+
+    var title: String {
+        switch self {
+        case .tin: "Tin"
+        case .paper: "Paper"
+        }
+    }
+
+    static var saved: Look {
+        if let forced = ProcessInfo.processInfo.environment["COFFEECAN_LOOK"].flatMap(Look.init(rawValue:)) { return forced }
+        if let kept = UserDefaults.standard.string(forKey: key).flatMap(Look.init(rawValue:)) { return kept }
+        #if os(macOS)
+        return .tin
+        #else
+        return .paper
+        #endif
+    }
+
+    /// The look on screen. Set through `AppModel.look`, which draws everything again.
+    nonisolated(unsafe) static var current = Look.saved
+}
+
 enum Ink {
-    static let background = Color(light: 0xFCFCFB, dark: 0x0E0E0F)
+    private static var tin: Bool { Look.current == .tin }
+
+    static var background: Color { tin ? Color(light: 0xFAF6EE, dark: 0x15110D) : Color(light: 0xFCFCFB, dark: 0x0E0E0F) }
     /// Hovered rows, fields, selected tabs.
-    static let surface = Color(light: 0xF2F2F0, dark: 0x1B1B1D)
-    static let line = Color(light: 0xE7E7E4, dark: 0x29292C)
-    static let text = Color(light: 0x111112, dark: 0xF3F3F2)
-    static let muted = Color(light: 0x85857F, dark: 0x8E8E93)
-    static let faint = Color(light: 0xB9B9B3, dark: 0x55555A)
-    static let up = Color(light: 0x15803D, dark: 0x4ADE80)
-    static let down = Color(light: 0xC2410C, dark: 0xFB923C)
-    static let alert = Color(light: 0xB91C1C, dark: 0xF87171)
+    static var surface: Color { tin ? Color(light: 0xF1EADD, dark: 0x221C16) : Color(light: 0xF2F2F0, dark: 0x1B1B1D) }
+    static var line: Color { tin ? Color(light: 0xE5DCCB, dark: 0x322A21) : Color(light: 0xE7E7E4, dark: 0x29292C) }
+    static var text: Color { tin ? Color(light: 0x24160C, dark: 0xF5EEE2) : Color(light: 0x111112, dark: 0xF3F3F2) }
+    static var muted: Color { tin ? Color(light: 0x85786A, dark: 0x9E9284) : Color(light: 0x85857F, dark: 0x8E8E93) }
+    static var faint: Color { tin ? Color(light: 0xBFB3A1, dark: 0x5F5549) : Color(light: 0xB9B9B3, dark: 0x55555A) }
+    static var up: Color { Color(light: 0x15803D, dark: 0x4ADE80) }
+    static var down: Color { Color(light: 0xC2410C, dark: 0xFB923C) }
+    static var alert: Color { Color(light: 0xB91C1C, dark: 0xF87171) }
+    /// The one filled button: in Tin the amber of the tin's label with espresso on it, in Paper ink on paper.
+    static var accent: Color { tin ? Color(light: 0xF0A818, dark: 0xF0A818) : text }
+    static var onAccent: Color { tin ? Color(light: 0x24160C, dark: 0x24160C) : background }
 
     static func change(_ value: Double?) -> Color {
         guard let value, abs(value) >= 0.5 else { return muted }
@@ -202,7 +242,9 @@ extension Font {
     /// The system font at a size chosen for the Mac. Text is a little larger
     /// on a phone, which is held further from a finger than a pointer is.
     static func ui(size: CGFloat, weight: Font.Weight = .regular, design: Font.Design = .default) -> Font {
-        .system(size: Device.phone && size < 20 ? size * 1.1 : size, weight: weight, design: design)
+        // In Tin, figures and titles are set in the system's serif; everything smaller stays as it was.
+        let design = design == .default && size >= 20 && Look.current == .tin ? Font.Design.serif : design
+        return .system(size: Device.phone && size < 20 ? size * 1.1 : size, weight: weight, design: design)
     }
 
     /// Small uppercase labels above figures and sections.
@@ -236,10 +278,10 @@ struct PrimaryButtonStyle: ButtonStyle {
             .font(.ui(size: 13, weight: .medium))
             .lineLimit(1)
             .fixedSize(horizontal: Device.phone, vertical: false)
-            .foregroundStyle(Ink.background)
+            .foregroundStyle(Ink.onAccent)
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
-            .background(Capsule().fill(Ink.text))
+            .background(Capsule().fill(Ink.accent))
             .opacity(enabled ? (configuration.isPressed ? 0.75 : 1) : 0.3)
             .contentShape(Capsule())
     }
