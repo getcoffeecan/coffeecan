@@ -990,20 +990,26 @@ struct HoldingTile: View {
     private var letters: String? {
         guard holding.symbolLeads || holding.priceSource == "ticker" else { return nil }
         // Gold entered by weight goes by the price of gold, which is no name for it: it gets its glyph.
-        if holding.assetType.lowercased().contains("gold"), holding.key.contains(":") { return nil }
+        if bullion { return nil }
+        // A well-known coin goes by its own sign (the core says which).
+        if let sign = tileCoinSign(key: holding.key, assetType: holding.assetType) { return sign }
         let symbol = holding.key.split(separator: ":").last.map(String.init) ?? holding.key
         let plain = symbol.filter { $0.isLetter || $0.isNumber }
         return plain.isEmpty ? nil : String(plain.prefix(2)).uppercased()
     }
 
+    /// Physical gold: kept on the symbol of the price of gold, whatever its asset type is called.
+    private var bullion: Bool { holding.key.caseInsensitiveCompare(goldSymbol) == .orderedSame }
+
     /// What stands for a holding with no symbol, by what it is: the core says which glyph (tiles.rs), so that
     /// every device shows the same; here it is given its picture.
     private var glyph: String {
-        switch tileGlyph(assetType: holding.assetType, subtype: holding.subtype, name: holding.name, debt: holding.debt) {
+        if bullion { return "gold" }
+        return switch tileGlyph(assetType: holding.assetType, subtype: holding.subtype, name: holding.name, debt: holding.debt) {
         case "card": "creditcard"
         case "house": "house"
         case "bank": "building.columns"
-        case "gold": "cube"
+        case "gold": "gold"
         case "paper": "doc.text"
         case "case": "briefcase"
         case "coin": "bitcoinsign"
@@ -1025,6 +1031,8 @@ struct HoldingTile: View {
     }
 
     private var hue: Color {
+        // Gold is the colour of gold.
+        if bullion { return Hues.yellow }
         // A plain sum of the characters: the same on every launch and every device.
         let sum = holding.key.unicodeScalars.reduce(0) { ($0 &+ Int($1.value) &* 31) % 9973 }
         return Hues.order[sum % Hues.order.count]
@@ -1033,7 +1041,12 @@ struct HoldingTile: View {
     var body: some View {
         Group {
             if let letters {
-                Text(letters).font(.ui(size: size * 0.38, weight: .semibold))
+                // One sign (a coin's) stands larger than two letters.
+                Text(letters).font(.system(size: size * (letters.count == 1 ? 0.52 : 0.38), weight: .semibold))
+            } else if glyph == "gold" {
+                // A bar of gold, drawn: the system has no picture of one.
+                GoldBar().stroke(style: StrokeStyle(lineWidth: size * 0.05, lineCap: .round, lineJoin: .round))
+                    .frame(width: size * 0.5, height: size * 0.5)
             } else {
                 Image(systemName: glyph).font(.system(size: size * 0.42, weight: .medium))
             }
@@ -1134,5 +1147,22 @@ struct FindOrGroup<Grouping: View>: View {
                 .buttonStyle(.plain)
             }
         }
+    }
+}
+
+
+/// A bar of gold seen from the front: wider at its foot, with the line of its stamp. As Android draws it.
+private struct GoldBar: Shape {
+    func path(in rect: CGRect) -> Path {
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x * rect.width, y: rect.minY + y * rect.height) }
+        var path = Path()
+        path.move(to: point(0.24, 0.32))
+        path.addLine(to: point(0.76, 0.32))
+        path.addLine(to: point(0.94, 0.78))
+        path.addLine(to: point(0.06, 0.78))
+        path.closeSubpath()
+        path.move(to: point(0.34, 0.55))
+        path.addLine(to: point(0.66, 0.55))
+        return path
     }
 }

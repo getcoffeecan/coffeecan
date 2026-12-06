@@ -284,9 +284,11 @@ fun uniffi.coffeecan.PortfolioView?.heading(id: String, name: String): Pair<Stri
 @Composable
 fun HoldingTile(holding: uniffi.coffeecan.HoldingView, size: Dp) {
     // Gold entered by weight goes by the price of gold, which is no name for it: it gets its glyph.
-    val bullion = holding.assetType.lowercase().contains("gold") && holding.key.contains(':')
+    val bullion = holding.key.equals(GoldSymbol, ignoreCase = true)
     val letters = if (!bullion && (holding.symbolLeads || holding.priceSource == "ticker")) {
-        holding.key.substringAfterLast(':').filter { it.isLetterOrDigit() }.take(2).uppercase().ifEmpty { null }
+        // A well-known coin goes by its own sign (the core says which).
+        uniffi.coffeecan.tileCoinSign(holding.key, holding.assetType)
+            ?: holding.key.substringAfterLast(':').filter { it.isLetterOrDigit() }.take(2).uppercase().ifEmpty { null }
     } else null
     // A plain sum of the characters: the same on every launch and every device.
     var sum = 0
@@ -296,13 +298,15 @@ fun HoldingTile(holding: uniffi.coffeecan.HoldingView, size: Dp) {
         sum = (sum + point * 31) % 9973
         at += Character.charCount(point)
     }
-    val hue = Hues[sum % Hues.size]
+    // Gold is the colour of gold (the fourth of the palette, as Hues.yellow on Apple).
+    val hue = if (holding.key.equals(GoldSymbol, ignoreCase = true)) Hues[3] else Hues[sum % Hues.size]
     Box(Modifier.size(size).clip(RoundedCornerShape(size * 0.28f)).background(hue.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
         if (letters != null) {
-            Text(letters, color = hue, fontSize = (size.value * 0.38f).sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            // One sign (a coin's) stands larger than two letters.
+            Text(letters, color = hue, fontSize = (size.value * if (letters.length == 1) 0.52f else 0.38f).sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         } else {
             // Which glyph is the core's to say (tiles.rs), so that every device shows the same.
-            val glyph = uniffi.coffeecan.tileGlyph(holding.assetType, holding.subtype, holding.name, holding.debt)
+            val glyph = if (bullion) "gold" else uniffi.coffeecan.tileGlyph(holding.assetType, holding.subtype, holding.name, holding.debt)
             Canvas(Modifier.size(size * 0.5f)) {
                 val w = this.size.width
                 val h = this.size.height

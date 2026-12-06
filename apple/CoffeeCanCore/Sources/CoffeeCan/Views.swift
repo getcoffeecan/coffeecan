@@ -313,8 +313,22 @@ enum OverviewSort: String, CaseIterable, Identifiable {
     case value = "Value"
     case gain = "Gain"
     case today = "Today"
+    /// By what heads each row, A to Z (Isaac, 2026-12-06: a click on the first heading, as on the others).
+    case name = "Name"
 
     var id: String { rawValue }
+
+    /// The columns of figures, in the order they stand.
+    static let figures: [OverviewSort] = [.value, .gain, .today]
+
+    /// Rows in order: by what heads them where that is the order asked for, else by the figure.
+    func ordered<Row>(_ rows: [Row], ascending: Bool, name: (Row) -> String, _ figure: (Row) -> Double?) -> [Row] {
+        guard self == .name else { return ordered(rows, ascending: ascending, figure) }
+        return rows.enumerated().sorted { a, b in
+            let order = name(a.element).localizedCaseInsensitiveCompare(name(b.element))
+            return order == .orderedSame ? a.offset < b.offset : (order == .orderedAscending) == ascending
+        }.map(\.element)
+    }
 
     /// Rows in order by this figure. Rows without the figure come last
     /// whichever way the rest run; ties keep the order they came in.
@@ -800,7 +814,8 @@ struct PortfolioScreen: View {
 
     /// Orders by a column, or turns the order round when it is already the one.
     private func sortBy(_ column: OverviewSort) {
-        if sort == column { ascending.toggle() } else { sort = column; ascending = false }
+        // Figures start largest first, names A to Z.
+        if sort == column { ascending.toggle() } else { sort = column; ascending = column == .name }
         // On a phone the figure sorted by is the one shown under the value.
         if column == .today { showToday = true } else if column == .gain { showToday = false }
     }
@@ -808,19 +823,22 @@ struct PortfolioScreen: View {
     private func groups(_ view: PortfolioView) -> some View {
         // A group's size is what it comes to either way, as its bar shows:
         // a debt of 300,000 sits beside assets of 300,000.
-        let lines = sort.ordered(grouping.lines(in: view), ascending: ascending) { line in
+        let lines = sort.ordered(grouping.lines(in: view), ascending: ascending, name: { $0.label.isEmpty ? grouping.unlabelled : $0.label }) { line in
             switch sort {
             case .value: abs(line.value)
             case .gain: line.gain
             case .today: line.dayChange
+            case .name: nil
             }
         }
+        let title: (String) -> String = { id in view.holdings.first { $0.id == id }?.rowTitle ?? "" }
         let holdingFigure: (HoldingView) -> Double? = { holding in
             switch sort {
             // Debts, being negative, come after the assets.
             case .value: holding.value.map { $0 * (holding.debt ? -1 : 1) }
             case .gain: holding.gain
             case .today: holding.dayChange.map { $0 * (holding.debt ? -1 : 1) }
+            case .name: nil
             }
         }
         let partFigure: (Position) -> Double? = { part in
@@ -828,12 +846,25 @@ struct PortfolioScreen: View {
             case .value: part.value.map { $0 * (part.debt ? -1 : 1) }
             case .gain: part.gain
             case .today: part.dayChange.map { $0 * (part.debt ? -1 : 1) }
+            case .name: nil
             }
         }
         let largest = lines.map { abs($0.value) }.max() ?? 1
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
-                Eyebrow(grouping == .tax ? "Tax treatment" : grouping.rawValue)
+                // A click on the first heading orders by name; another turns the order round.
+                Button { sortBy(.name) } label: {
+                    HStack(spacing: 3) {
+                        Eyebrow(grouping == .tax ? "Tax treatment" : grouping.rawValue)
+                        if sort == .name, !Device.phone {
+                            Image(systemName: ascending ? "arrow.up" : "arrow.down")
+                                .font(.ui(size: 8, weight: .bold)).foregroundStyle(Ink.muted)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Sort by name")
                 Spacer()
                 if Device.phone {
                     // One figure fits under the value: a tap changes which.
@@ -859,7 +890,7 @@ struct PortfolioScreen: View {
                     .padding(.vertical, -8)
                 } else {
                     // A click on a heading orders by it; another turns the order round.
-                    ForEach(OverviewSort.allCases) { column in
+                    ForEach(OverviewSort.figures) { column in
                         Button { sortBy(column) } label: {
                             HStack(spacing: 3) {
                                 if sort == column {
@@ -893,7 +924,7 @@ struct PortfolioScreen: View {
             if grouping == .holding || searching {
                 // Everything on its own row, in the order picked; while searching, what matches.
                 let all = sort.ordered(view.holdings.filter { $0.value != nil && $0.matches(search) }.sorted { $0.name < $1.name },
-                                       ascending: ascending, holdingFigure)
+                                       ascending: ascending, name: \.rowTitle, holdingFigure)
                 ForEach(all, id: \.id) { holding in
                     HoldingRow(holding: holding, among: view, indent: 0, today: showToday) { edit(holding.id) }
                     Hairline()
@@ -914,7 +945,7 @@ struct PortfolioScreen: View {
                     // The part of each holding that sits under this line.
                     let parts = sort.ordered(view.positions.filter {
                         $0.value != nil && grouping.label(of: $0).trimmingCharacters(in: .whitespaces) == line.label
-                    }, ascending: ascending, partFigure)
+                    }, ascending: ascending, name: { title($0.holdingId) }, partFigure)
                     ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
                         if let holding = view.holdings.first(where: { $0.id == part.holdingId }) {
                             HoldingRow(holding: holding, part: part, indent: 26, today: showToday) { edit(holding.id) }
@@ -923,7 +954,7 @@ struct PortfolioScreen: View {
                 } else if isOpen {
                     let members = sort.ordered(view.holdings.filter {
                         $0.value != nil && grouping.label(of: $0).trimmingCharacters(in: .whitespaces) == line.label
-                    }, ascending: ascending, holdingFigure)
+                    }, ascending: ascending, name: \.rowTitle, holdingFigure)
                     ForEach(members, id: \.id) { holding in
                         HoldingRow(holding: holding, among: view, indent: 26, today: showToday) { edit(holding.id) }
                     }
@@ -932,6 +963,8 @@ struct PortfolioScreen: View {
             }
         }
         .animation(.snappy(duration: 0.18), value: expanded)
+        // The order by name is remembered between launches; which way round is not, and names start A to Z.
+        .onAppear { if sort == .name { ascending = true } }
     }
 }
 

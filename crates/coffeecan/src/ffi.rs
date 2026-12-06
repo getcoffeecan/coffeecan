@@ -732,6 +732,12 @@ pub fn import_preset(row: crate::import::FileRow) -> crate::import::ImportPreset
     crate::import::preset_of(&row)
 }
 
+/// The sign of a well-known coin, for its tile: see `tiles::coin_sign`.
+#[uniffi::export]
+pub fn tile_coin_sign(key: String, asset_type: String) -> Option<String> {
+    crate::tiles::coin_sign(&key, &asset_type)
+}
+
 /// The glyph on the tile of a holding that has no symbol: see `tiles::glyph`.
 #[uniffi::export]
 pub fn tile_glyph(asset_type: String, subtype: String, name: String, debt: bool) -> String {
