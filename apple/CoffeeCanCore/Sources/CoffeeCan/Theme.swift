@@ -41,7 +41,7 @@ enum Device {
     /// Space either side of a page: a touch screen's wide layout is tighter than the Mac's.
     static var margin: CGFloat { phone ? gutter : touch ? 32 : 48 }
     /// The editor panels: a column on the right on the Mac, the whole screen on a phone.
-    static var panelWidth: CGFloat? { phone ? nil : 460 }
+    static var panelWidth: CGFloat? { phone ? nil : 560 }
     /// Space between a table row's content and its edge.
     static var rowEdge: CGFloat { phone ? 2 : 12 }
     /// A development run (COFFEECAN_DEV=1): choices remembered between launches
