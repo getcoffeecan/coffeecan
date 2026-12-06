@@ -206,6 +206,34 @@ fun GroupBy(options: List<String>, chosen: String, pick: (String) -> Unit) {
     }
 }
 
+/**
+ * The search and the grouping on one line (Isaac, 2026-12-06): the grouping with a magnifying glass at its end; a tap on
+ * the glass puts the search box there in its place, across the whole width, until it is closed. As FindOrGroup in Theme.swift.
+ */
+@Composable
+fun FindOrGroup(search: String, change: (String) -> Unit, grouping: @Composable () -> Unit) {
+    var searching by remember { mutableStateOf(false) }
+    if (searching || search.isNotEmpty()) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Field("", search, "Search holdings", Modifier.weight(1f), autofocus = searching, change = change)
+            Text("✕", color = Ink.muted, fontSize = 16.sp,
+                 modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { change(""); searching = false }.padding(horizontal = 12.dp, vertical = 10.dp))
+        }
+    } else {
+        Row(verticalAlignment = Alignment.Top) {
+            Box(Modifier.weight(1f)) { grouping() }
+            // A magnifying glass, drawn: a ring and its handle.
+            val ink = Ink.muted
+            Canvas(Modifier.clip(RoundedCornerShape(8.dp)).clickable { searching = true }.padding(horizontal = 10.dp, vertical = 8.dp).size(20.dp)) {
+                val w = size.width
+                val line = Stroke(width = w * 0.1f, cap = StrokeCap.Round)
+                drawCircle(ink, w * 0.32f, Offset(w * 0.42f, w * 0.42f), style = line)
+                drawLine(ink, Offset(w * 0.66f, w * 0.66f), Offset(w * 0.92f, w * 0.92f), line.width, StrokeCap.Round)
+            }
+        }
+    }
+}
+
 /** Whether every word typed is somewhere in the holding: its name, symbol, kind, theme, accounts or owners. */
 fun uniffi.coffeecan.HoldingView.matches(search: String): Boolean {
     val words = search.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
@@ -255,7 +283,9 @@ fun uniffi.coffeecan.PortfolioView?.heading(id: String, name: String): Pair<Stri
  */
 @Composable
 fun HoldingTile(holding: uniffi.coffeecan.HoldingView, size: Dp) {
-    val letters = if (holding.symbolLeads || holding.priceSource == "ticker") {
+    // Gold entered by weight goes by the price of gold, which is no name for it: it gets its glyph.
+    val bullion = holding.assetType.lowercase().contains("gold") && holding.key.contains(':')
+    val letters = if (!bullion && (holding.symbolLeads || holding.priceSource == "ticker")) {
         holding.key.substringAfterLast(':').filter { it.isLetterOrDigit() }.take(2).uppercase().ifEmpty { null }
     } else null
     // A plain sum of the characters: the same on every launch and every device.
@@ -271,15 +301,8 @@ fun HoldingTile(holding: uniffi.coffeecan.HoldingView, size: Dp) {
         if (letters != null) {
             Text(letters, color = hue, fontSize = (size.value * 0.38f).sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         } else {
-            val kind = holding.assetType.lowercase()
-            val glyph = when {
-                holding.debt -> "card"
-                "real estate" in kind -> "house"
-                "cash" in kind -> "bank"
-                "bond" in kind -> "paper"
-                "private" in kind -> "case"
-                else -> "grid"
-            }
+            // Which glyph is the core's to say (tiles.rs), so that every device shows the same.
+            val glyph = uniffi.coffeecan.tileGlyph(holding.assetType, holding.subtype, holding.name, holding.debt)
             Canvas(Modifier.size(size * 0.5f)) {
                 val w = this.size.width
                 val h = this.size.height
@@ -309,6 +332,49 @@ fun HoldingTile(holding: uniffi.coffeecan.HoldingView, size: Dp) {
                     "case" -> {
                         drawRoundRect(hue, Offset(0.05f * w, 0.3f * h), Size(0.9f * w, 0.6f * h), CornerRadius(w * 0.1f), style = line)
                         drawPath(path(0.35f to 0.3f, 0.35f to 0.12f, 0.65f to 0.12f, 0.65f to 0.3f), hue, style = line)
+                    }
+                    "gold" -> {
+                        drawPath(path(0.24f to 0.32f, 0.76f to 0.32f, 0.94f to 0.78f, 0.06f to 0.78f, closed = true), hue, style = line)
+                        drawLine(hue, Offset(0.34f * w, 0.55f * h), Offset(0.66f * w, 0.55f * h), line.width, StrokeCap.Round)
+                    }
+                    "coin" -> {
+                        drawCircle(hue, w * 0.42f, Offset(0.5f * w, 0.5f * h), style = line)
+                        drawCircle(hue, w * 0.2f, Offset(0.5f * w, 0.5f * h), style = line)
+                    }
+                    "car" -> {
+                        drawPath(path(0.06f to 0.66f, 0.06f to 0.5f, 0.22f to 0.44f, 0.32f to 0.24f, 0.68f to 0.24f, 0.78f to 0.44f, 0.94f to 0.5f, 0.94f to 0.66f, closed = true), hue, style = line)
+                        for (x in listOf(0.28f, 0.72f)) drawCircle(hue, w * 0.09f, Offset(x * w, 0.72f * h), style = line)
+                    }
+                    "bike" -> {
+                        for (x in listOf(0.22f, 0.78f)) drawCircle(hue, w * 0.17f, Offset(x * w, 0.64f * h), style = line)
+                        drawPath(path(0.22f to 0.64f, 0.42f to 0.34f, 0.66f to 0.34f, 0.78f to 0.64f), hue, style = line)
+                        drawPath(path(0.42f to 0.34f, 0.52f to 0.64f, 0.66f to 0.34f), hue, style = line)
+                    }
+                    "boat" -> {
+                        drawPath(path(0.06f to 0.66f, 0.94f to 0.66f, 0.76f to 0.9f, 0.24f to 0.9f, closed = true), hue, style = line)
+                        drawPath(path(0.48f to 0.66f, 0.48f to 0.08f, 0.84f to 0.52f, 0.48f to 0.52f), hue, style = line)
+                    }
+                    "watch" -> {
+                        drawCircle(hue, w * 0.27f, Offset(0.5f * w, 0.5f * h), style = line)
+                        drawPath(path(0.36f to 0.26f, 0.4f to 0.04f, 0.6f to 0.04f, 0.64f to 0.26f), hue, style = line)
+                        drawPath(path(0.36f to 0.74f, 0.4f to 0.96f, 0.6f to 0.96f, 0.64f to 0.74f), hue, style = line)
+                        drawPath(path(0.5f to 0.38f, 0.5f to 0.5f, 0.6f to 0.56f), hue, style = line)
+                    }
+                    "gem" -> {
+                        drawPath(path(0.3f to 0.12f, 0.7f to 0.12f, 0.94f to 0.4f, 0.5f to 0.92f, 0.06f to 0.4f, closed = true), hue, style = line)
+                        drawLine(hue, Offset(0.06f * w, 0.4f * h), Offset(0.94f * w, 0.4f * h), line.width, StrokeCap.Round)
+                    }
+                    "bag" -> {
+                        drawRoundRect(hue, Offset(0.12f * w, 0.38f * h), Size(0.76f * w, 0.54f * h), CornerRadius(w * 0.1f), style = line)
+                        drawPath(path(0.34f to 0.38f, 0.34f to 0.24f, 0.42f to 0.1f, 0.58f to 0.1f, 0.66f to 0.24f, 0.66f to 0.38f), hue, style = line)
+                    }
+                    "art" -> {
+                        drawRoundRect(hue, Offset(0.08f * w, 0.14f * h), Size(0.84f * w, 0.72f * h), CornerRadius(w * 0.06f), style = line)
+                        drawPath(path(0.2f to 0.72f, 0.4f to 0.44f, 0.54f to 0.6f, 0.64f to 0.5f, 0.8f to 0.72f), hue, style = line)
+                    }
+                    "sofa", "wine", "music", "camera", "computer", "tag" -> {
+                        drawPath(path(0.1f to 0.1f, 0.52f to 0.1f, 0.92f to 0.5f, 0.52f to 0.9f, 0.1f to 0.48f, closed = true), hue, style = line)
+                        drawCircle(hue, w * 0.05f, Offset(0.32f * w, 0.3f * h))
                     }
                     else -> for (x in listOf(0.28f, 0.72f)) for (y in listOf(0.28f, 0.72f)) drawCircle(hue, w * 0.13f, Offset(x * w, y * h), style = line)
                 }

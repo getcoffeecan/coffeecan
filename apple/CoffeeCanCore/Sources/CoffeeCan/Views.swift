@@ -749,8 +749,7 @@ struct PortfolioScreen: View {
         }
 
         if Device.phone {
-            VStack(alignment: .leading, spacing: 12) {
-                SearchBox(text: $search)
+            FindOrGroup(text: $search) {
                 GroupBy(options: Grouping.allCases.map { ($0, $0.rawValue) }, selection: $grouping)
             }
             .padding(.top, 30)

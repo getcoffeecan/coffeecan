@@ -23,6 +23,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -120,7 +121,10 @@ enum class Typing { Words, Number, Date, Code }
 /** A plain field: a label over a filled box. */
 @Composable
 fun Field(label: String, text: String, prompt: String = "", modifier: Modifier = Modifier, typing: Typing = Typing.Words,
-          focused: ((Boolean) -> Unit)? = null, change: (String) -> Unit) {
+          focused: ((Boolean) -> Unit)? = null, autofocus: Boolean = false, change: (String) -> Unit) {
+    // Takes the cursor as it comes on screen, where asked to.
+    val cursor = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
+    if (autofocus) androidx.compose.runtime.LaunchedEffect(Unit) { runCatching { cursor.requestFocus() } }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (label.isNotEmpty()) Eyebrow(label, maxLines = 1)
         Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Ink.surface)
@@ -143,7 +147,7 @@ fun Field(label: String, text: String, prompt: String = "", modifier: Modifier =
                     },
                     autoCorrect = false,
                 ),
-                modifier = Modifier.fillMaxWidth().then(if (focused != null) Modifier.onFocusChanged { focused(it.isFocused) } else Modifier),
+                modifier = Modifier.fillMaxWidth().focusRequester(cursor).then(if (focused != null) Modifier.onFocusChanged { focused(it.isFocused) } else Modifier),
             )
             if (typing == Typing.Date) DatePick(text, Modifier.align(Alignment.CenterEnd), change)
         }

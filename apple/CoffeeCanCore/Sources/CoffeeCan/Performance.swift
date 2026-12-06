@@ -286,8 +286,9 @@ struct PerformanceView: View {
         let allOpen = !withLots.isEmpty && withLots.allSatisfy(openLots.contains)
         return VStack(alignment: .leading, spacing: 12) {
             if Device.phone {
-                SearchBox(text: $search)
-                GroupBy(options: (Dimension.primary + [.holding]).map { ($0, $0.rawValue) }, selection: $by)
+                FindOrGroup(text: $search) {
+                    GroupBy(options: (Dimension.primary + [.holding]).map { ($0, $0.rawValue) }, selection: $by)
+                }
             } else {
                 HStack(alignment: .top) {
                     GroupBy(options: (Dimension.primary + [.holding]).map { ($0, $0.rawValue) }, selection: $by)

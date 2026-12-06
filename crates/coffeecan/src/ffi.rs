@@ -732,6 +732,12 @@ pub fn import_preset(row: crate::import::FileRow) -> crate::import::ImportPreset
     crate::import::preset_of(&row)
 }
 
+/// The glyph on the tile of a holding that has no symbol: see `tiles::glyph`.
+#[uniffi::export]
+pub fn tile_glyph(asset_type: String, subtype: String, name: String, debt: bool) -> String {
+    crate::tiles::glyph(&asset_type, &subtype, &name, debt)
+}
+
 /// Whether a name reads as a fund or an ETF of bonds (for the Add form:
 /// what Google calls a symbol looked up).
 #[uniffi::export]

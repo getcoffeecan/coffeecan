@@ -518,6 +518,8 @@ struct Field: View {
     var onSubmit: () -> Void = {}
     /// Told when the field gains or loses the cursor.
     var onFocus: (Bool) -> Void = { _ in }
+    /// Takes the cursor as it comes on screen.
+    var autofocus = false
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -529,6 +531,7 @@ struct Field: View {
                 .font(monospaced ? .ui(size: 13, design: .monospaced) : .ui(size: 14))
                 .foregroundStyle(Ink.text)
                 .focused($focused)
+                .onAppear { if autofocus { focused = true } }
                 .onSubmit(onSubmit)
                 .onChange(of: focused) { onFocus(focused) }
                 .onChange(of: text) {
@@ -986,23 +989,39 @@ struct HoldingTile: View {
     /// The symbol without its exchange ("LON:ABC" is ABC), where the holding goes by one.
     private var letters: String? {
         guard holding.symbolLeads || holding.priceSource == "ticker" else { return nil }
+        // Gold entered by weight goes by the price of gold, which is no name for it: it gets its glyph.
+        if holding.assetType.lowercased().contains("gold"), holding.key.contains(":") { return nil }
         let symbol = holding.key.split(separator: ":").last.map(String.init) ?? holding.key
         let plain = symbol.filter { $0.isLetter || $0.isNumber }
         return plain.isEmpty ? nil : String(plain.prefix(2)).uppercased()
     }
 
-    /// What stands for a holding with no symbol, by what it is.
+    /// What stands for a holding with no symbol, by what it is: the core says which glyph (tiles.rs), so that
+    /// every device shows the same; here it is given its picture.
     private var glyph: String {
-        let kind = holding.assetType.lowercased()
-        if holding.debt { return "creditcard" }
-        if kind.contains("real estate") { return "house" }
-        if kind.contains("cash") { return "building.columns" }
-        if kind.contains("gold") { return "cube" }
-        if kind.contains("bond") { return "doc.text" }
-        if kind.contains("private") { return "briefcase" }
-        if kind.contains("personal") { return "tag" }
-        if kind.contains("crypto") { return "bitcoinsign" }
-        return "circle.grid.2x2"
+        switch tileGlyph(assetType: holding.assetType, subtype: holding.subtype, name: holding.name, debt: holding.debt) {
+        case "card": "creditcard"
+        case "house": "house"
+        case "bank": "building.columns"
+        case "gold": "cube"
+        case "paper": "doc.text"
+        case "case": "briefcase"
+        case "coin": "bitcoinsign"
+        case "car": "car"
+        case "bike": "bicycle"
+        case "boat": "sailboat"
+        case "watch": "watch.analog"
+        case "gem": "diamond"
+        case "bag": "handbag"
+        case "art": "photo.artframe"
+        case "sofa": "sofa"
+        case "wine": "wineglass"
+        case "music": "guitars"
+        case "camera": "camera"
+        case "computer": "laptopcomputer"
+        case "tag": "tag"
+        default: "circle.grid.2x2"
+        }
     }
 
     private var hue: Color {
@@ -1080,5 +1099,40 @@ struct LookPreview: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
+    }
+}
+
+
+/// On a phone the search and the grouping share one line (Isaac, 2026-12-06): the grouping with a magnifying glass at
+/// its end; a tap on the glass puts the search box there in its place, across the whole width, until it is closed.
+struct FindOrGroup<Grouping: View>: View {
+    @Binding var text: String
+    @ViewBuilder let grouping: Grouping
+    @State private var searching = false
+
+    var body: some View {
+        if searching || !text.isEmpty {
+            HStack(spacing: 6) {
+                Field(label: "", text: $text, prompt: "Search holdings", autofocus: searching)
+                Button {
+                    text = ""
+                    searching = false
+                } label: {
+                    Image(systemName: "xmark").font(.ui(size: 12, weight: .bold)).foregroundStyle(Ink.muted)
+                        .frame(width: 36, height: 36).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        } else {
+            HStack(alignment: .top, spacing: 8) {
+                grouping
+                Spacer(minLength: 0)
+                Button { searching = true } label: {
+                    Image(systemName: "magnifyingglass").font(.ui(size: 15, weight: .medium)).foregroundStyle(Ink.muted)
+                        .frame(width: 36, height: 32).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
     }
 }

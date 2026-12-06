@@ -136,9 +136,9 @@ fun PerformancePage(model: AppModel, view: PortfolioView) {
         }
 
         Spacer(Modifier.height(20.dp))
-        Field("", search, "Search holdings") { search = it }
-        Spacer(Modifier.height(12.dp))
-        GroupBy(Cuts.map { it.first }, by) { name -> by = name; open = setOf(); model.remember("performance_by", name) }
+        FindOrGroup(search, { search = it }) {
+            GroupBy(Cuts.map { it.first }, by) { name -> by = name; open = setOf(); model.remember("performance_by", name) }
+        }
         FacetFilter(labels, facets) { facets = it }
         Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {

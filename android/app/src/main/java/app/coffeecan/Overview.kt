@@ -203,9 +203,9 @@ fun Overview(model: AppModel, view: PortfolioView) {
 
             Spacer(Modifier.height(18.dp))
             // What is typed to find holdings by. While there is something, the holdings that match are listed, ungrouped.
-            Field("", search, "Search holdings") { search = it }
-            Spacer(Modifier.height(12.dp))
-            GroupBy(Groupings, grouping) { name -> grouping = name; open = setOf(); model.remember("grouping", name) }
+            FindOrGroup(search, { search = it }) {
+                GroupBy(Groupings, grouping) { name -> grouping = name; open = setOf(); model.remember("grouping", name) }
+            }
             Spacer(Modifier.height(10.dp))
             Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Eyebrow(grouping)

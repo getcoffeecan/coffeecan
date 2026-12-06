@@ -33,6 +33,7 @@ pub mod sample;
 pub mod scrub;
 pub mod sharing;
 pub mod tax;
+pub mod tiles;
 pub mod transport;
 pub mod upkeep;
 pub mod valuation;
