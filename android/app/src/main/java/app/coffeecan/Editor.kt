@@ -777,7 +777,7 @@ private fun SaleSection(s: EditorState, holding: HoldingView, sell: () -> Unit) 
                 Hint("This records the sale of all of it.")
             }
             Field("Note", s.saleNote, "Optional: why you sold, for later") { s.saleNote = it }
-            Hint("What is sold moves to Closed with its cost, the sale and its share of every payment recorded above, and leaves your portfolio. Other changes on this page are not saved by this button.")
+            Hint("What is sold moves to Sold with its cost, the sale and its share of every payment recorded above, and leaves your portfolio. Other changes on this page are not saved by this button.")
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 PrimaryButton(if (s.saving) "Saving" else "Record the sale", enabled = !s.saving, action = sell)
                 QuietButton("Cancel") { if (!s.saving) s.selling = false }

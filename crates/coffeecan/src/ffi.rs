@@ -796,15 +796,17 @@ pub fn review(view: PortfolioView) -> crate::review::Review {
 }
 
 /// What has been sold, grouped, with returns. `search` narrows it to the
-/// lots that contain every word; `owner` to one owner's. Pure.
+/// lots that contain every word; `owner` to one owner's; `only` to the
+/// labels picked. Pure.
 #[uniffi::export]
 pub fn closed_report(
     view: PortfolioView,
     by: crate::closed::ClosedCut,
     search: String,
     owner: Option<String>,
+    only: crate::closed::ClosedFilter,
 ) -> crate::closed::ClosedReport {
-    crate::closed::report(&view, by, &search, owner.as_deref())
+    crate::closed::report(&view, by, &search, owner.as_deref(), &only)
 }
 
 /// Changes that bring a plan back inside its bands, one amount for each of

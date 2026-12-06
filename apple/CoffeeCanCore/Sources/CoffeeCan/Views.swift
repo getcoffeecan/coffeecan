@@ -1075,7 +1075,7 @@ enum AppSection: String, CaseIterable, Identifiable {
     case income = "Income"
     case taxes = "Taxes"
     case privateFunds = "Private funds"
-    case closed = "Closed"
+    case closed = "Sold"
     case settings = "Settings"
 
     var id: String { rawValue }

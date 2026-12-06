@@ -19,16 +19,55 @@ struct ClosedView: View {
     @State private var by = ClosedCut.holding
     @State private var search = ""
     @State private var expanded: Set<String> = []
+    @State private var facets = Facets()
+    @State private var filtering = false
 
     private static let cuts: [(ClosedCut, String)] = [
         (.holding, "Holding"), (.year, "Year sold"), (.assetType, "Asset type"), (.subtype, "Subtype"),
         (.theme, "Theme"), (.account, "Account"), (.owner, "Owner"), (.tax, "Tax"),
     ]
 
+    /// The sold lots the page is of, before anything is picked.
+    private var lots: [ClosedLot] {
+        view.closed.filter { lot in owner.map { lot.owner.trimmingCharacters(in: .whitespaces) == $0.trimmingCharacters(in: .whitespaces) } ?? true }
+    }
+
+    private static func label(_ lot: ClosedLot, _ dimension: Dimension) -> String {
+        let text: String = switch dimension {
+        case .type: lot.assetType
+        case .subtype: lot.subtype
+        case .theme: lot.theme
+        case .account: lot.account
+        case .owner: lot.owner
+        case .tax: lot.taxTreatment
+        case .holding: lot.name
+        }
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        return trimmed.isEmpty ? dimension.unlabelled : trimmed
+    }
+
+    /// The labels there are to pick from, for each kind.
+    private var labels: [Dimension: [String]] {
+        var out: [Dimension: [String]] = [:]
+        for dimension in Dimension.filters {
+            out[dimension] = Set(lots.map { Self.label($0, dimension) }).sorted()
+        }
+        return out
+    }
+
+    /// What is picked, as the core takes it: a lot with no label has an empty one.
+    private var only: ClosedFilter {
+        func picked(_ dimension: Dimension) -> [String] {
+            facets.picked(dimension).map { $0 == dimension.unlabelled ? "" : $0 }
+        }
+        return ClosedFilter(assetTypes: picked(.type), themes: picked(.theme), accounts: picked(.account),
+                            owners: picked(.owner), taxes: picked(.tax))
+    }
+
     var body: some View {
-        let result = closedReport(view: view, by: by, search: search, owner: owner)
+        let result = closedReport(view: view, by: by, search: search, owner: owner, only: only)
         VStack(alignment: .leading, spacing: 0) {
-            Eyebrow("Closed")
+            Eyebrow("Sold")
             if result.all == 0 {
                 Text("Nothing sold yet. When you sell something, open it and use “Record a sale” at the bottom of its page: it moves here with what it cost, what it fetched and what it paid you while you held it.")
                     .font(.body14).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
@@ -38,11 +77,18 @@ struct ClosedView: View {
                 notes(result).padding(.top, 18)
                 controls.padding(.top, 30)
                 if result.total.lots == 0 {
-                    Text("Nothing sold matches “\(search)”.").font(.body14).foregroundStyle(Ink.muted)
+                    Text(facets.isEmpty ? "Nothing sold matches “\(search)”." : "Nothing sold matches.").font(.body14).foregroundStyle(Ink.muted)
                         .frame(maxWidth: .infinity, minHeight: 120)
                 } else {
                     table(result).padding(.top, 14).id(model.hideBalances)
                 }
+            }
+        }
+        .onAppear {
+            // Development only: COFFEECAN_FILTER="Asset type:Stocks" starts narrowed, as in Performance.
+            if let preset = ProcessInfo.processInfo.environment["COFFEECAN_FILTER"]?.split(separator: ":", maxSplits: 1).map(String.init),
+               preset.count == 2, let dimension = Dimension.filters.first(where: { $0.rawValue == preset[0] }), facets.isEmpty {
+                for label in preset[1].split(separator: ",") { facets.toggle(dimension, String(label)) }
             }
         }
     }
@@ -99,6 +145,7 @@ struct ClosedView: View {
         VStack(alignment: .leading, spacing: 12) {
             Field(label: "", text: $search, prompt: Device.phone ? "Search: a name, an account, a year" : "Search: a name, an account, an owner, a year, a word from a note")
                 .frame(maxWidth: 460)
+            FacetFilter(labels: labels, facets: $facets, open: $filtering)
             GroupBy(options: Self.cuts, selection: $by)
         }
     }

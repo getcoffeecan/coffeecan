@@ -36,6 +36,7 @@ import uniffi.coffeecan.PortfolioView
 import uniffi.coffeecan.PrivateMeasure
 import uniffi.coffeecan.TaxEstimate
 import uniffi.coffeecan.TaxInputs
+import uniffi.coffeecan.ClosedFilter
 import uniffi.coffeecan.closedReport
 import uniffi.coffeecan.privateFunds
 import uniffi.coffeecan.taxEstimate
@@ -286,16 +287,34 @@ private fun ClosedMinis(measure: ClosedMeasure, inset: Boolean = false) {
           "A year" to (measure.annualPct?.let { Format.percent(it) } ?: "–"), inset = inset)
 }
 
+private fun closedLabel(lot: uniffi.coffeecan.ClosedLot, dimension: Dimension): String = when (dimension) {
+    Dimension.Type -> lot.assetType
+    Dimension.Subtype -> lot.subtype
+    Dimension.Theme -> lot.theme
+    Dimension.Account -> lot.account
+    Dimension.Owner -> lot.owner
+    Dimension.Tax -> lot.taxTreatment
+    Dimension.Holding -> lot.name
+}.trim().ifEmpty { dimension.unlabelled }
+
 @Composable
 fun ClosedPage(model: AppModel, view: PortfolioView) {
     var by by remember { mutableStateOf(model.remembered("closed_by", "Holding")) }
     var search by remember { mutableStateOf("") }
     var open by remember { mutableStateOf(setOf<String>()) }
     val cut = ClosedCuts.first { it.first == by }.second
-    val result = remember(view, cut, search, model.owner) { closedReport(view, cut, search, model.owner) }
+    var facets by remember { mutableStateOf(Facets()) }
+    // The labels there are to pick from, among what the owner shown has sold. A lot with no label goes by the kind's own word for that.
+    val labels = remember(view, model.owner) {
+        val lots = view.closed.filter { lot -> model.owner?.let { lot.owner.trim() == it.trim() } ?: true }
+        Dimension.filters.associateWith { dimension -> lots.map { closedLabel(it, dimension) }.distinct().sorted() }
+    }
+    fun picked(dimension: Dimension) = facets.picked(dimension).map { if (it == dimension.unlabelled) "" else it }
+    val only = ClosedFilter(picked(Dimension.Type), picked(Dimension.Theme), picked(Dimension.Account), picked(Dimension.Owner), picked(Dimension.Tax))
+    val result = remember(view, cut, search, model.owner, facets) { closedReport(view, cut, search, model.owner, only) }
     val total = result.total
 
-    Screen(model, "Closed") {
+    Screen(model, "Sold") {
         if (result.all == 0u) {
             Note("Nothing sold yet. When you sell something, open it and use “Record a sale” at the bottom of its page: it moves here with what it cost, what it fetched and what it paid you while you held it.")
             return@Screen
@@ -312,6 +331,8 @@ fun ClosedPage(model: AppModel, view: PortfolioView) {
         Spacer(Modifier.height(18.dp))
         Field("", search, "Search: a name, an account, a year") { search = it }
         Spacer(Modifier.height(10.dp))
+        FacetFilter(labels, facets) { facets = it }
+        Spacer(Modifier.height(10.dp))
         GroupBy(ClosedCuts.map { it.first }, by) { name -> by = name; open = setOf(); model.remember("closed_by", name) }
         Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -319,7 +340,7 @@ fun ClosedPage(model: AppModel, view: PortfolioView) {
             Eyebrow("Gain · Return")
         }
         Hairline()
-        if (result.groups.isEmpty()) Note("Nothing sold matches “$search”.")
+        if (result.groups.isEmpty()) Note(if (facets.isEmpty) "Nothing sold matches “$search”." else "Nothing sold matches.")
         for (group in result.groups) {
             val shown = group.label in open
             val known = group.measure.measured > 0u

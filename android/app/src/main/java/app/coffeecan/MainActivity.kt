@@ -129,7 +129,7 @@ private fun Root(model: AppModel, activity: android.app.Activity, unlock: () -> 
                             model.page == "Income" -> IncomePage(model, view)
                             model.page == "Taxes" -> TaxesPage(model, view)
                             model.page == "Private funds" -> PrivateFundsPage(model, view)
-                            model.page == "Closed" -> ClosedPage(model, view)
+                            model.page == "Sold" -> ClosedPage(model, view)
                             model.page == "Settings" -> SettingsPage(model, all)
                             model.page == "Accounts" -> AccountsPage(model, all)
                             else -> Overview(model, view)

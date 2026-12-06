@@ -667,6 +667,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 coffeecan::closed::ClosedCut::Holding,
                 &search,
                 None,
+                &Default::default(),
             );
             for group in &report.groups {
                 for row in &group.rows {

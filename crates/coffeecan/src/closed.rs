@@ -256,6 +256,32 @@ pub struct ClosedReport {
     pub all: u32,
 }
 
+/// What the sold lots are narrowed to: for each kind of label, the ones
+/// picked. None picked of a kind is every one of it; an empty label is a lot
+/// that has none.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct ClosedFilter {
+    pub asset_types: Vec<String>,
+    pub themes: Vec<String>,
+    pub accounts: Vec<String>,
+    pub owners: Vec<String>,
+    pub taxes: Vec<String>,
+}
+
+impl ClosedFilter {
+    fn shows(&self, lot: &ClosedLot) -> bool {
+        let among = |picked: &[String], label: &str| {
+            picked.is_empty() || picked.iter().any(|p| p.trim() == label.trim())
+        };
+        among(&self.asset_types, &lot.asset_type)
+            && among(&self.themes, &lot.theme)
+            && among(&self.accounts, &lot.account)
+            && among(&self.owners, &lot.owner)
+            && among(&self.taxes, &lot.tax_treatment)
+    }
+}
+
 /// The dated money of one sold lot, in the view currency: cost out, what it
 /// paid and what it fetched back. `None` without a cost, a purchase date or
 /// an exchange rate.
@@ -329,12 +355,13 @@ fn label(lot: &ClosedLot, by: ClosedCut) -> String {
 
 /// What was sold, grouped, with returns. `search` keeps the lots whose name,
 /// labels, account, owner, dates or note contain every word of it; `owner`
-/// keeps one owner's.
+/// keeps one owner's; `only` the labels picked.
 pub fn report(
     view: &PortfolioView,
     by: ClosedCut,
     search: &str,
     owner: Option<&str>,
+    only: &ClosedFilter,
 ) -> ClosedReport {
     let words: Vec<String> = search
         .split_whitespace()
@@ -344,6 +371,7 @@ pub fn report(
         .closed
         .iter()
         .filter(|lot| owner.is_none_or(|o| lot.owner.trim() == o.trim()))
+        .filter(|lot| only.shows(lot))
         .filter(|lot| {
             let text = [
                 lot.holding.as_str(),
@@ -468,7 +496,13 @@ mod tests {
             closed: vec![lot, loser, unknown],
             ..Default::default()
         };
-        let all = report(&view, ClosedCut::Holding, "", None);
+        let all = report(
+            &view,
+            ClosedCut::Holding,
+            "",
+            None,
+            &ClosedFilter::default(),
+        );
         assert_eq!((all.total.lots, all.total.measured, all.all), (3, 2, 3));
         assert!(close(all.total.cost, 1500.0));
         assert!(close(all.total.proceeds, 1860.0));
@@ -487,12 +521,79 @@ mod tests {
         assert!(all.groups[1].rows[0].measure.simple_pct.is_none());
 
         // By year, latest first; and a search narrows it.
-        let years = report(&view, ClosedCut::Year, "", None);
+        let years = report(&view, ClosedCut::Year, "", None, &ClosedFilter::default());
         let labels: Vec<&str> = years.groups.iter().map(|g| g.label.as_str()).collect();
         assert_eq!(labels, vec!["2026", "2025"]);
-        let found = report(&view, ClosedCut::AssetType, "crypto 2025", None);
+        let found = report(
+            &view,
+            ClosedCut::AssetType,
+            "crypto 2025",
+            None,
+            &ClosedFilter::default(),
+        );
         assert_eq!((found.total.lots, found.all), (1, 3));
         assert!(close(found.total.gain, -100.0));
+    }
+
+    #[test]
+    fn labels_picked_narrow_what_was_sold() {
+        let mut a = sold(
+            "AAA",
+            "Stocks",
+            Some("2024-01-01"),
+            Some(100.0),
+            "2025-01-01",
+            150.0,
+        );
+        a.theme = "Growth".into();
+        a.account = "First".into();
+        let mut b = sold(
+            "BBB",
+            "Crypto",
+            Some("2024-01-01"),
+            Some(100.0),
+            "2025-01-01",
+            80.0,
+        );
+        b.account = "Second".into();
+        let c = sold(
+            "CCC",
+            "Stocks",
+            Some("2024-01-01"),
+            Some(100.0),
+            "2025-01-01",
+            110.0,
+        );
+        let view = PortfolioView {
+            closed: vec![a, b, c],
+            ..Default::default()
+        };
+        let pick = |only: ClosedFilter| {
+            let found = report(&view, ClosedCut::Holding, "", None, &only);
+            let mut names: Vec<String> = found.groups.iter().map(|g| g.label.clone()).collect();
+            names.sort();
+            (names.join(" "), found.total.gain, found.all)
+        };
+        // One label of a kind; the total is of what is shown.
+        let stocks = pick(ClosedFilter {
+            asset_types: vec!["Stocks".into()],
+            ..Default::default()
+        });
+        assert_eq!((stocks.0.as_str(), stocks.2), ("AAA CCC", 3));
+        assert!(close(stocks.1, 60.0));
+        // Several of a kind add up; an empty label is what has none.
+        let accounts = pick(ClosedFilter {
+            accounts: vec!["Second".into(), "".into()],
+            ..Default::default()
+        });
+        assert_eq!(accounts.0, "BBB CCC");
+        // Two kinds must both hold.
+        let both = pick(ClosedFilter {
+            asset_types: vec!["Stocks".into()],
+            themes: vec!["Growth".into()],
+            ..Default::default()
+        });
+        assert_eq!(both.0, "AAA");
     }
 
     #[test]

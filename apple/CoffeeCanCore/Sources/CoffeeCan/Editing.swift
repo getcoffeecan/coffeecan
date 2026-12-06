@@ -2191,7 +2191,7 @@ struct HoldingEditor: View {
                     hint("This records the sale of all of it.")
                 }
                 Field(label: "Note", text: $saleNote, prompt: "Optional: why you sold, for later")
-                hint("What is sold moves to Closed with its cost, the sale and its share of every payment recorded above, and leaves your portfolio. Other changes on this page are not saved by this button.")
+                hint("What is sold moves to Sold with its cost, the sale and its share of every payment recorded above, and leaves your portfolio. Other changes on this page are not saved by this button.")
                 HStack(spacing: 6) {
                     Button(saving ? "Saving" : "Record the sale") { sell(holding) }
                         .buttonStyle(PrimaryButtonStyle()).disabled(saving)
