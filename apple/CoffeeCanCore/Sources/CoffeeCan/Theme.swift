@@ -186,11 +186,13 @@ extension Color {
 /// - Tin, after the tin in the logo: warm paper, espresso ink, the label's amber for the one filled button, and a
 ///   serif for figures and titles.
 /// - Paper: the neutral look the app had before.
+/// - Ledger: the faintly green paper of an accounts book, green-black ink, a deep green button, the serif again.
+/// - Slate: cooler and plainer, blue-grey paper and ink, a steel-blue button, no serif.
 ///
 /// The Mac starts on Tin; iPhone and iPad stay on Paper until Tin has been seen through there. COFFEECAN_LOOK=tin|paper
 /// forces one for a development run.
 enum Look: String, CaseIterable {
-    case tin, paper
+    case tin, paper, ledger, slate
 
     static let key = "look"
 
@@ -198,6 +200,37 @@ enum Look: String, CaseIterable {
         switch self {
         case .tin: "Tin"
         case .paper: "Paper"
+        case .ledger: "Ledger"
+        case .slate: "Slate"
+        }
+    }
+
+    /// Whether figures and titles are set in the serif.
+    var serif: Bool { self == .tin || self == .ledger }
+
+    /// A look's colours, each for light and for dark.
+    struct Palette {
+        let background, surface, line, text, muted, faint, accent, onAccent: (UInt32, UInt32)
+    }
+
+    var palette: Palette {
+        switch self {
+        case .tin:
+            Palette(background: (0xFAF6EE, 0x15110D), surface: (0xF1EADD, 0x221C16), line: (0xE5DCCB, 0x322A21),
+                    text: (0x24160C, 0xF5EEE2), muted: (0x85786A, 0x9E9284), faint: (0xBFB3A1, 0x5F5549),
+                    accent: (0xF0A818, 0xF0A818), onAccent: (0x24160C, 0x24160C))
+        case .paper:
+            Palette(background: (0xFCFCFB, 0x0E0E0F), surface: (0xF2F2F0, 0x1B1B1D), line: (0xE7E7E4, 0x29292C),
+                    text: (0x111112, 0xF3F3F2), muted: (0x85857F, 0x8E8E93), faint: (0xB9B9B3, 0x55555A),
+                    accent: (0x111112, 0xF3F3F2), onAccent: (0xFCFCFB, 0x0E0E0F))
+        case .ledger:
+            Palette(background: (0xF4F7F1, 0x0F1512), surface: (0xE8EEE3, 0x19211C), line: (0xD7E0D1, 0x27322B),
+                    text: (0x14201A, 0xEAF1EA), muted: (0x6F7D72, 0x8B998E), faint: (0xAEB9AE, 0x4E5A51),
+                    accent: (0x1E5B40, 0x7FC8A0), onAccent: (0xF4F7F1, 0x0F1512))
+        case .slate:
+            Palette(background: (0xF6F8FA, 0x0D1117), surface: (0xEBEEF2, 0x161B22), line: (0xDCE1E7, 0x242B35),
+                    text: (0x10151C, 0xE6EDF3), muted: (0x6B7684, 0x8B98A8), faint: (0xAAB3BF, 0x4B5563),
+                    accent: (0x3B5B7A, 0x8FB4D9), onAccent: (0xFFFFFF, 0x0D1117))
         }
     }
 
@@ -216,21 +249,22 @@ enum Look: String, CaseIterable {
 }
 
 enum Ink {
-    private static var tin: Bool { Look.current == .tin }
+    private static func ink(_ pair: (UInt32, UInt32)) -> Color { Color(light: pair.0, dark: pair.1) }
+    private static var palette: Look.Palette { Look.current.palette }
 
-    static var background: Color { tin ? Color(light: 0xFAF6EE, dark: 0x15110D) : Color(light: 0xFCFCFB, dark: 0x0E0E0F) }
+    static var background: Color { ink(palette.background) }
     /// Hovered rows, fields, selected tabs.
-    static var surface: Color { tin ? Color(light: 0xF1EADD, dark: 0x221C16) : Color(light: 0xF2F2F0, dark: 0x1B1B1D) }
-    static var line: Color { tin ? Color(light: 0xE5DCCB, dark: 0x322A21) : Color(light: 0xE7E7E4, dark: 0x29292C) }
-    static var text: Color { tin ? Color(light: 0x24160C, dark: 0xF5EEE2) : Color(light: 0x111112, dark: 0xF3F3F2) }
-    static var muted: Color { tin ? Color(light: 0x85786A, dark: 0x9E9284) : Color(light: 0x85857F, dark: 0x8E8E93) }
-    static var faint: Color { tin ? Color(light: 0xBFB3A1, dark: 0x5F5549) : Color(light: 0xB9B9B3, dark: 0x55555A) }
+    static var surface: Color { ink(palette.surface) }
+    static var line: Color { ink(palette.line) }
+    static var text: Color { ink(palette.text) }
+    static var muted: Color { ink(palette.muted) }
+    static var faint: Color { ink(palette.faint) }
     static var up: Color { Color(light: 0x15803D, dark: 0x4ADE80) }
     static var down: Color { Color(light: 0xC2410C, dark: 0xFB923C) }
     static var alert: Color { Color(light: 0xB91C1C, dark: 0xF87171) }
-    /// The one filled button: in Tin the amber of the tin's label with espresso on it, in Paper ink on paper.
-    static var accent: Color { tin ? Color(light: 0xF0A818, dark: 0xF0A818) : text }
-    static var onAccent: Color { tin ? Color(light: 0x24160C, dark: 0x24160C) : background }
+    /// The one filled button, and what is written on it.
+    static var accent: Color { ink(palette.accent) }
+    static var onAccent: Color { ink(palette.onAccent) }
 
     static func change(_ value: Double?) -> Color {
         guard let value, abs(value) >= 0.5 else { return muted }
@@ -242,8 +276,8 @@ extension Font {
     /// The system font at a size chosen for the Mac. Text is a little larger
     /// on a phone, which is held further from a finger than a pointer is.
     static func ui(size: CGFloat, weight: Font.Weight = .regular, design: Font.Design = .default) -> Font {
-        // In Tin, figures and titles are set in the system's serif; everything smaller stays as it was.
-        let design = design == .default && size >= 20 && Look.current == .tin ? Font.Design.serif : design
+        // In Tin and Ledger, figures and titles are set in the system's serif; everything smaller stays as it was.
+        let design = design == .default && size >= 20 && Look.current.serif ? Font.Design.serif : design
         return .system(size: Device.phone && size < 20 ? size * 1.1 : size, weight: weight, design: design)
     }
 
