@@ -1228,6 +1228,13 @@ fn reads_as(action: &str) -> Option<ImportAction> {
             .split(|c: char| !c.is_alphanumeric())
             .any(|w| wanted.contains(&w))
     };
+    // A column that says it with one letter (B and S; A and V for acquisto
+    // and vendita, achat and vente; K and V for Kauf and Verkauf).
+    match action.trim() {
+        "b" | "a" | "k" => return Some(ImportAction::Buy),
+        "s" | "v" => return Some(ImportAction::Sell),
+        _ => {}
+    }
     // Sales before purchases: "verkoop" has "koop" in it, "verkauf" "kauf".
     if says(&[
         "sell",
@@ -1272,6 +1279,8 @@ fn reads_as(action: &str) -> Option<ImportAction> {
         "exchange",
         "conversion",
         "split",
+        "lieferung",
+        "umbuchung",
     ]) || word(&["send", "sent"])
     {
         Some(ImportAction::MovedIn)
@@ -1654,6 +1663,16 @@ const HEADING_WORDS: &[(&str, &str)] = &[
     ("libelle", "description"),
     ("devise", "currency"),
     // Italian
+    ("p.zo medio di carico", "cost per share"),
+    ("prezzo medio di carico", "cost per share"),
+    ("valore di carico", "cost basis"),
+    ("p.zo di mercato", "price"),
+    ("valore di mercato", "market value"),
+    ("titolo", "security name"),
+    ("strumento", "asset type"),
+    ("controvalore", "amount"),
+    ("commissioni", "commission"),
+    ("segno", "side"),
     ("data operazione", "trade date"),
     ("data valuta", "value date"),
     ("tipo operazione", "transaction type"),
@@ -1681,6 +1700,22 @@ const HEADING_WORDS: &[(&str, &str)] = &[
     ("buchungstag", "date"),
     ("buchtag", "date"),
     ("buchungsinformationen", "action"),
+    ("wertpapiername", "security name"),
+    ("einstandskurs", "cost per share"),
+    ("einstandswert", "cost basis"),
+    ("bewertungskurs", "price"),
+    ("kaufkurs", "cost per share"),
+    ("kaufwert", "cost basis"),
+    ("kaufdatum", "purchase date"),
+    ("wert in eur", "market value"),
+    ("menge", "quantity"),
+    ("ausfuhrungskurs", "price"),
+    ("ausfuhrungsdatum", "date"),
+    ("orderart", "action"),
+    ("gattung", "asset type"),
+    ("aktuell", "price"),
+    ("whg.", "currency"),
+    ("art", "transaction type"),
     ("stuck/nom.", "quantity"),
     // Spanish
     ("fecha", "date"),
@@ -1691,6 +1726,8 @@ const HEADING_WORDS: &[(&str, &str)] = &[
     ("descripcion", "description"),
     ("simbolo", "symbol"),
     ("comision", "commission"),
+    // Headings run together in English
+    ("buying price", "cost per share"),
     // Shared
     ("datum", "date"),
     ("valuta", "currency"),
@@ -1756,6 +1793,13 @@ fn decimal_comma_of(table: &ImportTable) -> Option<bool> {
                     .all(|c| c.is_ascii_digit() || c == ',' || c == '.')
             {
                 continue;
+            }
+            // A date written with dots (15.05.2026) is no figure.
+            if !text.contains(',') && text.matches('.').count() == 2 {
+                let parts: Vec<&str> = text.split('.').collect();
+                if parts[0].len() <= 2 && parts[1].len() <= 2 {
+                    continue;
+                }
             }
             let after = |mark: char| text.rfind(mark).map(|at| text.len() - at - 1);
             match (after(','), after('.')) {
@@ -1973,6 +2017,22 @@ pub fn suggest_as(table: &ImportTable, said: Option<ImportKind>) -> ImportMappin
         .any(|n| has_word(n, "settle date") || has_word(n, "settlement date"));
     // A balance for each of several coins is no bank's list.
     let coins = names.iter().any(|n| ["asset", "coin"].contains(&n.trim()));
+    // A column of kinds of security ("ETF", "Aktie", "Bond"), none of whose
+    // cells says what a row did, is not that column, whatever it is headed.
+    let kinds_only = activity
+        .iter()
+        .find(|u| u.field == ImportField::Action)
+        .is_some_and(|u| {
+            let cells: Vec<String> = data_rows(table, table.header)
+                .filter_map(|(_, row)| row.get(u.column as usize))
+                .map(|c| c.trim().to_lowercase())
+                .filter(|c| !c.is_empty())
+                .collect();
+            !cells.is_empty()
+                && cells.iter().all(|c| reads_as(c).is_none())
+                && cells.iter().any(|c| !asset_type(c).is_empty())
+        });
+    let said_action = said_action && !kinds_only;
     let kind = if let Some(said) = said {
         said
     } else if is(&balance, ImportField::Balance) && !is(&holdings, ImportField::Quantity) && !coins
@@ -1980,6 +2040,7 @@ pub fn suggest_as(table: &ImportTable, said: Option<ImportKind>) -> ImportMappin
         ImportKind::Balance
     } else if is(&activity, ImportField::Date)
         && is(&activity, ImportField::Quantity)
+        && !kinds_only
         && (said_action
             || settles
             || ((is(&activity, ImportField::Price) || is(&activity, ImportField::Amount))
@@ -2459,8 +2520,19 @@ pub fn extract(table: &ImportTable, mapping: &ImportMapping) -> ImportExtract {
         // Or a row one of whose cells is the word, as under a list of lots,
         // where the total has a quantity too.
         let says_total = row.iter().any(|c| {
-            ["total", "totals", "account total", "grand total"]
-                .contains(&c.trim().to_lowercase().as_str())
+            [
+                "total",
+                "totals",
+                "account total",
+                "grand total",
+                "totale",
+                "totaal",
+                "summe",
+                "summe depot",
+                "gesamt",
+                "somme",
+            ]
+            .contains(&c.trim().to_lowercase().as_str())
         });
         if (adds_up && quantity.is_none()) || says_total {
             skip("a total", &mut out);
@@ -2848,7 +2920,12 @@ pub fn trades(table: &ImportTable, mapping: &ImportMapping) -> (Vec<Trade>, Vec<
                     .split(|c: char| !c.is_alphanumeric())
                     .any(|w| w == wanted)
             };
-            if said == Some(ImportAction::MovedOut) || (said.is_none() && word("out")) {
+            if said == Some(ImportAction::MovedOut)
+                || (said.is_none()
+                    && (word("out")
+                        || action.contains("auslieferung")
+                        || action.contains("ausgang")))
+            {
                 quantity = -quantity.abs();
             } else if said == Some(ImportAction::MovedIn) || (said.is_none() && word("in")) {
                 quantity = quantity.abs();
@@ -6177,9 +6254,21 @@ pub fn asset_type(file_says: &str) -> &'static str {
         "Crypto"
     } else if has(&["cash", "money market", "sweep", "deposit"]) {
         "Cash"
-    } else if has(&["bond", "fixed income", "treasur", "note", "bill", "cd"]) {
+    } else if has(&[
+        "bond",
+        "fixed income",
+        "treasur",
+        "note",
+        "bill",
+        "cd",
+        "anleihe",
+        "obligat",
+        "obbligaz",
+    ]) {
         "Bonds"
-    } else if has(&["equity", "stock", "etf", "fund", "adr", "share"]) {
+    } else if has(&[
+        "equity", "stock", "etf", "fund", "adr", "share", "aktie", "fonds", "azion", "action",
+    ]) {
         "Stocks"
     } else {
         ""

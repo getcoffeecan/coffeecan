@@ -1,6 +1,7 @@
 // The app's look: flat colour, hairlines, type and space. No shadows, no
 // gradients, no materials, and none of the stock macOS controls.
 
+import CoffeeCanCore
 import SwiftUI
 import Charts
 #if os(macOS)
@@ -898,5 +899,69 @@ private struct NameThenRest: Layout {
         let (name, rest) = widths(subviews, in: bounds.width)
         subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.minY), proposal: ProposedViewSize(width: name, height: bounds.height))
         subviews[1].place(at: CGPoint(x: bounds.minX + name, y: bounds.minY), proposal: ProposedViewSize(width: rest, height: bounds.height))
+    }
+}
+
+
+/// A small tile for a holding, in place of a company's logo (Isaac, 2026-12-05: no logos are looked up, since any
+/// lookup would say which symbols somebody holds): one or two letters of its symbol, or a glyph for what has none
+/// (a house, a bank, a bar of gold). The same holding always gets the same tile.
+///
+/// NOT DECIDED YET, so off unless a development run asks: COFFEECAN_TILES=colour (a soft tint picked from the
+/// symbol) or grey (letters and glyphs only, which keeps the flat look).
+struct HoldingTile: View {
+    enum Style { case off, grey, colour }
+
+    static let style: Style = {
+        switch ProcessInfo.processInfo.environment["COFFEECAN_TILES"] {
+        case "colour", "color": .colour
+        case "grey", "gray": .grey
+        default: .off
+        }
+    }()
+
+    let holding: HoldingView
+    let size: CGFloat
+
+    /// The symbol without its exchange ("LON:ABC" is ABC), where the holding goes by one.
+    private var letters: String? {
+        guard holding.symbolLeads || holding.priceSource == "ticker" else { return nil }
+        let symbol = holding.key.split(separator: ":").last.map(String.init) ?? holding.key
+        let plain = symbol.filter { $0.isLetter || $0.isNumber }
+        return plain.isEmpty ? nil : String(plain.prefix(2)).uppercased()
+    }
+
+    /// What stands for a holding with no symbol, by what it is.
+    private var glyph: String {
+        let kind = holding.assetType.lowercased()
+        if holding.debt { return "creditcard" }
+        if kind.contains("real estate") { return "house" }
+        if kind.contains("cash") { return "building.columns" }
+        if kind.contains("gold") { return "cube" }
+        if kind.contains("bond") { return "doc.text" }
+        if kind.contains("private") { return "briefcase" }
+        if kind.contains("personal") { return "tag" }
+        if kind.contains("crypto") { return "bitcoinsign" }
+        return "circle.grid.2x2"
+    }
+
+    private var hue: Color {
+        // A plain sum of the characters: the same on every launch and every device.
+        let sum = holding.key.unicodeScalars.reduce(0) { ($0 &+ Int($1.value) &* 31) % 9973 }
+        return Hues.order[sum % Hues.order.count]
+    }
+
+    var body: some View {
+        let coloured = Self.style == .colour
+        Group {
+            if let letters {
+                Text(letters).font(.ui(size: size * 0.38, weight: .semibold))
+            } else {
+                Image(systemName: glyph).font(.system(size: size * 0.42, weight: .medium))
+            }
+        }
+        .foregroundStyle(coloured ? hue : Ink.muted)
+        .frame(width: size, height: size)
+        .background(RoundedRectangle(cornerRadius: size * 0.28).fill(coloured ? hue.opacity(0.14) : Ink.surface))
     }
 }

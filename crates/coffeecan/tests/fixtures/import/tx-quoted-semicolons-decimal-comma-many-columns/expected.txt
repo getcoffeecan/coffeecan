@@ -8,7 +8,7 @@ transactions, table 1: Activity, headings on line 1, 4 rows under them
   Price = price
   Quantity = shares
   Symbol = identifier
-  day first: true; decimal comma: not said; statement date: -; subject: -
+  day first: true; decimal comma: true; statement date: -; subject: -
   word "Buy" on 2 rows: Buy
   word "Dividend" on 1 row: Income
   word "Sell" on 1 row: Sell

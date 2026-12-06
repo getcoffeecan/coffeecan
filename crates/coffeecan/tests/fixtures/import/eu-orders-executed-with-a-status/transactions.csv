@@ -1,0 +1,4 @@
+Orderart;Ausführungsdatum;Ordernummer;ISIN;Wertpapiername;Stück/Nominale;Einheitskennzeichen;Limit;Start Buy/Stop Loss;Abstand;Limittyp;Ausführungskurs;Währung;Status
+Kauf;07.05.2026;000000001;IE00ZZZZZZ01;BEISPIEL EM ETF USD(ACC);6,76942;Stück;;;;Billigst;42,692;EUR;Ausgeführt
+Verkauf;16.05.2026;000000002;DE000ZZZZZ02;BEISPIEL AG NA O.N.;50,00;Stück;;;;Billigst;17,67;EUR;Ausgeführt
+Kauf;17.05.2026;000000003;IE00ZZZZZZ01;BEISPIEL EM ETF USD(ACC);5,000;Stück;;;;Billigst;108,100;EUR;Storniert

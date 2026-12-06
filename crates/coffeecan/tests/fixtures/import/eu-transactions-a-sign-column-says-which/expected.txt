@@ -1,0 +1,25 @@
+transactions, table 1: Activity, headings on line 1, 4 rows under them
+  Action = segno
+  Amount = controvalore
+  Currency = divisa
+  Date = data valuta
+  Fees = commissioni amministrato
+  Name = titolo
+  Price = prezzo
+  Quantity = quantita
+  Symbol = isin
+  day first: not known; decimal comma: true; statement date: -; subject: -
+  asks: which way round the dates are (04/12/2024)
+  word "A" on 2 rows: Buy
+  word "V" on 1 row: Sell
+
+what it comes to:
+  note: IE00ZZZZZZ01: 1 lot from the transactions, 2 in all. Check that against what you hold.
+  note: IT0000000004: 1 lot from the transactions, 10000 in all. Check that against what you hold.
+  note: 1 of the transactions' rows was no purchase or sale and was left out.
+  IE00ZZZZZZ01 | ETF ESEMPIO WORLD | quantity 2 | cost 210.36 | bought - | price 1062.5 | value - | - | as Market | EUR
+  IT0000000004 | BTP ESEMPIO 15/09/2049 | quantity 10000 | cost 9862.4 | bought - | price 98.5 | value - | - | as Market | EUR
+
+changes offered to an empty account:
+  Add IE00ZZZZZZ01 · ETF ESEMPIO WORLD | - -> 2 | ticked
+  Add IT0000000004 · BTP ESEMPIO 15/09/2049 | - -> 10000 | ticked

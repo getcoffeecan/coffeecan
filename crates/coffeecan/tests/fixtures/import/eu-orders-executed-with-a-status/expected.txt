@@ -1,0 +1,19 @@
+transactions, table 1: Activity, headings on line 1, 3 rows under them
+  Action = orderart
+  Currency = währung
+  Date = ausführungsdatum
+  Name = wertpapiername
+  Price = ausführungskurs
+  Quantity = stück/nominale
+  Symbol = isin
+  day first: true; decimal comma: true; statement date: -; subject: -
+  word "Kauf" on 2 rows: Buy
+  word "Verkauf" on 1 row: Sell
+
+what it comes to:
+  note: IE00ZZZZZZ01: 1 lot from the transactions, 6.76942 in all. Check that against what you hold.
+  note: 1 of the transactions' rows was no purchase or sale and was left out.
+  IE00ZZZZZZ01 | BEISPIEL EM ETF USD(ACC) | quantity 6.7694 | cost 289.0001 | bought 2026-05-07 | price 42.692 | value - | - | as Market | EUR
+
+changes offered to an empty account:
+  Add IE00ZZZZZZ01 · BEISPIEL EM ETF USD(ACC) | - -> 6.7694 | ticked

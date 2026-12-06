@@ -54,6 +54,8 @@ struct ExportSettings: View {
     @State private var owners: Set<String> = []
     @State private var accounts: Set<String> = []
     @State private var format: Format = .csv
+    /// The stretch of time the performance table covers, as on the Performance page: all of it to begin with.
+    @State private var period: PerformancePeriod = .all
     @State private var said: String?
     #if !os(macOS)
     @State private var sharing: Shared?
@@ -67,9 +69,11 @@ struct ExportSettings: View {
             table.title = title
             return table
         }
-        // Each lot from the day it was bought: the page's "since it was bought".
+        // Over the period picked; "All" is each lot from the day it was bought. The table says which.
         if chosen.contains(Self.performanceTitle) {
-            all.append(exportPerformance(view: view, history: model.history, filter: filter, from: nil))
+            var table = exportPerformance(view: view, history: model.history, filter: filter, from: period.start())
+            if period != .all { table.title = "\(Self.performanceTitle) \(period.rawValue)" }
+            all.append(table)
         }
         return all
     }
@@ -83,6 +87,13 @@ struct ExportSettings: View {
                     Chip(title: title, selected: chosen.contains(title)) { toggle(&chosen, title) }
                 }
                 Chip(title: Self.performanceTitle, selected: chosen.contains(Self.performanceTitle)) { toggle(&chosen, Self.performanceTitle) }
+            }
+            if chosen.contains(Self.performanceTitle) {
+                row("Performance over") {
+                    ForEach(PerformancePeriod.allCases) { choice in
+                        Chip(title: choice.rawValue, selected: period == choice) { period = choice }
+                    }
+                }
             }
             if view.owners.count > 1 {
                 row("Whose") {

@@ -1,0 +1,5 @@
+Name;WKN;ISIN;Gattung;Stück/Nominal;Einstandskurs inkl. NK;Einstandswert;Kurs;Währung;Kurswert;Börse
+Beispiel AG;ZZZ001;DE000ZZZZZ01;Aktie;15;142,80;2.142,00;204,15;EUR;3.062,25;Xetra
+Beispiel World Swap UCITS ETF;ZZZ002;LU0000000002;ETF;30;88,10;2.643,00;112,40;EUR;3.372,00;Tradegate
+Bundesanleihe Beispiel 15.11.2029;ZZZ003;DE000ZZZZZ03;Anleihe;5.000;99,10;4.955,00;100,02;EUR;5.001,00;Frankfurt
+Summe;;;;;;9.740,00;;;11.435,25;

@@ -1,0 +1,4 @@
+Titolo;ISIN;Simbolo;Mercato;Strumento;Valuta;Quantità;P.zo medio di carico;Cambio di carico;Valore di carico;P.zo di mercato;Cambio di mercato;Valore di mercato €;Var%;Var €;Var in valuta;Rateo
+ESEMPIO WORLD UCITS ETF;IE00ZZZZZZ01;EXWD;AFF;ETF;EUR;120;95,32;1;11.438,40;104,50;1;12.540,00;9,63;1.101,60;;
+ESEMPIO SOFTWARE INC;US0000000002;EXSW;NASDAQ;Azione;USD;14;380,00;1,08;4.925,93;412,00;1,10;5.243,64;6,45;317,71;448,00;
+Totale;;;;;;;;;16.364,33;;;17.783,64;;;;

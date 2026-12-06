@@ -1,0 +1,21 @@
+positions (positions.csv): Holdings, headings on line 1, 3 rows under them
+  AssetType = typ
+  Cost = kaufwert in eur
+  Currency = whg.
+  Name = bezeichnung
+  Price = aktuell
+  PurchaseDate = kaufdatum
+  Quantity = stück
+  Symbol = isin
+  UnitCost = kaufkurs in eur
+  Value = wert in eur
+  day first: true; decimal comma: not said; statement date: -; subject: -
+
+what it comes to:
+  IE00ZZZZZZ01 | Beispiel World UCITS ETF | quantity 2.5 | cost 203 | bought 2021-03-15 | price 98.51 | value 246.28 | ETF | as Market | EUR
+  DE000ZZZZZ02 | Beispiel AG | quantity 10 | cost 1184.5 | bought 2020-11-02 | price 231.1 | value 2311 | Aktie | as Market | EUR
+  left out, line 4: Summe Depot, 1.387,50, 2.557,28 (no symbol or name)
+
+changes offered to an empty account:
+  Add IE00ZZZZZZ01 · Beispiel World UCITS ETF | - -> 2.5 | ticked
+  Add DE000ZZZZZ02 · Beispiel AG | - -> 10 | ticked

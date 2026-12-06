@@ -60,6 +60,8 @@ fun ExportPart(model: AppModel, view: PortfolioView) {
     var owners by remember { mutableStateOf(setOf<String>()) }
     var accounts by remember { mutableStateOf(setOf<String>()) }
     var format by remember { mutableStateOf("csv") }
+    // The stretch of time the performance table covers, as on the Performance page: all of it to begin with.
+    var period by remember { mutableStateOf("All") }
     var said by remember { mutableStateOf<String?>(null) }
     val profile = model.spreadsheet?.name ?: "Coffee Can"
 
@@ -71,7 +73,10 @@ fun ExportPart(model: AppModel, view: PortfolioView) {
     fun tables(): List<ExportTable> {
         val filter = ExportFilter(owners.sorted(), accounts.sorted())
         val all = Kinds.filter { it.second in chosen }.map { (kind, title) -> exportTable(view, kind, filter).copy(title = title) }
-        return if (PerformanceTitle in chosen) all + exportPerformance(view, model.history, filter, null) else all
+        if (PerformanceTitle !in chosen) return all
+        // Over the period picked; "All" is each lot from the day it was bought. The table says which.
+        val table = exportPerformance(view, model.history, filter, periodStart(period))
+        return all + if (period == "All") table else table.copy(title = "$PerformanceTitle $period")
     }
     fun flip(set: Set<String>, name: String) = if (name in set) set - name else set + name
 
@@ -80,6 +85,9 @@ fun ExportPart(model: AppModel, view: PortfolioView) {
     Choice("What") {
         for ((_, title) in Kinds) Chip(title, title in chosen) { chosen = flip(chosen, title); said = null }
         Chip(PerformanceTitle, PerformanceTitle in chosen) { chosen = flip(chosen, PerformanceTitle); said = null }
+    }
+    if (PerformanceTitle in chosen) Choice("Performance over") {
+        for (choice in Periods) Chip(choice, period == choice) { period = choice; said = null }
     }
     if (view.owners.size > 1) Choice("Whose") {
         Chip("Everyone", owners.isEmpty()) { owners = emptySet(); said = null }

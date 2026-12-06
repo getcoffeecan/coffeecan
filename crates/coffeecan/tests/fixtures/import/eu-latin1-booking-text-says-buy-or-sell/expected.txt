@@ -5,7 +5,7 @@ transactions, table 1: Activity, headings on line 1, 3 rows under them
   Price = kurs
   Quantity = nominal
   Symbol = isin
-  day first: true; decimal comma: not said; statement date: -; subject: -
+  day first: true; decimal comma: true; statement date: -; subject: -
   word "ORDER Kauf" on 2 rows: Buy
   word "ORDER Verkauf" on 1 row: Sell
 

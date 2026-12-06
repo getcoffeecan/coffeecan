@@ -1,0 +1,21 @@
+positions (positions.csv): Holdings, headings on line 1, 4 rows under them
+  Cost = einstandswert
+  Currency = währung
+  Name = wertpapiername
+  Price = bewertungskurs
+  Quantity = stück/nominale
+  Symbol = isin
+  UnitCost = einstandskurs
+  Value = kurswert
+  day first: true; decimal comma: true; statement date: -; subject: -
+
+what it comes to:
+  IE00ZZZZZZ01 | BEISPIEL WORLD ETF | quantity 120.5 | cost 11495.7 | bought - | price 107.54 | value 12958.57 | - | as Market | EUR
+  DE000ZZZZZ02 | BEISPIEL AG NA O.N. | quantity 67 | cost - | bought - | price 17.67 | value 1183.89 | - | as Market
+  DE000ZZZZZ03 | BUNDESANLEIHE BEISPIEL 2029 | quantity 1000 | cost 984 | bought - | price 1.0002 | value 1000.2 | Bond | as Bond | bond, matures -, coupon -
+  left out, line 5: Depot-Gesamtwert, 15.142,66, EUR (no symbol or name)
+
+changes offered to an empty account:
+  Add IE00ZZZZZZ01 · BEISPIEL WORLD ETF | - -> 120.5 | ticked
+  Add DE000ZZZZZ02 · BEISPIEL AG NA O.N. | - -> 67 | ticked
+  Add DE000ZZZZZ03 · BUNDESANLEIHE BEISPIEL 2029 | - -> 1000 | ticked

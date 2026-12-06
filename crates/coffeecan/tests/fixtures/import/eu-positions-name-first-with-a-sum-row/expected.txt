@@ -1,0 +1,22 @@
+positions (positions.csv): Holdings, headings on line 1, 4 rows under them
+  AssetType = gattung
+  Cost = einstandswert
+  Currency = währung
+  Name = name
+  Price = kurs
+  Quantity = stück/nominal
+  Symbol = isin
+  UnitCost = einstandskurs inkl. nk
+  Value = kurswert
+  day first: not known; decimal comma: true; statement date: -; subject: -
+
+what it comes to:
+  DE000ZZZZZ01 | Beispiel AG | quantity 15 | cost 2142 | bought - | price 204.15 | value 3062.25 | Aktie | as Market | EUR
+  LU0000000002 | Beispiel World Swap UCITS ETF | quantity 30 | cost 2643 | bought - | price 112.4 | value 3372 | ETF | as Market | EUR
+  DE000ZZZZZ03 | Bundesanleihe Beispiel 15.11.2029 | quantity 5000 | cost 4955 | bought - | price 1.0002 | value 5001 | Anleihe | as Bond | EUR | bond, matures 2029-11-15, coupon -
+  left out, line 5: Summe, 9.740,00, 11.435,25 (a total)
+
+changes offered to an empty account:
+  Add DE000ZZZZZ01 · Beispiel AG | - -> 15 | ticked
+  Add LU0000000002 · Beispiel World Swap UCITS ETF | - -> 30 | ticked
+  Add DE000ZZZZZ03 · Bundesanleihe Beispiel 15.11.2029 | - -> 5000 | ticked

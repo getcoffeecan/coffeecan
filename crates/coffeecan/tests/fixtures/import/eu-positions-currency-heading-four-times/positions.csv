@@ -1,0 +1,5 @@
+ISIN;Wertpapiername;Stück/Nominale;Einheitskennzeichen;Einstandskurs;Währung;Einstandswert;Währung;Bewertungskurs;Währung;Zeit;Handelsplatz;Kurswert;Währung;Gewinn/Verlust;Währung;Gewinn/Verlust (%)
+IE00ZZZZZZ01;BEISPIEL WORLD ETF;120,500;Stück;95,40;EUR;11.495,70;EUR;107,54;EUR;15.05.2026;Direkthandel;12.958,57;EUR;1.462,87;EUR;12,73%
+DE000ZZZZZ02;BEISPIEL AG NA O.N.;67,00;Stück;n.a.;;n.a.;;17,67;EUR;15.05.2026;Direkthandel;1.183,89;EUR;n.a.;;n.a.
+DE000ZZZZZ03;BUNDESANLEIHE BEISPIEL 2029;1.000,00;Nominale;98,40;%;984,00;EUR;100,02;%;15.05.2026;Frankfurt;1.000,20;EUR;16,20;EUR;1,65
+"";;;;;Depot-Gesamtwert;;;;;;;15.142,66;EUR;1.479,07;EUR;

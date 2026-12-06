@@ -1,0 +1,15 @@
+positions (positions.csv): Holdings, headings on line 1, 2 rows under them
+  Name = name
+  Price = lastprice
+  Quantity = quantity
+  Symbol = isin
+  UnitCost = buyingprice
+  day first: not known; decimal comma: true; statement date: -; subject: -
+
+what it comes to:
+  FR0000000001 | SOCIETE EXEMPLE | quantity 40 | cost 2092.6 | bought - | price 55.9 | value - | - | as Market
+  LU0000000002 | EXEMPLE MSCI WORLD UCITS ETF | quantity 3 | cost 1436.7 | bought - | price 512.4 | value - | - | as Market
+
+changes offered to an empty account:
+  Add FR0000000001 · SOCIETE EXEMPLE | - -> 40 | ticked
+  Add LU0000000002 · EXEMPLE MSCI WORLD UCITS ETF | - -> 3 | ticked
