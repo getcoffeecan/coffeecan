@@ -149,7 +149,7 @@ fun PerformancePage(model: AppModel, view: PortfolioView) {
         for (group in result.groups) {
             if (by == "Holding") {
                 for (row in group.holdings) {
-                    Entry(row.name, since(row.measure), Format.signedMoney(row.measure.gain), rates(row.measure), tone(row.measure.gain)) {
+                    Entry(model.view.heading(row.holdingId, row.name).first, since(row.measure), Format.signedMoney(row.measure.gain), rates(row.measure), tone(row.measure.gain), lead = model.view.heading(row.holdingId, row.name).second) {
                         model.holding = row.holdingId
                     }
                 }
@@ -161,7 +161,7 @@ fun PerformancePage(model: AppModel, view: PortfolioView) {
                     open = if (shown) open - group.label else open + group.label
                 }
                 if (shown) for (row in group.holdings) {
-                    Entry(row.name, since(row.measure), Format.signedMoney(row.measure.gain), rates(row.measure), tone(row.measure.gain), inset = true) {
+                    Entry(model.view.heading(row.holdingId, row.name).first, since(row.measure), Format.signedMoney(row.measure.gain), rates(row.measure), tone(row.measure.gain), inset = true, lead = model.view.heading(row.holdingId, row.name).second) {
                         model.holding = row.holdingId
                     }
                 }

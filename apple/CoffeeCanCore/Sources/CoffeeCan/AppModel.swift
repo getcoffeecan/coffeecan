@@ -885,6 +885,27 @@ func plainWords(_ error: Error) -> String {
 }
 
 extension HoldingView {
+    /// Followed by a symbol that is not its name: its rows are headed by the symbol, the name going in the
+    /// small line under it (Isaac, 2026-12-06: fund names are long; the symbol is what is looked for).
+    var symbolLeads: Bool {
+        priceSource == "ticker" && !key.isEmpty && !name.isEmpty && name != key
+            && key.caseInsensitiveCompare(goldSymbol) != .orderedSame
+    }
+    /// What heads its row.
+    var rowTitle: String { symbolLeads ? key : (name.isEmpty ? key : name) }
+    /// Its name, where the symbol heads the row.
+    var rowUnder: String? { symbolLeads ? name : nil }
+}
+
+extension PortfolioView {
+    /// What heads the row of a holding known by its id, and the name to put under it.
+    func heading(_ id: String, _ name: String) -> (title: String, under: String?) {
+        guard let holding = holdings.first(where: { $0.id == id }) else { return (name, nil) }
+        return (holding.rowTitle, holding.rowUnder)
+    }
+}
+
+extension HoldingView {
     /// Whether every word typed is somewhere in the holding: its name, symbol, kind, theme, accounts or owners.
     func matches(_ search: String) -> Bool {
         let words = search.lowercased().split(whereSeparator: \.isWhitespace)

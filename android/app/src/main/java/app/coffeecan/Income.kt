@@ -120,7 +120,7 @@ fun IncomePage(model: AppModel, view: PortfolioView) {
         for (group in result.groups) {
             if (by == "Holding") {
                 for (row in group.holdings) {
-                    Entry(row.name, row.source + if (row.estimated) ", estimated" else "", Format.money(amount(row.amounts, row.total))) {
+                    Entry(model.view.heading(row.holdingId, row.name).first, row.source + if (row.estimated) ", estimated" else "", Format.money(amount(row.amounts, row.total)), lead = model.view.heading(row.holdingId, row.name).second) {
                         model.holding = row.holdingId
                     }
                 }
@@ -130,7 +130,7 @@ fun IncomePage(model: AppModel, view: PortfolioView) {
                     open = if (shown) open - group.label else open + group.label
                 }
                 if (shown) for (row in group.holdings) {
-                    Entry(row.name, row.source + if (row.estimated) ", estimated" else "", Format.money(amount(row.amounts, row.total)), inset = true) {
+                    Entry(model.view.heading(row.holdingId, row.name).first, row.source + if (row.estimated) ", estimated" else "", Format.money(amount(row.amounts, row.total)), inset = true, lead = model.view.heading(row.holdingId, row.name).second) {
                         model.holding = row.holdingId
                     }
                 }

@@ -210,12 +210,14 @@ fun Note(text: String) {
 /** A row of a list: a name over a detail on the left, a figure over a smaller one on the right. */
 @Composable
 fun Entry(title: String, detail: String = "", figure: String = "", under: String = "", underColor: Color = Ink.muted,
-          inset: Boolean = false, strong: Boolean = false, was: String = "", open: (() -> Unit)? = null) {
+          inset: Boolean = false, strong: Boolean = false, was: String = "", lead: String = "", open: (() -> Unit)? = null) {
     Row(Modifier.fillMaxWidth().then(if (open != null) Modifier.clickable(onClick = open) else Modifier)
             .padding(start = if (inset) 22.dp else 0.dp, top = 11.dp, bottom = 11.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = 12.dp)) {
             Text(title, color = Ink.text, fontSize = if (strong) 17.sp else 15.sp, fontWeight = if (strong) FontWeight.Medium else FontWeight.Normal,
                  maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // The holding's name, where its symbol heads the row: it is what gets cut short.
+            if (lead.isNotEmpty()) Text(lead, color = Ink.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (detail.isNotEmpty()) Text(detail, color = Ink.muted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         Column(horizontalAlignment = Alignment.End) {

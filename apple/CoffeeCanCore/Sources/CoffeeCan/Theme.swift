@@ -840,3 +840,36 @@ extension View {
         }
     }
 }
+
+/// The small grey line under a row's title. Where the title is a symbol, the holding's name leads the line and
+/// is what gets cut short, never what follows it.
+struct Under: View {
+    var name: String?
+    let rest: String
+    var size: CGFloat = 12
+    var lines = 1
+    var color: Color = Ink.muted
+
+    var body: some View {
+        if let name, !name.isEmpty {
+            if rest.isEmpty {
+                Text(name).font(.ui(size: size)).foregroundStyle(color).lineLimit(1)
+            } else if rest.count <= 44 {
+                HStack(spacing: 0) {
+                    Text(name).lineLimit(1).truncationMode(.tail)
+                    Text("  ·  " + rest).lineLimit(1).fixedSize().layoutPriority(1)
+                }
+                .font(.ui(size: size)).monospacedDigit().foregroundStyle(color)
+            } else {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name).lineLimit(1)
+                    Text(rest).lineLimit(lines).multilineTextAlignment(.leading)
+                }
+                .font(.ui(size: size)).monospacedDigit().foregroundStyle(color)
+            }
+        } else if !rest.isEmpty {
+            Text(rest).font(.ui(size: size)).monospacedDigit().foregroundStyle(color)
+                .lineLimit(lines).multilineTextAlignment(.leading)
+        }
+    }
+}

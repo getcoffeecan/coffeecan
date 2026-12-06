@@ -217,9 +217,9 @@ struct TargetsView: View {
             Button { edit(position.holdingId) } label: {
                 HStack(spacing: 0) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(position.name).font(.ui(size: 14)).foregroundStyle(Ink.text).lineLimit(1)
-                        Text(about.joined(separator: " · ")).font(.ui(size: 12)).foregroundStyle(Ink.muted)
-                            .lineLimit(Device.phone ? 2 : 1).multilineTextAlignment(.leading)
+                        let head = view.heading(position.holdingId, position.name)
+                        Text(head.title).font(.ui(size: 14)).foregroundStyle(Ink.text).lineLimit(1)
+                        Under(name: head.under, rest: about.joined(separator: " · "), lines: Device.phone ? 2 : 1)
                     }
                     .padding(.leading, 26)
                     Spacer(minLength: 12)
@@ -880,6 +880,7 @@ private struct HeldLine: View {
     var aside: (String, () -> Void)? = nil
     let action: () -> Void
     @State private var hovering = false
+    @EnvironmentObject private var model: AppModel
 
     var body: some View {
         // Where the columns leave the end of the row empty the button goes there; otherwise under the name.
@@ -905,10 +906,12 @@ private struct HeldLine: View {
         Button(action: action) {
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(holding.name).font(.ui(size: 14)).foregroundStyle(Ink.text).lineLimit(1)
+                    let head = model.view?.heading(holding.holdingId, holding.name) ?? (title: holding.name, under: nil)
+                    Text(head.title).font(.ui(size: 14)).foregroundStyle(Ink.text).lineLimit(1)
                     if holding.partPct < 99.95 {
-                        Text("\(holding.partPct.formatted(.number.precision(.fractionLength(0...1))))% of it counts here")
-                            .font(.ui(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
+                        Under(name: head.under, rest: "\(holding.partPct.formatted(.number.precision(.fractionLength(0...1))))% of it counts here")
+                    } else if let under = head.under {
+                        Under(name: under, rest: "")
                     } else if holding.loan > 0.5 {
                         Text("worth \(Format.money(holding.value + holding.loan)), with \(Format.money(holding.loan)) owed on it")
                             .font(.ui(size: 12)).foregroundStyle(Ink.muted).lineLimit(Device.phone ? 2 : 1)

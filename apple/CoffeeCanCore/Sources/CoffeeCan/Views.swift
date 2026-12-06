@@ -2017,7 +2017,7 @@ struct HoldingRow: View {
 
     private var detail: String {
         var parts: [String] = []
-        if holding.name != holding.key, !holding.key.isEmpty { parts.append(holding.key) }
+        if !holding.symbolLeads, holding.name != holding.key, !holding.key.isEmpty { parts.append(holding.key) }
         // A price the user set gives the balance away; a quoted one does not.
         let ownPrice = Format.hidden ? Format.dots : Format.price(holding.price, holding.priceCurrency)
         if let bond = holding.bond {
@@ -2130,11 +2130,8 @@ struct HoldingRow: View {
         Button(action: edit) {
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(holding.name).font(.body14).foregroundStyle(Ink.text).lineLimit(1)
-                    if !detail.isEmpty {
-                        Text(detail).font(.ui(size: 12)).monospacedDigit().foregroundStyle(Ink.muted)
-                            .lineLimit(Device.phone ? 3 : 1).multilineTextAlignment(.leading)
-                    }
+                    Text(holding.rowTitle).font(.body14).foregroundStyle(Ink.text).lineLimit(1)
+                    Under(name: holding.rowUnder, rest: detail, lines: Device.phone ? 3 : 1)
                     if let warning {
                         Text(warning).font(.ui(size: 12)).foregroundStyle(Ink.down).lineLimit(Device.phone ? 2 : 1)
                             .multilineTextAlignment(.leading)

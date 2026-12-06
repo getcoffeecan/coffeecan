@@ -49,7 +49,7 @@ struct Atom {
             .type: holding.assetType,
             .subtype: holding.subtype,
             .theme: holding.theme,
-            .holding: holding.name.isEmpty ? holding.key : holding.name,
+            .holding: holding.rowTitle,
             .account: position?.account ?? "",
             .owner: position?.owner ?? "",
             .tax: position?.taxTreatment ?? "",

@@ -261,8 +261,10 @@ private fun HoldingRow(row: Part, sort: String, open: () -> Unit) {
     val holding = row.holding
     Row(Modifier.fillMaxWidth().clickable(onClick = open).padding(vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(holding.name.ifEmpty { holding.key }, color = Ink.text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (holding.name.isNotEmpty() && holding.key.isNotEmpty() && holding.key != holding.name) {
+            Text(holding.rowTitle, color = Ink.text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (holding.symbolLeads) {
+                Text(holding.name, color = Ink.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            } else if (holding.name.isNotEmpty() && holding.key.isNotEmpty() && holding.key != holding.name) {
                 Text(holding.key, color = Ink.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }

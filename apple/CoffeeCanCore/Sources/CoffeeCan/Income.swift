@@ -249,7 +249,7 @@ struct IncomeView: View {
                 Hairline()
                 ForEach(result.groups, id: \.label) { group in
                     if by == .holding, let row = group.holdings.first {
-                        IncomeLine(name: row.name, detail: detail(row), amounts: row.amounts, total: row.total,
+                        IncomeLine(name: view.heading(row.holdingId, row.name).title, under: view.heading(row.holdingId, row.name).under, detail: detail(row), amounts: row.amounts, total: row.total,
                                    grey: row.estimated, greyFrom: row.reinvestedFrom, realUntil: real, matures: row.matures, principal: row.principal, strong: false,
                                    chevron: nil, nameWidth: nameWidth, cell: cell, totalWidth: totalWidth, part: part) { edit(row.holdingId) }
                     } else {
@@ -262,7 +262,7 @@ struct IncomeView: View {
                         }
                         if isOpen {
                             ForEach(group.holdings, id: \.holdingId) { row in
-                                IncomeLine(name: row.name, detail: detail(row), amounts: row.amounts, total: row.total,
+                                IncomeLine(name: view.heading(row.holdingId, row.name).title, under: view.heading(row.holdingId, row.name).under, detail: detail(row), amounts: row.amounts, total: row.total,
                                            grey: row.estimated, greyFrom: row.reinvestedFrom, realUntil: real, matures: row.matures, principal: row.principal, strong: false,
                                            chevron: nil, indent: Device.phone ? 12 : 20, nameWidth: nameWidth, cell: cell, totalWidth: totalWidth, part: part) { edit(row.holdingId) }
                             }
@@ -374,6 +374,8 @@ private func compact(_ value: Double, tight: Bool = false) -> String {
 /// One row of the table: a group, a holding or the total.
 private struct IncomeLine: View {
     let name: String
+    /// The holding's name, where the row is headed by its symbol.
+    var under: String?
     let detail: String
     let amounts: [Double]
     let total: Double
@@ -413,9 +415,7 @@ private struct IncomeLine: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(name).font(.ui(size: strong ? 14 : 13, weight: strong ? .medium : .regular))
                             .foregroundStyle(Ink.text).lineLimit(1)
-                        if !detail.isEmpty {
-                            Text(detail).font(.ui(size: 11)).foregroundStyle(Ink.muted).lineLimit(1)
-                        }
+                        Under(name: under, rest: detail, size: 11)
                     }
                     .padding(.leading, indent)
                     Spacer(minLength: 6)

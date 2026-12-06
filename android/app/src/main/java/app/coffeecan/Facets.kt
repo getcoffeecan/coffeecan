@@ -50,7 +50,7 @@ class Atom(holding: HoldingView, position: Position?, val value: Double) {
     val holdingId = holding.id
     private val labels: Map<Dimension, String> = mapOf(
         Dimension.Type to holding.assetType, Dimension.Subtype to holding.subtype, Dimension.Theme to holding.theme,
-        Dimension.Holding to holding.name.ifEmpty { holding.key }, Dimension.Account to (position?.account ?: ""),
+        Dimension.Holding to holding.rowTitle, Dimension.Account to (position?.account ?: ""),
         Dimension.Owner to (position?.owner ?: ""), Dimension.Tax to (position?.taxTreatment ?: ""),
     ).mapValues { (dimension, label) -> label.trim().ifEmpty { dimension.unlabelled } }
 

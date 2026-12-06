@@ -309,8 +309,9 @@ fun Targets(model: AppModel, view: PortfolioView) {
                 }
             }
         } else if (shown) for (holding in row.holdings) {
-            Entry(holding.name, if (holding.partPct < 99.95) "${pct(holding.partPct)} of it counts here" else "", Format.money(holding.value),
-                  if (result.total > 0) pct(holding.value / result.total * 100) else "", inset = true) { model.holding = holding.holdingId }
+            val head = model.view.heading(holding.holdingId, holding.name)
+            Entry(head.first, if (holding.partPct < 99.95) "${pct(holding.partPct)} of it counts here" else "", Format.money(holding.value),
+                  if (result.total > 0) pct(holding.value / result.total * 100) else "", inset = true, lead = head.second) { model.holding = holding.holdingId }
             // What no group names can be left out of the plans from here.
             if (row.group.isEmpty() && !model.viewOnly) Row(Modifier.padding(start = 12.dp)) { QuietButton("Leave out of target plans") { leaveOut(holding.holdingId, holding.name) } }
         }

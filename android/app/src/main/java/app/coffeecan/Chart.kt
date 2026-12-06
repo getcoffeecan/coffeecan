@@ -223,3 +223,15 @@ fun Pill(title: String, chosen: Boolean, action: () -> Unit) {
             .clickable(onClick = action).padding(horizontal = 13.dp, vertical = 8.dp),
     )
 }
+
+/** Followed by a symbol that is not its name: its rows are headed by the symbol, the name going in the small line under it. */
+val uniffi.coffeecan.HoldingView.symbolLeads: Boolean
+    get() = priceSource == "ticker" && key.isNotEmpty() && name.isNotEmpty() && name != key && !key.equals(GoldSymbol, ignoreCase = true)
+val uniffi.coffeecan.HoldingView.rowTitle: String get() = if (symbolLeads) key else name.ifEmpty { key }
+val uniffi.coffeecan.HoldingView.rowUnder: String get() = if (symbolLeads) name else ""
+
+/** What heads the row of a holding known by its id, and the name to put under it. */
+fun uniffi.coffeecan.PortfolioView?.heading(id: String, name: String): Pair<String, String> {
+    val holding = this?.holdings?.firstOrNull { it.id == id } ?: return name to ""
+    return holding.rowTitle to holding.rowUnder
+}

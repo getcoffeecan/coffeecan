@@ -382,7 +382,8 @@ struct PerformanceView: View {
                 if single, let row = group.holdings.first {
                     let key = lotKey(group, row)
                     let lotsOpen = openLots.contains(key)
-                    PerformanceLine(name: group.label, detail: sinceText(group.measure), mark: row.incomeLikely,
+                    let head = view.heading(row.holdingId, group.label)
+                    PerformanceLine(name: head.title, under: head.under, detail: sinceText(group.measure), mark: row.incomeLikely,
                                     measure: group.measure, strong: true,
                                     chevron: row.lots.count > 1 ? lotsOpen : nil, slot: 26,
                                     toggle: { openLots.formSymmetricDifference([key]) }) {
@@ -403,7 +404,8 @@ struct PerformanceView: View {
                         ForEach(group.holdings, id: \.holdingId) { row in
                             let key = lotKey(group, row)
                             let lotsOpen = openLots.contains(key)
-                            PerformanceLine(name: row.name, detail: sinceText(row.measure), mark: row.incomeLikely,
+                            let head = view.heading(row.holdingId, row.name)
+                            PerformanceLine(name: head.title, under: head.under, detail: sinceText(row.measure), mark: row.incomeLikely,
                                             measure: row.measure, strong: false,
                                             chevron: row.lots.count > 1 ? lotsOpen : nil, slot: 20, indent: 26,
                                             toggle: { openLots.formSymmetricDifference([key]) }) {
@@ -460,6 +462,8 @@ private func figuresLine(moneyIn: Double, gain: Double, simple: Double?, annual:
 /// One row of the table: a group or a holding.
 private struct PerformanceLine: View {
     let name: String
+    /// The holding's name, where the row is headed by its symbol.
+    var under: String?
     let detail: String
     /// Probably pays income that is not counted.
     let mark: Bool
@@ -506,9 +510,7 @@ private struct PerformanceLine: View {
             Text(name)
                 .font(.ui(size: strong ? 15 : 14, weight: strong ? .medium : .regular))
                 .foregroundStyle(Ink.text).lineLimit(1)
-            if !line.isEmpty {
-                Text(line).font(.ui(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
-            }
+            Under(name: under, rest: line)
         }
         return Group {
             if Device.phone {
