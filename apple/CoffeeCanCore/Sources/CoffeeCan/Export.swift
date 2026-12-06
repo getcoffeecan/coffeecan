@@ -16,12 +16,18 @@ private typealias PageFont = UIFont
 private typealias PageColour = UIColor
 
 /// The system's sheet for sending files somewhere: Files, Mail, AirDrop.
-private struct ShareSheet: UIViewControllerRepresentable {
+struct ShareSheet: UIViewControllerRepresentable {
     let files: [URL]
     func makeUIViewController(context: Context) -> UIActivityViewController {
         UIActivityViewController(activityItems: files, applicationActivities: nil)
     }
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
+/// Files on their way to the share sheet.
+struct SharedFiles: Identifiable {
+    let id = UUID()
+    let files: [URL]
 }
 
 private struct Shared: Identifiable {

@@ -645,11 +645,7 @@ struct PortfolioScreen: View {
     /// The import of a file, which has the page while it is open (the Mac only).
     @ViewBuilder
     private func importPage(_ whole: PortfolioView) -> some View {
-        #if os(macOS)
         ImportView(view: whole) { model.importing = false }
-        #else
-        EmptyView()
-        #endif
     }
 
     private var sectionPage: some View {
@@ -770,7 +766,6 @@ struct PortfolioScreen: View {
         if view.holdings.isEmpty {
             VStack(spacing: 14) {
                 Text("Nothing here yet").font(.ui(size: 17, weight: .medium)).foregroundStyle(Ink.text)
-                #if os(macOS)
                 // A file first (Isaac, 2026-12-05: quicker and more exact than typing, so it is what is offered
                 // first), and by hand beside it.
                 Text("Import an account from the file your bank or broker lets you download: every holding at once, with its dates and costs. Or add what you own and owe by hand.")
@@ -778,16 +773,12 @@ struct PortfolioScreen: View {
                     .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 520)
                 // A spreadsheet shared to look at takes neither.
                 if !model.viewOnly {
-                    HStack(spacing: 10) {
+                    let buttons = Group {
                         Button("Import from a file") { model.importing = true }.buttonStyle(PrimaryButtonStyle())
                         Button("Add a holding by hand", action: add).buttonStyle(QuietButtonStyle(tint: Ink.text))
                     }
+                    if Device.phone { VStack(spacing: 10) { buttons } } else { HStack(spacing: 10) { buttons } }
                 }
-                #else
-                Text("Add what you own and what you owe: stocks, funds, crypto, property, cash, loans.")
-                    .font(.body14).foregroundStyle(Ink.muted)
-                Button("Add your first holding", action: add).buttonStyle(PrimaryButtonStyle())
-                #endif
             }
             .frame(maxWidth: .infinity, minHeight: 240)
         } else {
@@ -1028,15 +1019,14 @@ struct TopBar: View {
                 .overlay(Capsule().strokeBorder(Ink.line, lineWidth: 1))
                 .help("This spreadsheet is shared with you to view. Its owner can make you an editor in Google Sheets.")
         } else {
-            #if os(macOS)
             // Beside Add (Isaac, 2026-12-04: it should be where it is seen): a whole account at a time, from a file.
+            // A phone's bar has no room for it: there it is in Settings and on an empty portfolio.
             if !Device.phone, !model.importing {
                 Button("Import") { model.importing = true }
                     .buttonStyle(QuietButtonStyle(tint: Ink.text))
                     .disabled(model.view == nil)
                     .help("Bring an account up to date from a file your bank or broker lets you download")
             }
-            #endif
             Button("Add", action: add)
                 .buttonStyle(PrimaryButtonStyle())
                 .disabled(model.view == nil)
@@ -1465,7 +1455,6 @@ struct SettingsView: View {
             }
             }
             if shows(.data) {
-            #if os(macOS)
             if !model.viewOnly {
                 part("Import") {
                     Text("Bring an account up to date from a file your bank or broker lets you download. You say once which column is what; every change is shown before it is made.")
@@ -1474,7 +1463,6 @@ struct SettingsView: View {
                         .buttonStyle(QuietButtonStyle(tint: Ink.text)).padding(.leading, -10)
                 }
             }
-            #endif
             // A copy out of the app, for anyone who can see it: a viewer's too. On every device.
             if let whole = model.view {
                 part("Export") { ExportSettings(view: whole, profile: model.spreadsheet?.name ?? "Coffee Can") }

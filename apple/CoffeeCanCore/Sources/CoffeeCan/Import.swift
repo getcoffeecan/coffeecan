@@ -1,4 +1,4 @@
-// Bringing an account in line with a file from a bank or a broker (the Mac only).
+// Bringing an account in line with a file from a bank or a broker (the Mac first; iPhone and iPad since 2026-12-06).
 //
 // No bank is known by name. The file is shown as a table, each column is said to be something (the app
 // suggests from the headings, and what was said is kept in the spreadsheet for the next file of the same
@@ -10,6 +10,7 @@
 
 #if os(macOS)
 import AppKit
+#endif
 import CoffeeCanCore
 import SwiftUI
 import UniformTypeIdentifiers
@@ -23,6 +24,12 @@ struct ImportView: View {
     private enum Stage { case file, columns, review, working, done }
 
     @State private var stage = Stage.file
+    /// The Files picker, on a touch device.
+    @State private var fileAsk: FileAsk?
+    #if !os(macOS)
+    /// The copies of a file that is not read right, on their way to the share sheet.
+    @State private var sharing: SharedFiles?
+    #endif
     @State private var account = ""
     @State private var newAccount = ""
     @State private var fileName = ""
@@ -207,6 +214,11 @@ struct ImportView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, Device.phone ? Device.rowEdge : 0)
+        .asksForFiles($fileAsk)
+        #if !os(macOS)
+        .sheet(item: $sharing) { shared in ShareSheet(files: shared.files) }
+        #endif
         .onAppear {
             startFromEditor()
             startForDevelopment()
@@ -238,7 +250,8 @@ struct ImportView: View {
                     .onChange(of: newAccount) { _, typed in if !typed.isEmpty { account = "" } }
             }
             }
-            HStack(alignment: .top, spacing: 14) {
+            // Side by side where there is room; one under the other on a phone.
+            (Device.phone ? AnyLayout(VStackLayout(alignment: .leading, spacing: 18)) : AnyLayout(HStackLayout(alignment: .top, spacing: 14))) {
                 fileBox("Positions", given: positionsName.isEmpty || bankInTransactions ? [] : [positionsName],
                         hint: "What the account holds today. Alone, each holding comes in at its quantity and cost, with no dates.",
                         targeted: $dropping) { give($0, asTransactions: false) }
@@ -259,7 +272,7 @@ struct ImportView: View {
                         .font(.ui(size: 12)).foregroundStyle(Ink.faint)
                 }
             }
-            Text("A statement that has both in one file can go in either box. Files are read on this Mac, and only what you agree to is written to your spreadsheet.")
+            Text("A statement that has both in one file can go in either box. Files are read on this \(Device.name), and only what you agree to is written to your spreadsheet.")
                 .font(.ui(size: 12)).foregroundStyle(Ink.faint).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 620, alignment: .leading)
             // What to download and what it has been read with: on the site, one click away.
             Button("Which file to download") {
@@ -283,14 +296,11 @@ struct ImportView: View {
         VStack(alignment: .leading, spacing: 10) {
             label(title)
             Button {
-                let panel = NSOpenPanel()
-                panel.allowedContentTypes = [.commaSeparatedText, .tabSeparatedText, .plainText]
-                panel.allowsMultipleSelection = true
-                if panel.runModal() == .OK { take(panel.urls) }
+                FileAsk.ask(through: $fileAsk, take: take)
             } label: {
                 VStack(spacing: 6) {
                     if given.isEmpty {
-                        Text("Choose a file, or drop one here").font(.ui(size: 14, weight: .medium)).foregroundStyle(Ink.text)
+                        Text(Device.touch ? "Choose a file" : "Choose a file, or drop one here").font(.ui(size: 14, weight: .medium)).foregroundStyle(Ink.text)
                     } else {
                         ForEach(given, id: \.self) { name in
                             Text(name).font(.ui(size: 13, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
@@ -474,7 +484,7 @@ struct ImportView: View {
             if let table, let mapping {
                 Text(remembered
                      ? "Read the way you set it up last time. Check it, and change what is not right."
-                     : "Each column the app could tell is marked. Click a column to say what it is; leave the others as Not used.")
+                     : "Each column the app could tell is marked. \(Device.touch ? "Tap" : "Click") a column to say what it is; leave the others as Not used.")
                     .font(.body14).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                 tablePicker
                 grid(shown?.table ?? table, shown?.mapping ?? mapping)
@@ -1230,10 +1240,10 @@ struct ImportView: View {
                             ForEach(rows.indices, id: \.self) { at in
                                 HStack(spacing: 6) {
                                     Field(label: "", text: draft(holding.symbol, at, \.date), prompt: "Bought, as " + Dates.show("2021-03-15"))
-                                        .frame(width: 190)
-                                    Field(label: "", text: draft(holding.symbol, at, \.quantity), prompt: "Quantity").frame(width: 120)
+                                        .frame(maxWidth: 190)
+                                    Field(label: "", text: draft(holding.symbol, at, \.quantity), prompt: "Quantity").frame(maxWidth: 120)
                                     Field(label: "", text: draft(holding.symbol, at, \.cost), prompt: "Cost in all", onSubmit: { useDrafts(holding.symbol) })
-                                        .frame(width: 140)
+                                        .frame(maxWidth: 140)
                                 }
                             }
                             HStack(spacing: 4) {
@@ -1297,12 +1307,9 @@ struct ImportView: View {
     private var lotsBox: some View {
         VStack(alignment: .leading, spacing: 10) {
             Button {
-                let panel = NSOpenPanel()
-                panel.allowedContentTypes = [.commaSeparatedText, .tabSeparatedText, .plainText]
-                panel.allowsMultipleSelection = true
-                if panel.runModal() == .OK { attach(panel.urls) }
+                FileAsk.ask(through: $fileAsk) { attach($0) }
             } label: {
-                Text("Or choose lot details files, or drop them here")
+                Text(Device.touch ? "Or choose lot details files" : "Or choose lot details files, or drop them here")
                     .font(.ui(size: 13, weight: .medium)).foregroundStyle(Ink.text)
                     .frame(maxWidth: 620, minHeight: 56)
                     .background(RoundedRectangle(cornerRadius: 10).fill(droppingLots ? Ink.surface : .clear))
@@ -1627,7 +1634,7 @@ struct ImportView: View {
                                 Field(label: "", text: Binding(get: { assetTypes[Self.key(rowOfFile)] ?? "" },
                                                                set: { assetTypes[Self.key(rowOfFile)] = $0 }),
                                       prompt: "As its kind gives, or your own word")
-                                    .frame(width: 260)
+                                    .frame(maxWidth: 260)
                             }
                         } else if let typed = assetTypes[Self.key(rowOfFile)], !typed.trimmingCharacters(in: .whitespaces).isEmpty {
                             Text("Asset type: \(typed)").font(.ui(size: 12)).foregroundStyle(Ink.muted)
@@ -1680,7 +1687,7 @@ struct ImportView: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Field(label: "", text: Binding(get: { symbolText[key] ?? "" }, set: { symbolText[key] = $0 }),
                       prompt: "Its symbol on Google Finance", uppercase: true, onSubmit: { lookUp(row) })
-                    .frame(width: 240)
+                    .frame(maxWidth: 240)
                 Button("Look up") { lookUp(row) }
                     .buttonStyle(QuietButtonStyle(tint: Ink.text))
                     .disabled((symbolText[key] ?? "").trimmingCharacters(in: .whitespaces).isEmpty || asking > 0)
@@ -2210,7 +2217,7 @@ struct ImportView: View {
     private func reportStep(_ files: [Scrubbed]) -> some View {
         VStack(alignment: .leading, spacing: 18) {
             Text("Send us how the file is laid out").font(.ui(size: 17, weight: .medium)).foregroundStyle(Ink.text)
-            Text("These are copies with every name, symbol, account and figure replaced. Headings, dates and the words for what each row did are as they were. Look through them: nothing leaves this Mac unless you send it.")
+            Text("These are copies with every name, symbol, account and figure replaced. Headings, dates and the words for what each row did are as they were. Look through them: nothing leaves this \(Device.name) unless you send it.")
                 .font(.body14).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 620, alignment: .leading)
             ForEach(Array(files.enumerated()), id: \.offset) { _, file in
                 VStack(alignment: .leading, spacing: 6) {
@@ -2240,8 +2247,10 @@ struct ImportView: View {
             HStack(spacing: 8) {
                 Button("Write the email") { mailReport(files) }.buttonStyle(PrimaryButtonStyle())
                     .disabled(files.allSatisfy { $0.url == nil })
+                #if os(macOS)
                 Button("Show the copies in Finder") { revealReport(files) }.buttonStyle(QuietButtonStyle(tint: Ink.text))
                     .disabled(files.allSatisfy { $0.url == nil })
+                #endif
                 Button("Back") { report = nil }.buttonStyle(QuietButtonStyle())
             }
         }
@@ -2250,6 +2259,11 @@ struct ImportView: View {
     /// Opens a message to support in the user's mail program with the copies attached. Sending it is theirs to do.
     private func mailReport(_ files: [Scrubbed]) {
         let attached = files.compactMap(\.url)
+        #if !os(macOS)
+        // The system's sheet, from which Mail takes the copies; the address is said beside it.
+        sharing = SharedFiles(files: attached)
+        reportNote = "Choose Mail, address it to support@getcoffeecan.com and say what went wrong. Send it when you are ready."
+        #else
         guard let service = NSSharingService(named: .composeEmail) else {
             revealReport(files)
             return
@@ -2263,12 +2277,15 @@ struct ImportView: View {
         }
         service.perform(withItems: items)
         reportNote = "A message is open in your mail program with the copies attached. Say what went wrong, and send it when you are ready."
+        #endif
     }
 
+    #if os(macOS)
     private func revealReport(_ files: [Scrubbed]) {
         NSWorkspace.shared.activateFileViewerSelecting(files.compactMap(\.url))
         reportNote = "The copies are in Finder. Attach them to an email to support@getcoffeecan.com and say what went wrong."
     }
+    #endif
 
     /// Opened from a holding's editor with its lot details file already chosen: straight to the columns, the holding
     /// named, its account picked where its lots are all in one.
@@ -2354,4 +2371,3 @@ private final class Dropped: @unchecked Sendable {
         return found
     }
 }
-#endif
