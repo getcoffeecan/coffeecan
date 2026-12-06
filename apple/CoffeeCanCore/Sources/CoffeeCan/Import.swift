@@ -24,6 +24,8 @@ struct ImportView: View {
     private enum Stage { case file, columns, review, working, done }
 
     @State private var stage = Stage.file
+    /// When each of the latest changes went to Google, for `turn`.
+    @State private var paced: [Date] = []
     /// The Files picker, on a touch device.
     @State private var fileAsk: FileAsk?
     #if !os(macOS)
@@ -1337,6 +1339,12 @@ struct ImportView: View {
                         Text(file.name).font(.ui(size: 12, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
                         Text(file.note).font(.ui(size: 12)).foregroundStyle(file.used ? Ink.muted : file.asks.isEmpty ? Ink.alert : Ink.text)
                             .fixedSize(horizontal: false, vertical: true)
+                        // A file given by mistake is taken back out without starting over (Isaac, 2026-12-06).
+                        Button("Remove") {
+                            attached.remove(at: index)
+                            settleChanges()
+                        }
+                        .buttonStyle(QuietButtonStyle()).padding(.vertical, -8)
                     }
                     // Lots that could be ones the transactions already gave, or more bought the same day: asked, not
                     // guessed (Isaac, 2026-12-06).
@@ -1418,7 +1426,7 @@ struct ImportView: View {
                     base = read
                     presets[known] = Self.followedKind(read.positions.first { $0.symbol == known })
                 }
-                try? await Task.sleep(for: .seconds(Self.pace))
+                await turn()
                 guard this == round else { return }
                 settleChanges()
             }
@@ -1436,7 +1444,7 @@ struct ImportView: View {
             for (index, symbol) in toAsk {
                 // No answer (no connection, say) leaves it to be followed, as before: the user can still change it.
                 // One at a time and unhurried: each asking is several requests of Google's sixty a minute.
-                if symbol != toAsk.first?.1 { try? await Task.sleep(for: .seconds(Self.pace)) }
+                if symbol != toAsk.first?.1 { await turn() }
                 guard this == round else { return }
                 var found = try? await model.checkSymbol(symbol)
                 if found == nil {
@@ -1465,7 +1473,7 @@ struct ImportView: View {
             }
             Text(changes.isEmpty
                  ? "The file and the app agree: there is nothing to change in \(accountName)."
-                 : "This is what taking the file would change in \(accountName). Untick what you do not want. What takes something away is never ticked for you.")
+                 : "This is what taking the file would change in \(accountName). Untick what you do not want. Anything that would remove or reduce a holding starts unticked.")
                 .font(.body14).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
             if !waiting.isEmpty {
                 // Said where the list is, and each holding joins the list as Google answers for it.
@@ -1923,11 +1931,10 @@ struct ImportView: View {
                             try await carryOut(steps)
                         }
                         taken += 1
-                        // Unhurried on purpose (Isaac, 2026-12-04: "slow import is fine"): Google allows a user about
-                        // sixty requests a minute and each change is three or four. With the seconds each change itself
-                        // takes, this pause comes to about ten changes a minute, which stays inside.
+                        // Google allows a user about sixty requests a minute and each change is three or four: `turn`
+                        // keeps to twelve changes in any minute, which stays inside.
                         if done + 1 < chosen.count {
-                            try await Task.sleep(for: .seconds(Self.pace))
+                            await turn()
                         }
                     }
                     // The income, against the portfolio as the changes left it.
@@ -1937,7 +1944,7 @@ struct ImportView: View {
                             let found = importIncome(view: now, account: name, extract: extract)
                             recorded.leftOut = Int(found.leftOut)
                             for (done, income) in found.holdings.enumerated() {
-                                try await Task.sleep(for: .seconds(Self.pace))
+                                await turn()
                                 try await patiently("Income, \(done + 1) of \(found.holdings.count): \(income.title)") { _ in
                                     // The whole list of the holding's payments is written: doing it twice changes nothing.
                                     try await model.saveDistributions(holdingId: income.holdingId, payments: income.payments)
@@ -1969,9 +1976,25 @@ struct ImportView: View {
         }
     }
 
-    /// Seconds between one change and the next, and between one symbol asked about and the next.
-    /// Six at first; Isaac found that a bit slow and asked for sixty percent of it.
-    private static let pace = 3.6
+    /// How many changes, or symbols asked about, go to Google in any one minute, and the least seconds between two.
+    /// It was a fixed wait between every two (six seconds at first, then 3.6); Isaac asked whether that was "too
+    /// conservative" (2026-12-06). Google counts by the minute, so a short import need not wait at all: the first
+    /// twelve go a second apart, and only a longer one waits for the minute to move on. The count per minute is
+    /// what it was.
+    private static let perMinute = 12
+    private static let leastGap = 1.0
+
+    /// Waits until the next change may go, and counts it.
+    private func turn() async {
+        let now = Date()
+        paced.removeAll { now.timeIntervalSince($0) >= 60 }
+        var wait = paced.last.map { max(0, Self.leastGap - now.timeIntervalSince($0)) } ?? 0
+        if paced.count >= Self.perMinute {
+            wait = max(wait, 60.5 - now.timeIntervalSince(paced[paced.count - Self.perMinute]))
+        }
+        if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+        paced.append(Date())
+    }
 
     /// Does a piece of the work, and when Google says it has been asked too often in a minute, waits a full minute
     /// (the limit is counted by the minute) and does it again, up to five times. `again` is true on every go after the first.
@@ -2049,7 +2072,7 @@ struct ImportView: View {
         for other in otherActivity where !other.mapping.actions.isEmpty || !other.mapping.aliases.isEmpty || other.mapping.dayFirst != nil {
             var kept = other.mapping
             kept.headings = importHeadings(table: other.table, header: kept.header)
-            try await Task.sleep(for: .seconds(Self.pace))
+            await turn()
             try await model.saveImportSetup(ImportSetup(account: accountName, mapping: kept))
         }
     }

@@ -673,7 +673,7 @@ class ImportState(private val model: AppModel) {
                     base = changed
                     presets = presets + (known to followedKind(changed.positions.firstOrNull { it.symbol == known }))
                 }
-                delay(Pace)
+                turn()
                 if (now != round) return@launch
                 settleChanges()
             }
@@ -687,7 +687,7 @@ class ImportState(private val model: AppModel) {
         scope.launch {
             for ((index, symbol) in toAsk) {
                 // One at a time and unhurried: each asking is several requests of Google's sixty a minute.
-                if (symbol != toAsk.first().second) delay(Pace)
+                if (symbol != toAsk.first().second) turn()
                 if (now != round) return@launch
                 var found = runCatching { model.checkSymbol(symbol) }.getOrNull()
                 if (found == null) {
@@ -835,7 +835,7 @@ class ImportState(private val model: AppModel) {
                         taken += 1
                         // Unhurried on purpose: Google allows a user about sixty requests a minute and each change is
                         // three or four.
-                        if (done + 1 < chosen.size) delay(Pace)
+                        if (done + 1 < chosen.size) turn()
                     }
                     // The income, against the portfolio as the changes left it.
                     if (withIncome && extract.payments.isNotEmpty()) {
@@ -843,7 +843,7 @@ class ImportState(private val model: AppModel) {
                         model.view?.let { now ->
                             val found = importIncome(now, name, extract)
                             found.holdings.forEachIndexed { done, income ->
-                                delay(Pace)
+                                turn()
                                 patiently("Income, ${done + 1} of ${found.holdings.size}: ${income.title}") {
                                     // The whole list of the holding's payments is written: doing it twice changes nothing.
                                     model.saveDistributions(income.holdingId, income.payments)
@@ -868,6 +868,22 @@ class ImportState(private val model: AppModel) {
                 stage = Step.Done
             }
         }
+    }
+
+    /** When each of the latest changes went to Google. */
+    private val paced = mutableListOf<Long>()
+
+    /**
+     * Waits until the next change may go, and counts it. Google counts by the minute, so a short import need not
+     * wait: the first twelve go a second apart, and only a longer one waits for the minute to move on.
+     */
+    private suspend fun turn() {
+        val now = System.currentTimeMillis()
+        paced.removeAll { now - it >= 60_000 }
+        var wait = paced.lastOrNull()?.let { (LeastGap - (now - it)).coerceAtLeast(0) } ?: 0L
+        if (paced.size >= PerMinute) wait = maxOf(wait, 60_500 - (now - paced[paced.size - PerMinute]))
+        if (wait > 0) delay(wait)
+        paced.add(System.currentTimeMillis())
     }
 
     /**
@@ -945,7 +961,7 @@ class ImportState(private val model: AppModel) {
         // alone would not give back: what a word means, a symbol, which way round the dates are.
         for (other in otherActivity) {
             if (other.mapping.actions.isEmpty() && other.mapping.aliases.isEmpty() && other.mapping.dayFirst == null) continue
-            delay(Pace)
+            turn()
             model.saveImportSetup(ImportSetup(accountName, other.mapping.copy(headings = importHeadings(other.table, other.mapping.header))))
         }
     }
@@ -1066,7 +1082,9 @@ class ImportState(private val model: AppModel) {
 
     companion object {
         /** Milliseconds between one change and the next, and between one symbol asked about and the next. */
-        const val Pace = 3_600L
+        /** How many changes, or symbols asked about, go to Google in any one minute, and the least time between two. */
+        const val PerMinute = 12
+        const val LeastGap = 1_000L
         /** The most lines of a file that go into its copy: the layout is what is wanted, not ten years of rows. */
         const val ReportLines = 3000
 

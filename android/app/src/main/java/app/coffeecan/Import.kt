@@ -450,7 +450,7 @@ private fun ReviewStep(s: ImportState, chooseLots: () -> Unit) {
     val same = s.proposals.size - changes.size
     if (s.mapping?.kind == ImportKind.BALANCE) BalanceTarget(s)
     Words(if (changes.isEmpty()) "The file and the app agree: there is nothing to change in ${s.accountName}."
-          else "This is what taking the file would change in ${s.accountName}. Untick what you do not want. What takes something away is never ticked for you.")
+          else "This is what taking the file would change in ${s.accountName}. Untick what you do not want. Anything that would remove or reduce a holding starts unticked.")
     if (s.waiting.isNotEmpty()) {
         // Said where the list is, and each holding joins the list as Google answers for it.
         Lbl("Checking symbols with Google: ${s.waiting.size} to go. Each holding appears here once it is checked.")
@@ -672,7 +672,14 @@ private fun LotsBox(s: ImportState, unplaced: List<String>, chooseLots: () -> Un
              .clickable(onClick = chooseLots).padding(vertical = 18.dp))
     s.attached.forEachIndexed { index, file ->
         Block(6) {
-            Small(file.name, Ink.text, lines = 1)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { Small(file.name, Ink.text, lines = 1) }
+                // A file given by mistake is taken back out without starting over.
+                QuietButton("Remove") {
+                    s.attached = s.attached.filterIndexed { at, _ -> at != index }
+                    s.settleChanges()
+                }
+            }
             if (file.note.isNotEmpty()) Small(file.note, if (file.used) Ink.muted else if (file.asks.isEmpty()) Ink.alert else Ink.text)
             // Lots that could be ones the transactions already gave, or more bought the same day: asked, not guessed.
             for (symbol in file.asks) {

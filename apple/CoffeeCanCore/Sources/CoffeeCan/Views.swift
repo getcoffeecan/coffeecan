@@ -1287,6 +1287,12 @@ struct SettingsView: View {
         case profiles = "Profiles", thisProfile = "This profile", data = "Import and export"
         case display = "Display and privacy", assistant = "AI assistant", account = "Account", help = "Help"
     }
+    /// What a group is called on the page. The open profile's group goes by the profile's own name (Isaac,
+    /// 2026-12-06: "This profile" did not say which).
+    private func title(_ group: Group) -> String {
+        guard group == .thisProfile, let name = model.spreadsheet?.name, !name.isEmpty else { return group.rawValue }
+        return name
+    }
     /// The group shown. On a phone none to begin with: the page is then the list of groups.
     @State private var group: Group? = Device.phone ? nil
         : Group.allCases.first { $0.rawValue.caseInsensitiveCompare(ProcessInfo.processInfo.environment["COFFEECAN_SETTINGS"] ?? "") == .orderedSame } ?? .profiles
@@ -1328,7 +1334,7 @@ struct SettingsView: View {
                         .foregroundStyle(Ink.muted).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    Text(group.rawValue).font(.ui(size: 24, weight: .semibold)).tracking(-0.4).foregroundStyle(Ink.text)
+                    Text(title(group)).font(.ui(size: 24, weight: .semibold)).lineLimit(1).tracking(-0.4).foregroundStyle(Ink.text)
                         .padding(.top, -16)
                     sections
                 } else {
@@ -1338,7 +1344,7 @@ struct SettingsView: View {
                         ForEach(groups, id: \.self) { entry in
                             Button { group = entry } label: {
                                 HStack {
-                                    Text(entry.rawValue).font(.ui(size: 16, weight: .medium)).foregroundStyle(Ink.text)
+                                    Text(title(entry)).font(.ui(size: 16, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
                                     Spacer()
                                     Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.faint)
                                 }
@@ -1356,7 +1362,7 @@ struct SettingsView: View {
                         ForEach(groups, id: \.self) { entry in
                             let selected = group == entry
                             Button { group = entry } label: {
-                                Text(entry.rawValue).font(.ui(size: 14, weight: selected ? .medium : .regular))
+                                Text(title(entry)).font(.ui(size: 14, weight: selected ? .medium : .regular)).lineLimit(1)
                                     .foregroundStyle(selected ? Ink.text : Ink.muted)
                                     .padding(.horizontal, 12).padding(.vertical, 8)
                                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1575,7 +1581,9 @@ struct SettingsView: View {
                 // Deleting a profile for good (Isaac, 2026-12-06): its name typed first, so that it is meant.
                 let name = sheet.name.isEmpty ? "Untitled" : sheet.name
                 part("Danger zone", danger: true) {
-                    Text("Delete \(name): its spreadsheet, with every holding and all its history, goes to the trash of your Google Drive, for everybody it is shared with too. Google keeps it there for 30 days.")
+                    // The name in bold: it is what has to be typed (Isaac, 2026-12-06).
+                    (Text("Delete ") + Text(name).font(.ui(size: 13, weight: .bold)).foregroundColor(Ink.text)
+                        + Text(": its spreadsheet, with every holding and all its history, goes to the trash of your Google Drive, for everybody it is shared with too. Google keeps it there for 30 days."))
                         .font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                     Row {
                         Field(label: "", text: $deleteTyped, prompt: "Type \(name) to delete it").frame(maxWidth: 300)

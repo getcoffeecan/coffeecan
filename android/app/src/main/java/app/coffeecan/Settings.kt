@@ -83,19 +83,21 @@ fun SettingsPage(model: AppModel, view: PortfolioView) {
     val groups = listOfNotNull("Profiles", "This profile".takeIf { !model.sample && !model.viewOnly }, "Import and export",
         "Display and privacy", "Account", "Help")
     androidx.activity.compose.BackHandler(enabled = group != null) { group = null }
+    // The open profile's group goes by the profile's own name: "This profile" did not say which.
+    val titled = { entry: String -> if (entry == "This profile") model.spreadsheet?.name?.takeIf { it.isNotEmpty() } ?: entry else entry }
 
     Screen(model, "Settings") {
         val shown = group
         if (shown == null) {
             Hairline()
             for (entry in groups) {
-                Entry(entry, figure = "›", strong = true) { group = entry }
+                Entry(titled(entry), figure = "›", strong = true) { group = entry }
                 Hairline()
             }
             return@Screen
         }
         Row(Modifier.offset(x = (-10).dp)) { QuietButton("‹ Settings") { group = null } }
-        Text(shown, color = Ink.text, fontSize = 24.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.4).sp,
+        Text(titled(shown), color = Ink.text, maxLines = 1, fontSize = 24.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.4).sp,
              modifier = Modifier.padding(bottom = 22.dp))
         if (shown == "Profiles") {
         if (model.sample) Part("Sample data") {
