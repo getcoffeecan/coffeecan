@@ -163,7 +163,8 @@ struct HoldingPage: View {
         let labels = [holding.assetType, holding.subtype, holding.theme].filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
         return VStack(alignment: .leading, spacing: 10) {
             Eyebrow(labels.isEmpty ? (holding.debt ? "Debt" : "Holding") : labels.joined(separator: "  ·  "))
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
+            HStack(alignment: .center, spacing: 10) {
+                HoldingTile(holding: holding, size: Device.phone ? 30 : 36)
                 Text(holding.name).font(.ui(size: Device.phone ? 24 : 30, weight: .semibold)).tracking(-0.6).foregroundStyle(Ink.text).lineLimit(1)
                 if holding.name != holding.key, !holding.key.isEmpty {
                     Text(holding.key).font(.ui(size: 15, weight: .medium)).foregroundStyle(Ink.faint).lineLimit(1)

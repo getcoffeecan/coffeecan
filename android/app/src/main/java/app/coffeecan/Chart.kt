@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,13 +28,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.LocalDate
@@ -240,4 +244,75 @@ val uniffi.coffeecan.HoldingView.rowUnder: String get() = if (symbolLeads) uniff
 fun uniffi.coffeecan.PortfolioView?.heading(id: String, name: String): Pair<String, String> {
     val holding = this?.holdings?.firstOrNull { it.id == id } ?: return name to ""
     return holding.rowTitle to holding.rowUnder
+}
+
+
+/**
+ * A small tile for a holding, in place of a company's logo (no logos are looked up, since any lookup would say which
+ * symbols somebody holds): one or two letters of its symbol, or a glyph for what has none (a house, a bank, a
+ * document), in a soft tint picked from the holding's key. As HoldingTile in Theme.swift: the same holding gets the
+ * same tile on every device.
+ */
+@Composable
+fun HoldingTile(holding: uniffi.coffeecan.HoldingView, size: Dp) {
+    val letters = if (holding.symbolLeads || holding.priceSource == "ticker") {
+        holding.key.substringAfterLast(':').filter { it.isLetterOrDigit() }.take(2).uppercase().ifEmpty { null }
+    } else null
+    // A plain sum of the characters: the same on every launch and every device.
+    var sum = 0
+    var at = 0
+    while (at < holding.key.length) {
+        val point = holding.key.codePointAt(at)
+        sum = (sum + point * 31) % 9973
+        at += Character.charCount(point)
+    }
+    val hue = Hues[sum % Hues.size]
+    Box(Modifier.size(size).clip(RoundedCornerShape(size * 0.28f)).background(hue.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+        if (letters != null) {
+            Text(letters, color = hue, fontSize = (size.value * 0.38f).sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        } else {
+            val kind = holding.assetType.lowercase()
+            val glyph = when {
+                holding.debt -> "card"
+                "real estate" in kind -> "house"
+                "cash" in kind -> "bank"
+                "bond" in kind -> "paper"
+                "private" in kind -> "case"
+                else -> "grid"
+            }
+            Canvas(Modifier.size(size * 0.5f)) {
+                val w = this.size.width
+                val h = this.size.height
+                val line = Stroke(width = w * 0.09f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                fun path(vararg points: Pair<Float, Float>, closed: Boolean = false) = Path().apply {
+                    points.forEachIndexed { index, (x, y) -> if (index == 0) moveTo(x * w, y * h) else lineTo(x * w, y * h) }
+                    if (closed) close()
+                }
+                when (glyph) {
+                    "house" -> {
+                        drawPath(path(0.05f to 0.5f, 0.5f to 0.08f, 0.95f to 0.5f), hue, style = line)
+                        drawPath(path(0.2f to 0.45f, 0.2f to 0.92f, 0.8f to 0.92f, 0.8f to 0.45f), hue, style = line)
+                    }
+                    "bank" -> {
+                        drawPath(path(0.05f to 0.36f, 0.5f to 0.08f, 0.95f to 0.36f, closed = true), hue, style = line)
+                        for (x in listOf(0.22f, 0.5f, 0.78f)) drawLine(hue, Offset(x * w, 0.5f * h), Offset(x * w, 0.78f * h), line.width, StrokeCap.Round)
+                        drawLine(hue, Offset(0.06f * w, 0.93f * h), Offset(0.94f * w, 0.93f * h), line.width, StrokeCap.Round)
+                    }
+                    "paper" -> {
+                        drawPath(path(0.2f to 0.06f, 0.6f to 0.06f, 0.82f to 0.28f, 0.82f to 0.94f, 0.2f to 0.94f, closed = true), hue, style = line)
+                        for (y in listOf(0.5f, 0.7f)) drawLine(hue, Offset(0.36f * w, y * h), Offset(0.66f * w, y * h), line.width, StrokeCap.Round)
+                    }
+                    "card" -> {
+                        drawRoundRect(hue, Offset(0.04f * w, 0.2f * h), Size(0.92f * w, 0.6f * h), CornerRadius(w * 0.1f), style = line)
+                        drawLine(hue, Offset(0.04f * w, 0.42f * h), Offset(0.96f * w, 0.42f * h), line.width)
+                    }
+                    "case" -> {
+                        drawRoundRect(hue, Offset(0.05f * w, 0.3f * h), Size(0.9f * w, 0.6f * h), CornerRadius(w * 0.1f), style = line)
+                        drawPath(path(0.35f to 0.3f, 0.35f to 0.12f, 0.65f to 0.12f, 0.65f to 0.3f), hue, style = line)
+                    }
+                    else -> for (x in listOf(0.28f, 0.72f)) for (y in listOf(0.28f, 0.72f)) drawCircle(hue, w * 0.13f, Offset(x * w, y * h), style = line)
+                }
+            }
+        }
+    }
 }

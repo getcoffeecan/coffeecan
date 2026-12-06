@@ -2126,9 +2126,7 @@ struct HoldingRow: View {
     var body: some View {
         Button(action: edit) {
             HStack(spacing: 0) {
-                if HoldingTile.style != .off {
-                    HoldingTile(holding: holding, size: 30).padding(.leading, indent).padding(.trailing, 10 - indent)
-                }
+                HoldingTile(holding: holding, size: 30).padding(.leading, indent).padding(.trailing, 10 - indent)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(holding.rowTitle).font(.body14).foregroundStyle(Ink.text).lineLimit(1)
                     Under(name: holding.rowUnder, rest: detail, lines: Device.phone ? 3 : 1)

@@ -905,21 +905,10 @@ private struct NameThenRest: Layout {
 
 /// A small tile for a holding, in place of a company's logo (Isaac, 2026-12-05: no logos are looked up, since any
 /// lookup would say which symbols somebody holds): one or two letters of its symbol, or a glyph for what has none
-/// (a house, a bank, a bar of gold). The same holding always gets the same tile.
-///
-/// NOT DECIDED YET, so off unless a development run asks: COFFEECAN_TILES=colour (a soft tint picked from the
-/// symbol) or grey (letters and glyphs only, which keeps the flat look).
+/// (a house, a bank, a document). In a soft tint picked from the holding's key (Isaac, 2026-12-06, of the two
+/// mocked: "the colors are not too strong and don't steal the view"). The same holding always gets the same tile,
+/// on every device: HoldingTile in Chart.kt picks alike.
 struct HoldingTile: View {
-    enum Style { case off, grey, colour }
-
-    static let style: Style = {
-        switch ProcessInfo.processInfo.environment["COFFEECAN_TILES"] {
-        case "colour", "color": .colour
-        case "grey", "gray": .grey
-        default: .off
-        }
-    }()
-
     let holding: HoldingView
     let size: CGFloat
 
@@ -952,7 +941,6 @@ struct HoldingTile: View {
     }
 
     var body: some View {
-        let coloured = Self.style == .colour
         Group {
             if let letters {
                 Text(letters).font(.ui(size: size * 0.38, weight: .semibold))
@@ -960,8 +948,8 @@ struct HoldingTile: View {
                 Image(systemName: glyph).font(.system(size: size * 0.42, weight: .medium))
             }
         }
-        .foregroundStyle(coloured ? hue : Ink.muted)
+        .foregroundStyle(hue)
         .frame(width: size, height: size)
-        .background(RoundedRectangle(cornerRadius: size * 0.28).fill(coloured ? hue.opacity(0.14) : Ink.surface))
+        .background(RoundedRectangle(cornerRadius: size * 0.28).fill(hue.opacity(0.14)))
     }
 }

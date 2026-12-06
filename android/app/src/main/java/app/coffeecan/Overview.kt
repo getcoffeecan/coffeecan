@@ -271,7 +271,8 @@ private fun Figures(value: Double?, change: Double?, pct: Double?, size: Int) {
 private fun HoldingRow(row: Part, sort: String, open: () -> Unit) {
     val holding = row.holding
     Row(Modifier.fillMaxWidth().clickable(onClick = open).padding(vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+        HoldingTile(holding, 30.dp)
+        Column(Modifier.weight(1f).padding(start = 10.dp, end = 12.dp)) {
             Text(holding.rowTitle, color = Ink.text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (holding.symbolLeads) {
                 Text(holding.rowUnder, color = Ink.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

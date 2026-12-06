@@ -109,7 +109,11 @@ fun HoldingPage(model: AppModel, view: PortfolioView, holding: HoldingView) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 18.dp)) {
             Eyebrow(listOf(holding.assetType, holding.subtype, holding.theme).filter { it.isNotBlank() }.joinToString("  ·  ").ifEmpty { if (holding.debt) "Debt" else "Holding" })
             Spacer(Modifier.height(4.dp))
-            Text(holding.name.ifEmpty { holding.key }, color = Ink.text, fontSize = 24.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.4).sp)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                HoldingTile(holding, 30.dp)
+                Text(holding.name.ifEmpty { holding.key }, color = Ink.text, fontSize = 24.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.4).sp,
+                     maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            }
             if (holding.name.isNotEmpty() && holding.key.isNotEmpty() && holding.key != holding.name) Text(holding.key, color = Ink.muted, fontSize = 14.sp)
             Spacer(Modifier.height(14.dp))
             Row(verticalAlignment = Alignment.Bottom) {
