@@ -759,8 +759,8 @@ private fun SaleSection(s: EditorState, holding: HoldingView, sell: () -> Unit) 
         } else {
             Field("Sale date", s.saleDate, Dates.show("2026-11-20"), Modifier.width(160.dp), Typing.Date) { s.saleDate = it }
             Line {
-                if (s.sellsByUnit) Field(cost("Price per unit"), s.salePrice, "Or the total", Modifier.weight(1f), Typing.Number) { s.salePrice = it }
-                Field(cost("Total proceeds"), s.saleTotal, if (s.sellsByUnit) "Or the price" else "What it fetched", Modifier.weight(1f), Typing.Number) { s.saleTotal = it }
+                if (s.sellsByUnit) Field(cost("Price per unit"), s.salePrice, "This, or the total", Modifier.weight(1f), Typing.Number) { s.salePrice = it }
+                Field(cost("Total proceeds"), s.saleTotal, if (s.sellsByUnit) "This, or the price" else "What it fetched", Modifier.weight(1f), Typing.Number) { s.saleTotal = it }
             }
             if (s.sellsByUnit) {
                 holding.lots.forEachIndexed { index, lot ->

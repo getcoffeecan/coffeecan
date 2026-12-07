@@ -2171,10 +2171,10 @@ struct HoldingEditor: View {
                 HStack(spacing: 10) {
                     Field(label: "Sale date", text: $saleDate, kind: .date, prompt: Dates.show("2026-11-20")).frame(width: Device.phone ? 130 : 154)
                     if sellsByUnit {
-                        Field(label: costCurrency.isEmpty ? "Price per unit" : "Price per unit, \(costCurrency)", text: $salePrice, kind: .number, prompt: "Or the total")
+                        Field(label: costCurrency.isEmpty ? "Price per unit" : "Price per unit, \(costCurrency)", text: $salePrice, kind: .number, prompt: "This, or the total")
                     }
                     Field(label: costCurrency.isEmpty ? "Total proceeds" : "Total proceeds, \(costCurrency)", text: $saleTotal, kind: .number,
-                          prompt: sellsByUnit ? "Or the price" : "What it fetched")
+                          prompt: sellsByUnit ? "This, or the price" : "What it fetched")
                 }
                 if sellsByUnit {
                     ForEach(holding.lots, id: \.id) { lot in
