@@ -30,6 +30,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -351,6 +353,11 @@ fun ClosedPage(model: AppModel, view: PortfolioView) {
         if (unmeasured > 0) {
             Note("$unmeasured sold lot${if (unmeasured == 1) " has" else "s have"} no cost or no purchase date, so ${if (unmeasured == 1) "it is" else "they are"} listed but not in the returns.${if (canEdit) " Tap ${if (unmeasured == 1) "it" else "one"} to fill it in." else ""}")
         }
+        val sales = remember(result) { result.groups.flatMap { it.rows }.filter { it.measure.measured > 0u && it.measure.simplePct != null } }
+        if (sales.size > 1) {
+            Spacer(Modifier.height(22.dp))
+            SoldBubbles(sales)
+        }
         Spacer(Modifier.height(18.dp))
         // The grouping and the search share a line, as on the Overview and Performance.
         FindOrGroup(search, { search = it }, "A name, an account, a year") {
@@ -419,6 +426,72 @@ fun ClosedPage(model: AppModel, view: PortfolioView) {
                 }
             }
             Hairline()
+        }
+    }
+}
+
+/** Each sale as a bubble: across, the day it was sold; up, its return; as large as the gain or loss was. A tap on one says what it was. */
+@Composable
+private fun SoldBubbles(sales: List<ClosedRow>) {
+    var picked by remember(sales) { mutableStateOf<ClosedRow?>(null) }
+    val up = tone(1.0)
+    val down = tone(-1.0)
+    val line = Ink.line
+    val muted = Ink.muted
+    fun day(row: ClosedRow) = runCatching { java.time.LocalDate.parse(row.lot.saleDate.take(10)).toEpochDay().toDouble() }.getOrDefault(0.0)
+    fun pct(row: ClosedRow) = row.measure.simplePct ?: 0.0
+    val most = sales.maxOf { abs(it.measure.gain) }
+    val low = minOf(sales.minOf { pct(it) }, 0.0)
+    val high = maxOf(sales.maxOf { pct(it) }, 0.0)
+    val room = maxOf(high - low, 1.0) * 0.16
+    val first = sales.minOf { day(it) }
+    val last = sales.maxOf { day(it) }
+    val edge = maxOf((last - first) * 0.06, 3.0)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Eyebrow("Each sale, by its return")
+        picked?.let { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("${row.lot.name.ifEmpty { row.lot.holding }}, sold ${Dates.show(row.lot.saleDate)}", color = Ink.text, fontSize = 13.sp,
+                     fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
+                Text("${Format.signedMoney(row.measure.gain)} (${Format.percent(pct(row))})", color = tone(row.measure.gain), fontSize = 13.sp,
+                     fontWeight = FontWeight.Medium, maxLines = 1)
+            }
+        }
+        Row(Modifier.fillMaxWidth().height(200.dp)) {
+            // The scale stands in a margin of its own.
+            Column(Modifier.width(34.dp).height(200.dp), verticalArrangement = Arrangement.SpaceBetween) {
+                Text("${high.toInt()}%", color = Ink.faint, fontSize = 10.sp)
+                Text("${low.toInt()}%", color = Ink.faint, fontSize = 10.sp)
+            }
+            androidx.compose.foundation.Canvas(Modifier.weight(1f).height(200.dp).pointerInput(sales) {
+                detectTapGestures { place ->
+                    fun x(row: ClosedRow) = ((day(row) - first + edge) / (last - first + 2 * edge) * size.width).toFloat()
+                    fun y(row: ClosedRow) = ((high + room - pct(row)) / (high - low + 2 * room) * size.height).toFloat()
+                    fun wide(row: ClosedRow) = (if (most > 0) 5 + 19 * Math.sqrt(abs(row.measure.gain) / most) else 5.0).dp.toPx()
+                    // The smallest bubble the tap is in; a tap on none lets go.
+                    val hit = sales.filter { Math.hypot((place.x - x(it)).toDouble(), (place.y - y(it)).toDouble()) <= maxOf(wide(it), 14.dp.toPx()) }
+                        .minByOrNull { abs(it.measure.gain) }
+                    picked = if (hit == picked) null else hit
+                }
+            }) {
+                fun x(row: ClosedRow) = ((day(row) - first + edge) / (last - first + 2 * edge) * size.width).toFloat()
+                fun y(of: Double) = ((high + room - of) / (high - low + 2 * room) * size.height).toFloat()
+                drawLine(line, androidx.compose.ui.geometry.Offset(0f, y(high)), androidx.compose.ui.geometry.Offset(size.width, y(high)), strokeWidth = 1.dp.toPx())
+                drawLine(line, androidx.compose.ui.geometry.Offset(0f, y(low)), androidx.compose.ui.geometry.Offset(size.width, y(low)), strokeWidth = 1.dp.toPx())
+                drawLine(muted, androidx.compose.ui.geometry.Offset(0f, y(0.0)), androidx.compose.ui.geometry.Offset(size.width, y(0.0)), strokeWidth = 1.dp.toPx())
+                // The largest first, so that a small one over a large one can still be seen.
+                for (row in sales.sortedByDescending { abs(it.measure.gain) }) {
+                    val color = if (row.measure.gain < 0) down else up
+                    val radius = (if (most > 0) 5 + 19 * Math.sqrt(abs(row.measure.gain) / most) else 5.0).dp.toPx()
+                    val centre = androidx.compose.ui.geometry.Offset(x(row), y(pct(row)))
+                    drawCircle(color.copy(alpha = if (row == picked) 0.3f else 0.12f), radius, centre)
+                    drawCircle(color, radius, centre, style = androidx.compose.ui.graphics.drawscope.Stroke((if (row == picked) 2 else 1).dp.toPx()))
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(start = 34.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(Dates.show(sales.minBy { day(it) }.lot.saleDate), color = Ink.faint, fontSize = 10.sp)
+            Text(Dates.show(sales.maxBy { day(it) }.lot.saleDate), color = Ink.faint, fontSize = 10.sp)
         }
     }
 }

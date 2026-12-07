@@ -2,6 +2,7 @@
 // held and the return that makes, to search and to look back on. The rows
 // live in the spreadsheet's Closed tab; the sums are done in the core.
 
+import Charts
 import CoffeeCanCore
 import SwiftUI
 
@@ -156,6 +157,10 @@ struct ClosedView: View {
             } else {
                 headline(result.total).padding(.top, 18).id(model.hideBalances)
                 notes(result).padding(.top, 18)
+                let sales = result.groups.flatMap(\.rows).compactMap(SoldBubbles.Sale.init)
+                if sales.count > 1 {
+                    SoldBubbles(sales: sales).padding(.top, 28).id(model.hideBalances)
+                }
                 controls.padding(.top, 30)
                 if canEdit { addPast.padding(.top, 12) }
                 if result.total.lots == 0 {
@@ -343,6 +348,101 @@ struct ClosedView: View {
         if months < 24 { return "\(months) months" }
         let years = Double(days) / 365.25
         return "\(years.formatted(.number.precision(.fractionLength(1)))) years"
+    }
+}
+
+/// Each sale as a bubble: across, the day it was sold; up, its return; as
+/// large as the gain or loss was. A click on one says what it was.
+private struct SoldBubbles: View {
+    struct Sale: Identifiable {
+        let id: Int
+        let row: ClosedRow
+        let day: Date
+        let pct: Double
+        let gain: Double
+
+        /// Only what has a return: a cost and a day of purchase.
+        init?(_ row: ClosedRow) {
+            guard row.measure.measured > 0, let pct = row.measure.simplePct, let day = Dates.parse(row.lot.saleDate) else { return nil }
+            self.row = row
+            self.day = day
+            self.pct = pct
+            gain = row.measure.gain
+            id = Int(row.lot.row) &* 31 &+ row.lot.saleDate.hashValue &+ row.lot.holding.hashValue
+        }
+    }
+
+    let sales: [Sale]
+    @State private var picked: Int?
+
+    /// Across the bubble, in points: its area follows the size of the gain or loss.
+    private func width(_ sale: Sale) -> CGFloat {
+        let most = sales.map { abs($0.gain) }.max() ?? 0
+        return most > 0 ? 9 + (Device.phone ? 34 : 50) * CGFloat((abs(sale.gain) / most).squareRoot()) : 9
+    }
+
+    var body: some View {
+        let low = min(0, sales.map(\.pct).min() ?? 0), high = max(0, sales.map(\.pct).max() ?? 0)
+        let room = max(high - low, 1) * 0.16
+        let first = sales.map(\.day).min() ?? Date(), last = sales.map(\.day).max() ?? Date()
+        // Room at each end, so that a bubble on the first or last day is whole.
+        let edge = max(last.timeIntervalSince(first) * 0.05, 86_400 * 3)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Eyebrow("Each sale, by its return")
+                if let sale = sales.first(where: { $0.id == picked }) {
+                    let lot = sale.row.lot
+                    Text("\(lot.name.isEmpty ? lot.holding : lot.name)").font(.ui(size: 13, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
+                    Text("sold \(Dates.show(lot.saleDate))  ·  \(Format.quantity(lot.quantity))").font(.ui(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
+                    Text("\(Format.signedMoney(sale.gain)) (\(Format.percent(sale.pct)))").font(.ui(size: 13, weight: .medium)).monospacedDigit()
+                        .foregroundStyle(sale.gain < 0 ? Ink.down : Ink.up).lineLimit(1)
+                }
+                Spacer()
+            }
+            Chart {
+                RuleMark(y: .value("Nothing", 0)).lineStyle(StrokeStyle(lineWidth: 1)).foregroundStyle(Ink.muted.opacity(0.6))
+                // The largest first, so that a small one over a large one can still be seen and clicked.
+                ForEach(sales.sorted { abs($0.gain) > abs($1.gain) }) { sale in
+                    let ink = sale.gain < 0 ? Ink.down : Ink.up
+                    PointMark(x: .value("Sold", sale.day), y: .value("Return", sale.pct))
+                        .symbol {
+                            Circle().fill(ink.opacity(picked == sale.id ? 0.3 : 0.12))
+                                .overlay(Circle().strokeBorder(ink, lineWidth: picked == sale.id ? 2 : 1.2))
+                                .frame(width: width(sale), height: width(sale))
+                        }
+                }
+            }
+            .chartXScale(domain: first.addingTimeInterval(-edge)...last.addingTimeInterval(edge))
+            .chartYScale(domain: (low - room)...(high + room))
+            .dateAxis(from: first, to: last)
+            .chartYAxis {
+                AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
+                    AxisGridLine(stroke: StrokeStyle(lineWidth: 1)).foregroundStyle(Ink.line)
+                    AxisValueLabel {
+                        if let pct = value.as(Double.self) {
+                            Text("\(Int(pct.rounded()))%").font(.ui(size: 10)).monospacedDigit().foregroundStyle(Ink.faint)
+                        }
+                    }
+                }
+            }
+            .chartLegend(.hidden)
+            .chartOverlay { proxy in
+                GeometryReader { geometry in
+                    Rectangle().fill(.clear).contentShape(Rectangle())
+                        .onTapGesture { place in
+                            let origin = proxy.plotFrame.map { geometry[$0].origin } ?? .zero
+                            // The smallest bubble the click is in; a click on none lets go.
+                            let hit = sales.filter { sale in
+                                guard let x = proxy.position(forX: sale.day), let y = proxy.position(forY: sale.pct) else { return false }
+                                return hypot(place.x - origin.x - x, place.y - origin.y - y) <= max(width(sale) / 2, 9) + 3
+                            }
+                            .min { abs($0.gain) < abs($1.gain) }
+                            picked = hit?.id == picked ? nil : hit?.id
+                        }
+                }
+            }
+            .frame(height: Device.phone ? 200 : 240)
+        }
     }
 }
 
