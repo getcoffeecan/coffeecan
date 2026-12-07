@@ -17,7 +17,7 @@ android {
         minSdk = 26
         // Google Play takes nothing lower for a new app since 31 August 2026.
         targetSdk = 36
-        versionCode = 9
+        versionCode = 10
         versionName = "1.0"
 
         // Only the kinds of device scripts/build-android.sh builds the core for.
@@ -53,7 +53,11 @@ android {
             buildConfigField("boolean", "STORE", "false")
         }
         release {
-            isMinifyEnabled = false
+            // Shrunk and renamed by R8, which Google Play asks for. What must keep its names (the core's
+            // bindings, which JNA finds by name) is listed in proguard-rules.pro.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             buildConfigField("boolean", "STORE", if (upload.containsKey("storeFile")) "true" else "false")
             signingConfig = signingConfigs.findByName("upload")
         }
