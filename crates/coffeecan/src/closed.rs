@@ -384,6 +384,8 @@ fn measure(lots: &[&ClosedLot]) -> ClosedMeasure {
         ..Default::default()
     };
     let mut all: Vec<Flow> = Vec::new();
+    // Whether anything among them was held a year or more.
+    let mut a_year = false;
     for lot in lots {
         let rate = lot.to_view.unwrap_or(0.0);
         result.proceeds += lot.proceeds * rate;
@@ -393,10 +395,18 @@ fn measure(lots: &[&ClosedLot]) -> ClosedMeasure {
             result.cost += lot.cost.unwrap_or(0.0) * rate;
             result.gain += (lot.proceeds + lot.income - lot.cost.unwrap_or(0.0)) * rate;
             all.extend(own);
+            a_year |= lot
+                .purchase_date
+                .as_deref()
+                .and_then(dates::parse_iso)
+                .zip(dates::parse_iso(&lot.sale_date))
+                .is_some_and(|(bought, sold)| sold - bought >= 365);
         }
     }
     result.simple_pct = (result.cost > 0.0).then(|| result.gain / result.cost * 100.0);
-    result.annual_pct = xirr(&all).map(|r| r * 100.0);
+    // A return over a few months, stretched to a year, says more than was
+    // earned: it is given only where something was held a year or more.
+    result.annual_pct = a_year.then(|| xirr(&all).map(|r| r * 100.0)).flatten();
     result
 }
 
@@ -594,6 +604,32 @@ mod tests {
         );
         assert_eq!((found.total.lots, found.all), (1, 3));
         assert!(close(found.total.gain, -100.0));
+    }
+
+    #[test]
+    fn held_under_a_year_has_no_yearly_return() {
+        let short = sold(
+            "AAA",
+            "Stocks",
+            Some("2025-01-01"),
+            Some(1000.0),
+            "2025-07-01",
+            1100.0,
+        );
+        let long = sold(
+            "BBB",
+            "Stocks",
+            Some("2024-01-01"),
+            Some(1000.0),
+            "2025-01-01",
+            1100.0,
+        );
+        let alone = measure(&[&short]);
+        assert!(close(alone.simple_pct.unwrap(), 10.0));
+        assert!(alone.annual_pct.is_none());
+        assert!(measure(&[&long]).annual_pct.is_some());
+        // Together they have one, since one of them was held a year.
+        assert!(measure(&[&short, &long]).annual_pct.is_some());
     }
 
     #[test]
