@@ -364,21 +364,25 @@ private struct SoldBubbles: View {
         let lots: Int
         /// With what it paid while held, as everywhere on the page.
         let gain: Double
-        let pct: Double
+        /// The return in all.
+        let total: Double
+        /// The return a year, where something of it was held a year or more.
+        let yearly: Double?
 
         /// Rows that each have a return: a cost and a day of purchase.
         init?(_ rows: [ClosedRow], id: String) {
             guard let lot = rows.first?.lot, let day = Dates.parse(lot.saleDate) else { return nil }
-            let cost = rows.reduce(0) { $0 + $1.measure.cost }
-            guard cost > 0 else { return nil }
+            let measure = rows.count == 1 ? rows[0].measure : closedMeasure(lots: rows.map(\.lot))
+            guard let total = measure.simplePct else { return nil }
             self.id = id
             name = lot.name.isEmpty ? lot.holding : lot.name
             sold = lot.saleDate
             self.day = day
             quantity = rows.reduce(0) { $0 + $1.lot.quantity }
             lots = rows.count
-            gain = rows.reduce(0) { $0 + $1.measure.gain }
-            pct = gain / cost * 100
+            gain = measure.gain
+            self.total = total
+            yearly = measure.annualPct
         }
     }
 
@@ -387,6 +391,13 @@ private struct SoldBubbles: View {
     @State private var picked: String?
     /// A bubble for each position sold on a day, or for each lot.
     @State private var byLot = ProcessInfo.processInfo.environment["COFFEECAN_SOLDBUBBLES"] == "lot"
+    /// Up by the return a year, not the return in all: a long hold is then no higher for being long.
+    @State private var aYear = ProcessInfo.processInfo.environment["COFFEECAN_SOLDRETURN"] == "year"
+
+    /// Where a bubble stands. Held under a year it has no yearly return, and stands at its return in all.
+    private func pct(_ sale: Sale) -> Double { aYear ? sale.yearly ?? sale.total : sale.total }
+    /// Standing at its return in all among yearly ones: drawn with a dashed outline.
+    private func short(_ sale: Sale) -> Bool { aYear && sale.yearly == nil }
 
     private var sales: [Sale] {
         if byLot {
@@ -404,34 +415,38 @@ private struct SoldBubbles: View {
 
     var body: some View {
         let sales = sales
-        let low = min(0, sales.map(\.pct).min() ?? 0), high = max(0, sales.map(\.pct).max() ?? 0)
+        let low = min(0, sales.map(pct).min() ?? 0), high = max(0, sales.map(pct).max() ?? 0)
         let room = max(high - low, 1) * 0.16
         let first = sales.map(\.day).min() ?? Date(), last = sales.map(\.day).max() ?? Date()
         // Room at each end, so that a bubble on the first or last day is whole.
         let edge = max(last.timeIntervalSince(first) * 0.05, 86_400 * 3)
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Eyebrow("Each sale, by its return with income")
+                Eyebrow(aYear ? "Each sale, by its return a year with income" : "Each sale, by its return with income")
                 if let sale = sales.first(where: { $0.id == picked }) {
                     Text(sale.name).font(.ui(size: 13, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
                     Text("sold \(Dates.show(sale.sold))  ·  \(Format.quantity(sale.quantity))\(sale.lots > 1 ? "  ·  \(sale.lots) lots" : "")")
                         .font(.ui(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
-                    Text("\(Format.signedMoney(sale.gain)) (\(Format.percent(sale.pct)))").font(.ui(size: 13, weight: .medium)).monospacedDigit()
+                    Text("\(Format.signedMoney(sale.gain)) (\(Format.percent(sale.total))\(aYear ? sale.yearly.map { ", \(Format.percent($0)) a year" } ?? ", held under a year" : ""))")
+                        .font(.ui(size: 13, weight: .medium)).monospacedDigit()
                         .foregroundStyle(sale.gain < 0 ? Ink.down : Ink.up).lineLimit(1)
                 }
                 Spacer()
                 Chip(title: "By position", selected: !byLot) { byLot = false; picked = nil }
                 Chip(title: "By lot", selected: byLot) { byLot = true; picked = nil }
+                Chip(title: "Total return", selected: !aYear) { aYear = false }.padding(.leading, 10)
+                Chip(title: "A year", selected: aYear) { aYear = true }
             }
             Chart {
                 RuleMark(y: .value("Nothing", 0)).lineStyle(StrokeStyle(lineWidth: 1)).foregroundStyle(Ink.muted.opacity(0.6))
                 // The largest first, so that a small one over a large one can still be seen and clicked.
                 ForEach(sales.sorted { abs($0.gain) > abs($1.gain) }) { sale in
                     let ink = sale.gain < 0 ? Ink.down : Ink.up
-                    PointMark(x: .value("Sold", sale.day), y: .value("Return", sale.pct))
+                    PointMark(x: .value("Sold", sale.day), y: .value("Return", pct(sale)))
                         .symbol {
                             Circle().fill(ink.opacity(picked == sale.id ? 0.3 : 0.12))
-                                .overlay(Circle().strokeBorder(ink, lineWidth: picked == sale.id ? 2 : 1.2))
+                                .overlay(Circle().strokeBorder(ink, style: StrokeStyle(lineWidth: picked == sale.id ? 2 : 1.2,
+                                                                                         dash: short(sale) ? [4, 3] : [])))
                                 .frame(width: width(sale, among: sales), height: width(sale, among: sales))
                         }
                 }
@@ -457,7 +472,7 @@ private struct SoldBubbles: View {
                             let origin = proxy.plotFrame.map { geometry[$0].origin } ?? .zero
                             // The smallest bubble the click is in; a click on none lets go.
                             let hit = sales.filter { sale in
-                                guard let x = proxy.position(forX: sale.day), let y = proxy.position(forY: sale.pct) else { return false }
+                                guard let x = proxy.position(forX: sale.day), let y = proxy.position(forY: pct(sale)) else { return false }
                                 return hypot(place.x - origin.x - x, place.y - origin.y - y) <= max(width(sale, among: sales) / 2, 9) + 3
                             }
                             .min { abs($0.gain) < abs($1.gain) }

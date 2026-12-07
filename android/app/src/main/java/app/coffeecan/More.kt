@@ -431,7 +431,10 @@ fun ClosedPage(model: AppModel, view: PortfolioView) {
 }
 
 /** A bubble: one sold lot, or all the lots of one thing sold on one day. Its gain is with what it paid while held. */
-private data class SoldBubble(val name: String, val sold: String, val lots: Int, val gain: Double, val pct: Double) {
+private data class SoldBubble(val name: String, val sold: String, val lots: Int, val gain: Double, val total: Double, val yearly: Double?, val aYear: Boolean) {
+    /** Where it stands. Held under a year it has no yearly return, and stands at its return in all, with a dashed outline. */
+    val pct get() = if (aYear) yearly ?: total else total
+    val short get() = aYear && yearly == null
     val day = runCatching { java.time.LocalDate.parse(sold.take(10)).toEpochDay().toDouble() }.getOrDefault(0.0)
 }
 
@@ -440,11 +443,12 @@ private data class SoldBubble(val name: String, val sold: String, val lots: Int,
 private fun SoldBubbles(rows: List<ClosedRow>) {
     // A bubble for each position sold on a day, or for each lot.
     var byLot by remember { mutableStateOf(false) }
-    val sales = remember(rows, byLot) {
+    // Up by the return a year, not the return in all: a long hold is then no higher for being long.
+    var aYear by remember { mutableStateOf(false) }
+    val sales = remember(rows, byLot, aYear) {
         (if (byLot) rows.map { listOf(it) } else rows.groupBy { it.lot.holding.lowercase() to it.lot.saleDate }.values).mapNotNull { own ->
-            val cost = own.sumOf { it.measure.cost }
-            val gain = own.sumOf { it.measure.gain }
-            if (cost > 0) SoldBubble(own[0].lot.name.ifEmpty { own[0].lot.holding }, own[0].lot.saleDate, own.size, gain, gain / cost * 100) else null
+            val measure = if (own.size == 1) own[0].measure else uniffi.coffeecan.closedMeasure(own.map { it.lot })
+            measure.simplePct?.let { SoldBubble(own[0].lot.name.ifEmpty { own[0].lot.holding }, own[0].lot.saleDate, own.size, measure.gain, it, measure.annualPct, aYear) }
         }
     }
     if (sales.isEmpty()) return
@@ -461,16 +465,20 @@ private fun SoldBubbles(rows: List<ClosedRow>) {
     val last = sales.maxOf { it.day }
     val edge = maxOf((last - first) * 0.06, 3.0)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Eyebrow("Each sale, by its return with income")
+        Eyebrow(if (aYear) "Each sale, by its return a year with income" else "Each sale, by its return with income")
         Chips {
             Chip("By position", !byLot) { byLot = false }
             Chip("By lot", byLot) { byLot = true }
+            Spacer(Modifier.width(8.dp))
+            Chip("Total return", !aYear) { aYear = false }
+            Chip("A year", aYear) { aYear = true }
         }
         picked?.let { sale ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("${sale.name}, sold ${Dates.show(sale.sold)}" + if (sale.lots > 1) ", ${sale.lots} lots" else "", color = Ink.text, fontSize = 13.sp,
                      fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
-                Text("${Format.signedMoney(sale.gain)} (${Format.percent(sale.pct)})", color = tone(sale.gain), fontSize = 13.sp,
+                Text("${Format.signedMoney(sale.gain)} (${Format.percent(sale.total)}" + (if (!aYear) "" else sale.yearly?.let { ", ${Format.percent(it)} a year" } ?: ", held under a year") + ")",
+                     color = tone(sale.gain), fontSize = 13.sp,
                      fontWeight = FontWeight.Medium, maxLines = 1)
             }
         }
@@ -502,7 +510,8 @@ private fun SoldBubbles(rows: List<ClosedRow>) {
                     val radius = (if (most > 0) 5 + 19 * Math.sqrt(abs(sale.gain) / most) else 5.0).dp.toPx()
                     val centre = androidx.compose.ui.geometry.Offset(x(sale), y(sale.pct))
                     drawCircle(color.copy(alpha = if (sale == picked) 0.3f else 0.12f), radius, centre)
-                    drawCircle(color, radius, centre, style = androidx.compose.ui.graphics.drawscope.Stroke((if (sale == picked) 2 else 1).dp.toPx()))
+                    drawCircle(color, radius, centre, style = androidx.compose.ui.graphics.drawscope.Stroke((if (sale == picked) 2 else 1).dp.toPx(),
+                        pathEffect = if (sale.short) androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx())) else null))
                 }
             }
         }

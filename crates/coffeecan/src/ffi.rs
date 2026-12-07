@@ -809,6 +809,13 @@ pub fn closed_report(
     crate::closed::report(&view, by, &search, owner.as_deref(), &only)
 }
 
+/// The sums and returns of some sold lots taken together (lots as a report
+/// gives them, with their rate to the view's currency). Pure.
+#[uniffi::export]
+pub fn closed_measure(lots: Vec<crate::closed::ClosedLot>) -> crate::closed::ClosedMeasure {
+    crate::closed::measure_of(&lots)
+}
+
 /// Changes that bring a plan back inside its bands, one amount for each of
 /// its rows: see [`crate::allocation::propose`]. Pure.
 #[uniffi::export]

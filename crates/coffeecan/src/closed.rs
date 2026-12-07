@@ -378,6 +378,12 @@ fn flows(lot: &ClosedLot) -> Option<Vec<Flow>> {
     Some(flows)
 }
 
+/// The sums and returns of some sold lots taken together, as a row of the
+/// report has them: for the lots of one thing sold on one day, say.
+pub fn measure_of(lots: &[ClosedLot]) -> ClosedMeasure {
+    measure(&lots.iter().collect::<Vec<_>>())
+}
+
 fn measure(lots: &[&ClosedLot]) -> ClosedMeasure {
     let mut result = ClosedMeasure {
         lots: lots.len() as u32,
