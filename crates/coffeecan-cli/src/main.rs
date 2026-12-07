@@ -703,6 +703,11 @@ fn run(args: &[String]) -> Result<(), String> {
                 return Ok(());
             }
             let mut now = coffeecan::closed::ClosedEdit {
+                asset_type: was.asset_type.clone(),
+                subtype: was.subtype.clone(),
+                theme: was.theme.clone(),
+                account: was.account.clone(),
+                owner: was.owner.clone(),
                 quantity: was.quantity,
                 purchase_date: was.purchase_date.clone(),
                 cost: was.cost,
@@ -718,6 +723,11 @@ fn run(args: &[String]) -> Result<(), String> {
                     Some(("bought", v)) => now.purchase_date = Some(v.to_string()),
                     Some(("income", v)) => now.income = v.parse().map_err(|_| "income?")?,
                     Some(("note", v)) => now.note = v.to_string(),
+                    Some(("type", v)) => now.asset_type = v.to_string(),
+                    Some(("subtype", v)) => now.subtype = v.to_string(),
+                    Some(("theme", v)) => now.theme = v.to_string(),
+                    Some(("account", v)) => now.account = v.to_string(),
+                    Some(("owner", v)) => now.owner = v.to_string(),
                     _ => return Err(format!("not understood: {arg}")),
                 }
             }

@@ -64,6 +64,13 @@ pub struct ClosedLot {
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct ClosedEdit {
+    /// How it is sorted and whose it was. Its tax treatment follows the
+    /// account when that changes.
+    pub asset_type: String,
+    pub subtype: String,
+    pub theme: String,
+    pub account: String,
+    pub owner: String,
     pub quantity: f64,
     /// `YYYY-MM-DD`, or none when it is not known.
     pub purchase_date: Option<String>,

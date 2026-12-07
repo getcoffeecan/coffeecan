@@ -1477,6 +1477,29 @@ pub fn update_closed(
     let closed = the_tab(sheet, tab::CLOSED)?;
     let mut writer = RowWriter::new(closed, row);
     let note = now.note.trim();
+    fn label(value: &str) -> Cell<'_> {
+        if value.trim().is_empty() {
+            Cell::Blank
+        } else {
+            Cell::Text(value.trim())
+        }
+    }
+    writer.set("type", label(&now.asset_type));
+    writer.set("subtype", label(&now.subtype));
+    writer.set("theme", label(&now.theme));
+    writer.set("account", label(&now.account));
+    writer.set("owner", label(&now.owner));
+    // Moved to another account, it is taxed as that account is.
+    let account = now.account.trim();
+    if account != was.account.trim() {
+        let tax = book
+            .accounts
+            .iter()
+            .find(|held| held.name == account)
+            .map(|held| held.tax_treatment.as_str())
+            .unwrap_or("");
+        writer.set("tax_treatment", label(tax));
+    }
     writer.set("quantity", Cell::Number(now.quantity));
     writer.set(
         "purchase_date",

@@ -283,13 +283,13 @@ private struct SoldEditor: View {
     @State private var cost: String
     @State private var income: String
     @State private var note: String
-    // What it was, asked only of a sale that is being added.
+    // Its name is asked only of a sale that is being added.
     @State private var named = ""
-    @State private var assetType = ""
-    @State private var subtype = ""
-    @State private var theme = ""
-    @State private var account = ""
-    @State private var owner = ""
+    @State private var assetType: String
+    @State private var subtype: String
+    @State private var theme: String
+    @State private var account: String
+    @State private var owner: String
     @State private var currency: String
     @State private var saving = false
     @State private var confirmingDelete = ProcessInfo.processInfo.environment["COFFEECAN_CONFIRM_DELETE"] == "1"
@@ -308,6 +308,11 @@ private struct SoldEditor: View {
         _income = State(initialValue: lot.map { abs($0.income) < 0.005 ? "" : plain($0.income) } ?? "")
         _note = State(initialValue: lot?.note ?? "")
         _currency = State(initialValue: lot?.currency ?? view.viewCurrency)
+        _assetType = State(initialValue: lot?.assetType ?? "")
+        _subtype = State(initialValue: lot?.subtype ?? "")
+        _theme = State(initialValue: lot?.theme ?? "")
+        _account = State(initialValue: lot?.account ?? "")
+        _owner = State(initialValue: lot?.owner ?? "")
     }
 
     private var name: String { lot.map { $0.name.isEmpty ? $0.holding : $0.name } ?? named }
@@ -320,11 +325,26 @@ private struct SoldEditor: View {
         return out
     }
 
-    /// What is asked of a sale being added: what it was, and whose.
+    /// Accounts to pick with a click: the portfolio's, and the one it was in if that is gone since.
+    private var accounts: [String] {
+        var out = view.accounts.map(\.name)
+        if let was = lot?.account, !was.isEmpty, !out.contains(was) { out.append(was) }
+        return out
+    }
+
+    private var owners: [String] {
+        var out = view.owners
+        if let was = lot?.owner, !was.isEmpty, !out.contains(was) { out.append(was) }
+        return out
+    }
+
+    /// How it is sorted and whose it was; for a sale being added, its name first.
     @ViewBuilder private var what: some View {
-        HStack(alignment: .bottom, spacing: 10) {
-            Field(label: "What it was", text: $named, prompt: "A flat, a stock, a fund", autofocus: true)
-            Field(label: "Currency", text: $currency, prompt: view.viewCurrency).frame(width: 96)
+        if lot == nil {
+            HStack(alignment: .bottom, spacing: 10) {
+                Field(label: "What it was", text: $named, prompt: "A flat, a stock, a fund", autofocus: true)
+                Field(label: "Currency", text: $currency, prompt: view.viewCurrency).frame(width: 96)
+            }
         }
         VStack(alignment: .leading, spacing: 8) {
             Field(label: "Asset type", text: $assetType, prompt: "Optional")
@@ -338,24 +358,24 @@ private struct SoldEditor: View {
             Field(label: "Subtype", text: $subtype, prompt: "Optional")
             Field(label: "Theme", text: $theme, prompt: "Optional")
         }
-        if !view.accounts.isEmpty {
+        if !accounts.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 Eyebrow("Account it was in")
                 Flow(spacing: 5) {
-                    ForEach(view.accounts, id: \.id) { held in
-                        Chip(title: held.name, selected: account == held.name) {
-                            account = account == held.name ? "" : held.name
-                            if account == held.name, !held.owner.isEmpty { owner = held.owner }
+                    ForEach(accounts, id: \.self) { held in
+                        Chip(title: held, selected: account == held) {
+                            account = account == held ? "" : held
+                            if account == held, let its = view.accounts.first(where: { $0.name == held })?.owner, !its.isEmpty { owner = its }
                         }
                     }
                 }
             }
         }
-        if !view.owners.isEmpty {
+        if !owners.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 Eyebrow("Whose it was")
                 Flow(spacing: 5) {
-                    ForEach(view.owners, id: \.self) { person in
+                    ForEach(owners, id: \.self) { person in
                         Chip(title: person, selected: owner == person) { owner = owner == person ? "" : person }
                     }
                 }
@@ -383,6 +403,7 @@ private struct SoldEditor: View {
                 HStack(spacing: 10) { since.frame(width: 154); paid; earned }
             }
             Field(label: "Note", text: $note, prompt: "Optional")
+            if lot != nil { what }
             if let problem {
                 Text(problem).font(.body13).foregroundStyle(Ink.alert).fixedSize(horizontal: false, vertical: true)
             }
@@ -438,7 +459,7 @@ private struct SoldEditor: View {
         let earned = income.trimmingCharacters(in: .whitespaces)
         if !earned.isEmpty, parseNumber(earned) == nil { problem = "The income is not a number."; return }
         if lot == nil, named.trimmingCharacters(in: .whitespaces).isEmpty { problem = "Say what it was."; return }
-        let now = ClosedEdit(quantity: amount, purchaseDate: purchased, cost: parseNumber(paid), saleDate: sold,
+        let now = ClosedEdit(assetType: assetType, subtype: subtype, theme: theme, account: account, owner: owner, quantity: amount, purchaseDate: purchased, cost: parseNumber(paid), saleDate: sold,
                              proceeds: fetched, income: parseNumber(earned) ?? 0, note: note)
         problem = nil
         saving = true

@@ -424,13 +424,13 @@ private fun SoldEditor(model: AppModel, view: PortfolioView, lot: uniffi.coffeec
     var cost by remember { mutableStateOf(lot?.cost?.let { plain(it) } ?: "") }
     var income by remember { mutableStateOf(lot?.let { if (abs(it.income) < 0.005) "" else plain(it.income) } ?: "") }
     var note by remember { mutableStateOf(lot?.note ?: "") }
-    // What it was, asked only of a sale that is being added.
+    // Its name is asked only of a sale that is being added.
     var named by remember { mutableStateOf("") }
-    var assetType by remember { mutableStateOf("") }
-    var subtype by remember { mutableStateOf("") }
-    var theme by remember { mutableStateOf("") }
-    var account by remember { mutableStateOf("") }
-    var owner by remember { mutableStateOf("") }
+    var assetType by remember { mutableStateOf(lot?.assetType ?: "") }
+    var subtype by remember { mutableStateOf(lot?.subtype ?: "") }
+    var theme by remember { mutableStateOf(lot?.theme ?: "") }
+    var account by remember { mutableStateOf(lot?.account ?: "") }
+    var owner by remember { mutableStateOf(lot?.owner ?: "") }
     var currency by remember { mutableStateOf(lot?.currency ?: view.viewCurrency) }
     var saving by remember { mutableStateOf(false) }
     var confirmingDelete by remember { mutableStateOf(false) }
@@ -453,7 +453,7 @@ private fun SoldEditor(model: AppModel, view: PortfolioView, lot: uniffi.coffeec
         scope.launch {
             try {
                 if (lot != null) {
-                    model.updateClosed(lot, uniffi.coffeecan.ClosedEdit(amount, purchased, parseNumber(cost), sold, fetched, parseNumber(income) ?: 0.0, note))
+                    model.updateClosed(lot, uniffi.coffeecan.ClosedEdit(assetType, subtype, theme, account, owner, amount, purchased, parseNumber(cost), sold, fetched, parseNumber(income) ?: 0.0, note))
                 } else {
                     val tax = view.accounts.firstOrNull { it.name == account }?.taxTreatment ?: ""
                     model.addClosed(uniffi.coffeecan.ClosedLot(
@@ -472,11 +472,11 @@ private fun SoldEditor(model: AppModel, view: PortfolioView, lot: uniffi.coffeec
 
     Column(Modifier.fillMaxWidth().padding(start = if (lot == null) 0.dp else 22.dp, top = 6.dp, bottom = 14.dp)
                .border(1.dp, Ink.line, RoundedCornerShape(12.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (lot == null) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Field("What it was", named, "A flat, a stock, a fund", Modifier.weight(1f), autofocus = true) { named = it }
-                Field("Currency", currency, view.viewCurrency, Modifier.width(96.dp), typing = Typing.Code) { currency = it }
-            }
+        // The portfolio's accounts and owners, and the ones it had if they are gone since.
+        val accounts = (view.accounts.map { it.name } + listOfNotNull(lot?.account?.takeIf { it.isNotEmpty() })).distinct()
+        val owners = (view.owners + listOfNotNull(lot?.owner?.takeIf { it.isNotEmpty() })).distinct()
+        // How it is sorted and whose it was: first for a sale being added, last for one being put right.
+        val what: @Composable () -> Unit = {
             Field("Asset type", assetType, "Optional") { assetType = it }
             val types = (listOf("Stocks", "Funds", "Bonds", "Crypto", "Gold", "Cash", "Real estate", "Private equity") +
                 (view.holdings.map { it.assetType } + view.closed.map { it.assetType }).filter { it.isNotEmpty() && it != "Debt" }).distinct()
@@ -485,19 +485,27 @@ private fun SoldEditor(model: AppModel, view: PortfolioView, lot: uniffi.coffeec
                 Field("Subtype", subtype, "Optional", Modifier.weight(1f)) { subtype = it }
                 Field("Theme", theme, "Optional", Modifier.weight(1f)) { theme = it }
             }
-            if (view.accounts.isNotEmpty()) {
+            if (accounts.isNotEmpty()) {
                 Eyebrow("Account it was in")
                 Chips {
-                    for (held in view.accounts) Chip(held.name, account == held.name) {
-                        account = if (account == held.name) "" else held.name
-                        if (account == held.name && held.owner.isNotEmpty()) owner = held.owner
+                    for (held in accounts) Chip(held, account == held) {
+                        account = if (account == held) "" else held
+                        val its = view.accounts.firstOrNull { it.name == held }?.owner.orEmpty()
+                        if (account == held && its.isNotEmpty()) owner = its
                     }
                 }
             }
-            if (view.owners.isNotEmpty()) {
+            if (owners.isNotEmpty()) {
                 Eyebrow("Whose it was")
-                Chips { for (person in view.owners) Chip(person, owner == person) { owner = if (owner == person) "" else person } }
+                Chips { for (person in owners) Chip(person, owner == person) { owner = if (owner == person) "" else person } }
             }
+        }
+        if (lot == null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Field("What it was", named, "A flat, a stock, a fund", Modifier.weight(1f), autofocus = true) { named = it }
+                Field("Currency", currency, view.viewCurrency, Modifier.width(96.dp), typing = Typing.Code) { currency = it }
+            }
+            what()
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Field("Sold on", saleDate, Dates.show("2026-11-20"), Modifier.weight(1f), typing = Typing.Date) { saleDate = it }
@@ -512,6 +520,7 @@ private fun SoldEditor(model: AppModel, view: PortfolioView, lot: uniffi.coffeec
             Field("Income while held", income, "None", Modifier.weight(1f), typing = Typing.Number) { income = it }
         }
         Field("Note", note, "Optional") { note = it }
+        if (lot != null) what()
         problem?.let { Text(it, color = Ink.alert, fontSize = 13.sp) }
         if (confirmingDelete && !deleting && lot != null) {
             Text("Delete the record of this sale of ${lot.name.ifEmpty { lot.holding }}? Nothing goes back into your portfolio.",
