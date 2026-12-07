@@ -11,6 +11,11 @@ NAME="Coffee Can"
 ID=app.coffeecan
 STAGE="apple/build/mac/$NAME.app"
 DEST="/Applications/$NAME.app"
+# A copy from the App Store or TestFlight stands there with its receipt: it is not this script's to replace.
+if [ -d "$DEST/Contents/_MASReceipt" ]; then
+  echo "$DEST is the App Store's or TestFlight's copy: remove it yourself first if the development build should take its place"
+  exit 1
+fi
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 BUILD=$(git rev-list --count HEAD 2>/dev/null || echo 1)
 
