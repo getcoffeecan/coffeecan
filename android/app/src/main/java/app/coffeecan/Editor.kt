@@ -233,8 +233,8 @@ private fun ManualFields(s: EditorState) {
         Field("Name", s.name, prompt) { s.name = it }
         AlreadyHeld(s, s.name)
     }
-    @Composable fun number(label: String, text: String, prompt: String, modifier: Modifier = Modifier, change: (String) -> Unit) =
-        Field(label, text, prompt, modifier, Typing.Number, change = change)
+    @Composable fun number(label: String, text: String, prompt: String, modifier: Modifier = Modifier, wrong: Boolean = false, change: (String) -> Unit) =
+        Field(label, text, prompt, modifier, Typing.Number, wrong = wrong, change = change)
     @Composable fun date(label: String, text: String, example: String, modifier: Modifier = Modifier, change: (String) -> Unit) =
         Field(label, text, Dates.show(example), modifier, Typing.Date, change = change)
 
@@ -262,7 +262,7 @@ private fun ManualFields(s: EditorState) {
             named("Chase checking, Ally savings, Acme LLC checking")
             Chips { for (kind in BankKinds) Chip(kind, s.subtype.equals(kind, ignoreCase = true)) { s.subtype = kind } }
             Line {
-                number("Balance", s.value, "12,000", Modifier.weight(1.4f)) { s.value = it }
+                number("Balance", s.value, "12,000", Modifier.weight(1.4f), wrong = s.valueWrong) { s.value = it }
                 number("Interest %", s.rate, "Optional", Modifier.weight(1f)) { s.rate = it }
             }
             Currency(s)
@@ -274,7 +274,7 @@ private fun ManualFields(s: EditorState) {
             named("Buyout fund IV, venture fund, real estate syndication")
             Line {
                 number("Committed", s.commitment, "500,000", Modifier.weight(1f)) { s.commitment = it }
-                number("Value now", s.value, "Last statement", Modifier.weight(1f)) { s.value = it }
+                number("Value now", s.value, "Last statement", Modifier.weight(1f), wrong = s.valueWrong) { s.value = it }
             }
             Currency(s)
             Hint("What you committed in all, and what your stake is worth by the fund's latest statement. Each capital call goes under Capital calls below, with its date and what you paid; what is left of the commitment is still to be called. Once the fund is saved, record what it pays back under Distributions received. From these the app works out the multiple and the yearly return.")
@@ -283,14 +283,14 @@ private fun ManualFields(s: EditorState) {
             named("Marina tower flat, off-plan villa")
             Line {
                 number("Contract price", s.contract, "1,000,000", Modifier.weight(1f)) { s.contract = it }
-                number("Worth now", s.value, "Same as the price", Modifier.weight(1f)) { s.value = it }
+                number("Worth now", s.value, "Same as the price", Modifier.weight(1f), wrong = s.valueWrong) { s.value = it }
             }
             Currency(s)
             Hint("The price agreed for the whole property, and what the whole of it would be worth today; leave that empty to use the price. Enter the payments under Payment schedule below, the ones still to come included. The app counts the property at what it is worth less what is still to pay, and each payment is counted from its date on. A loan on it is added separately as a mortgage.")
         }
         Preset.Property -> {
             named("Family home, 12 Elm Street rental")
-            number("Property value", s.value, "650,000") { s.value = it }
+            number("Property value", s.value, "650,000", wrong = s.valueWrong) { s.value = it }
             Currency(s)
             Chips {
                 Chip("Investment or rental", !s.livedIn) { s.setLivedIn(false) }
@@ -305,7 +305,7 @@ private fun ManualFields(s: EditorState) {
         }
         Preset.Personal -> {
             named("Watch, car, jewellery, art")
-            number("Value", s.value, "12,000") { s.value = it }
+            number("Value", s.value, "12,000", wrong = s.valueWrong) { s.value = it }
             Currency(s)
             Hint("What it would sell for today, which you keep up to date yourself. It counts in your net worth and is left out of target plans.")
         }
@@ -313,7 +313,7 @@ private fun ManualFields(s: EditorState) {
             val mortgage = s.preset == Preset.Mortgage
             named(if (mortgage) "Mortgage on 12 Elm Street" else "Pledged asset line, car loan, credit card")
             Line {
-                number("Balance owed", s.value, "300,000", Modifier.weight(1.4f)) { s.value = it }
+                number("Balance owed", s.value, "300,000", Modifier.weight(1.4f), wrong = s.valueWrong) { s.value = it }
                 number("Interest %", s.rate, "Optional", Modifier.weight(1f)) { s.rate = it }
             }
             Currency(s)
@@ -342,14 +342,14 @@ private fun ManualFields(s: EditorState) {
                 number("Coupon %", s.coupon, "None", Modifier.weight(1f)) { s.coupon = it }
                 number("Per year", s.frequency, "2", Modifier.weight(0.8f)) { s.frequency = it }
             }
-            number("Price per 100", s.value, "Estimated if empty") { s.value = it }
+            number("Price per 100", s.value, "Estimated if empty", wrong = s.valueWrong) { s.value = it }
             Currency(s)
             Field("CUSIP or ISIN", s.identifier, "Optional", typing = Typing.Code) { s.identifier = it }
             Hint("Enter each purchase below as a lot: the face amount, the date and what you paid. With no price, the value is estimated: each lot moves in a straight line from what it cost to its face value at maturity. Type a price from your statement to use that instead.")
         }
         Preset.Plain -> {
             named("Mutual fund, private company shares")
-            number("Value per unit", s.value, "650,000") { s.value = it }
+            number("Value per unit", s.value, "650,000", wrong = s.valueWrong) { s.value = it }
             Currency(s)
             Hint("You keep this value up to date yourself, here or in the spreadsheet.")
         }

@@ -315,6 +315,9 @@ class EditorState(private val model: AppModel, target: HoldingView?) {
     var symbol by mutableStateOf("")
     var name by mutableStateOf("")
     var value by mutableStateOf("")
+    /** Save was refused over the value: its box is outlined until a number stands in it. */
+    var valueRefused by mutableStateOf(false)
+    val valueWrong get() = valueRefused && parseNumber(value) == null
     var formula by mutableStateOf("")
     var currency by mutableStateOf(view?.viewCurrency ?: "USD")
     var assetType by mutableStateOf("")
@@ -939,7 +942,7 @@ class EditorState(private val model: AppModel, target: HoldingView?) {
                 if (preset == Preset.Deposit) return estimated
                 if (preset == Preset.Bond) {
                     if (value.isBlank()) return estimated
-                    val number = parseNumber(value) ?: throw FormError("Enter the price per 100 as a number, or leave it empty.")
+                    val number = parseNumber(value) ?: run { valueRefused = true; throw FormError("Enter the price per 100 as a number, or leave it empty.") }
                     val price = was?.price
                     if (wasBond && was?.priceSource == "manual" && price != null && abs(price * 100 - number) < 1e-6) return null
                     return PriceInput.Manual(number)
@@ -947,11 +950,11 @@ class EditorState(private val model: AppModel, target: HoldingView?) {
                 if (preset == Preset.OffPlan) {
                     // What the whole property is worth: its price, unless a better figure is typed.
                     val number = if (value.isBlank()) contractPrice()
-                                 else parseNumber(value) ?: throw FormError("Enter what the property is worth now as a number, or leave it empty.")
+                                 else parseNumber(value) ?: run { valueRefused = true; throw FormError("Enter what the property is worth now as a number, or leave it empty.") }
                     return if (was?.offPlan?.fullValue == number) null else PriceInput.Manual(number)
                 }
                 // A money market fund share is always worth 1.
-                val number = if (preset == Preset.Fund) 1.0 else parseNumber(value) ?: throw FormError("Enter the value as a number.")
+                val number = if (preset == Preset.Fund) 1.0 else parseNumber(value) ?: run { valueRefused = true; throw FormError("Enter a number in the box outlined in red.") }
                 if (!wasBond && was?.priceSource == "manual" && was.price == number) return null
                 return PriceInput.Manual(number)
             }

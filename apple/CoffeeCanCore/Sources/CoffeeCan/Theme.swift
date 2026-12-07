@@ -520,6 +520,8 @@ struct Field: View {
     var onFocus: (Bool) -> Void = { _ in }
     /// Takes the cursor as it comes on screen.
     var autofocus = false
+    /// The form was refused over this field: outlined in red until it is put right.
+    var wrong = false
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -549,7 +551,7 @@ struct Field: View {
                 .background(RoundedRectangle(cornerRadius: 8).fill(focused ? Ink.background : Ink.surface))
                 // What cannot be read is outlined in red, focused or not.
                 .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(
-                    kind.refuses(text) ? Ink.alert : (focused ? Ink.text : .clear), lineWidth: kind.refuses(text) ? 1.5 : 1))
+                    wrong || kind.refuses(text) ? Ink.alert : (focused ? Ink.text : .clear), lineWidth: wrong || kind.refuses(text) ? 1.5 : 1))
         }
     }
 }

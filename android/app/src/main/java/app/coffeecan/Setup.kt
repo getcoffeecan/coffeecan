@@ -121,13 +121,15 @@ enum class Typing { Words, Number, Date, Code }
 /** A plain field: a label over a filled box. */
 @Composable
 fun Field(label: String, text: String, prompt: String = "", modifier: Modifier = Modifier, typing: Typing = Typing.Words,
-          focused: ((Boolean) -> Unit)? = null, autofocus: Boolean = false, change: (String) -> Unit) {
+          focused: ((Boolean) -> Unit)? = null, autofocus: Boolean = false, wrong: Boolean = false, change: (String) -> Unit) {
     // Takes the cursor as it comes on screen, where asked to.
     val cursor = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
     if (autofocus) androidx.compose.runtime.LaunchedEffect(Unit) { runCatching { cursor.requestFocus() } }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (label.isNotEmpty()) Eyebrow(label, maxLines = 1)
         Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Ink.surface)
+                // The form was refused over this field: outlined in red until it is put right.
+                .then(if (wrong) Modifier.border(1.5.dp, Ink.alert, RoundedCornerShape(8.dp)) else Modifier)
                 .padding(start = 12.dp, end = if (typing == Typing.Date) 40.dp else 12.dp, top = 12.dp, bottom = 12.dp)) {
             if (text.isEmpty()) Text(prompt, color = Ink.faint, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             BasicTextField(

@@ -415,6 +415,9 @@ struct HoldingEditor: View {
     @State private var symbol = ""
     @State private var name = ""
     @State private var value = ""
+    /// Save was refused over the value: its box is outlined until a number stands in it.
+    @State private var valueRefused = false
+    private var valueWrong: Bool { valueRefused && parseNumber(value) == nil }
     @State private var formula = ""
     @State private var currency = "USD"
     @State private var assetType = ""
@@ -717,7 +720,7 @@ struct HoldingEditor: View {
                         }
                     }
                     HStack(spacing: 10) {
-                        Field(label: "Balance", text: $value, kind: .number, prompt: "12,000")
+                        Field(label: "Balance", text: $value, kind: .number, prompt: "12,000", wrong: valueWrong)
                         Field(label: "Interest %", text: $rate, kind: .number, prompt: "Optional").frame(width: 110)
                         currencyField
                     }
@@ -730,7 +733,7 @@ struct HoldingEditor: View {
                     alreadyHeld(matching: name)
                     HStack(spacing: 10) {
                         Field(label: "Committed", text: $commitment, kind: .number, prompt: "500,000")
-                        Field(label: "Value now", text: $value, kind: .number, prompt: "From the last statement")
+                        Field(label: "Value now", text: $value, kind: .number, prompt: "From the last statement", wrong: valueWrong)
                         currencyField
                     }
                     currencyChoices
@@ -740,7 +743,7 @@ struct HoldingEditor: View {
                     alreadyHeld(matching: name)
                     HStack(spacing: 10) {
                         Field(label: "Contract price", text: $contract, kind: .number, prompt: "1,000,000")
-                        Field(label: "Worth now", text: $value, kind: .number, prompt: "Same as the price")
+                        Field(label: "Worth now", text: $value, kind: .number, prompt: "Same as the price", wrong: valueWrong)
                         currencyField
                     }
                     currencyChoices
@@ -749,7 +752,7 @@ struct HoldingEditor: View {
                     Field(label: "Name", text: $name, prompt: "Family home, 12 Elm Street rental")
                     alreadyHeld(matching: name)
                     HStack(spacing: 10) {
-                        Field(label: "Property value", text: $value, kind: .number, prompt: "650,000")
+                        Field(label: "Property value", text: $value, kind: .number, prompt: "650,000", wrong: valueWrong)
                         currencyField
                     }
                     currencyChoices
@@ -770,7 +773,7 @@ struct HoldingEditor: View {
                     Field(label: "Name", text: $name, prompt: "Watch, car, jewellery, art")
                     alreadyHeld(matching: name)
                     HStack(spacing: 10) {
-                        Field(label: "Value", text: $value, kind: .number, prompt: "12,000")
+                        Field(label: "Value", text: $value, kind: .number, prompt: "12,000", wrong: valueWrong)
                         currencyField
                     }
                     currencyChoices
@@ -779,7 +782,7 @@ struct HoldingEditor: View {
                     Field(label: "Name", text: $name, prompt: preset == .mortgage ? "Mortgage on 12 Elm Street" : "Pledged asset line, car loan, credit card")
                     alreadyHeld(matching: name)
                     HStack(spacing: 10) {
-                        Field(label: "Balance owed", text: $value, kind: .number, prompt: "300,000")
+                        Field(label: "Balance owed", text: $value, kind: .number, prompt: "300,000", wrong: valueWrong)
                         Field(label: "Interest %", text: $rate, kind: .number, prompt: "Optional").frame(width: 110)
                         currencyField
                     }
@@ -810,7 +813,7 @@ struct HoldingEditor: View {
                         Field(label: "Per year", text: $frequency, kind: .number, prompt: "2").frame(width: 84)
                     }
                     HStack(spacing: 10) {
-                        Field(label: "Price per 100", text: $value, kind: .number, prompt: "Estimated if empty")
+                        Field(label: "Price per 100", text: $value, kind: .number, prompt: "Estimated if empty", wrong: valueWrong)
                         currencyField
                     }
                     currencyChoices
@@ -820,7 +823,7 @@ struct HoldingEditor: View {
                     Field(label: "Name", text: $name, prompt: "Mutual fund, private company shares")
                     alreadyHeld(matching: name)
                     HStack(spacing: 10) {
-                        Field(label: "Value per unit", text: $value, kind: .number, prompt: "650,000")
+                        Field(label: "Value per unit", text: $value, kind: .number, prompt: "650,000", wrong: valueWrong)
                         currencyField
                     }
                     currencyChoices
@@ -1921,7 +1924,7 @@ struct HoldingEditor: View {
                 if value.trimmingCharacters(in: .whitespaces).isEmpty {
                     return wasBond && existing?.priceSource == "estimated" ? nil : .estimated
                 }
-                guard let number = parseNumber(value) else { throw FormError("Enter the price per 100 as a number, or leave it empty.") }
+                guard let number = parseNumber(value) else { valueRefused = true; throw FormError("Enter the price per 100 as a number, or leave it empty.") }
                 if wasBond, existing?.priceSource == "manual",
                    let price = existing?.price, abs(price * 100 - number) < 1e-6 { return nil }
                 return .manual(number)
@@ -1930,13 +1933,14 @@ struct HoldingEditor: View {
                 // What the whole property is worth: its price, unless a better figure is typed.
                 let typed = value.trimmingCharacters(in: .whitespaces)
                 guard let number = typed.isEmpty ? try contractPrice() : parseNumber(typed) else {
+                    valueRefused = true
                     throw FormError("Enter what the property is worth now as a number, or leave it empty.")
                 }
                 if existing?.offPlan?.fullValue == number { return nil }
                 return .manual(number)
             }
             // A money market fund share is always worth 1.
-            guard let number = preset == .fund ? 1 : parseNumber(value) else { throw FormError("Enter the value as a number.") }
+            guard let number = preset == .fund ? 1 : parseNumber(value) else { valueRefused = true; throw FormError("Enter a number in the box outlined in red.") }
             if !wasBond, existing?.priceSource == "manual", existing?.price == number { return nil }
             return .manual(number)
         case .formula:
