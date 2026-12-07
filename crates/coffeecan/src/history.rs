@@ -627,21 +627,19 @@ pub fn sold_until<'a>(
     held: &std::collections::HashSet<String>,
     closed: &[crate::closed::ClosedLot],
 ) -> HashMap<String, i64> {
-    // For each thing sold: the day of its latest sale and how much went then.
-    let mut sales: HashMap<String, (i64, f64)> = HashMap::new();
+    // For each thing sold: what went on each day of sale, by account and owner.
+    type Parts<'p> = Vec<(&'p str, &'p str, f64)>;
+    let mut sales: HashMap<String, BTreeMap<i64, Parts<'_>>> = HashMap::new();
     for lot in closed {
         let Some(day) = dates::parse_iso(&lot.sale_date) else {
             continue;
         };
-        let sale = sales
+        sales
             .entry(crate::model::normalize_key(&lot.holding))
-            .or_insert((day, 0.0));
-        if day > sale.0 {
-            *sale = (day, 0.0);
-        }
-        if day == sale.0 {
-            sale.1 += lot.quantity.abs();
-        }
+            .or_default()
+            .entry(day)
+            .or_default()
+            .push((lot.account.trim(), lot.owner.trim(), lot.quantity.abs()));
     }
     let mut out = HashMap::new();
     if sales.is_empty() {
@@ -657,32 +655,58 @@ pub fn sold_until<'a>(
         }
     }
     for (id, rows) in by_holding {
-        let Some(&(sold_on, sold)) = rows
+        let Some(days) = rows
             .last()
             .and_then(|row| sales.get(&crate::model::normalize_key(&row.key)))
         else {
             continue;
         };
-        // What there was of it on the last day it is logged as held up to
-        // the sale: the latest row of each account and owner. Rows of
-        // nothing are the estimate taken back, not a day it was held.
-        let there_was = || {
-            rows.iter()
-                .filter(|r| r.date <= sold_on && r.quantity != 0.0)
-        };
-        let Some(last_day) = there_was().map(|r| r.date).max() else {
+        // Rows of nothing are the estimate taken back, not a day it was held.
+        let Some(first) = rows
+            .iter()
+            .filter(|r| r.quantity != 0.0)
+            .map(|r| r.date)
+            .min()
+        else {
             continue;
         };
-        let mut parts: BTreeMap<(&str, &str), f64> = BTreeMap::new();
-        for row in there_was().filter(|r| r.date == last_day) {
-            parts.insert(
-                (row.account.as_str(), row.owner.as_str()),
-                row.quantity.abs(),
-            );
+        // The same thing may have been sold more than once: from another
+        // account, or bought again and sold again. This holding's sale is the
+        // first, from the day it is in the log, that took all there was of it
+        // then: account by account where the sale's accounts are the log's,
+        // and else in all.
+        let mut in_all: Option<i64> = None;
+        let mut by_account: Option<i64> = None;
+        for (&day, sold) in days.range(first..) {
+            // What there was of it on the last day it is logged as held up
+            // to the sale: the latest row of each account and owner.
+            let there_was = || rows.iter().filter(|r| r.date <= day && r.quantity != 0.0);
+            let Some(last_day) = there_was().map(|r| r.date).max() else {
+                continue;
+            };
+            let mut parts: BTreeMap<(&str, &str), f64> = BTreeMap::new();
+            for row in there_was().filter(|r| r.date == last_day) {
+                parts.insert((row.account.trim(), row.owner.trim()), row.quantity.abs());
+            }
+            let enough = |sold: f64, there: f64| sold >= there * (1.0 - 1e-6);
+            if parts.iter().all(|((account, owner), there)| {
+                let went: f64 = sold
+                    .iter()
+                    .filter(|(a, o, _)| a == account && o == owner)
+                    .map(|(_, _, quantity)| quantity)
+                    .sum();
+                enough(went, *there)
+            }) {
+                by_account = Some(day);
+                break;
+            }
+            let went: f64 = sold.iter().map(|(_, _, quantity)| quantity).sum();
+            if in_all.is_none() && enough(went, parts.values().sum()) {
+                in_all = Some(day);
+            }
         }
-        let there: f64 = parts.values().sum();
-        if sold >= there * (1.0 - 1e-6) {
-            out.insert(id.to_string(), sold_on);
+        if let Some(day) = by_account.or(in_all) {
+            out.insert(id.to_string(), day);
         }
     }
     out
@@ -1816,6 +1840,57 @@ mod tests {
             ),
             vec![(3, 4)]
         );
+    }
+
+    #[test]
+    fn the_same_thing_sold_twice_is_each_holding_its_own_sale() {
+        let sold = |date: &str, account: &str, quantity: f64| crate::closed::ClosedLot {
+            holding: "FUND".into(),
+            sale_date: date.into(),
+            account: account.into(),
+            quantity,
+            ..Default::default()
+        };
+        let at = |date: &str, id: &str, account: &str, quantity: f64| SnapshotRow {
+            key: "FUND".into(),
+            account: account.into(),
+            ..row(date, id, "Funds", quantity, Some(10.0))
+        };
+        // Ten in one account sold in 2023; four in another, entered later,
+        // held over the same years and sold in 2024. Both drawn to 2025.
+        let every: Vec<(usize, SnapshotRow)> = vec![
+            at("2022-01-01", "h_one", "First", 10.0),
+            at("2022-01-01", "h_two", "Second", 4.0),
+            at("2023-09-01", "h_one", "First", 10.0),
+            at("2023-09-01", "h_two", "Second", 4.0),
+            at("2025-01-01", "h_one", "First", 10.0),
+            at("2025-01-01", "h_two", "Second", 4.0),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(at, row)| (at + 2, row))
+        .collect();
+        let held = std::collections::HashSet::new();
+        let closed = vec![
+            sold("2023-06-01", "First", 10.0),
+            sold("2024-06-01", "Second", 4.0),
+        ];
+        let until = sold_until(every.iter().map(|(_, row)| row), &held, &closed);
+        assert_eq!(until.get("h_one"), Some(&day("2023-06-01")));
+        assert_eq!(until.get("h_two"), Some(&day("2024-06-01")));
+        // The first loses its rows after 2023, the second only after 2024.
+        assert_eq!(
+            rows_after_sale(&every, &held, &closed),
+            vec![(5, 7), (3, 4)]
+        );
+        // The later sale the smaller one, the other way round, and with the
+        // sales' accounts changed since: each still finds its own.
+        let closed = vec![sold("2023-06-01", "", 10.0), sold("2024-06-01", "", 4.0)];
+        let until = sold_until(every.iter().map(|(_, row)| row), &held, &closed);
+        assert_eq!(until.get("h_one"), Some(&day("2023-06-01")));
+        // Four went in 2024, but ten in 2023 was already more than its four:
+        // without the accounts it cannot be told apart, and goes by the first.
+        assert_eq!(until.get("h_two"), Some(&day("2023-06-01")));
     }
 
     #[test]
