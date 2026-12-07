@@ -444,7 +444,7 @@ private fun SoldBubbles(rows: List<ClosedRow>) {
     // A bubble for each position sold on a day, or for each lot.
     var byLot by remember { mutableStateOf(false) }
     // Up by the return a year, not the return in all: a long hold is then no higher for being long.
-    var aYear by remember { mutableStateOf(false) }
+    var aYear by remember { mutableStateOf(true) }
     val sales = remember(rows, byLot, aYear) {
         (if (byLot) rows.map { listOf(it) } else rows.groupBy { it.lot.holding.lowercase() to it.lot.saleDate }.values).mapNotNull { own ->
             val measure = if (own.size == 1) own[0].measure else uniffi.coffeecan.closedMeasure(own.map { it.lot })

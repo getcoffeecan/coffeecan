@@ -392,7 +392,7 @@ private struct SoldBubbles: View {
     /// A bubble for each position sold on a day, or for each lot.
     @State private var byLot = ProcessInfo.processInfo.environment["COFFEECAN_SOLDBUBBLES"] == "lot"
     /// Up by the return a year, not the return in all: a long hold is then no higher for being long.
-    @State private var aYear = ProcessInfo.processInfo.environment["COFFEECAN_SOLDRETURN"] == "year"
+    @State private var aYear = ProcessInfo.processInfo.environment["COFFEECAN_SOLDRETURN"] != "total"
 
     /// Where a bubble stands. Held under a year it has no yearly return, and stands at its return in all.
     private func pct(_ sale: Sale) -> Double { aYear ? sale.yearly ?? sale.total : sale.total }
@@ -421,8 +421,26 @@ private struct SoldBubbles: View {
         // Room at each end, so that a bubble on the first or last day is whole.
         let edge = max(last.timeIntervalSince(first) * 0.05, 86_400 * 3)
         VStack(alignment: .leading, spacing: 10) {
+            let heading = Eyebrow(aYear ? "Each sale, by its return a year with income" : "Each sale, by its return with income")
+            let choices = HStack(spacing: 6) {
+                Chip(title: "By position", selected: !byLot) { byLot = false; picked = nil }
+                Chip(title: "By lot", selected: byLot) { byLot = true; picked = nil }
+                Chip(title: "Total return", selected: !aYear) { aYear = false }.padding(.leading, 10)
+                Chip(title: "A year", selected: aYear) { aYear = true }
+            }
+            // A phone has no room for the heading and the choices on one line.
+            if Device.phone {
+                heading
+                choices
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    heading
+                    Spacer()
+                    choices
+                }
+            }
+            // What the bubble clicked is, on a line of its own, which keeps its room so that the chart does not jump.
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Eyebrow(aYear ? "Each sale, by its return a year with income" : "Each sale, by its return with income")
                 if let sale = sales.first(where: { $0.id == picked }) {
                     Text(sale.name).font(.ui(size: 13, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
                     Text("sold \(Dates.show(sale.sold))  ·  \(Format.quantity(sale.quantity))\(sale.lots > 1 ? "  ·  \(sale.lots) lots" : "")")
@@ -430,12 +448,10 @@ private struct SoldBubbles: View {
                     Text("\(Format.signedMoney(sale.gain)) (\(Format.percent(sale.total))\(aYear ? sale.yearly.map { ", \(Format.percent($0)) a year" } ?? ", held under a year" : ""))")
                         .font(.ui(size: 13, weight: .medium)).monospacedDigit()
                         .foregroundStyle(sale.gain < 0 ? Ink.down : Ink.up).lineLimit(1)
+                } else {
+                    Text(" ").font(.ui(size: 13, weight: .medium))
                 }
-                Spacer()
-                Chip(title: "By position", selected: !byLot) { byLot = false; picked = nil }
-                Chip(title: "By lot", selected: byLot) { byLot = true; picked = nil }
-                Chip(title: "Total return", selected: !aYear) { aYear = false }.padding(.leading, 10)
-                Chip(title: "A year", selected: aYear) { aYear = true }
+                Spacer(minLength: 0)
             }
             Chart {
                 RuleMark(y: .value("Nothing", 0)).lineStyle(StrokeStyle(lineWidth: 1)).foregroundStyle(Ink.muted.opacity(0.6))
