@@ -575,7 +575,7 @@ struct HoldingEditor: View {
                     // Lots come before income: they are what is always filled in, and what an edit is usually for.
                     lotsSection
                     if whole, paysIncome { incomeSection }
-                    if existing != nil, !debt, !isDebt { paymentsSection }
+                    if !debt, !isDebt { paymentsSection }
                     if let holding = existing, !holding.debt, !holding.lots.isEmpty { saleSection(holding) }
                 }
                 .padding(.horizontal, Device.gutter)
@@ -2040,14 +2040,21 @@ struct HoldingEditor: View {
             bond: isBond || isDeposit ? try bondTerms() : nil,
             securedBy: isMortgage && !securedBy.isEmpty ? securedBy : nil
         )
+        // Read before anything is saved, so a slip here stops the whole save.
+        let received = debt || isDebt ? [] : try recordedPayments()
         if isOffPlan {
             try await model.addHolding(holding, lots: try instalments())
-            return
+        } else {
+            let entries = try savedLots()
+            try await model.addHolding(holding, lots: try entries.indices.map { index in
+                try numbered(index, of: entries.count) { try entries[index].asNew() }
+            })
         }
-        let entries = try savedLots()
-        try await model.addHolding(holding, lots: try entries.indices.map { index in
-            try numbered(index, of: entries.count) { try entries[index].asNew() }
-        })
+        // Payments typed on the way in go to the holding just made: they need its id, which it has only now.
+        if !received.isEmpty,
+           let made = model.view?.holdings.first(where: { $0.key.caseInsensitiveCompare(key) == .orderedSame }) {
+            try await model.saveDistributions(holdingId: made.id, payments: received)
+        }
     }
 
     private func update(_ holding: HoldingView) async throws {

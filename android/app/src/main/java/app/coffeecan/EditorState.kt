@@ -1054,12 +1054,18 @@ class EditorState(private val model: AppModel, target: HoldingView?) {
             countsAs = countedParts(), bond = if (isBond || isDeposit) bondTerms() else null,
             securedBy = if (isMortgage && securedBy.isNotEmpty()) securedBy else null,
         )
+        // Read before anything is saved, so a slip here stops the whole save.
+        val received = if (debt || isDebt) emptyList() else recordedPayments()
         if (isOffPlan) {
             model.addHolding(holding, instalments())
-            return
+        } else {
+            val entries = savedLots()
+            model.addHolding(holding, entries.mapIndexed { index, entry -> numbered(index, entries.size) { entry.asNew() } })
         }
-        val entries = savedLots()
-        model.addHolding(holding, entries.mapIndexed { index, entry -> numbered(index, entries.size) { entry.asNew() } })
+        // Payments typed on the way in go to the holding just made: they need its id, which it has only now.
+        if (received.isNotEmpty()) {
+            model.view?.holdings?.firstOrNull { it.key.equals(key, ignoreCase = true) }?.let { model.saveDistributions(it.id, received) }
+        }
     }
 
     private suspend fun update(holding: HoldingView) {

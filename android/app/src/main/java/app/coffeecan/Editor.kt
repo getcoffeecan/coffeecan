@@ -112,7 +112,7 @@ fun Editor(model: AppModel, target: HoldingView?) {
             // Lots come before income: they are what is always filled in, and what an edit is usually for.
             LotsSection(model, s)
             if (s.paysIncome) IncomeSection(s)
-            if (existing != null && !s.debt && !s.isDebt) PaymentsSection(s)
+            if (!s.debt && !s.isDebt) PaymentsSection(s)
             if (existing != null && !existing.debt && existing.lots.isNotEmpty()) SaleSection(s, existing) { scope.launch { if (s.sell(existing)) close() } }
         }
         Hairline()
