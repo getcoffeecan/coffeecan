@@ -195,13 +195,21 @@ struct ClosedView: View {
         return typed.count == 4 && Int(typed) != nil ? typed : nil
     }
 
-    /// The realised gain of each year something was sold in, the years between included, as the page is narrowed.
+    /// What each year's sales gained and what they lost, lot by lot, the years between included, as the page is narrowed.
     private var gainByYear: [SoldBars.Year] {
         let report = closedReport(view: view, by: .year, search: pickedYear == nil ? search : "", owner: owner, only: only)
-        let gains = Dictionary(report.groups.compactMap { group in Int(group.label).map { ($0, group.measure.measured > 0 ? group.measure.gain : 0) } },
-                               uniquingKeysWith: +)
+        var gains: [Int: Double] = [:]
+        var losses: [Int: Double] = [:]
+        for group in report.groups {
+            guard let year = Int(group.label) else { continue }
+            gains[year, default: 0] += 0
+            // A lot that lost is not hidden behind one that gained in the same year.
+            for row in group.rows where row.measure.measured > 0 {
+                if row.measure.gain < 0 { losses[year, default: 0] += row.measure.gain } else { gains[year, default: 0] += row.measure.gain }
+            }
+        }
         guard let first = gains.keys.min(), let last = gains.keys.max() else { return [] }
-        return (first...last).map { SoldBars.Year(year: String($0), gain: gains[$0] ?? 0) }
+        return (first...last).map { SoldBars.Year(year: String($0), gains: gains[$0] ?? 0, losses: losses[$0] ?? 0) }
     }
 
     // MARK: Headline
@@ -369,12 +377,16 @@ struct ClosedView: View {
     }
 }
 
-/// Realised gain by the year of the sale: a bar up for a gain, down for a
-/// loss. A click on a year narrows the page to it; another lets go.
+/// Realised gain by the year of the sale: for each year what its sold lots
+/// gained, up, and what they lost, down, so that a loss does not vanish in
+/// the year's net. A click on a year narrows the page to it; another lets go.
 private struct SoldBars: View {
     struct Year: Equatable {
         let year: String
-        let gain: Double
+        /// The gains of the lots that gained, and the losses (below nothing) of those that lost.
+        let gains: Double
+        let losses: Double
+        var net: Double { gains + losses }
     }
 
     let years: [Year]
@@ -388,15 +400,22 @@ private struct SoldBars: View {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Eyebrow("Realised gain by year sold")
                 if let picked, let year = years.first(where: { $0.year == picked }) {
-                    Text("\(picked)  \(Format.signedMoney(year.gain))").font(.ui(size: 13, weight: .medium)).monospacedDigit()
+                    Text("\(picked)  \(Format.signedMoney(year.net))").font(.ui(size: 13, weight: .medium)).monospacedDigit()
                         .foregroundStyle(Ink.text)
+                    if year.gains != 0, year.losses != 0 {
+                        Text("gains \(Format.signedMoney(year.gains)), losses \(Format.signedMoney(year.losses))")
+                            .font(.ui(size: 12)).monospacedDigit().foregroundStyle(Ink.muted)
+                    }
                 }
                 Spacer()
             }
             Chart {
                 ForEach(years, id: \.year) { year in
-                    BarMark(x: .value("Year", year.year), y: .value("Gain", year.gain), width: .ratio(0.56))
-                        .foregroundStyle((year.gain < 0 ? Ink.down : Ink.up).opacity(picked == nil || picked == year.year ? 0.9 : 0.3))
+                    let ink = picked == nil || picked == year.year ? 0.9 : 0.3
+                    BarMark(x: .value("Year", year.year), y: .value("Gains", year.gains), width: .ratio(0.56))
+                        .foregroundStyle(Ink.up.opacity(ink))
+                    BarMark(x: .value("Year", year.year), y: .value("Losses", year.losses), width: .ratio(0.56))
+                        .foregroundStyle(Ink.down.opacity(ink))
                 }
                 RuleMark(y: .value("Nothing", 0)).lineStyle(StrokeStyle(lineWidth: 1)).foregroundStyle(Ink.line)
             }
@@ -420,7 +439,7 @@ private struct SoldBars: View {
                 }
             }
             // From the worst year to the best, and no further: a loss-free record wastes no room under the line.
-            .chartYScale(domain: min(0, years.map(\.gain).min() ?? 0)...max(0, years.map(\.gain).max() ?? 0, 1))
+            .chartYScale(domain: min(0, years.map(\.losses).min() ?? 0)...max(0, years.map(\.gains).max() ?? 0, 1))
             .chartLegend(.hidden)
             .chartOverlay { proxy in
                 GeometryReader { geometry in

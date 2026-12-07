@@ -356,9 +356,13 @@ fun ClosedPage(model: AppModel, view: PortfolioView) {
         // Realised gain by the year of the sale, as the page is narrowed; a tap on a year narrows the page to it.
         val pickedYear = search.trim().takeIf { it.length == 4 && it.toIntOrNull() != null }
         val years = remember(view, model.owner, only, if (pickedYear == null) search else "") {
-            val gains = closedReport(view, ClosedCut.YEAR, if (pickedYear == null) search else "", model.owner, only).groups
-                .mapNotNull { group -> group.label.toIntOrNull()?.let { it to if (group.measure.measured > 0u) group.measure.gain else 0.0 } }.toMap()
-            if (gains.isEmpty()) emptyList() else (gains.keys.min()..gains.keys.max()).map { it.toString() to (gains[it] ?: 0.0) }
+            // What each year's sold lots gained and what they lost: a lot that lost is not hidden behind one that gained.
+            val each = closedReport(view, ClosedCut.YEAR, if (pickedYear == null) search else "", model.owner, only).groups
+                .mapNotNull { group -> group.label.toIntOrNull()?.let { year ->
+                    val counted = group.rows.filter { it.measure.measured > 0u }.map { it.measure.gain }
+                    year to Pair(counted.filter { it >= 0 }.sum(), counted.filter { it < 0 }.sum())
+                } }.toMap()
+            if (each.isEmpty()) emptyList() else (each.keys.min()..each.keys.max()).map { Triple(it.toString(), each[it]?.first ?: 0.0, each[it]?.second ?: 0.0) }
         }
         if (years.size > 1) {
             Spacer(Modifier.height(22.dp))
@@ -436,20 +440,21 @@ fun ClosedPage(model: AppModel, view: PortfolioView) {
     }
 }
 
-/** Realised gain by the year of the sale: a bar up for a gain, down for a loss. */
+/** Realised gain by the year of the sale: for each year what its sold lots gained, up, and what they lost, down. */
 @Composable
-private fun SoldBars(years: List<Pair<String, Double>>, picked: String?, pick: (String) -> Unit) {
+private fun SoldBars(years: List<Triple<String, Double, Double>>, picked: String?, pick: (String) -> Unit) {
     val up = tone(1.0)
     val down = tone(-1.0)
     val line = Ink.line
     val high = maxOf(years.maxOf { it.second }, 0.0)
-    val low = minOf(years.minOf { it.second }, 0.0)
+    val low = minOf(years.minOf { it.third }, 0.0)
     val span = (high - low).takeIf { it > 0 } ?: 1.0
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             Eyebrow("Realised gain by year sold")
             years.firstOrNull { it.first == picked }?.let {
-                Text("${it.first}  ${Format.signedMoney(it.second)}", color = Ink.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Text("${it.first}  ${Format.signedMoney(it.second + it.third)}", color = Ink.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                if (it.second != 0.0 && it.third != 0.0) Text("gains ${Format.signedMoney(it.second)}, losses ${Format.signedMoney(it.third)}", color = Ink.muted, fontSize = 12.sp)
             }
         }
         androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(130.dp).pointerInput(years) {
@@ -458,11 +463,13 @@ private fun SoldBars(years: List<Pair<String, Double>>, picked: String?, pick: (
             val slot = size.width / years.size
             val width = slot * 0.56f
             val zero = (size.height * (high / span)).toFloat()
-            years.forEachIndexed { i, (year, gain) ->
-                val tall = (size.height * (abs(gain) / span)).toFloat().coerceAtLeast(if (gain != 0.0) 2.dp.toPx() else 0f)
-                val color = (if (gain < 0) down else up).copy(alpha = if (picked == null || picked == year) 0.9f else 0.3f)
-                drawRect(color, androidx.compose.ui.geometry.Offset(i * slot + (slot - width) / 2, if (gain < 0) zero else zero - tall),
-                         androidx.compose.ui.geometry.Size(width, tall))
+            years.forEachIndexed { i, (year, gains, losses) ->
+                for (gain in listOf(gains, losses)) {
+                    val tall = (size.height * (abs(gain) / span)).toFloat().coerceAtLeast(if (gain != 0.0) 2.dp.toPx() else 0f)
+                    val color = (if (gain < 0) down else up).copy(alpha = if (picked == null || picked == year) 0.9f else 0.3f)
+                    drawRect(color, androidx.compose.ui.geometry.Offset(i * slot + (slot - width) / 2, if (gain < 0) zero else zero - tall),
+                             androidx.compose.ui.geometry.Size(width, tall))
+                }
             }
             drawLine(line, androidx.compose.ui.geometry.Offset(0f, zero), androidx.compose.ui.geometry.Offset(size.width, zero), strokeWidth = 1.dp.toPx())
         }
