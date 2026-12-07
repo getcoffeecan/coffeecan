@@ -92,7 +92,7 @@ struct PerformanceView: View {
     /// Holding by holding unless another cut was picked. Remembered between launches.
     @AppStorage("performanceBy") private var by = Dimension.holding
     @State private var facets = Facets()
-    @State private var filtering = false
+    @State private var filtering = ProcessInfo.processInfo.environment["COFFEECAN_FILTERING"] == "1"
     @State private var notesOpen = false
     @State private var sort = PerformanceColumn.value
     @State private var ascending = false
@@ -296,7 +296,7 @@ struct PerformanceView: View {
                     SearchBox(text: $search)
                 }
             }
-            FacetFilter(labels: Atom.labels(of: everything), facets: $facets, open: $filtering) {
+            FacetFilter(labels: Atom.labels(of: everything), facets: $facets, open: $filtering, subtypes: Atom.subtypes(of: everything)) {
                 if !withLots.isEmpty {
                     Button(allOpen ? "Hide lots" : "Show all lots") {
                         if allOpen {

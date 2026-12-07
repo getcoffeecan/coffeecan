@@ -21,7 +21,7 @@ enum Dimension: String, CaseIterable, Identifiable {
     /// The ones offered as the first cut. A holding is only a second cut.
     static let primary: [Dimension] = [.type, .subtype, .theme, .account, .owner, .tax]
     /// The ones that can be filtered on.
-    static let filters: [Dimension] = [.type, .theme, .account, .owner, .tax]
+    static let filters: [Dimension] = [.type, .subtype, .theme, .account, .owner, .tax]
 
     var title: String { self == .tax ? "Tax treatment" : rawValue }
 
@@ -237,7 +237,7 @@ struct CompositionView: View {
     @State private var first = Dimension.type
     @State private var second: Dimension?
     @State private var facets = Facets()
-    @State private var filtering = false
+    @State private var filtering = ProcessInfo.processInfo.environment["COFFEECAN_FILTERING"] == "1"
     @State private var hover: String?
     /// The breakdown, or the portfolio against a target plan.
     @State private var showingTargets = false
@@ -303,7 +303,7 @@ struct CompositionView: View {
             if let preset = ProcessInfo.processInfo.environment["COFFEECAN_FILTER"]?.split(separator: ":", maxSplits: 1).map(String.init),
                preset.count == 2, let dimension = Dimension.filters.first(where: { $0.rawValue == preset[0] }) {
                 for label in preset[1].split(separator: ",") { facets.toggle(dimension, String(label)) }
-                filtering = false
+                filtering = ProcessInfo.processInfo.environment["COFFEECAN_FILTERING"] == "1"
             }
         }
     }
@@ -327,7 +327,7 @@ struct CompositionView: View {
                     + Dimension.allCases.filter { $0 != first }.map { (Dimension?.some($0), $0.rawValue) },
                      selection: $second)
             }
-            FacetFilter(labels: Atom.labels(of: everything), facets: $facets, open: $filtering)
+            FacetFilter(labels: Atom.labels(of: everything), facets: $facets, open: $filtering, subtypes: Atom.subtypes(of: everything))
         }
         .padding(.leading, -11)
         .padding(.leading, 11)

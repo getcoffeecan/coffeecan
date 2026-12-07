@@ -41,7 +41,7 @@ enum class Dimension(val title: String, val cut: Cut, val unlabelled: String) {
         /** The ones offered as the first cut. A holding is only a second cut. */
         val primary = listOf(Type, Subtype, Theme, Account, Owner, Tax)
         /** The ones that can be filtered on. */
-        val filters = listOf(Type, Theme, Account, Owner, Tax)
+        val filters = listOf(Type, Subtype, Theme, Account, Owner, Tax)
     }
 }
 
@@ -67,6 +67,10 @@ class Atom(holding: HoldingView, position: Position?, val value: Double) {
         /** The labels each filter dimension has among these, sorted. */
         fun labels(atoms: List<Atom>): Map<Dimension, List<String>> =
             Dimension.filters.associateWith { dimension -> atoms.map { it.label(dimension) }.distinct().sorted() }
+
+        /** The subtypes each asset type has among these. */
+        fun subtypes(atoms: List<Atom>): Map<String, List<String>> =
+            atoms.groupBy { it.label(Dimension.Type) }.mapValues { (_, own) -> own.map { it.label(Dimension.Subtype) }.distinct().sorted() }
     }
 }
 
@@ -95,10 +99,19 @@ data class Facets(val picked: Map<Dimension, Set<String>> = emptyMap()) {
 
 /** The filter of a view: one quiet line saying what it is narrowed to, which opens to a row of labels for each dimension. */
 @Composable
-fun FacetFilter(labels: Map<Dimension, List<String>>, facets: Facets, among: List<Dimension> = Dimension.filters, change: (Facets) -> Unit) {
+fun FacetFilter(labels: Map<Dimension, List<String>>, facets: Facets, among: List<Dimension> = Dimension.filters,
+                subtypes: Map<String, List<String>> = emptyMap(), change: (Facets) -> Unit) {
     var open by remember { mutableStateOf(false) }
+    // The labels to pick from as things are picked: the subtypes are those of the asset types picked.
+    fun offered(facets: Facets): Map<Dimension, List<String>> {
+        val types = facets.picked(Dimension.Type)
+        if (types.isEmpty() || subtypes.isEmpty()) return labels
+        val theirs = types.flatMap { subtypes[it] ?: emptyList() }.toSet()
+        return labels + (Dimension.Subtype to (labels[Dimension.Subtype] ?: emptyList()).filter { it in theirs })
+    }
+    val offered = offered(facets)
     // Only a dimension with more than one label is worth narrowing.
-    val dimensions = among.filter { (labels[it]?.size ?: 0) > 1 }
+    val dimensions = among.filter { (offered[it]?.size ?: 0) > 1 || facets.picked(it).isNotEmpty() }
     if (dimensions.isEmpty()) return
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.offset(x = (-10).dp)) {
@@ -121,8 +134,17 @@ fun FacetFilter(labels: Map<Dimension, List<String>>, facets: Facets, among: Lis
                     Chips {
                         // Filled while the dimension is not narrowed.
                         Chip("All", facets.picked(dimension).isEmpty()) { change(facets.clear(dimension)) }
-                        for (label in labels[dimension] ?: emptyList()) {
-                            Chip(label, label in facets.picked(dimension)) { change(facets.toggle(dimension, label, labels[dimension] ?: emptyList())) }
+                        for (label in offered[dimension] ?: emptyList()) {
+                            Chip(label, label in facets.picked(dimension)) {
+                                var now = facets.toggle(dimension, label, offered[dimension] ?: emptyList())
+                                // A subtype of an asset type no longer picked is let go of.
+                                if (dimension == Dimension.Type) {
+                                    val left = offered(now)[Dimension.Subtype] ?: emptyList()
+                                    val kept = now.picked(Dimension.Subtype).intersect(left.toSet())
+                                    now = Facets(now.picked + (Dimension.Subtype to if (kept.size == left.size) emptySet() else kept))
+                                }
+                                change(now)
+                            }
                         }
                     }
                 }

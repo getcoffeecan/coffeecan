@@ -101,6 +101,7 @@ private fun Breakdown(model: AppModel, view: PortfolioView) {
     val loose = remember(view) { uniffi.coffeecan.unsecuredDebts(view) }
     val secured = view.debts - loose
     val labels = remember(everything) { Atom.labels(everything) }
+    val subtypes = remember(everything) { Atom.subtypes(everything) }
     val shown = remember(everything, facets) { everything.filter(facets::shows) }
     val second = then?.takeIf { it != by }
     val found = remember(shown, by, second) { slices(shown, by, second) }
@@ -117,7 +118,7 @@ private fun Breakdown(model: AppModel, view: PortfolioView) {
         for (each in Dimension.entries.filter { it != by }) Pill(each.title, each == second) { then = each; model.remember("composition_then", each.title) }
     }
     Spacer(Modifier.height(6.dp))
-    FacetFilter(labels, facets) { facets = it }
+    FacetFilter(labels, facets, subtypes = subtypes) { facets = it }
     Spacer(Modifier.height(16.dp))
     Row(verticalAlignment = Alignment.Bottom) {
         // With debt taken off what it is secured by, and no other debt, the whole is the net worth.

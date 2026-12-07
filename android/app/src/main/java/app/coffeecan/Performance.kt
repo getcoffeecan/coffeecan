@@ -80,6 +80,7 @@ fun PerformancePage(model: AppModel, view: PortfolioView) {
     var facets by remember { mutableStateOf(Facets()) }
     var caveatsOpen by remember { mutableStateOf(false) }
     val labels = remember(view) { Atom.labels(Atom.assets(view)) }
+    val subtypes = remember(view) { Atom.subtypes(Atom.assets(view)) }
     // What is typed to find holdings by: the page is then of the holdings that match, figures and chart too.
     var search by remember { mutableStateOf("") }
     val result = remember(view, history, period, by, facets, search) {
@@ -139,7 +140,7 @@ fun PerformancePage(model: AppModel, view: PortfolioView) {
         FindOrGroup(search, { search = it }) {
             GroupBy(Cuts.map { it.first }, by) { name -> by = name; open = setOf(); model.remember("performance_by", name) }
         }
-        FacetFilter(labels, facets) { facets = it }
+        FacetFilter(labels, facets, subtypes = subtypes) { facets = it }
         Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             Eyebrow(by)

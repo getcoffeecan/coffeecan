@@ -57,12 +57,25 @@ struct FacetFilter<Trailing: View>: View {
     @Binding var open: Bool
     /// What can be narrowed by, in order.
     var among: [Dimension] = Dimension.filters
+    /// The subtypes each asset type has. With asset types picked, only theirs are offered.
+    var subtypes: [String: [String]] = [:]
     /// Other controls that share the line.
     @ViewBuilder var trailing: Trailing
 
+    /// The labels to pick from as things are picked now: the subtypes are those of the asset types picked.
+    private func offered(_ facets: Facets) -> [Dimension: [String]] {
+        let types = facets.picked(.type)
+        guard !types.isEmpty, !subtypes.isEmpty else { return labels }
+        let theirs = Set(types.flatMap { subtypes[$0] ?? [] })
+        var out = labels
+        out[.subtype] = (labels[.subtype] ?? []).filter(theirs.contains)
+        return out
+    }
+
     /// Only a dimension with more than one label is worth narrowing.
     private var dimensions: [Dimension] {
-        among.filter { (labels[$0]?.count ?? 0) > 1 }
+        let offered = offered(facets)
+        return among.filter { (offered[$0]?.count ?? 0) > 1 || !facets.picked($0).isEmpty }
     }
 
     var body: some View {
@@ -94,10 +107,13 @@ struct FacetFilter<Trailing: View>: View {
                         let chips = Flow(spacing: 5) {
                             // Filled while the dimension is not narrowed.
                             Chip(title: "All", selected: facets.picked(dimension).isEmpty) { facets.clear(dimension) }
-                            ForEach(labels[dimension] ?? [], id: \.self) { label in
+                            ForEach(offered(facets)[dimension] ?? [], id: \.self) { label in
                                 Chip(title: label, selected: facets.picked(dimension).contains(label)) {
-                                    facets.toggle(dimension, label)
-                                    facets.settle(labels)
+                                    var now = facets
+                                    now.toggle(dimension, label)
+                                    // A subtype of an asset type no longer picked is let go of.
+                                    now.settle(offered(now))
+                                    facets = now
                                 }
                             }
                         }
@@ -118,13 +134,14 @@ struct FacetFilter<Trailing: View>: View {
             }
         }
         .animation(.snappy(duration: 0.15), value: open)
-        .onChange(of: labels) { facets.settle(labels) }
+        .onChange(of: labels) { facets.settle(offered(facets)) }
     }
 }
 
 extension FacetFilter where Trailing == EmptyView {
-    init(labels: [Dimension: [String]], facets: Binding<Facets>, open: Binding<Bool>, among: [Dimension] = Dimension.filters) {
-        self.init(labels: labels, facets: facets, open: open, among: among) { EmptyView() }
+    init(labels: [Dimension: [String]], facets: Binding<Facets>, open: Binding<Bool>, among: [Dimension] = Dimension.filters,
+         subtypes: [String: [String]] = [:]) {
+        self.init(labels: labels, facets: facets, open: open, among: among, subtypes: subtypes) { EmptyView() }
     }
 }
 
@@ -159,5 +176,10 @@ extension Atom {
             out[dimension] = Set(atoms.map { $0.label(dimension) }).sorted()
         }
         return out
+    }
+
+    /// The subtypes each asset type has among these.
+    static func subtypes(of atoms: [Atom]) -> [String: [String]] {
+        Dictionary(grouping: atoms, by: { $0.label(.type) }).mapValues { Set($0.map { $0.label(.subtype) }).sorted() }
     }
 }

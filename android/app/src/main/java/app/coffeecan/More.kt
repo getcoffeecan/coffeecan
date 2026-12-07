@@ -354,7 +354,10 @@ fun ClosedPage(model: AppModel, view: PortfolioView) {
         Spacer(Modifier.height(18.dp))
         Field("", search, "Search: a name, an account, a year") { search = it }
         Spacer(Modifier.height(10.dp))
-        FacetFilter(labels, facets, SoldNarrowing) { facets = it }
+        FacetFilter(labels, facets, SoldNarrowing, subtypes = remember(view, model.owner) {
+            view.closed.filter { lot -> model.owner?.let { lot.owner.trim() == it.trim() } ?: true }
+                .groupBy { closedLabel(it, Dimension.Type) }.mapValues { (_, own) -> own.map { closedLabel(it, Dimension.Subtype) }.distinct().sorted() }
+        }) { facets = it }
         Spacer(Modifier.height(10.dp))
         GroupBy(ClosedCuts.map { it.first }, by) { name -> by = name; open = setOf(); model.remember("closed_by", name) }
         if (canEdit) {

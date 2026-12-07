@@ -243,7 +243,9 @@ struct ClosedView: View {
         VStack(alignment: .leading, spacing: 12) {
             Field(label: "", text: $search, prompt: Device.phone ? "Search: a name, an account, a year" : "Search: a name, an account, an owner, a year, a word from a note")
                 .frame(maxWidth: 460)
-            FacetFilter(labels: labels, facets: $facets, open: $filtering, among: Self.narrowing)
+            FacetFilter(labels: labels, facets: $facets, open: $filtering, among: Self.narrowing,
+                        subtypes: Dictionary(grouping: lots, by: { Self.label($0, .type) })
+                            .mapValues { Set($0.map { Self.label($0, .subtype) }).sorted() })
             GroupBy(options: Self.cuts, selection: $by)
         }
     }
