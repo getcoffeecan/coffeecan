@@ -329,6 +329,8 @@ fun ClosedPage(model: AppModel, view: PortfolioView) {
     val result = remember(view, cut, search, model.owner, facets) { closedReport(view, cut, search, model.owner, only) }
     val total = result.total
 
+    var sort by remember { mutableStateOf<String?>(null) }
+    var ascending by remember { mutableStateOf(false) }
     Screen(model, "Sold") {
         if (result.all == 0u) {
             Note("Nothing sold yet. When you sell something, open it and use “Record a sale” at the bottom of its page: it moves here with what it cost, what it fetched and what it paid you while you held it.")
@@ -361,13 +363,37 @@ fun ClosedPage(model: AppModel, view: PortfolioView) {
             else QuietButton("Add a past sale", strong = true) { adding = true; editing = null }
         }
         Spacer(Modifier.height(10.dp))
-        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            Eyebrow(by)
-            Eyebrow("Gain · Return")
+        // A tap on a heading orders by it, another turns the order round; until then the core's order stands.
+        @Composable fun head(words: String, column: String) =
+            Eyebrow((if (sort == column) (if (ascending) "↑ " else "↓ ") else "") + words, Modifier.clickable {
+                if (sort == column) ascending = !ascending else { sort = column; ascending = column == "name" }
+            }.padding(vertical = 6.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            head(by, "name")
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                head("Cost", "cost"); head("Proceeds", "proceeds"); head("Gain", "gain"); head("Return", "simple"); head("A year", "annual")
+            }
         }
         Hairline()
         if (result.groups.isEmpty()) Note(if (facets.isEmpty) "Nothing sold matches “$search”." else "Nothing sold matches.")
-        for (group in result.groups) {
+        fun figure(measure: uniffi.coffeecan.ClosedMeasure): Double? = when (sort) {
+            "cost" -> measure.cost.takeIf { it > 0 }
+            "proceeds" -> measure.proceeds
+            "gain" -> if (measure.measured > 0u) measure.gain else null
+            "simple" -> measure.simplePct
+            "annual" -> measure.annualPct
+            else -> null
+        }
+        // In the order of the column picked, what has no figure last.
+        fun <T> arranged(items: List<T>, name: (T) -> String, measure: (T) -> uniffi.coffeecan.ClosedMeasure): List<T> = when (sort) {
+            null -> items
+            "name" -> items.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER, name)).let { if (ascending) it else it.reversed() }
+            else -> {
+                val (with, without) = items.partition { figure(measure(it)) != null }
+                (if (ascending) with.sortedBy { figure(measure(it)) } else with.sortedByDescending { figure(measure(it)) }) + without
+            }
+        }
+        for (group in arranged(result.groups, { it.label }, { it.measure })) {
             val shown = group.label in open || group.rows.any { editing != null && it.lot.row == editing }
             val known = group.measure.measured > 0u
             // A group of one sold lot opens straight to its form: there is nothing else in it to see.
@@ -380,7 +406,7 @@ fun ClosedPage(model: AppModel, view: PortfolioView) {
                 else open = if (shown) open - group.label else open + group.label
             }
             ClosedMinis(group.measure)
-            if (shown) for (row in group.rows) {
+            if (shown) for (row in arranged(group.rows, { it.lot.saleDate }, { it.measure })) {
                 val known = canEdit && row.lot.row > 0u
                 ClosedLot(row, by == "Holding", if (known) ({ editing = if (editing == row.lot.row) null else row.lot.row }) else null,
                           editing == row.lot.row)

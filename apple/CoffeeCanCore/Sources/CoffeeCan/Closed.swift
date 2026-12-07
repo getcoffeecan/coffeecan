@@ -10,6 +10,9 @@ private enum ClosedColumn {
     static let rate: CGFloat = 74
 }
 
+/// What the table of sold lots is ordered by, once a heading is clicked.
+private enum SoldSort: String { case name, cost, proceeds, income, gain, simple, annual }
+
 struct ClosedView: View {
     /// The whole portfolio: sold lots are narrowed to an owner in the core.
     let view: PortfolioView
@@ -25,6 +28,68 @@ struct ClosedView: View {
     @State private var editing: UInt32?
     /// Whether the form for something sold before the app knew of it is open.
     @State private var adding = ProcessInfo.processInfo.environment["COFFEECAN_EDIT_SOLD"] == "add"
+
+    /// The heading clicked to order by; none is the core's order (largest gain first, a group's latest sale first).
+    @State private var sort = SoldSort(rawValue: ProcessInfo.processInfo.environment["COFFEECAN_SOLDSORT"] ?? "")
+    @State private var ascending = false
+
+    /// A heading that orders the table by its column; another click turns the order round.
+    private func head(_ title: String, _ column: SoldSort, width: CGFloat?) -> some View {
+        Button {
+            if sort == column { ascending.toggle() } else { sort = column; ascending = column == .name }
+        } label: {
+            HStack(spacing: 3) {
+                if sort == column {
+                    Image(systemName: ascending ? "arrow.up" : "arrow.down")
+                        .font(.ui(size: 8, weight: .bold)).foregroundStyle(Ink.muted)
+                }
+                Eyebrow(title)
+            }
+            .frame(width: width, alignment: width == nil ? .leading : .trailing)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// The figure of a column, for a group or a sold lot; none where there is nothing to go by.
+    private func figure(_ measure: ClosedMeasure, cost: Double) -> Double? {
+        switch sort {
+        case .cost: cost > 0 ? cost : nil
+        case .proceeds: measure.proceeds
+        case .income: measure.income
+        case .gain: measure.measured > 0 ? measure.gain : nil
+        case .simple: measure.simplePct
+        case .annual: measure.annualPct
+        case .name, nil: nil
+        }
+    }
+
+    /// In the order of the column picked, what has no figure last.
+    private func arranged<T>(_ items: [T], name: (T) -> String, figure: (T) -> Double?) -> [T] {
+        guard let sort else { return items }
+        if sort == .name {
+            return items.sorted { a, b in
+                let order = name(a).localizedCaseInsensitiveCompare(name(b))
+                return ascending ? order == .orderedAscending : order == .orderedDescending
+            }
+        }
+        return items.sorted { a, b in
+            switch (figure(a), figure(b)) {
+            case let (x?, y?): ascending ? x < y : x > y
+            case (_?, nil): true
+            default: false
+            }
+        }
+    }
+
+    private func arranged(_ groups: [ClosedGroup]) -> [ClosedGroup] {
+        arranged(groups, name: { $0.label }, figure: { figure($0.measure, cost: $0.measure.cost) })
+    }
+
+    /// A group's sold lots; under the first heading they go by the day they were sold.
+    private func arranged(_ rows: [ClosedRow]) -> [ClosedRow] {
+        arranged(rows, name: { $0.lot.saleDate }, figure: { figure($0.measure, cost: ($0.lot.cost ?? 0) * ($0.lot.toView ?? 0)) })
+    }
 
     /// A sold lot can be put right where the spreadsheet can be written to.
     private var canEdit: Bool { !model.viewOnly && !model.sample }
@@ -188,22 +253,27 @@ struct ClosedView: View {
     private func table(_ result: ClosedReport) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
-                Eyebrow(Self.cuts.first { $0.0 == by }?.1 ?? "")
+                head(Self.cuts.first { $0.0 == by }?.1 ?? "", .name, width: nil)
                 Spacer()
-                if Device.phone { Eyebrow("Gain · Return") }
+                if Device.phone {
+                    HStack(spacing: 12) {
+                        head("Gain", .gain, width: nil)
+                        head("Return", .simple, width: nil)
+                    }
+                }
                 if !Device.phone {
-                Eyebrow("Cost").frame(width: ClosedColumn.money, alignment: .trailing)
-                Eyebrow("Proceeds").frame(width: ClosedColumn.money, alignment: .trailing)
-                Eyebrow("Income").frame(width: ClosedColumn.money, alignment: .trailing)
-                Eyebrow("Gain").frame(width: ClosedColumn.money, alignment: .trailing)
-                Eyebrow("Return").frame(width: ClosedColumn.rate, alignment: .trailing)
-                Eyebrow("A year").frame(width: ClosedColumn.rate, alignment: .trailing)
+                head("Cost", .cost, width: ClosedColumn.money)
+                head("Proceeds", .proceeds, width: ClosedColumn.money)
+                head("Income", .income, width: ClosedColumn.money)
+                head("Gain", .gain, width: ClosedColumn.money)
+                head("Return", .simple, width: ClosedColumn.rate)
+                head("A year", .annual, width: ClosedColumn.rate)
                 }
             }
             .padding(.horizontal, Device.rowEdge)
             .padding(.bottom, 8)
             Hairline()
-            ForEach(result.groups, id: \.label) { group in
+            ForEach(arranged(result.groups), id: \.label) { group in
                 // A search opens everything it finds.
                 let isOpen = expanded.contains(group.label) || !search.trimmingCharacters(in: .whitespaces).isEmpty
                     || group.rows.contains { editing != nil && $0.lot.row == editing }
@@ -221,7 +291,7 @@ struct ClosedView: View {
                     }
                 }
                 if isOpen {
-                    ForEach(Array(group.rows.enumerated()), id: \.offset) { _, row in
+                    ForEach(Array(arranged(group.rows).enumerated()), id: \.offset) { _, row in
                         let known = canEdit && row.lot.row > 0
                         ClosedLine(name: title(row), detail: detail(row),
                                    cost: (row.lot.cost ?? 0) * (row.lot.toView ?? 0), measure: row.measure,
