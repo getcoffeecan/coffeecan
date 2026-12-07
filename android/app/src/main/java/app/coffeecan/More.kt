@@ -430,30 +430,47 @@ fun ClosedPage(model: AppModel, view: PortfolioView) {
     }
 }
 
+/** A bubble: one sold lot, or all the lots of one thing sold on one day. Its gain is with what it paid while held. */
+private data class SoldBubble(val name: String, val sold: String, val lots: Int, val gain: Double, val pct: Double) {
+    val day = runCatching { java.time.LocalDate.parse(sold.take(10)).toEpochDay().toDouble() }.getOrDefault(0.0)
+}
+
 /** Each sale as a bubble: across, the day it was sold; up, its return; as large as the gain or loss was. A tap on one says what it was. */
 @Composable
-private fun SoldBubbles(sales: List<ClosedRow>) {
-    var picked by remember(sales) { mutableStateOf<ClosedRow?>(null) }
+private fun SoldBubbles(rows: List<ClosedRow>) {
+    // A bubble for each position sold on a day, or for each lot.
+    var byLot by remember { mutableStateOf(false) }
+    val sales = remember(rows, byLot) {
+        (if (byLot) rows.map { listOf(it) } else rows.groupBy { it.lot.holding.lowercase() to it.lot.saleDate }.values).mapNotNull { own ->
+            val cost = own.sumOf { it.measure.cost }
+            val gain = own.sumOf { it.measure.gain }
+            if (cost > 0) SoldBubble(own[0].lot.name.ifEmpty { own[0].lot.holding }, own[0].lot.saleDate, own.size, gain, gain / cost * 100) else null
+        }
+    }
+    if (sales.isEmpty()) return
+    var picked by remember(sales) { mutableStateOf<SoldBubble?>(null) }
     val up = tone(1.0)
     val down = tone(-1.0)
     val line = Ink.line
     val muted = Ink.muted
-    fun day(row: ClosedRow) = runCatching { java.time.LocalDate.parse(row.lot.saleDate.take(10)).toEpochDay().toDouble() }.getOrDefault(0.0)
-    fun pct(row: ClosedRow) = row.measure.simplePct ?: 0.0
-    val most = sales.maxOf { abs(it.measure.gain) }
-    val low = minOf(sales.minOf { pct(it) }, 0.0)
-    val high = maxOf(sales.maxOf { pct(it) }, 0.0)
+    val most = sales.maxOf { abs(it.gain) }
+    val low = minOf(sales.minOf { it.pct }, 0.0)
+    val high = maxOf(sales.maxOf { it.pct }, 0.0)
     val room = maxOf(high - low, 1.0) * 0.16
-    val first = sales.minOf { day(it) }
-    val last = sales.maxOf { day(it) }
+    val first = sales.minOf { it.day }
+    val last = sales.maxOf { it.day }
     val edge = maxOf((last - first) * 0.06, 3.0)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Eyebrow("Each sale, by its return")
-        picked?.let { row ->
+        Eyebrow("Each sale, by its return with income")
+        Chips {
+            Chip("By position", !byLot) { byLot = false }
+            Chip("By lot", byLot) { byLot = true }
+        }
+        picked?.let { sale ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("${row.lot.name.ifEmpty { row.lot.holding }}, sold ${Dates.show(row.lot.saleDate)}", color = Ink.text, fontSize = 13.sp,
+                Text("${sale.name}, sold ${Dates.show(sale.sold)}" + if (sale.lots > 1) ", ${sale.lots} lots" else "", color = Ink.text, fontSize = 13.sp,
                      fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
-                Text("${Format.signedMoney(row.measure.gain)} (${Format.percent(pct(row))})", color = tone(row.measure.gain), fontSize = 13.sp,
+                Text("${Format.signedMoney(sale.gain)} (${Format.percent(sale.pct)})", color = tone(sale.gain), fontSize = 13.sp,
                      fontWeight = FontWeight.Medium, maxLines = 1)
             }
         }
@@ -465,33 +482,33 @@ private fun SoldBubbles(sales: List<ClosedRow>) {
             }
             androidx.compose.foundation.Canvas(Modifier.weight(1f).height(200.dp).pointerInput(sales) {
                 detectTapGestures { place ->
-                    fun x(row: ClosedRow) = ((day(row) - first + edge) / (last - first + 2 * edge) * size.width).toFloat()
-                    fun y(row: ClosedRow) = ((high + room - pct(row)) / (high - low + 2 * room) * size.height).toFloat()
-                    fun wide(row: ClosedRow) = (if (most > 0) 5 + 19 * Math.sqrt(abs(row.measure.gain) / most) else 5.0).dp.toPx()
+                    fun x(sale: SoldBubble) = ((sale.day - first + edge) / (last - first + 2 * edge) * size.width).toFloat()
+                    fun y(sale: SoldBubble) = ((high + room - sale.pct) / (high - low + 2 * room) * size.height).toFloat()
+                    fun wide(sale: SoldBubble) = (if (most > 0) 5 + 19 * Math.sqrt(abs(sale.gain) / most) else 5.0).dp.toPx()
                     // The smallest bubble the tap is in; a tap on none lets go.
                     val hit = sales.filter { Math.hypot((place.x - x(it)).toDouble(), (place.y - y(it)).toDouble()) <= maxOf(wide(it), 14.dp.toPx()) }
-                        .minByOrNull { abs(it.measure.gain) }
+                        .minByOrNull { abs(it.gain) }
                     picked = if (hit == picked) null else hit
                 }
             }) {
-                fun x(row: ClosedRow) = ((day(row) - first + edge) / (last - first + 2 * edge) * size.width).toFloat()
+                fun x(sale: SoldBubble) = ((sale.day - first + edge) / (last - first + 2 * edge) * size.width).toFloat()
                 fun y(of: Double) = ((high + room - of) / (high - low + 2 * room) * size.height).toFloat()
                 drawLine(line, androidx.compose.ui.geometry.Offset(0f, y(high)), androidx.compose.ui.geometry.Offset(size.width, y(high)), strokeWidth = 1.dp.toPx())
                 drawLine(line, androidx.compose.ui.geometry.Offset(0f, y(low)), androidx.compose.ui.geometry.Offset(size.width, y(low)), strokeWidth = 1.dp.toPx())
                 drawLine(muted, androidx.compose.ui.geometry.Offset(0f, y(0.0)), androidx.compose.ui.geometry.Offset(size.width, y(0.0)), strokeWidth = 1.dp.toPx())
                 // The largest first, so that a small one over a large one can still be seen.
-                for (row in sales.sortedByDescending { abs(it.measure.gain) }) {
-                    val color = if (row.measure.gain < 0) down else up
-                    val radius = (if (most > 0) 5 + 19 * Math.sqrt(abs(row.measure.gain) / most) else 5.0).dp.toPx()
-                    val centre = androidx.compose.ui.geometry.Offset(x(row), y(pct(row)))
-                    drawCircle(color.copy(alpha = if (row == picked) 0.3f else 0.12f), radius, centre)
-                    drawCircle(color, radius, centre, style = androidx.compose.ui.graphics.drawscope.Stroke((if (row == picked) 2 else 1).dp.toPx()))
+                for (sale in sales.sortedByDescending { abs(it.gain) }) {
+                    val color = if (sale.gain < 0) down else up
+                    val radius = (if (most > 0) 5 + 19 * Math.sqrt(abs(sale.gain) / most) else 5.0).dp.toPx()
+                    val centre = androidx.compose.ui.geometry.Offset(x(sale), y(sale.pct))
+                    drawCircle(color.copy(alpha = if (sale == picked) 0.3f else 0.12f), radius, centre)
+                    drawCircle(color, radius, centre, style = androidx.compose.ui.graphics.drawscope.Stroke((if (sale == picked) 2 else 1).dp.toPx()))
                 }
             }
         }
         Row(Modifier.fillMaxWidth().padding(start = 34.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(Dates.show(sales.minBy { day(it) }.lot.saleDate), color = Ink.faint, fontSize = 10.sp)
-            Text(Dates.show(sales.maxBy { day(it) }.lot.saleDate), color = Ink.faint, fontSize = 10.sp)
+            Text(Dates.show(sales.minBy { it.day }.sold), color = Ink.faint, fontSize = 10.sp)
+            Text(Dates.show(sales.maxBy { it.day }.sold), color = Ink.faint, fontSize = 10.sp)
         }
     }
 }

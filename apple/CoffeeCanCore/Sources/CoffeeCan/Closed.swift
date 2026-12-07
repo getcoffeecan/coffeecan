@@ -157,9 +157,9 @@ struct ClosedView: View {
             } else {
                 headline(result.total).padding(.top, 18).id(model.hideBalances)
                 notes(result).padding(.top, 18)
-                let sales = result.groups.flatMap(\.rows).compactMap(SoldBubbles.Sale.init)
-                if sales.count > 1 {
-                    SoldBubbles(sales: sales).padding(.top, 28).id(model.hideBalances)
+                let sold = result.groups.flatMap(\.rows).filter { $0.measure.measured > 0 && $0.measure.simplePct != nil }
+                if sold.count > 1 {
+                    SoldBubbles(rows: sold).padding(.top, 28).id(model.hideBalances)
                 }
                 controls.padding(.top, 30)
                 if canEdit { addPast.padding(.top, 12) }
@@ -354,34 +354,56 @@ struct ClosedView: View {
 /// Each sale as a bubble: across, the day it was sold; up, its return; as
 /// large as the gain or loss was. A click on one says what it was.
 private struct SoldBubbles: View {
+    /// A bubble: one sold lot, or all the lots of one thing sold on one day.
     struct Sale: Identifiable {
-        let id: Int
-        let row: ClosedRow
+        let id: String
+        let name: String
+        let sold: String
         let day: Date
-        let pct: Double
+        let quantity: Double
+        let lots: Int
+        /// With what it paid while held, as everywhere on the page.
         let gain: Double
+        let pct: Double
 
-        /// Only what has a return: a cost and a day of purchase.
-        init?(_ row: ClosedRow) {
-            guard row.measure.measured > 0, let pct = row.measure.simplePct, let day = Dates.parse(row.lot.saleDate) else { return nil }
-            self.row = row
+        /// Rows that each have a return: a cost and a day of purchase.
+        init?(_ rows: [ClosedRow], id: String) {
+            guard let lot = rows.first?.lot, let day = Dates.parse(lot.saleDate) else { return nil }
+            let cost = rows.reduce(0) { $0 + $1.measure.cost }
+            guard cost > 0 else { return nil }
+            self.id = id
+            name = lot.name.isEmpty ? lot.holding : lot.name
+            sold = lot.saleDate
             self.day = day
-            self.pct = pct
-            gain = row.measure.gain
-            id = Int(row.lot.row) &* 31 &+ row.lot.saleDate.hashValue &+ row.lot.holding.hashValue
+            quantity = rows.reduce(0) { $0 + $1.lot.quantity }
+            lots = rows.count
+            gain = rows.reduce(0) { $0 + $1.measure.gain }
+            pct = gain / cost * 100
         }
     }
 
-    let sales: [Sale]
-    @State private var picked: Int?
+    /// The sold lots that have a return.
+    let rows: [ClosedRow]
+    @State private var picked: String?
+    /// A bubble for each position sold on a day, or for each lot.
+    @State private var byLot = ProcessInfo.processInfo.environment["COFFEECAN_SOLDBUBBLES"] == "lot"
+
+    private var sales: [Sale] {
+        if byLot {
+            return rows.enumerated().compactMap { index, row in Sale([row], id: "\(index)") }
+        }
+        let key = { (row: ClosedRow) in "\(row.lot.holding.lowercased())|\(row.lot.saleDate)" }
+        return Dictionary(grouping: rows, by: key).compactMap { id, rows in Sale(rows, id: id) }
+    }
 
     /// Across the bubble, in points: its area follows the size of the gain or loss.
-    private func width(_ sale: Sale) -> CGFloat {
+    private func width(_ sale: Sale, among sales: [Sale]) -> CGFloat {
         let most = sales.map { abs($0.gain) }.max() ?? 0
         return most > 0 ? 9 + (Device.phone ? 34 : 50) * CGFloat((abs(sale.gain) / most).squareRoot()) : 9
     }
 
     var body: some View {
+        let sales = sales
         let low = min(0, sales.map(\.pct).min() ?? 0), high = max(0, sales.map(\.pct).max() ?? 0)
         let room = max(high - low, 1) * 0.16
         let first = sales.map(\.day).min() ?? Date(), last = sales.map(\.day).max() ?? Date()
@@ -389,15 +411,17 @@ private struct SoldBubbles: View {
         let edge = max(last.timeIntervalSince(first) * 0.05, 86_400 * 3)
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Eyebrow("Each sale, by its return")
+                Eyebrow("Each sale, by its return with income")
                 if let sale = sales.first(where: { $0.id == picked }) {
-                    let lot = sale.row.lot
-                    Text("\(lot.name.isEmpty ? lot.holding : lot.name)").font(.ui(size: 13, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
-                    Text("sold \(Dates.show(lot.saleDate))  ·  \(Format.quantity(lot.quantity))").font(.ui(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
+                    Text(sale.name).font(.ui(size: 13, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
+                    Text("sold \(Dates.show(sale.sold))  ·  \(Format.quantity(sale.quantity))\(sale.lots > 1 ? "  ·  \(sale.lots) lots" : "")")
+                        .font(.ui(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
                     Text("\(Format.signedMoney(sale.gain)) (\(Format.percent(sale.pct)))").font(.ui(size: 13, weight: .medium)).monospacedDigit()
                         .foregroundStyle(sale.gain < 0 ? Ink.down : Ink.up).lineLimit(1)
                 }
                 Spacer()
+                Chip(title: "By position", selected: !byLot) { byLot = false; picked = nil }
+                Chip(title: "By lot", selected: byLot) { byLot = true; picked = nil }
             }
             Chart {
                 RuleMark(y: .value("Nothing", 0)).lineStyle(StrokeStyle(lineWidth: 1)).foregroundStyle(Ink.muted.opacity(0.6))
@@ -408,7 +432,7 @@ private struct SoldBubbles: View {
                         .symbol {
                             Circle().fill(ink.opacity(picked == sale.id ? 0.3 : 0.12))
                                 .overlay(Circle().strokeBorder(ink, lineWidth: picked == sale.id ? 2 : 1.2))
-                                .frame(width: width(sale), height: width(sale))
+                                .frame(width: width(sale, among: sales), height: width(sale, among: sales))
                         }
                 }
             }
@@ -434,7 +458,7 @@ private struct SoldBubbles: View {
                             // The smallest bubble the click is in; a click on none lets go.
                             let hit = sales.filter { sale in
                                 guard let x = proxy.position(forX: sale.day), let y = proxy.position(forY: sale.pct) else { return false }
-                                return hypot(place.x - origin.x - x, place.y - origin.y - y) <= max(width(sale) / 2, 9) + 3
+                                return hypot(place.x - origin.x - x, place.y - origin.y - y) <= max(width(sale, among: sales) / 2, 9) + 3
                             }
                             .min { abs($0.gain) < abs($1.gain) }
                             picked = hit?.id == picked ? nil : hit?.id
