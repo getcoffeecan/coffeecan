@@ -366,10 +366,11 @@ struct Chip: View {
 /// and on Performance).
 struct SearchBox: View {
     @Binding var text: String
+    var prompt = "Search holdings"
 
     var body: some View {
         HStack(spacing: 6) {
-            Field(label: "", text: $text, prompt: "Search holdings")
+            Field(label: "", text: $text, prompt: prompt)
             if !text.isEmpty {
                 Button { text = "" } label: {
                     Image(systemName: "xmark").font(.ui(size: 10, weight: .bold)).foregroundStyle(Ink.muted)
@@ -1122,13 +1123,14 @@ struct LookPreview: View {
 /// its end; a tap on the glass puts the search box there in its place, across the whole width, until it is closed.
 struct FindOrGroup<Grouping: View>: View {
     @Binding var text: String
+    var prompt = "Search holdings"
     @ViewBuilder let grouping: Grouping
     @State private var searching = false
 
     var body: some View {
         if searching || !text.isEmpty {
             HStack(spacing: 6) {
-                Field(label: "", text: $text, prompt: "Search holdings", autofocus: searching)
+                Field(label: "", text: $text, prompt: prompt, autofocus: searching)
                 Button {
                     text = ""
                     searching = false

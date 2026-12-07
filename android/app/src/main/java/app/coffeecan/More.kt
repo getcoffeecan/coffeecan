@@ -30,6 +30,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -351,15 +353,27 @@ fun ClosedPage(model: AppModel, view: PortfolioView) {
         if (unmeasured > 0) {
             Note("$unmeasured sold lot${if (unmeasured == 1) " has" else "s have"} no cost or no purchase date, so ${if (unmeasured == 1) "it is" else "they are"} listed but not in the returns.${if (canEdit) " Tap ${if (unmeasured == 1) "it" else "one"} to fill it in." else ""}")
         }
+        // Realised gain by the year of the sale, as the page is narrowed; a tap on a year narrows the page to it.
+        val pickedYear = search.trim().takeIf { it.length == 4 && it.toIntOrNull() != null }
+        val years = remember(view, model.owner, only, if (pickedYear == null) search else "") {
+            val gains = closedReport(view, ClosedCut.YEAR, if (pickedYear == null) search else "", model.owner, only).groups
+                .mapNotNull { group -> group.label.toIntOrNull()?.let { it to if (group.measure.measured > 0u) group.measure.gain else 0.0 } }.toMap()
+            if (gains.isEmpty()) emptyList() else (gains.keys.min()..gains.keys.max()).map { it.toString() to (gains[it] ?: 0.0) }
+        }
+        if (years.size > 1) {
+            Spacer(Modifier.height(22.dp))
+            SoldBars(years, pickedYear) { year -> search = if (pickedYear == year) "" else year }
+        }
         Spacer(Modifier.height(18.dp))
-        Field("", search, "Search: a name, an account, a year") { search = it }
+        // The grouping and the search share a line, as on the Overview and Performance.
+        FindOrGroup(search, { search = it }, "A name, an account, a year") {
+            GroupBy(ClosedCuts.map { it.first }, by) { name -> by = name; open = setOf(); model.remember("closed_by", name) }
+        }
         Spacer(Modifier.height(10.dp))
         FacetFilter(labels, facets, SoldNarrowing, subtypes = remember(view, model.owner) {
             view.closed.filter { lot -> model.owner?.let { lot.owner.trim() == it.trim() } ?: true }
                 .groupBy { closedLabel(it, Dimension.Type) }.mapValues { (_, own) -> own.map { closedLabel(it, Dimension.Subtype) }.distinct().sorted() }
         }) { facets = it }
-        Spacer(Modifier.height(10.dp))
-        GroupBy(ClosedCuts.map { it.first }, by) { name -> by = name; open = setOf(); model.remember("closed_by", name) }
         if (canEdit) {
             Spacer(Modifier.height(6.dp))
             if (adding) SoldEditor(model, view, null) { adding = false }
@@ -418,6 +432,44 @@ fun ClosedPage(model: AppModel, view: PortfolioView) {
                 }
             }
             Hairline()
+        }
+    }
+}
+
+/** Realised gain by the year of the sale: a bar up for a gain, down for a loss. */
+@Composable
+private fun SoldBars(years: List<Pair<String, Double>>, picked: String?, pick: (String) -> Unit) {
+    val up = tone(1.0)
+    val down = tone(-1.0)
+    val line = Ink.line
+    val high = maxOf(years.maxOf { it.second }, 0.0)
+    val low = minOf(years.minOf { it.second }, 0.0)
+    val span = (high - low).takeIf { it > 0 } ?: 1.0
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Eyebrow("Realised gain by year sold")
+            years.firstOrNull { it.first == picked }?.let {
+                Text("${it.first}  ${Format.signedMoney(it.second)}", color = Ink.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            }
+        }
+        androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(130.dp).pointerInput(years) {
+            detectTapGestures { place -> pick(years[(place.x / size.width * years.size).toInt().coerceIn(0, years.size - 1)].first) }
+        }) {
+            val slot = size.width / years.size
+            val width = slot * 0.56f
+            val zero = (size.height * (high / span)).toFloat()
+            years.forEachIndexed { i, (year, gain) ->
+                val tall = (size.height * (abs(gain) / span)).toFloat().coerceAtLeast(if (gain != 0.0) 2.dp.toPx() else 0f)
+                val color = (if (gain < 0) down else up).copy(alpha = if (picked == null || picked == year) 0.9f else 0.3f)
+                drawRect(color, androidx.compose.ui.geometry.Offset(i * slot + (slot - width) / 2, if (gain < 0) zero else zero - tall),
+                         androidx.compose.ui.geometry.Size(width, tall))
+            }
+            drawLine(line, androidx.compose.ui.geometry.Offset(0f, zero), androidx.compose.ui.geometry.Offset(size.width, zero), strokeWidth = 1.dp.toPx())
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(years.first().first, color = Ink.faint, fontSize = 10.sp)
+            if (!Format.hidden) Text("${Format.scale(low)} to ${Format.scale(high)}", color = Ink.faint, fontSize = 10.sp)
+            Text(years.last().first, color = Ink.faint, fontSize = 10.sp)
         }
     }
 }

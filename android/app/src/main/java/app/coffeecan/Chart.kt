@@ -211,11 +211,11 @@ fun GroupBy(options: List<String>, chosen: String, pick: (String) -> Unit) {
  * the glass puts the search box there in its place, across the whole width, until it is closed. As FindOrGroup in Theme.swift.
  */
 @Composable
-fun FindOrGroup(search: String, change: (String) -> Unit, grouping: @Composable () -> Unit) {
+fun FindOrGroup(search: String, change: (String) -> Unit, prompt: String = "Search holdings", grouping: @Composable () -> Unit) {
     var searching by remember { mutableStateOf(false) }
     if (searching || search.isNotEmpty()) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Field("", search, "Search holdings", Modifier.weight(1f), autofocus = searching, change = change)
+            Field("", search, prompt, Modifier.weight(1f), autofocus = searching, change = change)
             Text("✕", color = Ink.muted, fontSize = 16.sp,
                  modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { change(""); searching = false }.padding(horizontal = 12.dp, vertical = 10.dp))
         }

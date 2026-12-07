@@ -2,6 +2,7 @@
 // held and the return that makes, to search and to look back on. The rows
 // live in the spreadsheet's Closed tab; the sums are done in the core.
 
+import Charts
 import CoffeeCanCore
 import SwiftUI
 
@@ -156,6 +157,11 @@ struct ClosedView: View {
             } else {
                 headline(result.total).padding(.top, 18).id(model.hideBalances)
                 notes(result).padding(.top, 18)
+                let years = gainByYear
+                if years.count > 1 {
+                    SoldBars(years: years, picked: pickedYear) { year in search = pickedYear == year ? "" : year }
+                        .padding(.top, 28).id(model.hideBalances)
+                }
                 controls.padding(.top, 30)
                 if canEdit { addPast.padding(.top, 12) }
                 if result.total.lots == 0 {
@@ -179,6 +185,23 @@ struct ClosedView: View {
             // Development only: COFFEECAN_FILTERING=1 shows the rows of labels from the start.
             if ProcessInfo.processInfo.environment["COFFEECAN_FILTERING"] == "1" { filtering = true }
         }
+    }
+
+    // MARK: Gain by year
+
+    /// The year the page is narrowed to, where the search is just a year: a bar picked.
+    private var pickedYear: String? {
+        let typed = search.trimmingCharacters(in: .whitespaces)
+        return typed.count == 4 && Int(typed) != nil ? typed : nil
+    }
+
+    /// The realised gain of each year something was sold in, the years between included, as the page is narrowed.
+    private var gainByYear: [SoldBars.Year] {
+        let report = closedReport(view: view, by: .year, search: pickedYear == nil ? search : "", owner: owner, only: only)
+        let gains = Dictionary(report.groups.compactMap { group in Int(group.label).map { ($0, group.measure.measured > 0 ? group.measure.gain : 0) } },
+                               uniquingKeysWith: +)
+        guard let first = gains.keys.min(), let last = gains.keys.max() else { return [] }
+        return (first...last).map { SoldBars.Year(year: String($0), gain: gains[$0] ?? 0) }
     }
 
     // MARK: Headline
@@ -241,12 +264,19 @@ struct ClosedView: View {
 
     private var controls: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Field(label: "", text: $search, prompt: Device.phone ? "Search: a name, an account, a year" : "Search: a name, an account, an owner, a year, a word from a note")
-                .frame(maxWidth: 460)
+            // The grouping and the search share a line, as on the Overview and Performance.
+            if Device.phone {
+                FindOrGroup(text: $search, prompt: "A name, an account, a year") { GroupBy(options: Self.cuts, selection: $by) }
+            } else {
+                HStack(alignment: .top) {
+                    GroupBy(options: Self.cuts, selection: $by)
+                    Spacer()
+                    SearchBox(text: $search, prompt: "Search: a name, an account, a year")
+                }
+            }
             FacetFilter(labels: labels, facets: $facets, open: $filtering, among: Self.narrowing,
                         subtypes: Dictionary(grouping: lots, by: { Self.label($0, .type) })
                             .mapValues { Set($0.map { Self.label($0, .subtype) }).sorted() })
-            GroupBy(options: Self.cuts, selection: $by)
         }
     }
 
@@ -336,6 +366,73 @@ struct ClosedView: View {
         if months < 24 { return "\(months) months" }
         let years = Double(days) / 365.25
         return "\(years.formatted(.number.precision(.fractionLength(1)))) years"
+    }
+}
+
+/// Realised gain by the year of the sale: a bar up for a gain, down for a
+/// loss. A click on a year narrows the page to it; another lets go.
+private struct SoldBars: View {
+    struct Year: Equatable {
+        let year: String
+        let gain: Double
+    }
+
+    let years: [Year]
+    let picked: String?
+    let pick: (String) -> Void
+
+    var body: some View {
+        // About ten years named along the foot, however many there are.
+        let every = max(1, Int((Double(years.count) / (Device.phone ? 5 : 10)).rounded(.up)))
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Eyebrow("Realised gain by year sold")
+                if let picked, let year = years.first(where: { $0.year == picked }) {
+                    Text("\(picked)  \(Format.signedMoney(year.gain))").font(.ui(size: 13, weight: .medium)).monospacedDigit()
+                        .foregroundStyle(Ink.text)
+                }
+                Spacer()
+            }
+            Chart {
+                ForEach(years, id: \.year) { year in
+                    BarMark(x: .value("Year", year.year), y: .value("Gain", year.gain), width: .ratio(0.56))
+                        .foregroundStyle((year.gain < 0 ? Ink.down : Ink.up).opacity(picked == nil || picked == year.year ? 0.9 : 0.3))
+                }
+                RuleMark(y: .value("Nothing", 0)).lineStyle(StrokeStyle(lineWidth: 1)).foregroundStyle(Ink.line)
+            }
+            .chartXScale(domain: years.map(\.year))
+            .chartXAxis {
+                AxisMarks(values: years.map(\.year)) { value in
+                    if let name = value.as(String.self), let index = years.firstIndex(where: { $0.year == name }),
+                       (years.count - 1 - index) % every == 0 {
+                        AxisValueLabel(centered: true) { Text(name).font(.ui(size: 10)).foregroundStyle(Ink.faint) }
+                    }
+                }
+            }
+            .chartYAxis {
+                AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { value in
+                    AxisGridLine(stroke: StrokeStyle(lineWidth: 1)).foregroundStyle(Ink.line)
+                    AxisValueLabel {
+                        if let amount = value.as(Double.self) {
+                            Text(Format.scale(amount)).font(.ui(size: 10)).monospacedDigit().foregroundStyle(Ink.faint)
+                        }
+                    }
+                }
+            }
+            // From the worst year to the best, and no further: a loss-free record wastes no room under the line.
+            .chartYScale(domain: min(0, years.map(\.gain).min() ?? 0)...max(0, years.map(\.gain).max() ?? 0, 1))
+            .chartLegend(.hidden)
+            .chartOverlay { proxy in
+                GeometryReader { geometry in
+                    Rectangle().fill(.clear).contentShape(Rectangle())
+                        .onTapGesture { place in
+                            let origin = proxy.plotFrame.map { geometry[$0].origin.x } ?? 0
+                            if let year: String = proxy.value(atX: place.x - origin) { pick(year) }
+                        }
+                }
+            }
+            .frame(height: 150)
+        }
     }
 }
 
