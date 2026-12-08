@@ -818,7 +818,7 @@ class ImportState(private val model: AppModel) {
         return (extract?.positions ?: emptyList())
             .filter { it.symbol == first.symbol && it.name == first.name && it.bought != null }
             .sortedBy { it.bought ?: "" }
-            .map { row -> "${plain(row.quantity ?: 0.0)} bought ${Dates.show(row.bought ?: "")}${row.cost?.let { " for " + Format.open(it) } ?: ""}" }
+            .map { row -> "${plain(row.quantity ?: 0.0)} bought ${Dates.show(row.bought ?: "")}${row.cost?.let { " for " + Format.cents(it) } ?: ""}" }
     }
 
     // MARK: 4. Taking the changes
@@ -1169,7 +1169,7 @@ class ImportState(private val model: AppModel) {
                 return "$lots lot${if (lots == 1) "" else "s"} still held, of $held holding${if (held == 1) "" else "s"}, after every purchase and sale."
             }
             if (kind == ImportKind.BALANCE) {
-                return "The latest balance is ${Format.money(found.balance)}${found.balanceDate?.let { ", on " + Dates.show(it) } ?: ""}."
+                return "The latest balance is ${found.balance?.let { Format.cents(it) } ?: "–"}${found.balanceDate?.let { ", on " + Dates.show(it) } ?: ""}."
             }
             val rows = found.positions.size
             val read = "$rows row${if (rows == 1) "" else "s"} read"
@@ -1183,7 +1183,7 @@ class ImportState(private val model: AppModel) {
 
         fun words(proposal: ImportProposal): String {
             fun figure(value: Double?) = value?.let { Format.open(it, 6) } ?: "–"
-            fun money(value: Double?) = value?.let { Format.open(it, 2) } ?: "–"
+            fun money(value: Double?) = value?.let { Format.cents(it) } ?: "–"
             return when (proposal.change) {
                 ImportChange.ADD -> "New in the app" + (proposal.to?.let { ": ${figure(it)}" } ?: "")
                 ImportChange.ADD_HERE -> "In the app, and not yet in this account: ${figure(proposal.to)}"

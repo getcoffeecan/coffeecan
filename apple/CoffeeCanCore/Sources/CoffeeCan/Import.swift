@@ -651,7 +651,7 @@ struct ImportView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     let lines = incomeNew
                     let adding = lines
-                    Text("Income: \(adding.count) payment\(adding.count == 1 ? "" : "s") of dividends and interest to record, \(Format.money(adding.map(\.amount).reduce(0, +))) in all")
+                    Text("Income: \(adding.count) payment\(adding.count == 1 ? "" : "s") of dividends and interest to record, \(Self.cents(adding.map(\.amount).reduce(0, +))) in all")
                         .font(.ui(size: 14, weight: .medium)).foregroundStyle(Ink.text)
                     // Each payment, holding by holding (Isaac, 2026-12-08: one line for all of them had to be taken on faith).
                     if !lines.isEmpty {
@@ -673,7 +673,7 @@ struct ImportView: View {
                                                 if let word = incomeFate(line.fate) {
                                                     Text(word).foregroundStyle(Ink.muted).lineLimit(1)
                                                 }
-                                                Text(Format.money(line.amount)).monospacedDigit()
+                                                Text(Self.cents(line.amount)).monospacedDigit()
                                                     .foregroundStyle(line.fate == .added || line.fate == .withItsHolding ? Ink.text : Ink.muted)
                                             }
                                             .font(.body13).foregroundStyle(Ink.text)
@@ -717,7 +717,7 @@ struct ImportView: View {
     /// The estimate a holding without one is given from the pace of its payments.
     private func incomeEstimate(_ title: String) -> String? {
         guard let found = incomeSeen?.holdings.first(where: { $0.title == title }) else { return nil }
-        if let dividend = found.dividend { return "sets its estimate: \(Format.money(dividend)) a unit a year" }
+        if let dividend = found.dividend { return "sets its estimate: \(Self.cents(dividend)) a unit a year" }
         if let rate = found.yieldPct { return "sets its estimate: \(Format.percent(rate)) a year" }
         return nil
     }
@@ -747,7 +747,7 @@ struct ImportView: View {
         }
         if kind == .balance {
             let day = found.balanceDate.map { ", on " + Dates.show($0) } ?? ""
-            return "The latest balance is " + Format.money(found.balance) + day + "."
+            return "The latest balance is " + (found.balance.map(Self.cents) ?? "–") + day + "."
         }
         let rows = found.positions.count
         let read = "\(rows) row" + (rows == 1 ? "" : "s") + " read"
@@ -1003,6 +1003,12 @@ struct ImportView: View {
         ticked = Set(proposals.indices.filter { !proposals[$0].confirm && proposals[$0].change != .same })
         choosingKind = Self.kindShown
         askAboutSymbols()
+    }
+
+    /// Money on the import's screens, to the cent (Isaac, 2026-12-08: "do not round numbers in the changes section"):
+    /// what is about to be written is checked against a statement, which says cents.
+    static func cents(_ amount: Double) -> String {
+        amount.formatted(.number.precision(.fractionLength(2)))
     }
 
     static func plain(_ number: Double) -> String {
@@ -1924,7 +1930,7 @@ struct ImportView: View {
             .filter { $0.symbol == first.symbol && $0.name == first.name && $0.bought != nil }
             .sorted { ($0.bought ?? "") < ($1.bought ?? "") }
             .map { row in
-                let cost = row.cost.map { " for " + $0.formatted(.number.precision(.fractionLength(0...2))) } ?? ""
+                let cost = row.cost.map { " for " + Self.cents($0) } ?? ""
                 return "\(Self.plain(row.quantity ?? 0)) bought \(Dates.show(row.bought ?? ""))\(cost)"
             }
     }
@@ -1938,7 +1944,7 @@ struct ImportView: View {
         case .less: return "\(figure(proposal.from)) in the app, \(figure(proposal.to)) in the file"
         case .gone: return "\(figure(proposal.from)) in the app, none in the file"
         case .setValue:
-            let money: (Double?) -> String = { $0.map { $0.formatted(.number.precision(.fractionLength(0...2))) } ?? "–" }
+            let money: (Double?) -> String = { $0.map { Self.cents($0) } ?? "–" }
             return "Worth \(money(proposal.from)) in the app, \(money(proposal.to)) in the file: its price is brought up to date"
         case .bond: return "\(figure(proposal.to)) in both: recorded as a bond"
         case .lots: return "\(figure(proposal.from)) in the app, \(figure(proposal.to)) in the file, lot by lot"

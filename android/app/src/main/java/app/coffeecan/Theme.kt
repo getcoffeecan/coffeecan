@@ -137,6 +137,10 @@ object Format {
     fun open(value: Double?, places: Int = 2): String =
         if (value == null) "–" else NumberFormat.getNumberInstance().apply { maximumFractionDigits = places }.format(value)
 
+    /** Money to the cent, for what is checked against a statement (the import's screens). */
+    fun cents(value: Double): String =
+        NumberFormat.getNumberInstance().apply { minimumFractionDigits = 2; maximumFractionDigits = 2 }.format(value)
+
     /** An amount as it is typed: no grouping, cents only where there are any. */
     fun plain(value: Double): String =
         java.text.DecimalFormat(if (value == Math.floor(value)) "#,##0" else "#,##0.00", java.text.DecimalFormatSymbols(java.util.Locale.US)).format(value)

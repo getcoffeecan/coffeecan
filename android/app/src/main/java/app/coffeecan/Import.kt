@@ -760,7 +760,7 @@ private fun IncomeBox(s: ImportState) {
             val found = s.incomeSeen
             val lines = s.incomeNew()
             val adding = lines
-            Lbl("Income: ${adding.size} payment${if (adding.size == 1) "" else "s"} of dividends and interest to record, ${Format.money(adding.sumOf { it.amount })} in all")
+            Lbl("Income: ${adding.size} payment${if (adding.size == 1) "" else "s"} of dividends and interest to record, ${Format.cents(adding.sumOf { it.amount })} in all")
             // Each payment, holding by holding (Isaac, 2026-12-08: one line for all of them had to be taken on faith).
             if (lines.isNotEmpty()) {
                 val titles = (adding + lines).map { it.title }.distinct()
@@ -772,7 +772,7 @@ private fun IncomeBox(s: ImportState) {
                     for (title in titles) {
                         val own = lines.filter { it.title == title }.sortedByDescending { it.date }
                         val estimate = found?.holdings?.firstOrNull { it.title == title }?.let { h ->
-                            h.dividend?.let { "sets its estimate: ${Format.money(it)} a unit a year" }
+                            h.dividend?.let { "sets its estimate: ${Format.cents(it)} a unit a year" }
                                 ?: h.yieldPct?.let { "sets its estimate: ${Format.open(it, 2)}% a year" }
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -789,7 +789,7 @@ private fun IncomeBox(s: ImportState) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text(Dates.show(line.date), color = Ink.text, fontSize = 13.sp, modifier = Modifier.width(92.dp))
                                     Text(listOf(line.kind, word).filter { it.isNotEmpty() }.joinToString(", "), color = Ink.muted, fontSize = 13.sp, maxLines = 1, modifier = Modifier.weight(1f))
-                                    Text(Format.money(line.amount), color = if (counts) Ink.text else Ink.muted, fontSize = 13.sp)
+                                    Text(Format.cents(line.amount), color = if (counts) Ink.text else Ink.muted, fontSize = 13.sp)
                                 }
                             }
                         }
