@@ -167,11 +167,15 @@ fun ImportPage(model: AppModel) {
             Column(Modifier.fillMaxSize().padding(horizontal = if (Device.wide) 28.dp else 20.dp, vertical = 18.dp).widthIn(max = 760.dp),
                    verticalArrangement = Arrangement.spacedBy(22.dp)) {
                 if (!s.forLots) StepTrail(listOf("The file", "The columns", "The changes"), 3)
-                Panel(spacing = 14.dp, centred = true, modifier = Modifier.weight(1f)) {
+                // Room between the can, the heading, the bar and the words (Isaac, 2026-12-08: they stood too close).
+                Panel(spacing = 0.dp, centred = true, modifier = Modifier.weight(1f)) {
                     CoinDrop(170.dp)
+                    Spacer(Modifier.height(34.dp))
                     Text("Importing into ${s.accountName}", color = Ink.text, fontSize = 20.sp, fontFamily = Display,
                          fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+                    Spacer(Modifier.height(26.dp))
                     Headway(s.headway)
+                    Spacer(Modifier.height(20.dp))
                     Text(s.progress, color = Ink.muted, fontSize = 14.sp, textAlign = TextAlign.Center, modifier = Modifier.heightIn(min = 40.dp))
                     Spacer(Modifier.height(40.dp))
                 }

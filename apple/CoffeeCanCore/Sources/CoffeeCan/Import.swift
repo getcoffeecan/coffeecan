@@ -2149,11 +2149,13 @@ struct ImportView: View {
 
     /// While the changes are written: the coin into the can, over and over, with what is being done under it.
     private var workingStep: some View {
-        VStack(spacing: 14) {
+        // Room between the can, the heading, the bar and the words (Isaac, 2026-12-08: they stood too close).
+        VStack(spacing: 0) {
             Spacer(minLength: 0)
             CoinDrop(size: Device.phone ? 170 : 180)
             Text("Importing into \(accountName)").font(.ui(size: 20, weight: .semibold)).foregroundStyle(Ink.text)
                 .multilineTextAlignment(.center)
+                .padding(.top, 34).padding(.bottom, 26)
             GeometryReader { room in
                 ZStack(alignment: .leading) {
                     Capsule().fill(Ink.line)
@@ -2162,6 +2164,7 @@ struct ImportView: View {
             }
             .frame(width: 220, height: 5)
             .animation(.easeOut(duration: 0.4), value: headway)
+            .padding(.bottom, 20)
             Text(progress).font(.body14).foregroundStyle(Ink.muted).multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true).frame(minHeight: 38, alignment: .top)
             // A little more under than over: the can sits just above the middle.
