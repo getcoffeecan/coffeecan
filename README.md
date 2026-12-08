@@ -1,33 +1,141 @@
-# Coffee Can
+<div align="center">
+  <a href="https://getcoffeecan.com">
+    <img src="https://getcoffeecan.com/media/mark.png" alt="The Coffee Can logo: a coffee tin with a coin going into it" width="100">
+  </a>
 
-A private net worth tracker. Your data lives in your own Google Sheet. No
-server, no account with us, nothing we can see.
+  <h1>Coffee Can</h1>
 
-- **Your Google Sheet is the database.** The app creates a spreadsheet in
-  your own Google Drive and reads and writes only the files it created
-  (OAuth scope `drive.file`). It cannot see anything else in your Drive.
-- **A spreadsheet for each entity.** Keep one for the household, one for a
-  company, one for a trust, one for a parent whose finances you look after.
-  Each is its own file with its own history, and you switch between them in
-  the app as profiles. Because they are separate files, each can be shared
-  with different people.
-- **There is no Coffee Can server.** The app talks to Google and to nothing
-  else. The developer has no way to see what you own, and there are no
-  analytics that could.
-- **No account connections.** The app never asks for bank or brokerage
-  logins. You enter what you hold: stocks, funds, crypto, property, cash,
-  debts.
-- **Prices come from `GOOGLEFINANCE` formulas** in your sheet. Anything Google
-  cannot price can be entered by hand or with your own formula.
-- **Accounts and owners.** Say where each purchase is held and who owns it,
-  then see net worth by account, by owner or by how it is taxed.
-- **The sheet stays yours.** Edit it directly, rename and reorder tabs and
-  columns, share it, or stop using the app and keep the spreadsheet.
+  <p>
+    <strong>A private net worth tracker you can share.</strong>
+    <br>
+    Everything you own and owe, in your own Google Sheet. Nothing we can see.
+    <br>
+    Share it to edit or only to view. Prices and history keep themselves up to date.
+  </p>
 
-Private means private from us and from data brokers. Your data sits in your
-Google account, so Google's own privacy terms apply to it.
+  <p>
+    <a href="https://getcoffeecan.com">Website</a>
+    ·
+    <a href="https://getcoffeecan.com/security">How it stays private</a>
+    ·
+    <a href="https://getcoffeecan.com/import">Importing a file</a>
+    ·
+    <a href="https://getcoffeecan.com/support">Support</a>
+    ·
+    <a href="https://coffeecan.userjot.com/">Feedback</a>
+  </p>
 
-Status: early development. Nothing here is usable as an app yet.
+  <p>
+    <a href="https://play.google.com/store/apps/details?id=com.getcoffeecan.app"><img src="https://getcoffeecan.com/media/google-play-badge.svg" alt="Get it on Google Play" height="56"></a>
+  </p>
+
+  <p>
+    Mac · iPhone · iPad · Android
+    <br>
+    Coming soon to the App Store. Free for 14 days, then a one-time $19.99.
+  </p>
+</div>
+
+![The Coffee Can overview on a Mac: net worth, a chart of it over the years, and holdings grouped by asset type](https://getcoffeecan.com/media/mac-overview.webp)
+
+## Private by design, not by promise
+
+Your data goes from your device to your own Google Sheet, and never to us.
+
+- **Your Google Sheet is the database.** The app creates a spreadsheet in your
+  own Google Drive and reads and writes only the files it created or you chose
+  for it (OAuth scope `drive.file`). It cannot see anything else in your Drive.
+- **There is no Coffee Can server.** No account with us, no analytics in the
+  app, nothing we could look at.
+  [Every connection, listed](https://getcoffeecan.com/security).
+- **No bank or brokerage logins.** Enter what you hold once, or bring it in
+  from a file. Prices update on their own.
+
+What you are still trusting: Google, which stores your spreadsheet and can read
+it; your Google account, which should have 2-step verification; and us for one
+thing, that the app in the stores is built from the code in this repository.
+
+## Share a portfolio, to edit or only to view
+
+Share it from the app with somebody's Google account; they open it in their own
+Coffee Can. No accounts with us, no seats to pay for.
+
+- **As an editor**, for a partner who keeps it up with you.
+- **As a viewer**, for an adviser, an accountant or family: their app shows
+  everything and can change nothing.
+
+## It keeps itself up to date
+
+- **Prices keep themselves current**, from `GOOGLEFINANCE` formulas in your
+  sheet. Anything Google cannot price is entered by hand or with your own
+  formula.
+- **History and income work themselves out**: the app logs each day it is
+  opened and estimates the days before.
+- **Start from a file**: a broker's positions and transactions as CSV, read
+  into lots, with dividends and interest.
+  [Which file to download](https://getcoffeecan.com/import).
+
+## What it does
+
+- **All of it, not only the brokerage account.** Stocks, funds, crypto, gold,
+  bonds, deposits and cash; property, rentals, private funds, mortgages and
+  other debts; any currency, converted at each day's rate.
+- **Returns you can trust.** Money-weighted returns that count when you put
+  money in, for any period, for one holding or any slice.
+- **Targets and rebalancing.** A target share for each group and a band it may
+  drift in; a proposed rebalance with the gain and an estimated tax on what you
+  would sell. All on paper: nothing is traded.
+- **Income.** Dividends, interest, rent and coupons for the next twelve months,
+  what actually arrived beside what was expected, and a US federal tax
+  estimate from the same figures.
+- **What you sold.** Cost, proceeds, income while held and the return, sale by
+  sale.
+- **Made for households.** See what each person, a trust or a company holds,
+  and keep a separate spreadsheet for each entity, switched like profiles.
+- **Your own AI assistant.** A local, read-only MCP server in the Mac app, off
+  until you turn it on, with a level for each profile: nothing, percentages
+  only, or everything.
+- **Export.** Positions, lots, transactions, income and performance as CSV,
+  XLSX or PDF.
+
+| Returns | Targets and rebalancing |
+|---|---|
+| ![The performance page: returns by holding over a period](https://getcoffeecan.com/media/mac-performance.webp) | ![The targets page while rebalancing](https://getcoffeecan.com/media/mac-rebalance.webp) |
+| **Income** | **What you sold** |
+| ![Expected income month by month](https://getcoffeecan.com/media/mac-income.webp) | ![Every sale on a chart, by its date and return](https://getcoffeecan.com/media/mac-sold.webp) |
+
+## A desktop app and a phone app
+
+A full app on the Mac, and the same app on iPhone, iPad and Android, on the
+same spreadsheet. The apps are native on each platform (SwiftUI, Jetpack
+Compose) and share one core written in Rust.
+
+<p align="center">
+  <img src="https://getcoffeecan.com/media/iphone-overview.webp" alt="The overview on an iPhone" width="200">
+  <img src="https://getcoffeecan.com/media/iphone-holding.webp" alt="A holding's page on an iPhone" width="200">
+  <img src="https://getcoffeecan.com/media/android-overview.webp" alt="The overview on an Android phone" width="200">
+  <img src="https://getcoffeecan.com/media/android-income.webp" alt="The income page on an Android phone" width="200">
+</p>
+
+## Is it for you?
+
+**A good fit if you** buy and hold and trade a few times a year, want one view
+across accounts, countries and currencies, would rather not hand out bank
+logins, and like owning a spreadsheet you can open and edit.
+
+**Not a fit if you** want every transaction brought in automatically, trade
+often, need Windows or Linux, won't keep financial data in Google, or want
+budgeting or spending tracking.
+
+The spreadsheet stays yours: open it whenever you like, edit it directly, and
+stop using the app whenever you like and keep it.
+
+## Price
+
+The App Store and Google Play versions are free for 14 days, then $19.99, once.
+No subscription, no ads, no tracking. A copy you build from this repository, for
+any platform, has no trial and asks for no purchase; there are no built apps to
+download here.
 
 ## Repository layout
 
@@ -35,22 +143,23 @@ Status: early development. Nothing here is usable as an app yet.
 |---|---|
 | `crates/coffeecan` | The core library (Rust): sheet layout, Google Sheets client, sync, valuation, history |
 | `crates/coffeecan-cli` | Developer tool that runs the core against a real spreadsheet |
-| `crates/uniffi-bindgen` | Generates the Swift (and later Kotlin) bindings for the core |
-| `apple/CoffeeCanCore` | Swift package wrapping the core, with a headless check and a bare demo window |
+| `crates/uniffi-bindgen` | Generates the Swift and Kotlin bindings for the core |
+| `apple/CoffeeCanCore` | The Swift package: the core's bindings and the app for Mac, iPhone and iPad (`Sources/CoffeeCan`) |
 | `apple/project.yml` | The iPhone app's Xcode project (xcodegen), built from the same Swift sources as the Mac app |
 | `scripts/build-apple.sh` | Builds the core for macOS, iPhone and the iPhone simulator and generates the Swift bindings |
 | `scripts/run-ios.sh` | Builds the iPhone app and runs it in the simulator |
 | `scripts/install-mac.sh` | Builds the Mac app as a release and installs it in /Applications |
-| `android` | The Android app (Kotlin, Jetpack Compose), on the same Rust core. An early start |
+| `android` | The Android app (Kotlin, Jetpack Compose), on the same Rust core |
 | `scripts/build-android.sh` | Builds the core for Android and generates the Kotlin bindings |
 | `scripts/run-android.sh` | Builds the Android app and runs it in the emulator |
+| `scripts/bundle-android.sh` | Builds the bundle for Google Play and tags the commit it was built from |
 | `scripts/archive-apple.sh` | Archives the iPhone app and the sandboxed Mac app for the App Store |
 | `scripts/make-brand.py` | Cuts the icons and the in-app mark from the logo masters, or draws a plain stand-in when they are absent |
 
 The apps are native on each platform and share the Rust core. The core owns
 everything about the spreadsheet; the apps own sign-in and the interface.
 
-## Building
+## Building from source
 
 ```
 cargo test
@@ -81,10 +190,12 @@ Requires Xcode and the Rust target `aarch64-apple-darwin`.
 cd apple/CoffeeCanCore
 swift run coffeecan-probe     # syncs the CLI's current spreadsheet and prints it
 swift run CoffeeCanApp        # the same in a bare SwiftUI window
+swift run CoffeeCan           # the app itself; it signs in with the Desktop client above
 ```
 
-Both use the token and spreadsheet of the CLI above. The demo window is a
-check that Swift can drive the core, not the app's interface.
+The first two use the token and spreadsheet of the CLI above.
+`./scripts/install-mac.sh` builds the app as a release and puts it in
+/Applications.
 
 ### iPhone
 
@@ -103,6 +214,21 @@ open the same spreadsheets. Save it as `apple/iOS/credentials.json`
 Then open `apple/CoffeeCan.xcodeproj` (generated by `xcodegen generate --spec
 apple/project.yml`) and run the `CoffeeCanPhone` scheme on a device.
 
+### Android
+
+Requires the Android SDK and NDK, JDK 17, `cargo install cargo-ndk` and the Rust
+targets `aarch64-linux-android` and `x86_64-linux-android`.
+
+```
+./scripts/build-android.sh
+./scripts/run-android.sh      # runs in an emulator on the CLI's token and spreadsheet
+```
+
+To sign in on a device, add an OAuth client of type "Android" to the same Google
+Cloud project, for the app's package name and the SHA-1 of the key your build is
+signed with. No client id goes into the code: Google matches the package and
+the key.
+
 ## License
 
 GPL-3.0-only. See `LICENSE`.
@@ -111,7 +237,3 @@ The name "Coffee Can" and the Coffee Can logo are not covered by that licence
 and are not in this repository. You are welcome to build and change the code;
 a version you distribute needs its own name and icon. A build from source
 draws a plain stand-in icon.
-
-The App Store and Google Play versions are free to try for 14 days and then need
-a one-time purchase. A copy you build from this repository, for any platform, has
-no trial and asks for no purchase.
