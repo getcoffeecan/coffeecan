@@ -118,11 +118,39 @@ Coffee Can. No accounts with us, no seats to pay for.
 - **Try it first.** "Look around with sample data" opens a made-up household
   without signing in.
 
-| Returns | Targets and rebalancing |
-|---|---|
-| ![The performance page: returns by holding over a period](https://getcoffeecan.com/media/mac-performance.webp) | ![The targets page while rebalancing](https://getcoffeecan.com/media/mac-rebalance.webp) |
-| **Income** | **What you sold** |
-| ![Expected income month by month](https://getcoffeecan.com/media/mac-income.webp) | ![Every sale on a chart, by its date and return](https://getcoffeecan.com/media/mac-sold.webp) |
+<table>
+  <tr>
+    <td colspan="2" align="center">
+      <strong>Returns you can trust</strong>
+      <br><br>
+      <img src="https://getcoffeecan.com/media/mac-holding-chart.webp" alt="A fund's page: its value over time against the money put in" width="860">
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <strong>Performance</strong>
+      <br><br>
+      <img src="https://getcoffeecan.com/media/mac-performance.webp" alt="The performance page: returns by holding over a period">
+    </td>
+    <td align="center" width="50%">
+      <strong>Targets and rebalancing</strong>
+      <br><br>
+      <img src="https://getcoffeecan.com/media/mac-rebalance.webp" alt="The targets page while rebalancing">
+    </td>
+  </tr>
+  <tr>
+    <td align="center">
+      <strong>Income</strong>
+      <br><br>
+      <img src="https://getcoffeecan.com/media/mac-income.webp" alt="Expected income month by month">
+    </td>
+    <td align="center">
+      <strong>What you sold</strong>
+      <br><br>
+      <img src="https://getcoffeecan.com/media/mac-sold.webp" alt="Every sale on a chart, by its date and return">
+    </td>
+  </tr>
+</table>
 
 ## A desktop app and a phone app
 
