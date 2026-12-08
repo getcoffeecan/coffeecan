@@ -2,7 +2,7 @@
 """Cuts what the apps bundle from the logo masters in media/brand:
 
   apple/Resources/mark-light.png, mark-dark.png   the mark shown inside the app
-  apple/Resources/can-light.png, coin.png         the can with an empty slot, and the coin, for the coin that drops
+  apple/Resources/can-light.png, can-dark.png, coin.png   the can with an empty slot, and the coin, for the coin that drops
   apple/Resources/AppIcon.icns                    the Mac app's icon
   apple/iOS/Assets.xcassets/AppIcon.appiconset    the iPhone app's icon
   apple/macOS/Assets.xcassets/AppIcon.appiconset  the Mac app's icon, for the App Store build
@@ -65,17 +65,19 @@ fitted(mark("mark-on-dark.png"), 288).save(OUT / "mark-dark.png", optimize=True)
 
 # The coin that drops into the can while something long is written: the can with an empty slot, cut to the very
 # frame of the mark so that one lies over the other, and the coin by itself. Masters under any name that says
-# so ("...Empty-Slot...", "...Coin..."); no dark can yet. Without them the stand-in and a plain disc.
-def named(word: str):
-    found = sorted(BRAND.glob(f"*{word}*.png"), key=lambda f: f.stat().st_mtime) if OWN else []
+# so ("...Empty-Slot...", with "Dark" for the dark one, "...Coin..."). Without them the stand-in and a plain disc.
+def named(word: str, dark: bool = False):
+    """The newest master with this word in its name; a can's by whether its name also says Dark."""
+    found = [f for f in BRAND.glob(f"*{word}*.png") if ("dark" in f.name.lower()) == dark] if OWN else []
+    found.sort(key=lambda f: f.stat().st_mtime)
     return Image.open(found[-1]).convert("RGBA") if found else None
 
 
-def the_can() -> Image.Image:
-    empty = named("Empty-Slot")
+def the_can(look: str) -> Image.Image:
+    empty = named("Empty-Slot", dark=look == "dark")
     if empty is None:
-        return mark("mark-on-light.png")
-    whole = Image.open(BRAND / "mark-on-light.png").convert("RGBA")
+        return mark(f"mark-on-{look}.png")
+    whole = Image.open(BRAND / f"mark-on-{look}.png").convert("RGBA")
     return empty.crop(whole.getbbox()) if empty.size == whole.size else empty.crop(empty.getbbox())
 
 
@@ -87,7 +89,8 @@ def the_coin() -> Image.Image:
     return coin.crop(coin.getbbox())
 
 
-fitted(the_can(), 480).save(OUT / "can-light.png", optimize=True)
+fitted(the_can("light"), 480).save(OUT / "can-light.png", optimize=True)
+fitted(the_can("dark"), 480).save(OUT / "can-dark.png", optimize=True)
 fitted(the_coin(), 192).save(OUT / "coin.png", optimize=True)
 
 # The Mac icon: the mark on the master icon's ground, in the rounded square
@@ -173,7 +176,8 @@ res = ROOT / "android" / "app" / "src" / "main" / "res"
 (res / "drawable-nodpi").mkdir(parents=True, exist_ok=True)
 fitted(mark("mark-on-light.png"), 480).save(res / "drawable-nodpi" / "mark_light.png", optimize=True)
 fitted(mark("mark-on-dark.png"), 480).save(res / "drawable-nodpi" / "mark_dark.png", optimize=True)
-fitted(the_can(), 480).save(res / "drawable-nodpi" / "can_light.png", optimize=True)
+fitted(the_can("light"), 480).save(res / "drawable-nodpi" / "can_light.png", optimize=True)
+fitted(the_can("dark"), 480).save(res / "drawable-nodpi" / "can_dark.png", optimize=True)
 fitted(the_coin(), 192).save(res / "drawable-nodpi" / "coin.png", optimize=True)
 layer = Image.new("RGBA", (432, 432), (0, 0, 0, 0))
 small = fitted(mark("mark-on-light.png"), 250)

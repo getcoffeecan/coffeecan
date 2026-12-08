@@ -29,6 +29,8 @@ targets:
         buildPhase: resources
       - path: Resources/can-light.png
         buildPhase: resources
+      - path: Resources/can-dark.png
+        buildPhase: resources
       - path: Resources/coin.png
         buildPhase: resources
       # The app's icon (scripts/make-brand.py).
@@ -97,6 +99,8 @@ targets:
       - path: Resources/mark-dark.png
         buildPhase: resources
       - path: Resources/can-light.png
+        buildPhase: resources
+      - path: Resources/can-dark.png
         buildPhase: resources
       - path: Resources/coin.png
         buildPhase: resources

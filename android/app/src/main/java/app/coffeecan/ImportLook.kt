@@ -91,7 +91,7 @@ fun Panel(spacing: Dp = 22.dp, centred: Boolean = false, content: @Composable Co
 
 /**
  * The can with a coin dropping into its slot, over and over: what stands on the screen while something long is
- * written. The can with an empty slot on light grounds (there is none for dark yet: the mark stands in), and the
+ * written. The can with an empty slot, for the ground it is on, and the
  * coin's own picture, seen down to the front edge of the slot and no further.
  */
 @Composable
@@ -114,8 +114,7 @@ fun CoinDrop(size: Dp) {
     val y = from + (to - from) * (fall * fall)
     Box(Modifier.width(size).height(size * (1 + headroom))) {
         Box(Modifier.align(Alignment.BottomCenter).offset(y = size * (0.012f * sin(PI * landed).toFloat()))) {
-            if (Appearance.dark) BrandMark(size)
-            else Image(painterResource(R.drawable.can_light), contentDescription = null, modifier = Modifier.size(size))
+            Image(painterResource(if (Appearance.dark) R.drawable.can_dark else R.drawable.can_light), contentDescription = null, modifier = Modifier.size(size))
         }
         Box(Modifier.width(size).height(top + size * slot).clipToBounds()) {
             Image(

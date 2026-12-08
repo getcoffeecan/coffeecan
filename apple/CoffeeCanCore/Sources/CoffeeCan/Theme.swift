@@ -68,8 +68,9 @@ enum Brand {
 
     static func mark(dark wanted: Bool) -> Image? { wanted ? dark : light }
     /// The can with nothing in its slot, in the mark's own frame, and the coin by itself: for the coin that drops.
-    /// There is no can for dark grounds yet.
-    static let can = load("can-light")
+    private static let canLight = load("can-light")
+    private static let canDark = load("can-dark")
+    static func can(dark wanted: Bool) -> Image? { wanted ? canDark : canLight }
     static let coin = load("coin")
 
     private static func load(_ name: String) -> Image? {
@@ -1248,9 +1249,9 @@ struct CoinDrop: View {
             let from = -width / 2, to = top + size * Self.slot + width / 2 + 2
             let y = from + (to - from) * fall * fall
             ZStack(alignment: .bottom) {
-                // The can with an empty slot where there is one (light grounds); else the mark as it is.
+                // The can with an empty slot; the mark as it is where that picture is missing.
                 Group {
-                    if scheme != .dark, let can = Brand.can {
+                    if let can = Brand.can(dark: scheme == .dark) {
                         can.resizable().interpolation(.high).scaledToFit().frame(width: size, height: size)
                     } else {
                         BrandMark(size: size)
