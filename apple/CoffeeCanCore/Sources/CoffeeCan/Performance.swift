@@ -131,7 +131,14 @@ struct PerformanceView: View {
                 }
             }
             let tableOnly = ProcessInfo.processInfo.environment["COFFEECAN_TABLE_ONLY"] != nil
-            if result.total.lots == 0 {
+            if result.total.lots == 0, searching || !facets.isEmpty {
+                // Nothing matches what was typed or picked: the search and the filter stay, to change or clear
+                // (they went with the rest of the page, and there was no way back).
+                Text(searching ? "No holding matches \u{201C}\(search.trimmingCharacters(in: .whitespaces))\u{201D}." : "Nothing matches this filter.")
+                    .font(.body14).foregroundStyle(Ink.muted)
+                    .frame(maxWidth: .infinity, minHeight: 120)
+                controls(everything, result).padding(.top, 10)
+            } else if result.total.lots == 0 {
                 Text(everything.isEmpty
                      ? "Nothing to measure yet. Add what you own first."
                      : "Nothing here can be measured yet. A return needs a purchase date and a cost on at least one lot.")
