@@ -248,7 +248,8 @@ struct CompositionView: View {
         let net = atEquity(view: view)
         let loose = unsecuredDebts(view: view)
         let everything = Atom.assets(in: net)
-        let atoms = everything.filter { atom in facets.shows(atom.label) }
+        let chosen = facets.together(Atom.subtypes(of: everything))
+        let atoms = everything.filter { atom in chosen.shows(atom.label) }
         let hues = Hues.assign(Set(Atom.assets(in: whole).map { $0.label(first) }), for: first)
         let secured = view.debts - loose
         let slices = Slice.cut(atoms, by: first, then: second, hues: hues)

@@ -85,7 +85,7 @@ fun PerformancePage(model: AppModel, view: PortfolioView) {
     var search by remember { mutableStateOf("") }
     val result = remember(view, history, period, by, facets, search) {
         val view = if (search.isBlank()) view else view.copy(holdings = view.holdings.filter { it.matches(search) })
-        performance(view, history, PerformanceQuery(periodStart(period), Cuts.first { it.first == by }.second, facets.hidden(labels)))
+        performance(view, history, PerformanceQuery(periodStart(period), Cuts.first { it.first == by }.second, facets.together(subtypes).hidden(labels)))
     }
     val total = result.total
 

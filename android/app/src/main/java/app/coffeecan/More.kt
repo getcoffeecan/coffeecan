@@ -326,7 +326,12 @@ fun ClosedPage(model: AppModel, view: PortfolioView) {
         val lots = view.closed.filter { lot -> model.owner?.let { lot.owner.trim() == it.trim() } ?: true }
         SoldNarrowing.associateWith { dimension -> lots.map { closedLabel(it, dimension) }.distinct().sorted() }
     }
-    fun picked(dimension: Dimension) = facets.picked(dimension).map { if (it == dimension.unlabelled) "" else it }
+    val soldSubtypes = remember(view, model.owner) {
+        view.closed.filter { lot -> model.owner?.let { lot.owner.trim() == it.trim() } ?: true }
+            .groupBy { closedLabel(it, Dimension.Type) }.mapValues { (_, own) -> own.map { closedLabel(it, Dimension.Subtype) }.distinct().sorted() }
+    }
+    val chosen = facets.together(soldSubtypes)
+    fun picked(dimension: Dimension) = chosen.picked(dimension).map { if (it == dimension.unlabelled) "" else it }
     val only = ClosedFilter(picked(Dimension.Type), picked(Dimension.Subtype), picked(Dimension.Theme), picked(Dimension.Account), picked(Dimension.Owner), picked(Dimension.Tax))
     val result = remember(view, cut, search, model.owner, facets) { closedReport(view, cut, search, model.owner, only) }
     val total = result.total
@@ -364,10 +369,7 @@ fun ClosedPage(model: AppModel, view: PortfolioView) {
             GroupBy(ClosedCuts.map { it.first }, by) { name -> by = name; open = setOf(); model.remember("closed_by", name) }
         }
         Spacer(Modifier.height(10.dp))
-        FacetFilter(labels, facets, SoldNarrowing, subtypes = remember(view, model.owner) {
-            view.closed.filter { lot -> model.owner?.let { lot.owner.trim() == it.trim() } ?: true }
-                .groupBy { closedLabel(it, Dimension.Type) }.mapValues { (_, own) -> own.map { closedLabel(it, Dimension.Subtype) }.distinct().sorted() }
-        }) { facets = it }
+        FacetFilter(labels, facets, SoldNarrowing, subtypes = soldSubtypes) { facets = it }
         if (canEdit) {
             Spacer(Modifier.height(6.dp))
             if (adding) SoldEditor(model, view, null) { adding = false }

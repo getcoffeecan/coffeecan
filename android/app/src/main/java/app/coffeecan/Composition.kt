@@ -102,7 +102,7 @@ private fun Breakdown(model: AppModel, view: PortfolioView) {
     val secured = view.debts - loose
     val labels = remember(everything) { Atom.labels(everything) }
     val subtypes = remember(everything) { Atom.subtypes(everything) }
-    val shown = remember(everything, facets) { everything.filter(facets::shows) }
+    val shown = remember(everything, facets) { everything.filter(facets.together(Atom.subtypes(everything))::shows) }
     val second = then?.takeIf { it != by }
     val found = remember(shown, by, second) { slices(shown, by, second) }
     val total = found.sumOf { it.value }

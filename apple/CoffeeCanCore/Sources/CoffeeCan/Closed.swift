@@ -131,10 +131,16 @@ struct ClosedView: View {
         return out
     }
 
+    /// The subtypes each asset type has among the sold lots.
+    private var subtypesByType: [String: [String]] {
+        Dictionary(grouping: lots, by: { Self.label($0, .type) }).mapValues { Set($0.map { Self.label($0, .subtype) }).sorted() }
+    }
+
     /// What is picked, as the core takes it: a lot with no label has an empty one.
     private var only: ClosedFilter {
+        let chosen = facets.together(subtypesByType)
         func picked(_ dimension: Dimension) -> [String] {
-            facets.picked(dimension).map { $0 == dimension.unlabelled ? "" : $0 }
+            chosen.picked(dimension).map { $0 == dimension.unlabelled ? "" : $0 }
         }
         return ClosedFilter(assetTypes: picked(.type), subtypes: picked(.subtype), themes: picked(.theme), accounts: picked(.account),
                             owners: picked(.owner), taxes: picked(.tax))
@@ -257,8 +263,7 @@ struct ClosedView: View {
                 }
             }
             FacetFilter(labels: labels, facets: $facets, open: $filtering, among: Self.narrowing,
-                        subtypes: Dictionary(grouping: lots, by: { Self.label($0, .type) })
-                            .mapValues { Set($0.map { Self.label($0, .subtype) }).sorted() })
+                        subtypes: subtypesByType)
         }
     }
 

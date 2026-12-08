@@ -90,6 +90,23 @@ data class Facets(val picked: Map<Dimension, Set<String>> = emptyMap()) {
 
     fun clear(dimension: Dimension) = Facets(picked + (dimension to emptySet()))
 
+    /**
+     * Asset types and subtypes picked together, as one choice. A subtype picked narrows its own asset type where that is
+     * picked too ("Stocks" and "US stocks": the US stocks), and adds to the others ("Stocks" and "T-bills": every stock,
+     * and the T-bills). Without this the two would shut each other out. `subtypes` says which subtypes each asset type has.
+     */
+    fun together(subtypes: Map<String, List<String>>): Facets {
+        val types = picked(Dimension.Type)
+        val subs = picked(Dimension.Subtype)
+        if (types.isEmpty() || subs.isEmpty()) return this
+        val allowedTypes = types.toMutableSet()
+        val allowedSubs = subs.toMutableSet()
+        for ((type, own) in subtypes) {
+            if (own.any { it in subs }) allowedTypes += type else if (type in types) allowedSubs += own
+        }
+        return Facets(picked + (Dimension.Type to allowedTypes) + (Dimension.Subtype to allowedSubs))
+    }
+
     /** The labels left out, for a calculation that is told what to hide. */
     fun hidden(labels: Map<Dimension, List<String>>): List<uniffi.coffeecan.HiddenLabel> =
         picked.filter { it.value.isNotEmpty() }.flatMap { (dimension, chosen) ->
@@ -102,13 +119,9 @@ data class Facets(val picked: Map<Dimension, Set<String>> = emptyMap()) {
 fun FacetFilter(labels: Map<Dimension, List<String>>, facets: Facets, among: List<Dimension> = Dimension.filters,
                 subtypes: Map<String, List<String>> = emptyMap(), change: (Facets) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    // The labels to pick from as things are picked: the subtypes are those of the asset types picked.
-    fun offered(facets: Facets): Map<Dimension, List<String>> {
-        val types = facets.picked(Dimension.Type)
-        if (types.isEmpty() || subtypes.isEmpty()) return labels
-        val theirs = types.flatMap { subtypes[it] ?: emptyList() }.toSet()
-        return labels + (Dimension.Subtype to (labels[Dimension.Subtype] ?: emptyList()).filter { it in theirs })
-    }
+    // The labels to pick from: all of them, whatever else is picked (Isaac, 2026-12-08: a subtype of another type is to
+    // be picked beside a type).
+    fun offered(facets: Facets): Map<Dimension, List<String>> = labels
     val offered = offered(facets)
     // Only a dimension with more than one label is worth narrowing.
     val dimensions = among.filter { (offered[it]?.size ?: 0) > 1 || facets.picked(it).isNotEmpty() }
@@ -136,14 +149,7 @@ fun FacetFilter(labels: Map<Dimension, List<String>>, facets: Facets, among: Lis
                         Chip("All", facets.picked(dimension).isEmpty()) { change(facets.clear(dimension)) }
                         for (label in offered[dimension] ?: emptyList()) {
                             Chip(label, label in facets.picked(dimension)) {
-                                var now = facets.toggle(dimension, label, offered[dimension] ?: emptyList())
-                                // A subtype of an asset type no longer picked is let go of.
-                                if (dimension == Dimension.Type) {
-                                    val left = offered(now)[Dimension.Subtype] ?: emptyList()
-                                    val kept = now.picked(Dimension.Subtype).intersect(left.toSet())
-                                    now = Facets(now.picked + (Dimension.Subtype to if (kept.size == left.size) emptySet() else kept))
-                                }
-                                change(now)
+                                change(facets.toggle(dimension, label, offered[dimension] ?: emptyList()))
                             }
                         }
                     }

@@ -109,7 +109,7 @@ struct PerformanceView: View {
         let query = PerformanceQuery(
             from: period.start(),
             by: by.cut,
-            hidden: facets.hidden(among: Atom.labels(of: everything)).flatMap { dimension, labels in
+            hidden: facets.together(Atom.subtypes(of: everything)).hidden(among: Atom.labels(of: everything)).flatMap { dimension, labels in
                 // Things without a label are shown under a stand-in name.
                 labels.map { HiddenLabel(cut: dimension.cut, label: $0 == dimension.unlabelled ? "" : $0) }
             })

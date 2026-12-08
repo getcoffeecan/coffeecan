@@ -38,6 +38,24 @@ struct Facets: Equatable {
         }
     }
 
+    /// Asset types and subtypes picked together, as one choice. A subtype picked narrows its own asset type
+    /// where that is picked too ("Stocks" and "US stocks": the US stocks), and adds to the others ("Stocks" and
+    /// "T-bills": every stock, and the T-bills). Without this the two would shut each other out. `subtypes` says
+    /// which subtypes each asset type has.
+    func together(_ subtypes: [String: [String]]) -> Facets {
+        let types = picked(.type), subs = picked(.subtype)
+        guard !types.isEmpty, !subs.isEmpty else { return self }
+        var allowedTypes = types, allowedSubs = subs
+        for (type, own) in subtypes {
+            let narrowed = !subs.isDisjoint(with: own)
+            if narrowed { allowedTypes.insert(type) } else if types.contains(type) { allowedSubs.formUnion(own) }
+        }
+        var out = self
+        out.picked[.type] = allowedTypes
+        out.picked[.subtype] = allowedSubs
+        return out
+    }
+
     /// The labels left out, for a calculation that is told what to hide.
     func hidden(among labels: [Dimension: [String]]) -> [Dimension: Set<String>] {
         var out: [Dimension: Set<String>] = [:]
@@ -57,20 +75,14 @@ struct FacetFilter<Trailing: View>: View {
     @Binding var open: Bool
     /// What can be narrowed by, in order.
     var among: [Dimension] = Dimension.filters
-    /// The subtypes each asset type has. With asset types picked, only theirs are offered.
+    /// The subtypes each asset type has. Every subtype is offered whatever asset types are picked (Isaac,
+    /// 2026-12-08: a subtype of another type is to be picked beside a type); kept for the callers' sake.
     var subtypes: [String: [String]] = [:]
     /// Other controls that share the line.
     @ViewBuilder var trailing: Trailing
 
-    /// The labels to pick from as things are picked now: the subtypes are those of the asset types picked.
-    private func offered(_ facets: Facets) -> [Dimension: [String]] {
-        let types = facets.picked(.type)
-        guard !types.isEmpty, !subtypes.isEmpty else { return labels }
-        let theirs = Set(types.flatMap { subtypes[$0] ?? [] })
-        var out = labels
-        out[.subtype] = (labels[.subtype] ?? []).filter(theirs.contains)
-        return out
-    }
+    /// The labels to pick from: all of them, whatever else is picked.
+    private func offered(_ facets: Facets) -> [Dimension: [String]] { labels }
 
     /// Only a dimension with more than one label is worth narrowing.
     private var dimensions: [Dimension] {
@@ -111,7 +123,6 @@ struct FacetFilter<Trailing: View>: View {
                                 Chip(title: label, selected: facets.picked(dimension).contains(label)) {
                                     var now = facets
                                     now.toggle(dimension, label)
-                                    // A subtype of an asset type no longer picked is let go of.
                                     now.settle(offered(now))
                                     facets = now
                                 }
