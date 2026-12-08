@@ -618,6 +618,11 @@ class ImportState(private val model: AppModel) {
     fun undated(): List<Undated> =
         extract?.let { found -> importUndated(found, kindsSaid(), proposals).map { Undated(it.symbol, it.name, it.quantity) } } ?: emptyList()
 
+    /** The payments of the files that are new to the app: what taking the income records. */
+    fun incomeNew() = (incomeSeen?.lines ?: emptyList()).filter {
+        it.fate == uniffi.coffeecan.ImportPaidFate.ADDED || it.fate == uniffi.coffeecan.ImportPaidFate.WITH_ITS_HOLDING
+    }
+
     /** The kinds the user chose for rows of the file, as the core takes them. */
     private fun kindsSaid(): List<KindSaid> = presets.map { KindSaid(it.key, it.value) }
 

@@ -503,7 +503,7 @@ private fun ReviewStep(s: ImportState, chooseLots: () -> Unit) {
         IncomeBox(s)
     }
     LeftOut(s.extract?.skipped ?: emptyList())
-    val paying = if (s.withIncome) s.extract?.payments?.size ?: 0 else 0
+    val paying = if (s.withIncome) s.incomeNew().size else 0
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         QuietButton("Back") { s.stage = Step.Columns }
         PrimaryButton(when {
@@ -752,23 +752,15 @@ private fun LotsBox(s: ImportState, unplaced: List<String>, chooseLots: () -> Un
 /** The dividends and interest the transactions list, as one thing to take or leave. */
 @Composable
 private fun IncomeBox(s: ImportState) {
-    val paid = s.extract?.payments ?: emptyList()
-    if (paid.isEmpty()) return
+    // Only what is new (Isaac, 2026-12-08): what is recorded already, or has nowhere to go, is not listed.
+    if (s.incomeNew().isEmpty()) return
     Row(verticalAlignment = Alignment.Top) {
         Tick(s.withIncome) { s.withIncome = !s.withIncome }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val found = s.incomeSeen
-            val lines = found?.lines ?: emptyList()
-            val adding = lines.filter { it.fate == ImportPaidFate.ADDED || it.fate == ImportPaidFate.WITH_ITS_HOLDING }
-            val known = lines.count { it.fate == ImportPaidFate.RECORDED }
-            val out = lines.count { it.fate == ImportPaidFate.LEFT_OUT }
+            val lines = s.incomeNew()
+            val adding = lines
             Lbl("Income: ${adding.size} payment${if (adding.size == 1) "" else "s"} of dividends and interest to record, ${Format.money(adding.sumOf { it.amount })} in all")
-            if (known + out > 0) {
-                Words(listOfNotNull(
-                    if (known > 0) "$known already recorded" else null,
-                    if (out > 0) "$out left out: nothing in this account to record ${if (out == 1) "it" else "them"} on" else null,
-                ).joinToString(", ") + ".")
-            }
             // Each payment, holding by holding (Isaac, 2026-12-08: one line for all of them had to be taken on faith).
             if (lines.isNotEmpty()) {
                 val titles = (adding + lines).map { it.title }.distinct()

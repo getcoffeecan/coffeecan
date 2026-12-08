@@ -635,8 +635,8 @@ struct ImportView: View {
     /// import can have its own.
     @ViewBuilder
     private var incomeBox: some View {
-        let paid = extract?.payments ?? []
-        if !paid.isEmpty {
+        // Only what is new (Isaac, 2026-12-08): what is recorded already, or has nowhere to go, is not listed.
+        if !incomeNew.isEmpty {
             HStack(alignment: .top, spacing: 12) {
                 Button { withIncome.toggle() } label: {
                     RoundedRectangle(cornerRadius: 4)
@@ -649,16 +649,10 @@ struct ImportView: View {
                 }
                 .buttonStyle(.plain)
                 VStack(alignment: .leading, spacing: 8) {
-                    let lines = incomeSeen?.lines ?? []
-                    let adding = lines.filter { $0.fate == .added || $0.fate == .withItsHolding }
-                    let known = lines.filter { $0.fate == .recorded }.count
-                    let out = lines.filter { $0.fate == .leftOut }.count
+                    let lines = incomeNew
+                    let adding = lines
                     Text("Income: \(adding.count) payment\(adding.count == 1 ? "" : "s") of dividends and interest to record, \(Format.money(adding.map(\.amount).reduce(0, +))) in all")
                         .font(.ui(size: 14, weight: .medium)).foregroundStyle(Ink.text)
-                    if known + out > 0 {
-                        Text([known > 0 ? "\(known) already recorded" : nil, out > 0 ? "\(out) left out: nothing in this account to record \(out == 1 ? "it" : "them") on" : nil].compactMap { $0 }.joined(separator: ", ") + ".")
-                            .font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
-                    }
                     // Each payment, holding by holding (Isaac, 2026-12-08: one line for all of them had to be taken on faith).
                     if !lines.isEmpty {
                         ScrollView {
@@ -695,6 +689,11 @@ struct ImportView: View {
                 }
             }
         }
+    }
+
+    /// The payments of the files that are new to the app: what taking the income records.
+    private var incomeNew: [ImportPaidLine] {
+        (incomeSeen?.lines ?? []).filter { $0.fate == .added || $0.fate == .withItsHolding }
     }
 
     /// The holdings of the payments, those with something to record first, each in the order met.
@@ -1546,7 +1545,7 @@ struct ImportView: View {
             leftOut(extract?.skipped ?? [])
             HStack(spacing: 8) {
                 Button("Back") { stage = .columns }.buttonStyle(QuietButtonStyle())
-                let paying = withIncome ? (extract?.payments.count ?? 0) : 0
+                let paying = withIncome ? incomeNew.count : 0
                 Button(asking > 0 ? "Checking symbols"
                        : !ticked.isEmpty ? "Take \(ticked.count) change\(ticked.count == 1 ? "" : "s")"
                        : paying > 0 ? "Record the income" : "Nothing to take") { take() }
