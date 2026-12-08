@@ -210,7 +210,12 @@ struct ImportView: View {
                 case .file: fileStep.panel()
                 case .columns: columnsStep.panel()
                 case .review: reviewStep.panel()
-                case .working: workingStep.panel()
+                // The whole of what is left of the screen while it works (Isaac, 2026-12-08: "now it is a square taking
+                // half the screen"), with the can in the middle of it.
+                case .working:
+                    workingStep
+                        .containerRelativeFrame(.vertical) { height, _ in max(Device.phone ? 420 : 460, height - (Device.phone ? 170 : 260)) }
+                        .panel()
                 case .done: doneStep.panel()
                 }
                 if let problem {
@@ -2145,7 +2150,8 @@ struct ImportView: View {
     /// While the changes are written: the coin into the can, over and over, with what is being done under it.
     private var workingStep: some View {
         VStack(spacing: 14) {
-            CoinDrop(size: Device.phone ? 132 : 150)
+            Spacer(minLength: 0)
+            CoinDrop(size: Device.phone ? 170 : 180)
             Text("Importing into \(accountName)").font(.ui(size: 20, weight: .semibold)).foregroundStyle(Ink.text)
                 .multilineTextAlignment(.center)
             GeometryReader { room in
@@ -2158,9 +2164,11 @@ struct ImportView: View {
             .animation(.easeOut(duration: 0.4), value: headway)
             Text(progress).font(.body14).foregroundStyle(Ink.muted).multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true).frame(minHeight: 38, alignment: .top)
+            // A little more under than over: the can sits just above the middle.
+            Spacer(minLength: 0)
+            Spacer(minLength: 0).frame(maxHeight: 60)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, Device.phone ? 28 : 36)
     }
 
     private var doneStep: some View {

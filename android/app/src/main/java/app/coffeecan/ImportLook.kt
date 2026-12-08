@@ -79,11 +79,12 @@ fun StepTrail(names: List<String>, current: Int) {
 
 /** A part of a form with an outline of its own, so that a long page reads as pieces. */
 @Composable
-fun Panel(spacing: Dp = 22.dp, centred: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+fun Panel(spacing: Dp = 22.dp, centred: Boolean = false, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     val shape = RoundedCornerShape(14.dp)
     Column(
-        Modifier.fillMaxWidth().background(Ink.surface.copy(alpha = 0.45f), shape).border(1.dp, Ink.line, shape).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(spacing),
+        modifier.fillMaxWidth().background(Ink.surface.copy(alpha = 0.45f), shape).border(1.dp, Ink.line, shape).padding(16.dp),
+        // Centred, it stands in the middle of whatever height it is given.
+        verticalArrangement = if (centred) Arrangement.spacedBy(spacing, Alignment.CenterVertically) else Arrangement.spacedBy(spacing),
         horizontalAlignment = if (centred) Alignment.CenterHorizontally else Alignment.Start,
         content = content,
     )

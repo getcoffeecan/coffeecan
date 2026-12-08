@@ -161,6 +161,24 @@ fun ImportPage(model: AppModel) {
             if (s.stage != Step.Working) QuietButton(if (s.stage == Step.Done) "Done" else "Cancel") { model.closeImport() }
         }
         Hairline()
+        // While the changes are written the panel takes the whole of what is left of the screen (Isaac, 2026-12-08:
+        // "now it is a square taking half the screen"), the can in the middle of it.
+        if (s.report == null && s.stage == Step.Working) {
+            Column(Modifier.fillMaxSize().padding(horizontal = if (Device.wide) 28.dp else 20.dp, vertical = 18.dp).widthIn(max = 760.dp),
+                   verticalArrangement = Arrangement.spacedBy(22.dp)) {
+                if (!s.forLots) StepTrail(listOf("The file", "The columns", "The changes"), 3)
+                Panel(spacing = 14.dp, centred = true, modifier = Modifier.weight(1f)) {
+                    CoinDrop(170.dp)
+                    Text("Importing into ${s.accountName}", color = Ink.text, fontSize = 20.sp, fontFamily = Display,
+                         fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+                    Headway(s.headway)
+                    Text(s.progress, color = Ink.muted, fontSize = 14.sp, textAlign = TextAlign.Center, modifier = Modifier.heightIn(min = 40.dp))
+                    Spacer(Modifier.height(40.dp))
+                }
+                s.problem?.let { Words(it, Ink.alert) }
+            }
+            return@Column
+        }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = if (Device.wide) 28.dp else 20.dp, vertical = 18.dp)
                    .widthIn(max = 760.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
             val report = s.report
@@ -179,16 +197,7 @@ fun ImportPage(model: AppModel) {
                     Step.File -> Panel { FileStep(model, s, { positions.launch(AnyFile) }, { transactions.launch(AnyFile) }) }
                     Step.Columns -> Panel { ColumnsStep(s) }
                     Step.Review -> Panel { ReviewStep(s) { lots.launch(AnyFile) } }
-                    // While the changes are written: the coin into the can, over and over, with what is being done under it.
-                    Step.Working -> Panel(spacing = 14.dp, centred = true) {
-                        Spacer(Modifier.height(14.dp))
-                        CoinDrop(132.dp)
-                        Text("Importing into ${s.accountName}", color = Ink.text, fontSize = 20.sp, fontFamily = Display,
-                             fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-                        Headway(s.headway)
-                        Text(s.progress, color = Ink.muted, fontSize = 14.sp, textAlign = TextAlign.Center, modifier = Modifier.heightIn(min = 40.dp))
-                        Spacer(Modifier.height(14.dp))
-                    }
+                    Step.Working -> Unit
                     Step.Done -> Panel(spacing = 14.dp) {
                         BrandMark(72.dp)
                         DoneStep(model, s)
