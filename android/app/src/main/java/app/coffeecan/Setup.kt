@@ -234,13 +234,15 @@ fun CreateSpreadsheetScreen(model: AppModel) {
 
 
 @Composable
-fun Chip(title: String, selected: Boolean, action: () -> Unit) {
+fun Chip(title: String, selected: Boolean, partial: Boolean = false, action: () -> Unit) {
     Text(
         title,
-        color = if (selected) Ink.background else Ink.muted,
+        // Picked, but not the whole of it (an asset type with a subtype left out): outlined, not filled.
+        color = if (partial) Ink.text else if (selected) Ink.background else Ink.muted,
         fontSize = 13.sp,
         fontWeight = FontWeight.Medium,
-        modifier = Modifier.clip(RoundedCornerShape(50)).background(if (selected) Ink.text else Ink.surface)
+        modifier = Modifier.clip(RoundedCornerShape(50)).background(if (partial) Ink.background else if (selected) Ink.text else Ink.surface)
+            .then(if (partial) Modifier.border(1.5.dp, Ink.text, RoundedCornerShape(50)) else Modifier)
             .clickable(onClick = action).padding(horizontal = 12.dp, vertical = 7.dp),
     )
 }

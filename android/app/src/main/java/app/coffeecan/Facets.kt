@@ -88,6 +88,40 @@ data class Facets(val picked: Map<Dimension, Set<String>> = emptyMap()) {
         return Facets(picked + (dimension to if (labels.size == known.size) emptySet() else labels))
     }
 
+    /**
+     * Picks a label or lets go of it, an asset type taking its subtypes with it (Isaac, 2026-12-08): a type picked picks
+     * its subtypes, a type let go of lets go of them, and a subtype let go of leaves its type picked, so that "Stocks"
+     * less one subtype is one tap. A type whose last subtype goes, goes too.
+     */
+    fun pick(dimension: Dimension, label: String, labels: Map<Dimension, List<String>>, subtypes: Map<String, List<String>>): Facets {
+        val now = toggle(dimension, label, labels[dimension] ?: emptyList())
+        if (subtypes.isEmpty()) return now
+        var types = now.picked(Dimension.Type)
+        var subs = now.picked(Dimension.Subtype)
+        if (dimension == Dimension.Type) {
+            val own = (subtypes[label] ?: emptyList()).toSet()
+            // Not what another picked type has under the same name.
+            subs = if (label in types) subs + own else subs - (own - types.flatMap { subtypes[it] ?: emptyList() }.toSet())
+            val known = labels[Dimension.Subtype] ?: emptyList()
+            if (subs.size == known.size) subs = emptySet()
+        } else if (dimension == Dimension.Subtype && label !in subs) {
+            types = types.filter { type -> (subtypes[type] ?: emptyList()).let { own -> label !in own || own.any { it in subs } } }.toSet()
+        }
+        return Facets(now.picked + (Dimension.Type to types) + (Dimension.Subtype to subs))
+    }
+
+    /** Whether an asset type is picked with some of its subtypes left out. */
+    fun partly(type: String, subtypes: Map<String, List<String>>): Boolean {
+        val subs = picked(Dimension.Subtype)
+        return type in picked(Dimension.Type) && subs.isNotEmpty() && !(subtypes[type] ?: emptyList()).all { it in subs }
+    }
+
+    /** Lets go of everything picked of a kind; the asset types take their subtypes with them. */
+    fun clear(dimension: Dimension, subtypes: Map<String, List<String>>): Facets =
+        if (dimension != Dimension.Type) clear(dimension)
+        else Facets(picked + (Dimension.Type to emptySet()) +
+            (Dimension.Subtype to picked(Dimension.Subtype) - picked(Dimension.Type).flatMap { subtypes[it] ?: emptyList() }.toSet()))
+
     fun clear(dimension: Dimension) = Facets(picked + (dimension to emptySet()))
 
     /**
@@ -101,8 +135,11 @@ data class Facets(val picked: Map<Dimension, Set<String>> = emptyMap()) {
         if (types.isEmpty() || subs.isEmpty()) return this
         val allowedTypes = types.toMutableSet()
         val allowedSubs = subs.toMutableSet()
+        // A subtype's name under a picked type is that type's: it brings in no other type that has the name too.
+        val claimed = types.flatMap { subtypes[it] ?: emptyList() }.toSet()
         for ((type, own) in subtypes) {
-            if (own.any { it in subs }) allowedTypes += type else if (type in types) allowedSubs += own
+            if (type in types) { if (own.none { it in subs }) allowedSubs += own }
+            else if (own.any { it in subs && it !in claimed }) allowedTypes += type
         }
         return Facets(picked + (Dimension.Type to allowedTypes) + (Dimension.Subtype to allowedSubs))
     }
@@ -134,7 +171,7 @@ fun FacetFilter(labels: Map<Dimension, List<String>>, facets: Facets, among: Lis
                 for (dimension in dimensions.filter { facets.picked(it).isNotEmpty() }) {
                     Text("${if (dimension == Dimension.Tax) "Tax treatment" else dimension.title}: ${facets.picked(dimension).sorted().joinToString(", ")}  ×",
                          color = Ink.text, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1,
-                         modifier = Modifier.padding(top = 4.dp).clip(RoundedCornerShape(50)).background(Ink.surface).clickable { change(facets.clear(dimension)) }
+                         modifier = Modifier.padding(top = 4.dp).clip(RoundedCornerShape(50)).background(Ink.surface).clickable { change(facets.clear(dimension, subtypes)) }
                              .padding(horizontal = 10.dp, vertical = 6.dp))
                 }
                 if (!facets.isEmpty) QuietButton("Show everything") { change(Facets()) }
@@ -146,10 +183,10 @@ fun FacetFilter(labels: Map<Dimension, List<String>>, facets: Facets, among: Lis
                     Eyebrow(if (dimension == Dimension.Tax) "Tax treatment" else dimension.title)
                     Chips {
                         // Filled while the dimension is not narrowed.
-                        Chip("All", facets.picked(dimension).isEmpty()) { change(facets.clear(dimension)) }
+                        Chip("All", facets.picked(dimension).isEmpty()) { change(facets.clear(dimension, subtypes)) }
                         for (label in offered[dimension] ?: emptyList()) {
-                            Chip(label, label in facets.picked(dimension)) {
-                                change(facets.toggle(dimension, label, offered[dimension] ?: emptyList()))
+                            Chip(label, label in facets.picked(dimension), partial = dimension == Dimension.Type && facets.partly(label, subtypes)) {
+                                change(facets.pick(dimension, label, offered, subtypes))
                             }
                         }
                     }

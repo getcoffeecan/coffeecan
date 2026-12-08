@@ -25,6 +25,44 @@ struct Facets: Equatable {
         picked[dimension] = labels
     }
 
+    /// Picks a label or lets go of it, an asset type taking its subtypes with it (Isaac, 2026-12-08): a type
+    /// picked picks its subtypes, a type let go of lets go of them, and a subtype let go of leaves its type
+    /// picked, so that "Stocks" less one subtype is one click. A type whose last subtype goes, goes too.
+    mutating func pick(_ dimension: Dimension, _ label: String, subtypes: [String: [String]]) {
+        toggle(dimension, label)
+        guard !subtypes.isEmpty else { return }
+        var subs = picked(.subtype)
+        if dimension == .type {
+            let own = Set(subtypes[label] ?? [])
+            if picked(.type).contains(label) {
+                subs.formUnion(own)
+            } else {
+                // Not what another picked type has under the same name.
+                subs.subtract(own.subtracting(picked(.type).flatMap { subtypes[$0] ?? [] }))
+            }
+            picked[.subtype] = subs
+        } else if dimension == .subtype, !subs.contains(label) {
+            picked[.type] = picked(.type).filter { type in
+                let own = subtypes[type] ?? []
+                return !own.contains(label) || !subs.isDisjoint(with: own)
+            }
+        }
+    }
+
+    /// Whether an asset type is picked with some of its subtypes left out.
+    func partly(_ type: String, subtypes: [String: [String]]) -> Bool {
+        let subs = picked(.subtype)
+        return picked(.type).contains(type) && !subs.isEmpty && !Set(subtypes[type] ?? []).isSubset(of: subs)
+    }
+
+    /// Lets go of everything picked of a kind; the asset types take their subtypes with them.
+    mutating func clear(_ dimension: Dimension, subtypes: [String: [String]]) {
+        if dimension == .type {
+            picked[.subtype] = picked(.subtype).subtracting(picked(.type).flatMap { subtypes[$0] ?? [] })
+        }
+        picked[dimension] = []
+    }
+
     mutating func clear(_ dimension: Dimension) { picked[dimension] = [] }
     mutating func clear() { picked = [:] }
 
@@ -46,9 +84,14 @@ struct Facets: Equatable {
         let types = picked(.type), subs = picked(.subtype)
         guard !types.isEmpty, !subs.isEmpty else { return self }
         var allowedTypes = types, allowedSubs = subs
+        // A subtype's name under a picked type is that type's: it brings in no other type that has the name too.
+        let claimed = Set(types.flatMap { subtypes[$0] ?? [] })
         for (type, own) in subtypes {
-            let narrowed = !subs.isDisjoint(with: own)
-            if narrowed { allowedTypes.insert(type) } else if types.contains(type) { allowedSubs.formUnion(own) }
+            if types.contains(type) {
+                if subs.isDisjoint(with: own) { allowedSubs.formUnion(own) }
+            } else if !subs.subtracting(claimed).isDisjoint(with: own) {
+                allowedTypes.insert(type)
+            }
         }
         var out = self
         out.picked[.type] = allowedTypes
@@ -104,7 +147,7 @@ struct FacetFilter<Trailing: View>: View {
                 // What it is narrowed to stays in sight when the rows are closed.
                 ForEach(dimensions.filter { !facets.picked($0).isEmpty }) { dimension in
                     Token(text: "\(dimension.title): \(facets.picked(dimension).sorted().joined(separator: ", "))") {
-                        facets.clear(dimension)
+                        facets.clear(dimension, subtypes: subtypes)
                     }
                 }
                 if !facets.isEmpty {
@@ -118,11 +161,12 @@ struct FacetFilter<Trailing: View>: View {
                     ForEach(dimensions) { dimension in
                         let chips = Flow(spacing: 5) {
                             // Filled while the dimension is not narrowed.
-                            Chip(title: "All", selected: facets.picked(dimension).isEmpty) { facets.clear(dimension) }
+                            Chip(title: "All", selected: facets.picked(dimension).isEmpty) { facets.clear(dimension, subtypes: subtypes) }
                             ForEach(offered(facets)[dimension] ?? [], id: \.self) { label in
-                                Chip(title: label, selected: facets.picked(dimension).contains(label)) {
+                                Chip(title: label, selected: facets.picked(dimension).contains(label),
+                                     partial: dimension == .type && facets.partly(label, subtypes: subtypes)) {
                                     var now = facets
-                                    now.toggle(dimension, label)
+                                    now.pick(dimension, label, subtypes: subtypes)
                                     now.settle(offered(now))
                                     facets = now
                                 }

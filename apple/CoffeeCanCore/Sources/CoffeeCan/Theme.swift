@@ -342,6 +342,8 @@ struct QuietButtonStyle: ButtonStyle {
 struct Chip: View {
     let title: String
     var selected = false
+    /// Picked, but not the whole of it (an asset type with a subtype left out): outlined, not filled.
+    var partial = false
     let action: () -> Void
     @State private var hovering = false
 
@@ -349,11 +351,11 @@ struct Chip: View {
         Button(action: action) {
             Text(title)
                 .font(.ui(size: 12, weight: .medium))
-                .foregroundStyle(selected ? Ink.background : (hovering ? Ink.text : Ink.muted))
+                .foregroundStyle(partial ? Ink.text : selected ? Ink.background : (hovering ? Ink.text : Ink.muted))
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
-                .background(Capsule().fill(selected ? Ink.text : (hovering ? Ink.surface : .clear)))
-                .overlay(Capsule().strokeBorder(selected ? .clear : Ink.line, lineWidth: 1))
+                .background(Capsule().fill(partial ? .clear : selected ? Ink.text : (hovering ? Ink.surface : .clear)))
+                .overlay(Capsule().strokeBorder(partial ? Ink.text : selected ? .clear : Ink.line, lineWidth: partial ? 1.5 : 1))
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
