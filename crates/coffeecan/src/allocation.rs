@@ -102,7 +102,11 @@ pub const KINDS: &[&str] = &["type", "subtype", "holding"];
 /// label trimmed. `None` for an unknown kind or an empty label.
 pub fn selector(kind: &str, label: &str) -> Option<String> {
     let kind = kind.trim().to_ascii_lowercase();
-    let label = label.trim();
+    // An asset type or subtype is tidied as the holdings' own are, so the two meet.
+    let label = match kind.as_str() {
+        "holding" => label.trim().to_string(),
+        _ => crate::model::tidy_label(label),
+    };
     (KINDS.contains(&kind.as_str()) && !label.is_empty()).then(|| format!("{kind}:{label}"))
 }
 
@@ -268,7 +272,9 @@ pub fn unsecured_debts(view: &PortfolioView) -> f64 {
 /// as a subtype first and as a type second, and the holding's own type
 /// still speaks for it when no group names the part.
 fn claim(group: &TargetGroup, holding: &HoldingView, counts_as: Option<&str>) -> u8 {
-    let same = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
+    let same = |a: &str, b: &str| {
+        crate::model::tidy_label(a).to_lowercase() == crate::model::tidy_label(b).to_lowercase()
+    };
     let subtype = counts_as.unwrap_or(&holding.subtype);
     group
         .includes

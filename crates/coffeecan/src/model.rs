@@ -827,6 +827,45 @@ fn build_closed(sheet: &Spreadsheet) -> Vec<crate::closed::ClosedLot> {
 }
 
 /// A cell that says yes: TRUE, a number other than zero, or a word for it.
+/// A label as it is compared: no space at its ends, one space between its
+/// words (a no-break space, a tab or a line break typed in the sheet is a
+/// space), and nothing that cannot be seen.
+pub fn tidy_label(label: &str) -> String {
+    label
+        .chars()
+        .filter(|c| !matches!(c, '\u{200B}'..='\u{200D}' | '\u{2060}' | '\u{FEFF}'))
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Labels typed by hand in the sheet that read the same are the same: the
+/// asset type, subtype and theme of holdings and of what was sold are tidied,
+/// and those that differ only in their capitals take the spelling met first.
+/// Without this "Business ownership" and "Business ownership " were two
+/// groups, two filters and two choices in a target plan.
+fn settle_labels(holdings: &mut [Holding], closed: &mut [crate::closed::ClosedLot]) {
+    let mut spelled: [HashMap<String, String>; 3] = Default::default();
+    let mut settle = |kind: usize, label: &mut String| {
+        let tidy = tidy_label(label);
+        *label = spelled[kind]
+            .entry(tidy.to_lowercase())
+            .or_insert(tidy)
+            .clone();
+    };
+    for holding in holdings.iter_mut() {
+        settle(0, &mut holding.asset_type);
+        settle(1, &mut holding.subtype);
+        settle(2, &mut holding.theme);
+    }
+    for lot in closed.iter_mut() {
+        settle(0, &mut lot.asset_type);
+        settle(1, &mut lot.subtype);
+        settle(2, &mut lot.theme);
+    }
+}
+
 fn truthy(value: &Computed) -> bool {
     match value {
         Computed::Bool(b) => *b,
@@ -1192,6 +1231,8 @@ pub fn build(
     settle_bonds(&mut holdings, today, &mut notices);
     settle_scheduled(&mut holdings, today);
 
+    let mut closed = build_closed(sheet);
+    settle_labels(&mut holdings, &mut closed);
     Built {
         book: Book {
             sheet_now,
@@ -1206,7 +1247,7 @@ pub fn build(
                 .unwrap_or_default(),
             plans: build_plans(sheet),
             distributions: build_distributions(sheet),
-            closed: build_closed(sheet),
+            closed,
             holdings,
             accounts,
             orphan_lots,
@@ -1220,6 +1261,27 @@ pub fn build(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn labels_that_read_the_same_are_one() {
+        assert_eq!(
+            tidy_label(" Business\u{a0}ownership \n"),
+            "Business ownership"
+        );
+        assert_eq!(
+            tidy_label("Business  ownership\u{200b}"),
+            "Business ownership"
+        );
+        let mut spelled = ["Business ownership", "business Ownership ", "Funds"].map(|subtype| {
+            crate::closed::ClosedLot {
+                subtype: subtype.to_string(),
+                ..Default::default()
+            }
+        });
+        settle_labels(&mut [], &mut spelled);
+        let read: Vec<&str> = spelled.iter().map(|lot| lot.subtype.as_str()).collect();
+        assert_eq!(read, ["Business ownership", "Business ownership", "Funds"]);
+    }
 
     #[test]
     fn a_formula_not_yet_allowed_to_fetch_says_what_to_do() {
