@@ -77,26 +77,46 @@ Coffee Can. No accounts with us, no seats to pay for.
 
 ## What it does
 
-- **All of it, not only the brokerage account.** Stocks, funds, crypto, gold,
-  bonds, deposits and cash; property, rentals, private funds, mortgages and
-  other debts; any currency, converted at each day's rate.
+- **All of it, not only the brokerage account.** Stocks, funds, crypto, bonds,
+  deposits and cash; property, rentals, mortgages and other debts; things you
+  own and use, such as a car or a watch.
+- **Any currency.** Hold things in any currency and see the total in yours,
+  converted at each day's rate, in the history as well as today.
+- **Property under construction.** An off-plan purchase with its schedule of
+  instalments: what is paid counts, what is still due is shown ahead, and fees
+  and taxes on top of the price are part of the return.
+- **Private funds.** A commitment with its capital calls and distributions:
+  what is called, what is still to come, and the return on what went in.
+- **Bonds and deposits.** Maturity, coupon and the payments to come, with a
+  reminder as one comes due.
+- **Physical gold.** Entered by weight and karat, valued at the gold price.
 - **Returns you can trust.** Money-weighted returns that count when you put
-  money in, for any period, for one holding or any slice.
-- **Targets and rebalancing.** A target share for each group and a band it may
-  drift in; a proposed rebalance with the gain and an estimated tax on what you
-  would sell. All on paper: nothing is traded.
+  money in, for any period, for one holding or any slice, lot by lot.
+- **Allocation, targets and rebalancing.** See what you hold by asset type,
+  theme, account, owner or tax treatment. Set a target share for each group
+  and a band it may drift in, then try a rebalance with the gain and an
+  estimated tax on what you would sell. All on paper: nothing is traded.
 - **Income.** Dividends, interest, rent and coupons for the next twelve months,
   what actually arrived beside what was expected, and a US federal tax
   estimate from the same figures.
 - **What you sold.** Cost, proceeds, income while held and the return, sale by
   sale.
 - **Made for households.** See what each person, a trust or a company holds,
-  and keep a separate spreadsheet for each entity, switched like profiles.
+  by account and by how it is taxed, and keep a separate spreadsheet for each
+  entity, switched like profiles.
+- **A short review list.** Maturities, payments to record, hand-typed values
+  to confirm and details worth completing.
+- **Import and export.** Bring an account in from a broker's CSV. Take
+  positions, lots, transactions, income and performance out as CSV, XLSX or
+  PDF.
 - **Your own AI assistant.** A local, read-only MCP server in the Mac app, off
   until you turn it on, with a level for each profile: nothing, percentages
   only, or everything.
-- **Export.** Positions, lots, transactions, income and performance as CSV,
-  XLSX or PDF.
+- **Kept to yourself on the device.** Lock the app with Touch ID, Face ID or
+  your fingerprint, and hide balances with one tap when someone is looking.
+- **Light, dark and four looks.**
+- **Try it first.** "Look around with sample data" opens a made-up household
+  without signing in.
 
 | Returns | Targets and rebalancing |
 |---|---|
