@@ -2,6 +2,7 @@
 """Cuts what the apps bundle from the logo masters in media/brand:
 
   apple/Resources/mark-light.png, mark-dark.png   the mark shown inside the app
+  apple/Resources/can-light.png, coin.png         the can with an empty slot, and the coin, for the coin that drops
   apple/Resources/AppIcon.icns                    the Mac app's icon
   apple/iOS/Assets.xcassets/AppIcon.appiconset    the iPhone app's icon
   apple/macOS/Assets.xcassets/AppIcon.appiconset  the Mac app's icon, for the App Store build
@@ -60,6 +61,34 @@ def fitted(image: Image.Image, side: int) -> Image.Image:
 # Inside the app the mark is at most about 90 points tall: 288 pixels covers 3x.
 fitted(mark("mark-on-light.png"), 288).save(OUT / "mark-light.png", optimize=True)
 fitted(mark("mark-on-dark.png"), 288).save(OUT / "mark-dark.png", optimize=True)
+
+
+# The coin that drops into the can while something long is written: the can with an empty slot, cut to the very
+# frame of the mark so that one lies over the other, and the coin by itself. Masters under any name that says
+# so ("...Empty-Slot...", "...Coin..."); no dark can yet. Without them the stand-in and a plain disc.
+def named(word: str):
+    found = sorted(BRAND.glob(f"*{word}*.png"), key=lambda f: f.stat().st_mtime) if OWN else []
+    return Image.open(found[-1]).convert("RGBA") if found else None
+
+
+def the_can() -> Image.Image:
+    empty = named("Empty-Slot")
+    if empty is None:
+        return mark("mark-on-light.png")
+    whole = Image.open(BRAND / "mark-on-light.png").convert("RGBA")
+    return empty.crop(whole.getbbox()) if empty.size == whole.size else empty.crop(empty.getbbox())
+
+
+def the_coin() -> Image.Image:
+    coin = named("Coin")
+    if coin is None:
+        coin = Image.new("RGBA", (400, 400), (0, 0, 0, 0))
+        ImageDraw.Draw(coin).ellipse((4, 4, 396, 396), fill=(240, 176, 40), outline=(169, 116, 26), width=14)
+    return coin.crop(coin.getbbox())
+
+
+fitted(the_can(), 480).save(OUT / "can-light.png", optimize=True)
+fitted(the_coin(), 192).save(OUT / "coin.png", optimize=True)
 
 # The Mac icon: the mark on the master icon's ground, in the rounded square
 # every Mac icon sits in (824 of 1024, drawn at 4x and reduced for a clean edge).
@@ -144,6 +173,8 @@ res = ROOT / "android" / "app" / "src" / "main" / "res"
 (res / "drawable-nodpi").mkdir(parents=True, exist_ok=True)
 fitted(mark("mark-on-light.png"), 480).save(res / "drawable-nodpi" / "mark_light.png", optimize=True)
 fitted(mark("mark-on-dark.png"), 480).save(res / "drawable-nodpi" / "mark_dark.png", optimize=True)
+fitted(the_can(), 480).save(res / "drawable-nodpi" / "can_light.png", optimize=True)
+fitted(the_coin(), 192).save(res / "drawable-nodpi" / "coin.png", optimize=True)
 layer = Image.new("RGBA", (432, 432), (0, 0, 0, 0))
 small = fitted(mark("mark-on-light.png"), 250)
 layer.paste(small, ((432 - small.width) // 2, (432 - small.height) // 2), small)

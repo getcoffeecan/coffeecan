@@ -27,6 +27,10 @@ targets:
         buildPhase: resources
       - path: Resources/mark-dark.png
         buildPhase: resources
+      - path: Resources/can-light.png
+        buildPhase: resources
+      - path: Resources/coin.png
+        buildPhase: resources
       # The app's icon (scripts/make-brand.py).
       - path: iOS/Assets.xcassets
       # What the app collects (nothing) and the system calls it gives a reason for.
@@ -91,6 +95,10 @@ targets:
       - path: Resources/mark-light.png
         buildPhase: resources
       - path: Resources/mark-dark.png
+        buildPhase: resources
+      - path: Resources/can-light.png
+        buildPhase: resources
+      - path: Resources/coin.png
         buildPhase: resources
       # The app's icon (scripts/make-brand.py).
       - path: macOS/Assets.xcassets

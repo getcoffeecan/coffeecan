@@ -67,6 +67,10 @@ enum Brand {
     private static let dark = load("mark-dark")
 
     static func mark(dark wanted: Bool) -> Image? { wanted ? dark : light }
+    /// The can with nothing in its slot, in the mark's own frame, and the coin by itself: for the coin that drops.
+    /// There is no can for dark grounds yet.
+    static let can = load("can-light")
+    static let coin = load("coin")
 
     private static func load(_ name: String) -> Image? {
         var places = [Bundle.main.url(forResource: name, withExtension: "png")]
@@ -1226,9 +1230,11 @@ extension View {
 struct CoinDrop: View {
     let size: CGFloat
     @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.colorScheme) private var scheme
 
-    /// Where things are in the mark, as shares of its side: the slot's line, the coin's middle and its width.
-    private static let slot = 0.166, middle = 0.505, coin = 0.25, headroom = 0.42
+    /// Where things are in the mark, as shares of its side: the front edge of the slot, the slot's middle and the
+    /// coin's width (measured on the masters).
+    private static let slot = 0.158, middle = 0.508, coin = 0.255, headroom = 0.42
     private static let period = 1.25
 
     var body: some View {
@@ -1237,23 +1243,34 @@ struct CoinDrop: View {
             // It falls for the first six tenths of a turn, faster as it goes, and the can gives a little as it lands.
             let fall = min(turn / 0.6, 1)
             let landed = max(0, min((turn - 0.5) / 0.22, 1))
+            let top = size * Self.headroom
+            let width = size * Self.coin
+            let from = -width / 2, to = top + size * Self.slot + width / 2 + 2
+            let y = from + (to - from) * fall * fall
             ZStack(alignment: .bottom) {
-                BrandMark(size: size).offset(y: size * 0.012 * sin(.pi * landed))
-                Canvas { context, area in
-                    let top = size * Self.headroom
-                    let width = size * Self.coin
-                    let from = -width / 2, to = top + size * Self.slot + width / 2 + 2
-                    let y = from + (to - from) * fall * fall
-                    context.clip(to: Path(CGRect(x: 0, y: 0, width: area.width, height: top + size * Self.slot)))
-                    let box = CGRect(x: size * Self.middle - width / 2, y: y - width / 2, width: width, height: width)
-                    context.fill(Path(ellipseIn: box), with: .linearGradient(
-                        Gradient(colors: [Color(light: 0xF7C948, dark: 0xF7C948), Color(light: 0xE3A21A, dark: 0xE3A21A)]),
-                        startPoint: CGPoint(x: box.minX, y: box.minY), endPoint: CGPoint(x: box.maxX, y: box.maxY)))
-                    context.stroke(Path(ellipseIn: box.insetBy(dx: width * 0.02, dy: width * 0.02)), with: .color(Color(light: 0xA9741A, dark: 0xA9741A)), lineWidth: max(1, width * 0.045))
-                    context.stroke(Path(ellipseIn: box.insetBy(dx: width * 0.16, dy: width * 0.16)), with: .color(Color(light: 0xC48A1C, dark: 0xC48A1C)),
-                                   style: StrokeStyle(lineWidth: max(0.8, width * 0.035), lineCap: .round, dash: [0.1, width * 0.09]))
+                // The can with an empty slot where there is one (light grounds); else the mark as it is.
+                Group {
+                    if scheme != .dark, let can = Brand.can {
+                        can.resizable().interpolation(.high).scaledToFit().frame(width: size, height: size)
+                    } else {
+                        BrandMark(size: size)
+                    }
                 }
+                .offset(y: size * 0.012 * sin(.pi * landed))
+                // The coin, seen down to the front edge of the slot and no further.
+                Group {
+                    if let coin = Brand.coin {
+                        coin.resizable().interpolation(.high).frame(width: width, height: width)
+                    } else {
+                        Circle().fill(Color(light: 0xF0B028, dark: 0xF0B028))
+                            .overlay(Circle().strokeBorder(Color(light: 0xA9741A, dark: 0xA9741A), lineWidth: max(1, width * 0.045)))
+                            .frame(width: width, height: width)
+                    }
+                }
+                .opacity(min(1, fall * 5))
+                .position(x: size * Self.middle, y: y)
                 .frame(width: size, height: size * (1 + Self.headroom))
+                .mask(alignment: .top) { Rectangle().frame(height: top + size * Self.slot) }
                 .allowsHitTesting(false)
             }
             .frame(width: size, height: size * (1 + Self.headroom), alignment: .bottom)

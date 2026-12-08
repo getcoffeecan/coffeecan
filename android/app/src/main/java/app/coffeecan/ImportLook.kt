@@ -9,7 +9,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -30,6 +30,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -86,36 +89,39 @@ fun Panel(spacing: Dp = 22.dp, centred: Boolean = false, content: @Composable Co
     )
 }
 
-/** The mark with a coin dropping into its slot, over and over: what stands on the screen while something long is written. */
+/**
+ * The can with a coin dropping into its slot, over and over: what stands on the screen while something long is
+ * written. The can with an empty slot on light grounds (there is none for dark yet: the mark stands in), and the
+ * coin's own picture, seen down to the front edge of the slot and no further.
+ */
 @Composable
 fun CoinDrop(size: Dp) {
-    // Where things are in the mark, as shares of its side: the slot's line, the coin's middle and its width.
-    val slot = 0.166f
-    val middle = 0.505f
-    val coin = 0.25f
+    // Where things are in the mark, as shares of its side: the front edge of the slot, the slot's middle and the
+    // coin's width (measured on the masters).
+    val slot = 0.158f
+    val middle = 0.508f
+    val coin = 0.255f
     val headroom = 0.42f
     val turn by rememberInfiniteTransition(label = "coin").animateFloat(
         0f, 1f, infiniteRepeatable(tween(1250, easing = LinearEasing), RepeatMode.Restart), label = "turn")
     // It falls for the first six tenths of a turn, faster as it goes, and the can gives a little as it lands.
     val fall = (turn / 0.6f).coerceAtMost(1f)
     val landed = ((turn - 0.5f) / 0.22f).coerceIn(0f, 1f)
-    Box(Modifier.width(size).height(size * (1 + headroom)), contentAlignment = Alignment.BottomCenter) {
-        Box(Modifier.offset(y = size * (0.012f * sin(PI * landed).toFloat()))) { BrandMark(size) }
-        Canvas(Modifier.width(size).height(size * (1 + headroom))) {
-            val side = size.toPx()
-            val top = side * headroom
-            val width = side * coin
-            val from = -width / 2
-            val to = top + side * slot + width / 2 + 2
-            val y = from + (to - from) * fall * fall
-            clipRect(0f, 0f, this.size.width, top + side * slot) {
-                val centre = Offset(side * middle, y)
-                drawCircle(Brush.linearGradient(listOf(Color(0xFFF7C948), Color(0xFFE3A21A)),
-                    Offset(centre.x - width / 2, y - width / 2), Offset(centre.x + width / 2, y + width / 2)), width / 2, centre)
-                drawCircle(Color(0xFFA9741A), width * 0.48f, centre, style = Stroke(width * 0.045f))
-                drawCircle(Color(0xFFC48A1C), width * 0.34f, centre,
-                    style = Stroke(width * 0.035f, cap = StrokeCap.Round, pathEffect = PathEffect.dashPathEffect(floatArrayOf(0.1f, width * 0.09f))))
-            }
+    val width = size * coin
+    val top = size * headroom
+    val from = -width / 2
+    val to = top + size * slot + width / 2 + 2.dp
+    val y = from + (to - from) * (fall * fall)
+    Box(Modifier.width(size).height(size * (1 + headroom))) {
+        Box(Modifier.align(Alignment.BottomCenter).offset(y = size * (0.012f * sin(PI * landed).toFloat()))) {
+            if (Appearance.dark) BrandMark(size)
+            else Image(painterResource(R.drawable.can_light), contentDescription = null, modifier = Modifier.size(size))
+        }
+        Box(Modifier.width(size).height(top + size * slot).clipToBounds()) {
+            Image(
+                painterResource(R.drawable.coin), contentDescription = null,
+                modifier = Modifier.size(width).offset(x = size * middle - width / 2, y = y - width / 2).alpha((fall * 5).coerceAtMost(1f)),
+            )
         }
     }
 }

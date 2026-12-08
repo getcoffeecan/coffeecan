@@ -26,7 +26,7 @@ BUILD=$(git rev-list --count HEAD 2>/dev/null || echo 1)
 rm -rf "$STAGE"
 mkdir -p "$STAGE/Contents/MacOS" "$STAGE/Contents/Resources"
 cp apple/CoffeeCanCore/.build/release/CoffeeCan "$STAGE/Contents/MacOS/CoffeeCan"
-cp apple/Resources/AppIcon.icns apple/Resources/mark-light.png apple/Resources/mark-dark.png "$STAGE/Contents/Resources/"
+cp apple/Resources/AppIcon.icns apple/Resources/mark-light.png apple/Resources/mark-dark.png apple/Resources/can-light.png apple/Resources/coin.png "$STAGE/Contents/Resources/"
 cat > "$STAGE/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
