@@ -97,8 +97,12 @@ Coffee Can. No accounts with us, no seats to pay for.
   and a band it may drift in, then try a rebalance with the gain and an
   estimated tax on what you would sell. All on paper: nothing is traded.
 - **Income.** Dividends, interest, rent and coupons for the next twelve months,
-  what actually arrived beside what was expected, and a US federal tax
-  estimate from the same figures.
+  what actually arrived beside what was expected.
+- **Taxes.** A US federal estimate for the year from that income and a few
+  figures of your own: ordinary brackets, the lower rates on qualified
+  dividends and long-term gains, and the net investment income tax. Income
+  inside tax-deferred and tax-free accounts is left out. An estimate, not a
+  return.
 - **What you sold.** Cost, proceeds, income while held and the return, sale by
   sale.
 - **Made for households.** See what each person, a trust or a company holds,
@@ -124,6 +128,13 @@ Coffee Can. No accounts with us, no seats to pay for.
       <strong>Returns you can trust</strong>
       <br><br>
       <img src="https://getcoffeecan.com/media/mac-holding-chart.webp" alt="A fund's page: its value over time against the money put in" width="860">
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center">
+      <strong>Allocation</strong>
+      <br><br>
+      <img src="https://getcoffeecan.com/media/mac-composition.webp" alt="The allocation page: what is held, as a map of tiles and a table of value and share" width="860">
     </td>
   </tr>
   <tr>
