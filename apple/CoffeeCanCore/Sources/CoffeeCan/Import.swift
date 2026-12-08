@@ -95,6 +95,8 @@ struct ImportView: View {
     /// For a new one: the kind of bank account it is.
     @State private var bankKind = "Checking"
     @State private var proposals: [ImportProposal] = []
+    /// The payments of the files one by one, with what becomes of each, as the portfolio stands before the changes.
+    @State private var incomeSeen: ImportIncomeFound?
     @State private var extract: ImportExtract?
     @State private var ticked: Set<Int> = []
     /// The kind each new holding comes in as, where the user has said: by its symbol, or its name without one.
@@ -136,6 +138,8 @@ struct ImportView: View {
     @State private var report: [Scrubbed]?
     @State private var reportNote = ""
     @State private var taken = 0
+    /// How far the writing has come, from 0 to 1, for the bar under the coin.
+    @State private var headway = 0.0
     /// A symbol being typed for a name of the file, by that name.
     @State private var aliasText: [String: String] = [:]
     /// How much of a holding the user says is held, where only transactions say (by its symbol or name), and what
@@ -189,20 +193,25 @@ struct ImportView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 26) {
             HStack(alignment: .firstTextBaseline) {
-                Eyebrow("Import from a file" + stepName)
+                Eyebrow("Import from a file" + (forLots ? stepName : ""))
                 Spacer()
                 Button(stage == .done ? "Done" : "Cancel", action: close).buttonStyle(QuietButtonStyle())
                     .disabled(stage == .working)
+            }
+            // Where the import stands (Isaac, 2026-12-08: the page was "a shapeless form with text").
+            if report == nil, !forLots {
+                StepTrail(names: ["The file", "The columns", "The changes"],
+                          current: stage == .file ? 0 : stage == .columns ? 1 : stage == .review ? 2 : 3)
             }
             if let report {
                 reportStep(report)
             } else {
                 switch stage {
-                case .file: fileStep
-                case .columns: columnsStep
-                case .review: reviewStep
-                case .working: Text(progress).font(.body14).foregroundStyle(Ink.muted)
-                case .done: doneStep
+                case .file: fileStep.panel()
+                case .columns: columnsStep.panel()
+                case .review: reviewStep.panel()
+                case .working: workingStep.panel()
+                case .done: doneStep.panel()
                 }
                 if let problem {
                     Text(problem).font(.body13).foregroundStyle(Ink.alert).fixedSize(horizontal: false, vertical: true)
@@ -639,15 +648,79 @@ struct ImportView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                VStack(alignment: .leading, spacing: 5) {
-                    let held = Set(paid.map(\.symbol)).count
-                    Text("Income: \(paid.count) payment\(paid.count == 1 ? "" : "s") of dividends and interest, \(Format.money(paid.map(\.amount).reduce(0, +))) in all")
+                VStack(alignment: .leading, spacing: 8) {
+                    let lines = incomeSeen?.lines ?? []
+                    let adding = lines.filter { $0.fate == .added || $0.fate == .withItsHolding }
+                    let known = lines.filter { $0.fate == .recorded }.count
+                    let out = lines.filter { $0.fate == .leftOut }.count
+                    Text("Income: \(adding.count) payment\(adding.count == 1 ? "" : "s") of dividends and interest to record, \(Format.money(adding.map(\.amount).reduce(0, +))) in all")
                         .font(.ui(size: 14, weight: .medium)).foregroundStyle(Ink.text)
-                    Text("From \(held) holding\(held == 1 ? "" : "s"). Recorded on the holdings this account has; one already recorded is not added twice.")
-                        .font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 620, alignment: .leading)
+                    if known + out > 0 {
+                        Text([known > 0 ? "\(known) already recorded" : nil, out > 0 ? "\(out) left out: nothing in this account to record \(out == 1 ? "it" : "them") on" : nil].compactMap { $0 }.joined(separator: ", ") + ".")
+                            .font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                    }
+                    // Each payment, holding by holding (Isaac, 2026-12-08: one line for all of them had to be taken on faith).
+                    if !lines.isEmpty {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 10) {
+                                ForEach(incomeTitles(lines), id: \.self) { title in
+                                    let own = lines.filter { $0.title == title }.sorted { $0.date > $1.date }
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                            Text(title).font(.ui(size: 13, weight: .medium)).foregroundStyle(Ink.text).lineLimit(1)
+                                            if let estimate = incomeEstimate(title) {
+                                                Text(estimate).font(.body13).foregroundStyle(Ink.muted).lineLimit(1)
+                                            }
+                                        }
+                                        ForEach(Array(own.enumerated()), id: \.offset) { _, line in
+                                            HStack(spacing: 10) {
+                                                Text(Dates.show(line.date)).frame(width: Device.phone ? 92 : 110, alignment: .leading)
+                                                Text(line.kind).frame(maxWidth: .infinity, alignment: .leading).lineLimit(1)
+                                                if let word = incomeFate(line.fate) {
+                                                    Text(word).foregroundStyle(Ink.muted).lineLimit(1)
+                                                }
+                                                Text(Format.money(line.amount)).monospacedDigit()
+                                                    .foregroundStyle(line.fate == .added || line.fate == .withItsHolding ? Ink.text : Ink.muted)
+                                            }
+                                            .font(.body13).foregroundStyle(Ink.text)
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(12)
+                        }
+                        .frame(maxWidth: 620, maxHeight: 260)
+                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Ink.line, lineWidth: 1))
+                    }
                 }
             }
         }
+    }
+
+    /// The holdings of the payments, those with something to record first, each in the order met.
+    private func incomeTitles(_ lines: [ImportPaidLine]) -> [String] {
+        var titles: [String] = []
+        for line in lines.filter({ $0.fate == .added || $0.fate == .withItsHolding }) + lines where !titles.contains(line.title) {
+            titles.append(line.title)
+        }
+        return titles
+    }
+
+    private func incomeFate(_ fate: ImportPaidFate) -> String? {
+        switch fate {
+        // One whose holding this import brings in is recorded like any other, once the holding is there.
+        case .added, .withItsHolding: return nil
+        case .recorded: return Device.phone ? "recorded" : "already recorded"
+        case .leftOut: return "left out"
+        }
+    }
+
+    /// The estimate a holding without one is given from the pace of its payments.
+    private func incomeEstimate(_ title: String) -> String? {
+        guard let found = incomeSeen?.holdings.first(where: { $0.title == title }) else { return nil }
+        if let dividend = found.dividend { return "sets its estimate: \(Format.money(dividend)) a unit a year" }
+        if let rate = found.yieldPct { return "sets its estimate: \(Format.percent(rate)) a year" }
+        return nil
     }
 
     /// Of what was made of the transactions, only what is said nowhere else on the page (Isaac, 2026-12-05: the
@@ -926,6 +999,7 @@ struct ImportView: View {
         }
         extract = merged
         proposals = importReconcile(view: view, account: accountName, extract: merged, statement: statement)
+        incomeSeen = merged.payments.isEmpty ? nil : importIncome(view: view, account: accountName, extract: merged)
         // Ticked to start with: what adds. What takes away, or what the app has later news of, waits to be asked.
         ticked = Set(proposals.indices.filter { !proposals[$0].confirm && proposals[$0].change != .same })
         choosingKind = Self.kindShown
@@ -1193,7 +1267,8 @@ struct ImportView: View {
 
     /// The holdings some of which came in without a day of purchase, and how much of each.
     private var undated: [ImportUndated] {
-        extract.map { importUndated(extract: $0, said: kindsSaid) } ?? []
+        // Only of what the import changes (Isaac, 2026-12-08): a holding the app already has as the files have it is not asked about.
+        extract.map { importUndated(extract: $0, said: kindsSaid, proposals: proposals) } ?? []
     }
 
     /// The kinds the user chose for rows of the file, as the core takes them.
@@ -1880,6 +1955,7 @@ struct ImportView: View {
         let name = accountName
         stage = .working
         problem = nil
+        headway = 0
         Task {
             do {
                 // One reading of the history at the end, not one after every change.
@@ -1905,6 +1981,7 @@ struct ImportView: View {
                             try await carryOut(steps)
                         }
                         taken += 1
+                        headway = Double(done + 1) / Double(max(chosen.count, 1)) * (withIncome && !extract.payments.isEmpty ? 0.7 : 1)
                         // Google allows a user about sixty requests a minute and each change is three or four: `turn`
                         // keeps to twelve changes in any minute, which stays inside.
                         if done + 1 < chosen.count {
@@ -1936,6 +2013,7 @@ struct ImportView: View {
                                     }
                                 }
                                 recorded.payments += Int(income.added)
+                                headway = 0.7 + 0.3 * Double(done + 1) / Double(max(found.holdings.count, 1))
                                 recorded.holdings += 1
                             }
                         }
@@ -2059,8 +2137,30 @@ struct ImportView: View {
         }
     }
 
+    /// While the changes are written: the coin into the can, over and over, with what is being done under it.
+    private var workingStep: some View {
+        VStack(spacing: 14) {
+            CoinDrop(size: Device.phone ? 132 : 150)
+            Text("Importing into \(accountName)").font(.ui(size: 20, weight: .semibold)).foregroundStyle(Ink.text)
+                .multilineTextAlignment(.center)
+            GeometryReader { room in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Ink.line)
+                    Capsule().fill(Ink.accent).frame(width: max(6, room.size.width * headway))
+                }
+            }
+            .frame(width: 220, height: 5)
+            .animation(.easeOut(duration: 0.4), value: headway)
+            Text(progress).font(.body14).foregroundStyle(Ink.muted).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true).frame(minHeight: 38, alignment: .top)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, Device.phone ? 28 : 36)
+    }
+
     private var doneStep: some View {
         VStack(alignment: .leading, spacing: 14) {
+            BrandMark(size: Device.phone ? 72 : 84)
             // One line for what was done: the changes, the payments, or both (Isaac, 2026-12-05: it said nothing
             // was changed beside 59 payments, and what was left out need not be said).
             let changes = taken == 0 ? nil : "\(taken) change\(taken == 1 ? "" : "s") made"
@@ -2303,7 +2403,7 @@ struct ImportView: View {
     }
 
     /// A development run can open on a file and a stage, for a look at the screens:
-    /// COFFEECAN_IMPORT_FILE=path, COFFEECAN_IMPORT_ACCOUNT=name, COFFEECAN_IMPORT_STAGE=columns|review|take|lots|done.
+    /// COFFEECAN_IMPORT_FILE=path, COFFEECAN_IMPORT_ACCOUNT=name, COFFEECAN_IMPORT_STAGE=columns|review|take|working|lots|done.
     private func startForDevelopment() {
         let environment = ProcessInfo.processInfo.environment
         guard table == nil else { return }
@@ -2316,6 +2416,12 @@ struct ImportView: View {
         if environment["COFFEECAN_IMPORT_STAGE"] == "lots" { forLots = true }
         // COFFEECAN_IMPORT_REPORT=1 opens the copies of the files given, as "Not reading your file right?" would.
         defer { if environment["COFFEECAN_IMPORT_REPORT"] != nil, !givenFiles.isEmpty { makeReport() } }
+        // COFFEECAN_IMPORT_STAGE=working: the screen that stands while the changes are written, with nothing written.
+        if environment["COFFEECAN_IMPORT_STAGE"] == "working" {
+            progress = "3 of 8: Example Total Market Fund"
+            headway = 0.35
+            stage = .working
+        }
         if environment["COFFEECAN_IMPORT_STAGE"] == "done" {
             mapping = ImportMapping(kind: .holdings, header: 0, columns: [ColumnUse(column: 0, field: .symbol), ColumnUse(column: 1, field: .quantity)],
                                     dayFirst: nil, decimalComma: nil, currency: nil, headings: [])

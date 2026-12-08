@@ -688,8 +688,9 @@ pub fn import_held_now(
 pub fn import_undated(
     extract: crate::import::ImportExtract,
     said: Vec<crate::import::KindSaid>,
+    proposals: Vec<crate::import::ImportProposal>,
 ) -> Vec<crate::import::ImportUndated> {
-    crate::import::undated(&extract, &said)
+    crate::import::undated_changing(&extract, &said, &proposals)
 }
 
 /// Whether a row is cash, which is asked for no lots.

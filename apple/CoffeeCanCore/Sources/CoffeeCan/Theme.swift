@@ -1172,3 +1172,92 @@ private struct GoldBar: Shape {
         return path
     }
 }
+
+// MARK: Steps, panels and the coin
+
+/// Where a run of steps stands (the import's): a numbered dot and a name for each, the one in hand filled, those
+/// done ticked. On a phone only the step in hand has its name.
+struct StepTrail: View {
+    let names: [String]
+    /// The step in hand, from 0; `names.count` when all are done.
+    let current: Int
+
+    var body: some View {
+        HStack(spacing: Device.phone ? 6 : 10) {
+            ForEach(Array(names.enumerated()), id: \.offset) { at, name in
+                if at > 0 {
+                    Rectangle().fill(at <= current ? Ink.text : Ink.line).frame(width: Device.phone ? 14 : 28, height: 1)
+                }
+                HStack(spacing: 7) {
+                    ZStack {
+                        Circle().fill(at == current ? Ink.accent : at < current ? Ink.text : .clear)
+                        Circle().strokeBorder(at == current ? Ink.accent : at < current ? Ink.text : Ink.line, lineWidth: 1.2)
+                        if at < current {
+                            Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(Ink.background)
+                        } else {
+                            Text("\(at + 1)").font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(at == current ? Ink.onAccent : Ink.muted)
+                        }
+                    }
+                    .frame(width: 24, height: 24)
+                    if !Device.phone || at == current {
+                        Text(name).font(.ui(size: 13, weight: at == current ? .semibold : .regular))
+                            .foregroundStyle(at <= current ? Ink.text : Ink.muted).lineLimit(1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+extension View {
+    /// A part of a form with an outline of its own, so that a long page reads as pieces.
+    func panel() -> some View {
+        self
+            .padding(Device.phone ? 16 : 22)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 14).fill(Ink.surface.opacity(0.45)))
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Ink.line, lineWidth: 1))
+    }
+}
+
+/// The mark with a coin dropping into its slot, over and over: what stands on the screen while something long is
+/// written (Isaac, 2026-12-08, for the import). Still where the device asks for less motion.
+struct CoinDrop: View {
+    let size: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    /// Where things are in the mark, as shares of its side: the slot's line, the coin's middle and its width.
+    private static let slot = 0.166, middle = 0.505, coin = 0.25, headroom = 0.42
+    private static let period = 1.25
+
+    var body: some View {
+        TimelineView(.animation(paused: still)) { moment in
+            let turn = still ? 0.99 : moment.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: Self.period) / Self.period
+            // It falls for the first six tenths of a turn, faster as it goes, and the can gives a little as it lands.
+            let fall = min(turn / 0.6, 1)
+            let landed = max(0, min((turn - 0.5) / 0.22, 1))
+            ZStack(alignment: .bottom) {
+                BrandMark(size: size).offset(y: size * 0.012 * sin(.pi * landed))
+                Canvas { context, area in
+                    let top = size * Self.headroom
+                    let width = size * Self.coin
+                    let from = -width / 2, to = top + size * Self.slot + width / 2 + 2
+                    let y = from + (to - from) * fall * fall
+                    context.clip(to: Path(CGRect(x: 0, y: 0, width: area.width, height: top + size * Self.slot)))
+                    let box = CGRect(x: size * Self.middle - width / 2, y: y - width / 2, width: width, height: width)
+                    context.fill(Path(ellipseIn: box), with: .linearGradient(
+                        Gradient(colors: [Color(light: 0xF7C948, dark: 0xF7C948), Color(light: 0xE3A21A, dark: 0xE3A21A)]),
+                        startPoint: CGPoint(x: box.minX, y: box.minY), endPoint: CGPoint(x: box.maxX, y: box.maxY)))
+                    context.stroke(Path(ellipseIn: box.insetBy(dx: width * 0.02, dy: width * 0.02)), with: .color(Color(light: 0xA9741A, dark: 0xA9741A)), lineWidth: max(1, width * 0.045))
+                    context.stroke(Path(ellipseIn: box.insetBy(dx: width * 0.16, dy: width * 0.16)), with: .color(Color(light: 0xC48A1C, dark: 0xC48A1C)),
+                                   style: StrokeStyle(lineWidth: max(0.8, width * 0.035), lineCap: .round, dash: [0.1, width * 0.09]))
+                }
+                .frame(width: size, height: size * (1 + Self.headroom))
+                .allowsHitTesting(false)
+            }
+            .frame(width: size, height: size * (1 + Self.headroom), alignment: .bottom)
+        }
+        .accessibilityHidden(true)
+    }
+}

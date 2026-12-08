@@ -4492,12 +4492,45 @@ pub struct ImportIncome {
     pub yield_pct: Option<f64>,
 }
 
+/// What becomes of one payment the files list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+pub enum ImportPaidFate {
+    /// Recorded on a holding the app has in the account.
+    Added,
+    /// The app has it already: the same day and amount.
+    Recorded,
+    /// Its holding is not in the app yet and is among the import's changes:
+    /// recorded once that change is taken.
+    WithItsHolding,
+    /// Nothing in the account to record it on.
+    LeftOut,
+}
+
+/// One payment of the files as the list of changes shows it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct ImportPaidLine {
+    /// The holding's name in the app, or what the file calls what paid.
+    pub title: String,
+    /// `YYYY-MM-DD`.
+    pub date: String,
+    pub amount: f64,
+    /// `Dividend`, `Interest` or `Capital gain`.
+    pub kind: String,
+    pub fate: ImportPaidFate,
+}
+
 /// The payments of an import, holding by holding, and how many could not be
 /// placed.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct ImportIncomeFound {
     pub holdings: Vec<ImportIncome>,
+    /// Every payment of the files, one by one, with what becomes of it.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default = []))]
+    pub lines: Vec<ImportPaidLine>,
     /// Payments for something the app does not hold (sold since, or not
     /// taken in), or interest with nowhere to go.
     pub left_out: u32,
@@ -4561,9 +4594,31 @@ pub fn income(view: &PortfolioView, account: &str, extract: &ImportExtract) -> I
     };
     let mut found: Vec<ImportIncome> = Vec::new();
     let mut left_out = 0;
+    let mut lines: Vec<ImportPaidLine> = Vec::new();
     for paid in &extract.payments {
         let Some(holding) = holding_of(paid) else {
             left_out += 1;
+            // A holding this import brings in has its payments once it is there.
+            let coming = !paid.symbol.is_empty()
+                && extract
+                    .positions
+                    .iter()
+                    .any(|row| row.symbol == paid.symbol || row.label == paid.symbol);
+            lines.push(ImportPaidLine {
+                title: [&paid.symbol, &paid.name]
+                    .into_iter()
+                    .find(|t| !t.is_empty())
+                    .cloned()
+                    .unwrap_or_else(|| "The account's cash".to_string()),
+                date: paid.date.clone(),
+                amount: paid.amount,
+                kind: paid.kind.clone(),
+                fate: if coming {
+                    ImportPaidFate::WithItsHolding
+                } else {
+                    ImportPaidFate::LeftOut
+                },
+            });
             continue;
         };
         let at = match found.iter().position(|f| f.holding_id == holding.id) {
@@ -4591,6 +4646,17 @@ pub fn income(view: &PortfolioView, account: &str, extract: &ImportExtract) -> I
             .payments
             .iter()
             .any(|d| d.date == paid.date && (d.amount - paid.amount).abs() < 0.005);
+        lines.push(ImportPaidLine {
+            title: entry.title.clone(),
+            date: paid.date.clone(),
+            amount: paid.amount,
+            kind: paid.kind.clone(),
+            fate: if there {
+                ImportPaidFate::Recorded
+            } else {
+                ImportPaidFate::Added
+            },
+        });
         if there {
             continue;
         }
@@ -4758,6 +4824,7 @@ pub fn income(view: &PortfolioView, account: &str, extract: &ImportExtract) -> I
     found.retain(|f| f.added > 0 || f.dividend.is_some() || f.yield_pct.is_some());
     ImportIncomeFound {
         holdings: found,
+        lines,
         left_out,
     }
 }
@@ -5112,6 +5179,27 @@ pub fn undated(extract: &ImportExtract, said: &[KindSaid]) -> Vec<ImportUndated>
         }
     }
     out
+}
+
+/// The same, of the holdings the import would change. A holding the app
+/// already has as the files have it is not asked about: its undated lot is
+/// the app's own, of before this import, and may not be in the files at all
+/// (transactions of one month say nothing of what was bought years ago).
+pub fn undated_changing(
+    extract: &ImportExtract,
+    said: &[KindSaid],
+    proposals: &[ImportProposal],
+) -> Vec<ImportUndated> {
+    let changing: Vec<String> = proposals
+        .iter()
+        .filter(|p| p.change != ImportChange::Same)
+        .filter_map(|p| extract.positions.get(p.position? as usize))
+        .map(row_key)
+        .collect();
+    undated(extract, said)
+        .into_iter()
+        .filter(|u| changing.contains(&u.symbol))
+        .collect()
 }
 
 /// True while some holding of the reading has no lot to its name: a row
@@ -7798,6 +7886,33 @@ Financial Instrument Information,Data,Stocks,ABCl,SOME LONDON COMPANY,2,GB000,AB
     }
 
     #[test]
+    fn what_the_import_leaves_as_it_is_is_not_asked_for_its_lots() {
+        // Two holdings without a day; the import changes only the second.
+        let found = reading(vec![
+            row("AAA", "Example One", Some(5.0), None, None),
+            row("BBB", "Example Two", Some(7.0), None, None),
+        ]);
+        let proposal = |change, position| ImportProposal {
+            change,
+            position: Some(position),
+            holding_id: None,
+            title: String::new(),
+            from: None,
+            to: None,
+            confirm: false,
+            caution: String::new(),
+        };
+        let proposals = [
+            proposal(ImportChange::Same, 0),
+            proposal(ImportChange::More, 1),
+        ];
+        let asked = undated_changing(&found, &[], &proposals);
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0].symbol, "BBB");
+        assert!(undated_changing(&found, &[], &proposals[..1]).is_empty());
+    }
+
+    #[test]
     fn what_has_no_day_is_listed_once_for_each_holding_and_cash_is_not() {
         let mut sweep = row("ZZMM", "Example Money Market Fund", Some(900.0), None, None);
         sweep.asset_type = "Cash & Money Market".into();
@@ -8207,6 +8322,18 @@ Financial Instrument Information,Data,Stocks,ABCl,SOME LONDON COMPANY,2,GB000,AB
         let once = fund("11/20/2026,Cash Dividend,BNDX,SOME BOND ETF,,,,$100.00\n");
         let got = income(&holds, "Trust", &merge(&holds, "Trust", None, &once, &[]));
         assert_eq!(got.holdings[0].dividend, None);
+        // Each payment is listed with what becomes of it.
+        assert_eq!(got.lines.len(), 1);
+        assert_eq!(got.lines[0].fate, ImportPaidFate::Added);
+        assert_eq!(
+            (got.lines[0].date.as_str(), got.lines[0].amount),
+            ("2026-11-20", 100.0)
+        );
+        // Something the account does not hold is said to be left out.
+        let other = fund("11/20/2026,Cash Dividend,QQQZ,SOME OTHER FUND,,,,$5.00\n");
+        let got = income(&holds, "Trust", &merge(&holds, "Trust", None, &other, &[]));
+        assert_eq!(got.lines[0].fate, ImportPaidFate::LeftOut);
+        assert_eq!(got.lines[0].title, "QQQZ");
     }
 
     #[test]

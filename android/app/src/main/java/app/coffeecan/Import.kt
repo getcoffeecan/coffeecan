@@ -50,6 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
+import uniffi.coffeecan.ImportPaidFate
 import uniffi.coffeecan.FileRow
 import uniffi.coffeecan.ImportChange
 import uniffi.coffeecan.ImportExtract
@@ -155,7 +156,7 @@ fun ImportPage(model: AppModel) {
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 10.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Import from a file", color = Ink.text, fontSize = 20.sp, fontFamily = Display, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                if (s.report == null && s.stepName.isNotEmpty()) Small(s.stepName, lines = 1)
+                if (s.report == null && s.forLots && s.stepName.isNotEmpty()) Small(s.stepName, lines = 1)
             }
             if (s.stage != Step.Working) QuietButton(if (s.stage == Step.Done) "Done" else "Cancel") { model.closeImport() }
         }
@@ -166,12 +167,32 @@ fun ImportPage(model: AppModel) {
             if (report != null) {
                 ReportStep(s, report)
             } else {
+                if (!s.forLots) {
+                    StepTrail(listOf("The file", "The columns", "The changes"), when (s.stage) {
+                        Step.File -> 0
+                        Step.Columns -> 1
+                        Step.Review -> 2
+                        else -> 3
+                    })
+                }
                 when (s.stage) {
-                    Step.File -> FileStep(model, s, { positions.launch(AnyFile) }, { transactions.launch(AnyFile) })
-                    Step.Columns -> ColumnsStep(s)
-                    Step.Review -> ReviewStep(s) { lots.launch(AnyFile) }
-                    Step.Working -> Text(s.progress, color = Ink.muted, fontSize = 14.sp)
-                    Step.Done -> DoneStep(model, s)
+                    Step.File -> Panel { FileStep(model, s, { positions.launch(AnyFile) }, { transactions.launch(AnyFile) }) }
+                    Step.Columns -> Panel { ColumnsStep(s) }
+                    Step.Review -> Panel { ReviewStep(s) { lots.launch(AnyFile) } }
+                    // While the changes are written: the coin into the can, over and over, with what is being done under it.
+                    Step.Working -> Panel(spacing = 14.dp, centred = true) {
+                        Spacer(Modifier.height(14.dp))
+                        CoinDrop(132.dp)
+                        Text("Importing into ${s.accountName}", color = Ink.text, fontSize = 20.sp, fontFamily = Display,
+                             fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+                        Headway(s.headway)
+                        Text(s.progress, color = Ink.muted, fontSize = 14.sp, textAlign = TextAlign.Center, modifier = Modifier.heightIn(min = 40.dp))
+                        Spacer(Modifier.height(14.dp))
+                    }
+                    Step.Done -> Panel(spacing = 14.dp) {
+                        BrandMark(72.dp)
+                        DoneStep(model, s)
+                    }
                 }
                 s.problem?.let { Words(it, Ink.alert) }
                 // A way out for a file the import does not read: a copy with nothing of the user's in it, shown
@@ -735,10 +756,54 @@ private fun IncomeBox(s: ImportState) {
     if (paid.isEmpty()) return
     Row(verticalAlignment = Alignment.Top) {
         Tick(s.withIncome) { s.withIncome = !s.withIncome }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            val held = paid.map { it.symbol }.toSet().size
-            Lbl("Income: ${paid.size} payment${if (paid.size == 1) "" else "s"} of dividends and interest, ${Format.money(paid.sumOf { it.amount })} in all")
-            Words("From $held holding${if (held == 1) "" else "s"}. Recorded on the holdings this account has; one already recorded is not added twice.")
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val found = s.incomeSeen
+            val lines = found?.lines ?: emptyList()
+            val adding = lines.filter { it.fate == ImportPaidFate.ADDED || it.fate == ImportPaidFate.WITH_ITS_HOLDING }
+            val known = lines.count { it.fate == ImportPaidFate.RECORDED }
+            val out = lines.count { it.fate == ImportPaidFate.LEFT_OUT }
+            Lbl("Income: ${adding.size} payment${if (adding.size == 1) "" else "s"} of dividends and interest to record, ${Format.money(adding.sumOf { it.amount })} in all")
+            if (known + out > 0) {
+                Words(listOfNotNull(
+                    if (known > 0) "$known already recorded" else null,
+                    if (out > 0) "$out left out: nothing in this account to record ${if (out == 1) "it" else "them"} on" else null,
+                ).joinToString(", ") + ".")
+            }
+            // Each payment, holding by holding (Isaac, 2026-12-08: one line for all of them had to be taken on faith).
+            if (lines.isNotEmpty()) {
+                val titles = (adding + lines).map { it.title }.distinct()
+                Column(
+                    Modifier.fillMaxWidth().heightIn(max = 260.dp).border(1.dp, Ink.line, RoundedCornerShape(8.dp))
+                        .verticalScroll(rememberScrollState()).padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    for (title in titles) {
+                        val own = lines.filter { it.title == title }.sortedByDescending { it.date }
+                        val estimate = found?.holdings?.firstOrNull { it.title == title }?.let { h ->
+                            h.dividend?.let { "sets its estimate: ${Format.money(it)} a unit a year" }
+                                ?: h.yieldPct?.let { "sets its estimate: ${Format.open(it, 2)}% a year" }
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(title, color = Ink.text, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                            if (estimate != null) Text(estimate, color = Ink.muted, fontSize = 12.sp)
+                            for (line in own) {
+                                val counts = line.fate == ImportPaidFate.ADDED || line.fate == ImportPaidFate.WITH_ITS_HOLDING
+                                val word = when (line.fate) {
+                                    // One whose holding this import brings in is recorded like any other, once the holding is there.
+                                    ImportPaidFate.ADDED, ImportPaidFate.WITH_ITS_HOLDING -> ""
+                                    ImportPaidFate.RECORDED -> "recorded"
+                                    ImportPaidFate.LEFT_OUT -> "left out"
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(Dates.show(line.date), color = Ink.text, fontSize = 13.sp, modifier = Modifier.width(92.dp))
+                                    Text(listOf(line.kind, word).filter { it.isNotEmpty() }.joinToString(", "), color = Ink.muted, fontSize = 13.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                                    Text(Format.money(line.amount), color = if (counts) Ink.text else Ink.muted, fontSize = 13.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -845,6 +910,12 @@ private fun startForDevelopment(context: Context, model: AppModel, s: ImportStat
     val mapping = s.mapping ?: return
     s.column = 0
     when (model.preset["import_stage"]) {
+        // The screen that stands while the changes are written, with nothing written.
+        "working" -> {
+            s.progress = "3 of 8: Example Total Market Fund"
+            s.headway = 0.35f
+            s.stage = Step.Working
+        }
         "columns" -> s.stage = Step.Columns
         "review" -> {
             s.review(s.reading(table, mapping))

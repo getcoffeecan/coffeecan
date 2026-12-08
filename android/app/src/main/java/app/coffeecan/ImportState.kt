@@ -139,6 +139,8 @@ class ImportState(private val model: AppModel) {
     var newBalanceName by mutableStateOf("")
     var bankKind by mutableStateOf("Checking")
     var proposals by mutableStateOf(listOf<ImportProposal>())
+    /** The payments of the files one by one, with what becomes of each, as the portfolio stands before the changes. */
+    var incomeSeen by mutableStateOf<uniffi.coffeecan.ImportIncomeFound?>(null)
     var extract by mutableStateOf<ImportExtract?>(null)
     var ticked by mutableStateOf(setOf<Int>())
     /** The kind each new holding comes in as, where the user has said: by its symbol, or its name without one. */
@@ -167,6 +169,8 @@ class ImportState(private val model: AppModel) {
     var report by mutableStateOf<List<Scrubbed>?>(null)
     var reportNote by mutableStateOf("")
     var taken by mutableStateOf(0)
+    /** How far the writing has come, from 0 to 1, for the bar under the coin. */
+    var headway by mutableStateOf(0f)
     var aliasText by mutableStateOf(mapOf<String, String>())
     /** How much of a holding the user says is held, where only transactions say, and what is being typed for it. */
     var heldNow by mutableStateOf(mapOf<String, Double>())
@@ -535,6 +539,7 @@ class ImportState(private val model: AppModel) {
         }
         extract = merged
         proposals = importReconcile(view, accountName, merged, statement)
+        incomeSeen = if (merged.payments.isEmpty()) null else importIncome(view, accountName, merged)
         // Ticked to start with: what adds. What takes away, or what the app has later news of, waits to be asked.
         ticked = proposals.indices.filter { !proposals[it].confirm && proposals[it].change != ImportChange.SAME }.toSet()
         choosingKind = null
@@ -611,7 +616,7 @@ class ImportState(private val model: AppModel) {
 
     /** The holdings some of which came in without a day of purchase, and how much of each. */
     fun undated(): List<Undated> =
-        extract?.let { found -> importUndated(found, kindsSaid()).map { Undated(it.symbol, it.name, it.quantity) } } ?: emptyList()
+        extract?.let { found -> importUndated(found, kindsSaid(), proposals).map { Undated(it.symbol, it.name, it.quantity) } } ?: emptyList()
 
     /** The kinds the user chose for rows of the file, as the core takes them. */
     private fun kindsSaid(): List<KindSaid> = presets.map { KindSaid(it.key, it.value) }
@@ -817,6 +822,7 @@ class ImportState(private val model: AppModel) {
         val extract = extract ?: return
         val chosen = ticked.sorted()
         val name = accountName
+        headway = 0f
         stage = Step.Working
         problem = null
         scope.launch {
@@ -839,6 +845,7 @@ class ImportState(private val model: AppModel) {
                             carryOut(importSteps(now, name, extract, proposal, kindOf(proposal), typedAssetType(proposal), statement))
                         }
                         taken += 1
+                        headway = (done + 1).toFloat() / maxOf(chosen.size, 1) * (if (withIncome && extract.payments.isNotEmpty()) 0.7f else 1f)
                         // Unhurried on purpose: Google allows a user about sixty requests a minute and each change is
                         // three or four.
                         if (done + 1 < chosen.size) turn()
