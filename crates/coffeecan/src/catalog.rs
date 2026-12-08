@@ -51,6 +51,7 @@ pub const ASSET_TYPES: &[AssetType] = &[
         debt: false,
         subtypes: &[
             "Primary home",
+            "Vacation home",
             "Rental property",
             "Land",
             "Private real estate",
