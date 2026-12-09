@@ -28,6 +28,12 @@ fi
 
 OUT=android/app/build/outputs
 cp "$OUT/mapping/release/mapping.txt" "$OUT/bundle/release/mapping-$VERSION-$CODE.txt"
-git tag -a "$TAG" -m "Android $VERSION ($CODE), as built for Google Play"
+# NOTES=file gives the tag its release notes, under its first line; they can also be put in afterwards:
+# git tag -f -a "$TAG" "$TAG^{}" -F notes.txt
+if [ -n "${NOTES:-}" ]; then
+  git tag -a "$TAG" -m "Android $VERSION ($CODE)" -m "$(cat "$NOTES")"
+else
+  git tag -a "$TAG" -m "Android $VERSION ($CODE), as built for Google Play"
+fi
 echo "built $OUT/bundle/release/app-release.aab and tagged $TAG at $(git rev-parse --short HEAD)"
 echo "once it is uploaded: git push origin $TAG"
