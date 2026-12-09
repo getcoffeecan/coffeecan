@@ -128,10 +128,23 @@ fun HoldingPage(model: AppModel, view: PortfolioView, holding: HoldingView) {
             } else {
                 val rate = total.yearly ?: total.simplePct
                 Halves({ Stat("Today", Format.signedMoney(day), Format.percent(holding.dayChangePct), tone(day), it) },
-                       { Stat("Gain, with income", Format.signedMoney(if (total.lots > 0u) total.gain else holding.gain), color = tone(if (total.lots > 0u) total.gain else holding.gain), modifier = it) })
+                       {
+                           // Beside the amount, what it is of the money put in; as on the Mac and the iPhone.
+                           val measured = total.lots > 0u
+                           val gain = if (measured) total.gain else holding.gain
+                           val pct = if (measured) total.simplePct else holding.gainPct
+                           Stat(if (measured && Math.abs(total.income) >= 0.5) "Gain, with income" else "Gain", Format.signedMoney(gain),
+                                pct?.let { p -> Format.percent(p) } ?: "", tone(gain), it)
+                       })
                 Spacer(Modifier.height(16.dp))
                 Halves({ Stat(if (total.yearly != null) "Return a year" else "Return so far", rate?.let { r -> Format.percent(r) } ?: "–", modifier = it) },
-                       { Stat("Income, next 12 months", if (next > 0.5) Format.money(next) else "–", modifier = it) })
+                       {
+                           // Beside the amount, what it is of the holding's worth in a year.
+                           val worth = holding.value
+                           val yearly = if (next > 0.5 && worth != null && worth > 0) next / worth * 100 else null
+                           Stat("Income, next 12 months", if (next > 0.5) Format.money(next) else "–",
+                                yearly?.let { y -> "${Format.open(y, 1)}%" } ?: "", modifier = it)
+                       })
             }
 
             if (chart != null) {
