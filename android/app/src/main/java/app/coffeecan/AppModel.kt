@@ -279,6 +279,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         if (!sample) return
         sample = false
         sampleDone = emptySet()
+        sampleShared = sampleSharedAtFirst
         core = null
         view = null
         history = null
@@ -459,13 +460,40 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     /** Who the open profile's spreadsheet is shared with. Google's own list: nothing of it is kept. */
     suspend fun sharing(): uniffi.coffeecan.Sharing =
-        if (sample) uniffi.coffeecan.Sharing(emptyList(), false) else drive { core, sheet -> core.sharing(sheet) }
+        if (sample) uniffi.coffeecan.Sharing(sampleShared, true) else drive { core, sheet -> core.sharing(sheet) }
 
-    suspend fun share(email: String, role: uniffi.coffeecan.ShareRole, note: String) = drive { core, sheet -> core.share(sheet, email, role, note) }
+    /**
+     * Who the sample portfolio is "shared" with: made up, kept only while the sample is open, so that sharing can
+     * be tried and shown (Isaac, 2026-12-09). Nothing is asked of Google and nobody is emailed.
+     */
+    private val sampleSharedAtFirst = listOf(
+        uniffi.coffeecan.SharedWith("sample-owner", "sam@example.com", "Sam", uniffi.coffeecan.ShareRole.OWNER, true, true),
+        uniffi.coffeecan.SharedWith("sample-riley", "riley@example.com", "Riley", uniffi.coffeecan.ShareRole.EDITOR, false, true))
+    private var sampleShared = sampleSharedAtFirst
 
-    suspend fun setShareRole(entry: String, role: uniffi.coffeecan.ShareRole) = drive { core, sheet -> core.setShareRole(sheet, entry, role) }
+    suspend fun share(email: String, role: uniffi.coffeecan.ShareRole, note: String): uniffi.coffeecan.Sharing {
+        if (!sample) return drive { core, sheet -> core.share(sheet, email, role, note) }
+        if ("@" !in email || " " in email) throw IllegalArgumentException("$email is not an email address.")
+        val known = sampleShared.firstOrNull { it.email.equals(email, ignoreCase = true) }
+        sampleShared = when {
+            known == null -> sampleShared + uniffi.coffeecan.SharedWith("sample-${email.lowercase()}", email, email, role, false, true)
+            known.role == uniffi.coffeecan.ShareRole.OWNER -> sampleShared
+            else -> sampleShared.map { if (it.id == known.id) it.copy(role = role) else it }
+        }
+        return uniffi.coffeecan.Sharing(sampleShared, true)
+    }
 
-    suspend fun unshare(entry: String) = drive { core, sheet -> core.unshare(sheet, entry) }
+    suspend fun setShareRole(entry: String, role: uniffi.coffeecan.ShareRole): uniffi.coffeecan.Sharing {
+        if (!sample) return drive { core, sheet -> core.setShareRole(sheet, entry, role) }
+        sampleShared = sampleShared.map { if (it.id == entry) it.copy(role = role) else it }
+        return uniffi.coffeecan.Sharing(sampleShared, true)
+    }
+
+    suspend fun unshare(entry: String): uniffi.coffeecan.Sharing {
+        if (!sample) return drive { core, sheet -> core.unshare(sheet, entry) }
+        sampleShared = sampleShared.filter { it.id != entry }
+        return uniffi.coffeecan.Sharing(sampleShared, true)
+    }
 
     /**
      * Deletes the open profile: its spreadsheet goes to the trash of the user's Google Drive (Isaac, 2026-12-06:

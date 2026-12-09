@@ -88,7 +88,7 @@ fun SettingsPage(model: AppModel, view: PortfolioView) {
     // The page is a list of groups, each opening to its parts, as on the iPhone (Isaac, 2026-12-06: one scroll
     // of every section was "very unruly"). What belongs to the open profile stands apart from what is the app's.
     var group by remember { mutableStateOf<String?>(model.preset["settings"].takeIf { model.development }) }
-    val groups = listOfNotNull("Profiles", "This profile".takeIf { !model.sample && !model.viewOnly }, "Import and export",
+    val groups = listOfNotNull("Profiles", "This profile".takeIf { model.sample || !model.viewOnly }, "Import and export",
         "Display and privacy", "Account", "Help")
     androidx.activity.compose.BackHandler(enabled = group != null) { group = null }
     // The open profile's group goes by the profile's own name: "This profile" did not say which.
@@ -149,14 +149,17 @@ fun SettingsPage(model: AppModel, view: PortfolioView) {
             }
         }
         }
-        if (shown == "This profile" && !model.viewOnly) {
+        if (shown == "This profile" && (model.sample || !model.viewOnly)) {
             val name = model.spreadsheet?.name?.takeIf { it.isNotEmpty() } ?: "Untitled"
             Part("Sharing") { SharingPart(model, name) }
-            Part("Accounts and owners") {
-                Words("Where things are held, who owns them and how they are taxed.")
-                Aside("Manage accounts and owners") { model.show("Accounts") }
+            // The sample has sharing alone, to try and to show: nothing of it can be changed or deleted.
+            if (!model.sample) {
+                Part("Accounts and owners") {
+                    Words("Where things are held, who owns them and how they are taxed.")
+                    Aside("Manage accounts and owners") { model.show("Accounts") }
+                }
+                DangerZone(model, name)
             }
-            DangerZone(model, name)
         }
         // A copy out of the app, for anyone who can see it: a viewer's too.
         // Bringing an account in from its broker's or bank's file: not a viewer's, and not in the sample.
@@ -318,7 +321,8 @@ private fun SharingPart(model: AppModel, profile: String) {
     val invite = {
         val address = email.trim()
         val picked = role
-        if (address.isNotEmpty()) change("Google has emailed $address. In Coffee Can they choose \"Open one shared with you\".") {
+        if (address.isNotEmpty()) change(if (model.sample) "Sample data: nobody was emailed. With your own portfolio Google emails $address, and in Coffee Can they choose \"Open one shared with you\"."
+                                         else "Google has emailed $address. In Coffee Can they choose \"Open one shared with you\".") {
             model.share(address, picked, ShareNote).also { email = "" }
         }
     }

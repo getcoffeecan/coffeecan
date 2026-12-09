@@ -388,6 +388,7 @@ final class AppModel: ObservableObject {
         guard stage == .signedOut, session == nil else { return }
         problem = nil
         sample = true
+        sampleShared = Self.sampleSharedAtFirst
         core = CoffeeCan(cacheDir: cacheDirectory + "-sample", tokens: NoTokens())
         let sheet = SpreadsheetRef(id: "sample", name: "Sample portfolio", url: "")
         // In memory only: it is not one of the user's profiles.
@@ -743,20 +744,45 @@ final class AppModel: ObservableObject {
     /// Who the open spreadsheet is shared with. Sharing is no change to what is in it, so neither the trial nor
     /// the order of edits matters here; a viewer is told they cannot.
     func sharing() async throws -> Sharing {
-        if sample { return Sharing(people: [], canShare: false) }
+        if sample { return Sharing(people: sampleShared, canShare: true) }
         return try await call { core, sheet in try core.sharing(spreadsheetId: sheet) }
     }
 
+    /// Who the sample portfolio is "shared" with: made up, kept only while the sample is open, so that sharing
+    /// can be tried and shown (Isaac, 2026-12-09). Nothing is asked of Google and nobody is emailed.
+    private var sampleShared = AppModel.sampleSharedAtFirst
+    private static let sampleSharedAtFirst = [
+        SharedWith(id: "sample-owner", email: "sam@example.com", name: "Sam", role: .owner, me: true, person: true),
+        SharedWith(id: "sample-riley", email: "riley@example.com", name: "Riley", role: .editor, me: false, person: true),
+    ]
+
     func share(email: String, role: ShareRole, note: String) async throws -> Sharing {
-        try await call { core, sheet in try core.share(spreadsheetId: sheet, email: email, role: role, note: note) }
+        if sample {
+            guard email.contains("@"), !email.contains(" ") else { throw CoffeeCanError.InvalidInput(message: "\(email) is not an email address.") }
+            if let at = sampleShared.firstIndex(where: { $0.email.caseInsensitiveCompare(email) == .orderedSame }) {
+                if sampleShared[at].role != .owner { sampleShared[at].role = role }
+            } else {
+                sampleShared.append(SharedWith(id: "sample-\(email.lowercased())", email: email, name: email, role: role, me: false, person: true))
+            }
+            return Sharing(people: sampleShared, canShare: true)
+        }
+        return try await call { core, sheet in try core.share(spreadsheetId: sheet, email: email, role: role, note: note) }
     }
 
     func setShareRole(entry: String, role: ShareRole) async throws -> Sharing {
-        try await call { core, sheet in try core.setShareRole(spreadsheetId: sheet, entryId: entry, role: role) }
+        if sample {
+            if let at = sampleShared.firstIndex(where: { $0.id == entry }) { sampleShared[at].role = role }
+            return Sharing(people: sampleShared, canShare: true)
+        }
+        return try await call { core, sheet in try core.setShareRole(spreadsheetId: sheet, entryId: entry, role: role) }
     }
 
     func unshare(entry: String) async throws -> Sharing {
-        try await call { core, sheet in try core.unshare(spreadsheetId: sheet, entryId: entry) }
+        if sample {
+            sampleShared.removeAll { $0.id == entry }
+            return Sharing(people: sampleShared, canShare: true)
+        }
+        return try await call { core, sheet in try core.unshare(spreadsheetId: sheet, entryId: entry) }
     }
 
     /// Replaces the target plans in the spreadsheet's Targets tab.

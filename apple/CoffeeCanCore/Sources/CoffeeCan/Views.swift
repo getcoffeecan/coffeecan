@@ -1333,10 +1333,11 @@ struct SettingsView: View {
     private var groups: [Group] {
         Group.allCases.filter { group in
             switch group {
-            case .thisProfile: !model.sample && model.spreadsheet != nil
+            // In the sample too, so that sharing and the assistant can be tried and shown.
+            case .thisProfile: model.spreadsheet != nil
             case .assistant:
                 #if os(macOS)
-                !model.sample
+                true
                 #else
                 false
                 #endif
@@ -1480,7 +1481,7 @@ struct SettingsView: View {
             }
             }
             if shows(.thisProfile) {
-            if !model.sample, model.spreadsheet != nil {
+            if model.spreadsheet != nil {
                 part("Sharing") { SharingSettings(profile: model.spreadsheet.map { $0.name.isEmpty ? "this profile" : $0.name } ?? "this profile") }
             }
             if !model.viewOnly {
@@ -1581,7 +1582,7 @@ struct SettingsView: View {
             }
             }
             #if os(macOS)
-            if shows(.assistant), !model.sample { part("Connect an AI assistant") { AssistantSettings() } }
+            if shows(.assistant) { part("Connect an AI assistant") { AssistantSettings() } }
             #endif
             if shows(.account) {
             if license.state != .unlocked, license.state != .loading {

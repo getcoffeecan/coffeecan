@@ -102,7 +102,9 @@ struct SharingSettings: View {
         let address = email.trimmingCharacters(in: .whitespaces)
         guard !address.isEmpty, !working else { return }
         let as_ = role
-        change(then: "Google has emailed \(address). In Coffee Can they choose \"Open one shared with you\".") {
+        // The sample only shows how it goes: nobody is written to.
+        change(then: model.sample ? "Sample data: nobody was emailed. With your own portfolio Google emails \(address), and in Coffee Can they choose \"Open one shared with you\"."
+               : "Google has emailed \(address). In Coffee Can they choose \"Open one shared with you\".") {
             let now = try await model.share(email: address, role: as_, note: Self.note)
             await MainActor.run { email = "" }
             return now
