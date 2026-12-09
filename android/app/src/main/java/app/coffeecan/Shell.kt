@@ -144,7 +144,7 @@ fun Menu(model: AppModel, view: uniffi.coffeecan.PortfolioView, due: Int, sideba
             // Settings is reached from the foot, and Private funds has an entry once there is one.
             val funds = view.holdings.any { it.commitment != null }
             // Review is a list of things to update: nothing for somebody who may only look.
-            for (page in Pages.filter { it != "Settings" && it != "Accounts" && (it != "Private funds" || funds || model.page == it) && !(it == "Review" && model.viewOnly) }) {
+            for (page in Pages.filter { it != "Settings" && it != "Accounts" && (it != "Private funds" || funds || model.page == it) && !(it == "Review" && model.viewOnly && !model.sample) }) {
                 MenuItem(page, page == model.page, if (page == "Review") due else 0) { model.show(page) }
             }
             if (view.owners.size > 1) {

@@ -49,9 +49,14 @@ private fun kindName(kind: String) = when (kind) {
 
 @Composable
 fun ReviewPage(model: AppModel, view: PortfolioView) {
-    val found = remember(view) { review(view) }
-    val payments = remember(view, model.skippedPayments, model.paymentPrompts) { due(view, model) }
-    val count = found.due.toInt() + payments.size
+    // In the sample what was ticked or typed leaves the list, and nothing is written.
+    val gone = model.sampleDone
+    val read = remember(view) { review(view) }
+    val found = if (gone.isEmpty()) read else read.copy(
+        stale = read.stale.filter { it.holdingId !in gone },
+        unconfirmed = read.unconfirmed.filter { "confirm|${it.holdingId}|${it.date}" !in gone })
+    val payments = remember(view, model.skippedPayments, model.paymentPrompts, gone) { due(view, model).filter { paymentKey(it) !in gone } }
+    val count = found.maturing.size + found.stale.size + found.upcoming.size + found.unconfirmed.size + payments.size
     val introSeen = remember { model.introSeen("review") }
     fun amount(value: Double?, currency: String) = if (value == null) "" else "${Format.number(value)} $currency".trim()
 
@@ -62,14 +67,15 @@ fun ReviewPage(model: AppModel, view: PortfolioView) {
                  modifier = Modifier.padding(start = 12.dp, bottom = 9.dp))
         }
         // The paragraph teaches the page: it shows until it has been seen once, and whenever there is nothing to do.
-        Note(if (count == 0 || !introSeen) "Prices from the market look after themselves. What you type by hand comes back here when it has not been updated for a while. Type the new figure, or say there is no change."
+        Note(if (model.sample) "Sample data: try it. What you tick or type here is not kept."
+             else if (count == 0 || !introSeen) "Prices from the market look after themselves. What you type by hand comes back here when it has not been updated for a while. Type the new figure, or say there is no change."
              else "Update what you entered by hand, or mark it unchanged.")
 
         if (payments.isNotEmpty()) {
             Spacer(Modifier.height(28.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Eyebrow("Payments to record", Modifier.weight(1f))
-                Text("Turn these off", color = Ink.faint, fontSize = 12.sp, modifier = Modifier.clickable { model.setPrompts(false) }.padding(vertical = 4.dp))
+                if (!model.sample) Text("Turn these off", color = Ink.faint, fontSize = 12.sp, modifier = Modifier.clickable { model.setPrompts(false) }.padding(vertical = 4.dp))
             }
             Spacer(Modifier.height(4.dp))
             Hairline()

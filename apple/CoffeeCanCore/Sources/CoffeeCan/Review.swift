@@ -76,7 +76,8 @@ struct ReviewView: View {
                 }
             }
             if !payments.isEmpty {
-                section("Payments to record", trailing: ("Turn these off", { model.paymentPrompts = false })) {
+                // The sample keeps nothing, and the setting is the user's own: not offered there.
+                section("Payments to record", trailing: model.sample ? nil : ("Turn these off", { model.paymentPrompts = false })) {
                     ForEach(payments, id: \.key) { payment in
                         expected(payment)
                         Hairline()
@@ -176,7 +177,8 @@ struct ReviewView: View {
                 }
                 .frame(width: Device.phone ? nil : 260, height: 4)
             }
-            Text(total == 0 || !(introSeen || Device.development)
+            Text(model.sample ? "Sample data: try it. What you tick or type here is not kept."
+                 : total == 0 || !(introSeen || Device.development)
                  ? "Prices from the market look after themselves. What you type by hand, a balance, a property's value, a private fund, comes back here when it has not been updated for a while: balances after about a month, other values after about three. Type the new figure, or say there is no change."
                  : "Update what you entered by hand, or mark it unchanged.")
                 .font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
@@ -331,6 +333,8 @@ struct ReviewView: View {
         done.append(Finished(id: key, name: payment.name,
                              what: later ? "moved to \(Dates.show(date))" : "confirmed \(Format.money(amount)) \(payment.currency)"))
         problem = nil
+        // The sample portfolio: shown as done, nothing written.
+        if model.sample { busy.remove(key); return }
         Task {
             do {
                 try await model.saveHolding(id: holding.id, changes: HoldingChanges(), lotEdits: edits, newLots: [], deleted: [])
@@ -397,7 +401,8 @@ struct ReviewView: View {
 
     private func dismiss(_ payment: ExpectedPayment, month: String, working: Bool) -> some View {
         Button("Dismiss") {
-            model.skipPayment(payment)
+            // In the sample it leaves the list for now; what the user dismissed in their own portfolio is another matter.
+            if model.sample { settled.insert(payment.key) } else { model.skipPayment(payment) }
             done.append(Finished(id: payment.key, name: label(payment), what: "dismissed for \(month)"))
         }
         .buttonStyle(QuietButtonStyle()).disabled(working)
@@ -423,6 +428,7 @@ struct ReviewView: View {
         settled.insert(payment.key)
         done.append(Finished(id: payment.key, name: label(payment), what: "recorded \(Format.money(amount)) \(payment.currency)"))
         problem = nil
+        if model.sample { return }
         Task {
             do {
                 // Read again when its turn comes: an earlier payment for the
@@ -507,6 +513,7 @@ struct ReviewView: View {
         settled.formUnion(ids)
         done.append(contentsOf: items.map { Finished(id: $0.holdingId, name: $0.name, what: "no change") })
         problem = nil
+        if model.sample { return }
         Task {
             do {
                 try await model.markReviewed(ids)
@@ -525,8 +532,13 @@ struct ReviewView: View {
             problem = "Enter the new figure for \(item.name) as a number."
             return
         }
-        busy.insert(item.holdingId)
         problem = nil
+        if model.sample {
+            settled.insert(item.holdingId)
+            done.append(Finished(id: item.holdingId, name: item.name, what: "updated to \(Format.money(value)) \(item.currency)"))
+            return
+        }
+        busy.insert(item.holdingId)
         Task {
             do {
                 var changes = HoldingChanges()

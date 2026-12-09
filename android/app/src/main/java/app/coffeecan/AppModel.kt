@@ -252,6 +252,13 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     var sample by mutableStateOf(false)
         private set
 
+    /**
+     * What was ticked, typed or dismissed on the sample's Review page: those rows leave the list and nothing is
+     * written. Forgotten when the sample is left.
+     */
+    var sampleDone by mutableStateOf(setOf<String>())
+        private set
+
     fun openSample() {
         if (stage != Stage.SignedOut) return
         problem = null
@@ -271,6 +278,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     fun leaveSample() {
         if (!sample) return
         sample = false
+        sampleDone = emptySet()
         core = null
         view = null
         history = null
@@ -809,13 +817,13 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** Says a hand-typed value still stands as it is. */
-    fun markReviewed(holdingId: String) = change(holdingId) { core, sheet -> core.markReviewed(sheet, listOf(holdingId)).view }
+    fun markReviewed(holdingId: String) = if (sample) sampleDone = sampleDone + holdingId else change(holdingId) { core, sheet -> core.markReviewed(sheet, listOf(holdingId)).view }
 
     /** Says several hand-typed values still stand. */
-    fun markReviewed(holdingIds: List<String>) = change("all") { core, sheet -> core.markReviewed(sheet, holdingIds).view }
+    fun markReviewed(holdingIds: List<String>) = if (sample) sampleDone = sampleDone + holdingIds else change("all") { core, sheet -> core.markReviewed(sheet, holdingIds).view }
 
     /** Types a new figure over a hand-typed value. */
-    fun updateValue(holdingId: String, value: Double) = change(holdingId) { core, sheet ->
+    fun updateValue(holdingId: String, value: Double) = if (sample) sampleDone = sampleDone + holdingId else change(holdingId) { core, sheet ->
         core.saveHolding(sheet, holdingId, uniffi.coffeecan.HoldingChanges(price = uniffi.coffeecan.PriceInput.Manual(value)), emptyList(), emptyList(), emptyList()).view
     }
 
@@ -824,6 +832,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
      * share of the amount, and stop being a plan unless the day is still ahead.
      */
     fun confirmPayment(payment: uniffi.coffeecan.UpcomingPayment, amount: Double, date: String) {
+        if (sample) {
+            sampleDone = sampleDone + "confirm|${payment.holdingId}|${payment.date}"
+            return
+        }
         val holding = view?.holdings?.firstOrNull { it.id == payment.holdingId } ?: return
         val rows = holding.lots.filter { it.planned && it.purchaseDate == payment.date }
         val before = rows.mapNotNull { it.costBasis }.sum()
@@ -845,12 +857,20 @@ class AppModel(application: Application) : AndroidViewModel(application) {
      * account: that is how the next look knows this part is done.
      */
     fun recordPayment(payment: uniffi.coffeecan.ExpectedPayment, amount: Double, date: String) {
+        if (sample) {
+            sampleDone = sampleDone + paymentKey(payment)
+            return
+        }
         val current = view?.holdings?.firstOrNull { it.id == payment.holdingId }?.distributions ?: return
         val all = current + uniffi.coffeecan.Distribution(date, amount, payment.kind, payment.account)
         change(paymentKey(payment)) { core, sheet -> core.saveDistributions(sheet, payment.holdingId, all).view }
     }
 
     fun skipPayment(payment: uniffi.coffeecan.ExpectedPayment) {
+        if (sample) {
+            sampleDone = sampleDone + paymentKey(payment)
+            return
+        }
         skippedPayments = skippedPayments + paymentKey(payment)
         if (!development) settings.edit().putStringSet("skipped_payments", skippedPayments).apply()
     }

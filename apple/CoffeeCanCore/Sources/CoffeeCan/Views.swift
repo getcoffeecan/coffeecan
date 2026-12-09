@@ -1102,7 +1102,7 @@ struct Sidebar: View {
                 // Private funds has an entry once there is one.
                 let hasFunds = model.view?.holdings.contains { $0.commitment != nil } ?? false
                 // Review is a list of things to update: nothing for somebody who may only look.
-                ForEach(AppSection.allCases.filter { $0 != .settings && ($0 != .privateFunds || hasFunds || section == .privateFunds) && !($0 == .review && model.viewOnly) }) { item in
+                ForEach(AppSection.allCases.filter { $0 != .settings && ($0 != .privateFunds || hasFunds || section == .privateFunds) && !($0 == .review && model.viewOnly && !model.sample) }) { item in
                     // Review carries a quiet count of what is due.
                     let due = item == .review ? model.view.map { Int(review(view: $0).due) + model.duePayments(in: $0).count } ?? 0 : 0
                     SidebarItem(title: item.rawValue, selected: section == item, count: due) { section = item }
