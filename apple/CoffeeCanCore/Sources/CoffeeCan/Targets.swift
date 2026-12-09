@@ -458,7 +458,7 @@ struct TargetsView: View {
         } ?? row
         let still = after == nil ? 0 : leastMove(row: shown, total: total)
         TargetLine(row: shown, label: label, isOpen: isOpen, proposing: proposed != nil, hasField: after != nil, least: still,
-                   was: after == nil ? nil : row.value) {
+                   was: after == nil ? nil : row.value, before: after == nil ? nil : row) {
             expanded.formSymmetricDifference([label])
         }
         // The field is not part of the row's button: it lies over the room the row leaves for it.
@@ -749,6 +749,9 @@ private struct TargetLine: View {
     var least: Double = 0
     /// While rebalancing, what it is worth today: shown under the value when the amounts typed change it.
     var was: Double? = nil
+    /// While rebalancing, the group as it is today: its drift is shown under the new one, in the colour it has,
+    /// so that a group brought back inside its band can be told from one that never left it.
+    var before: AllocationRow? = nil
     let action: () -> Void
     @State private var hovering = false
 
@@ -783,6 +786,7 @@ private struct TargetLine: View {
                             .foregroundStyle(Ink.text).lineLimit(1)
                         if let was { Was(was, now: row.value) }
                         drift.font(.ui(size: 12))
+                        wasDrift
                     }
                 } else {
                 VStack(alignment: .leading, spacing: 3) {
@@ -798,7 +802,11 @@ private struct TargetLine: View {
                 }
                 figure(row.targetPct > 0 ? share(row.targetPct) : "–", Ink.muted, 70)
                 figure(share(row.actualPct), Ink.text, 70)
-                drift.frame(width: 132, alignment: .trailing)
+                VStack(alignment: .trailing, spacing: 3) {
+                    drift
+                    wasDrift
+                }
+                .frame(width: 132, alignment: .trailing)
                 if proposing {
                     // The field lies over this.
                     Color.clear.frame(width: 176, height: 1)
@@ -816,14 +824,32 @@ private struct TargetLine: View {
         .onHover { hovering = $0 }
     }
 
+    /// A drift as it is shown, to one decimal: one that rounds to nothing has no sign.
+    private static func driftText(_ exact: Double) -> (value: Double, text: String) {
+        let value = (exact * 10).rounded() / 10 + 0
+        return (value, value == 0 ? "0%" : "\(value > 0 ? "+" : "−")\(abs(value).formatted(.number.precision(.fractionLength(0...1))))%")
+    }
+
+    /// While rebalancing, the drift as it is today, where the amounts typed change it: in its colour when it is
+    /// beyond the band, so the row says what was wrong and, above it, whether it still is.
+    @ViewBuilder
+    private var wasDrift: some View {
+        if let before, let exact = before.driftPct {
+            let old = Self.driftText(exact)
+            if row.driftPct.map({ Self.driftText($0).text }) != old.text {
+                Text("was \(old.text)").font(.ui(size: 12)).monospacedDigit()
+                    .foregroundStyle(before.outside ? (old.value >= 0 ? Ink.up : Ink.down) : Ink.muted)
+                    .lineLimit(1).fixedSize()
+            }
+        }
+    }
+
     /// The drift: grey inside the band; beyond it, green when over the
     /// target and red when under.
     @ViewBuilder
     private var drift: some View {
         if let exact = row.driftPct {
-            // As it is shown, to one decimal: a drift that rounds to nothing has no sign.
-            let value = (exact * 10).rounded() / 10 + 0
-            let text = value == 0 ? "0%" : "\(value > 0 ? "+" : "−")\(abs(value).formatted(.number.precision(.fractionLength(0...1))))%"
+            let (value, text) = Self.driftText(exact)
             if row.outside {
                 Text(text)
                     .font(.ui(size: 14, weight: .semibold)).monospacedDigit()

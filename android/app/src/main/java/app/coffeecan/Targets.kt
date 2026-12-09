@@ -264,16 +264,21 @@ fun Targets(model: AppModel, view: PortfolioView) {
             abs(row.rebalance) >= 0.5 -> "\n${if (row.rebalance > 0) "Buy" else "Sell"} ${Format.money(abs(row.rebalance))} to rebalance"
             else -> ""
         }
+        fun words(drift: Double) = if (drift == 0.0) "0%" else "${if (drift > 0) "+" else "−"}${Format.open(abs(drift), 1)}%"
+        // While rebalancing, the drift as it is today under the new one, in the colour it has: a group brought back
+        // inside its band can then be told from one that never left it.
+        val before = row.driftPct?.takeIf { after != null }?.let { Math.rint(it * 10) / 10 + 0.0 }?.takeIf { drift == null || words(it) != words(drift) }
         Entry((if (shown) "⌄  " else "›  ") + label,
               "${pct(actual)}${if (row.targetPct > 0) " of a target ${pct(row.targetPct)}" else ", no target"}" + third,
               Format.money(value),
               when {
-                  drift == 0.0 -> "0%"
-                  drift != null -> "${if (drift > 0) "+" else "−"}${Format.open(abs(drift), 1)}%"
+                  drift != null -> words(drift)
                   row.value > 0.5 -> "no target"
                   else -> "–"
               },
-              if (drift != null && outside) (if (drift >= 0) Ink.up else Ink.alert) else Ink.muted, strong = true, was = was(row.value, value)) { open = if (shown) open - label else open + label }
+              if (drift != null && outside) (if (drift >= 0) Ink.up else Ink.alert) else Ink.muted, strong = true, was = was(row.value, value),
+              underWas = before?.let { "was ${words(it)}" } ?: "",
+              underWasColor = if (before != null && row.outside) (if (before >= 0) Ink.up else Ink.alert) else Ink.muted) { open = if (shown) open - label else open + label }
         if (after != null) {
             Row(Modifier.fillMaxWidth().padding(start = 22.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (hasPicks(row.group)) {
