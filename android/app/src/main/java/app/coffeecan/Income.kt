@@ -4,9 +4,13 @@
 package app.coffeecan
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,13 +34,18 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.YearMonth
 import java.time.format.TextStyle
 import java.util.Locale
+import uniffi.coffeecan.Income
 import uniffi.coffeecan.IncomeQuery
+import uniffi.coffeecan.IncomeRow
 import uniffi.coffeecan.PortfolioView
 import uniffi.coffeecan.income
 
@@ -49,7 +59,7 @@ fun monthName(month: String, year: Boolean = true): String =
 fun IncomePage(model: AppModel, view: PortfolioView) {
     var by by remember { mutableStateOf(model.remembered("income_by", "Holding")) }
     var open by remember { mutableStateOf(setOf<String>()) }
-    // A month picked on the chart: the lists then show that month alone.
+    // A month picked on the chart: its column of the table is marked and brought into sight.
     var picked by remember { mutableStateOf<Int?>(null) }
     // The twelve months shown start this many months from now; before now they show what was received.
     var shift by remember { mutableStateOf(0) }
@@ -59,7 +69,6 @@ fun IncomePage(model: AppModel, view: PortfolioView) {
     val result = remember(view, by, shift, reinvest) {
         income(view, IncomeQuery(first.toString(), 12u, Cuts.first { it.first == by }.second, emptyList(), reinvest))
     }
-    fun amount(amounts: List<Double>, total: Double) = picked?.let { amounts.getOrNull(it) } ?: total
 
     Screen(model, "Income") {
         Eyebrow("Income")
@@ -92,7 +101,6 @@ fun IncomePage(model: AppModel, view: PortfolioView) {
             picked?.let {
                 Text(monthName(result.months[it]), color = Ink.muted, fontSize = 13.sp)
                 Text(Format.money(result.amounts.getOrNull(it)), color = Ink.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                Text("Tap it again for the year", color = Ink.faint, fontSize = 12.sp)
             }
         }
         Spacer(Modifier.height(10.dp))
@@ -112,31 +120,10 @@ fun IncomePage(model: AppModel, view: PortfolioView) {
         Spacer(Modifier.height(14.dp))
         GroupBy(Cuts.map { it.first }, by) { name -> by = name; open = setOf(); model.remember("income_by", name) }
         Spacer(Modifier.height(10.dp))
-        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            Eyebrow(by)
-            Eyebrow(picked?.let { monthName(result.months[it]) } ?: "12 months")
-        }
-        Hairline()
-        for (group in result.groups) {
-            if (by == "Holding") {
-                for (row in group.holdings) {
-                    Entry(model.view.heading(row.holdingId, row.name).first, row.source + if (row.estimated) ", estimated" else "", Format.money(amount(row.amounts, row.total)), lead = model.view.heading(row.holdingId, row.name).second) {
-                        model.holding = row.holdingId
-                    }
-                }
-            } else {
-                val shown = group.label in open
-                Entry((if (shown) "⌄  " else "›  ") + group.label.ifEmpty { "None" }, figure = Format.money(amount(group.amounts, group.total)), strong = true) {
-                    open = if (shown) open - group.label else open + group.label
-                }
-                if (shown) for (row in group.holdings) {
-                    Entry(model.view.heading(row.holdingId, row.name).first, row.source + if (row.estimated) ", estimated" else "", Format.money(amount(row.amounts, row.total)), inset = true, lead = model.view.heading(row.holdingId, row.name).second) {
-                        model.holding = row.holdingId
-                    }
-                }
-            }
-            Hairline()
-        }
+        // What was received lies before this place among the twelve months; from it on the amounts are expected.
+        val real = result.thisMonth?.toInt() ?: if (shift < 0) 12 else 0
+        IncomeTable(model, result, by, open, picked, real,
+                    toggle = { label -> open = if (label in open) open - label else open + label })
         // A quiet choice at the foot: it changes the forecast, but is rarely touched.
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
             Text(if (reinvest) "Assumes principal is reinvested at maturity." else "Assumes nothing is reinvested at maturity.", color = Ink.muted, fontSize = 13.sp)
@@ -154,6 +141,137 @@ fun IncomePage(model: AppModel, view: PortfolioView) {
         }
     }
 }
+
+/** An amount short enough for a month's column: whole units, 12.5k from ten thousand on, and nothing at all for nothing. */
+private fun compact(value: Double): String {
+    val size = Math.abs(value)
+    if (size < 0.5) return ""
+    if (Format.hidden) return "•••"
+    val number = java.text.NumberFormat.getNumberInstance()
+    return when {
+        size >= 100_000 -> number.apply { maximumFractionDigits = 0 }.format(value / 1000) + "k"
+        size >= 10_000 -> number.apply { maximumFractionDigits = 1 }.format(value / 1000) + "k"
+        else -> number.apply { maximumFractionDigits = 0 }.format(value)
+    }
+}
+
+/** One line of the income table: a group, a holding or the total. */
+private class IncomeLine(
+    val title: String, val lead: String, val detail: String, val amounts: List<Double>, val total: Double,
+    /** Worked out from a yield: its months to come are a guess. */
+    val grey: Boolean = false,
+    /** The first month that is a guess at what a maturity earns reinvested. */
+    val greyFrom: Int? = null,
+    /** The month it matures in, which is underlined. */
+    val matures: Int? = null,
+    val strong: Boolean = false, val inset: Boolean = false,
+    /** Open or closed, for a group; none for the rest. */
+    val chevron: Boolean? = null,
+    val action: (() -> Unit)? = null,
+)
+
+/**
+ * A row to a holding and a column to a month, as on the iPhone: twelve months are wider than a phone, so the names
+ * stay put and the months slide beside them, the total at their end. On a tablet all of it fits and nothing slides.
+ */
+@Composable
+private fun IncomeTable(model: AppModel, result: Income, by: String, open: Set<String>, picked: Int?, real: Int, toggle: (String) -> Unit) {
+    fun line(row: IncomeRow, inset: Boolean): IncomeLine {
+        val heading = model.view.heading(row.holdingId, row.name)
+        return IncomeLine(heading.first, heading.second, row.source, row.amounts, row.total, grey = row.estimated,
+                          greyFrom = row.reinvestedFrom?.toInt(), matures = row.matures?.toInt(), inset = inset) { model.holding = row.holdingId }
+    }
+    val lines = buildList {
+        for (group in result.groups) {
+            if (by == "Holding") {
+                for (row in group.holdings) add(line(row, false))
+            } else {
+                val shown = group.label in open
+                val count = group.holdings.size
+                add(IncomeLine(group.label.ifEmpty { "None" }, "", "$count holding${if (count == 1) "" else "s"}", group.amounts, group.total,
+                               strong = true, chevron = shown) { toggle(group.label) })
+                if (shown) for (row in group.holdings) add(line(row, true))
+            }
+        }
+        add(IncomeLine("Total", "", "", result.amounts, result.total, strong = true))
+    }
+    val totalWidth = 64.dp
+    val head = 36.dp
+    fun tall(line: IncomeLine) = if (line.strong) 52.dp else 48.dp
+
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val slides = !Device.wide
+        val nameWidth = if (slides) minOf(150.dp, maxWidth * 0.4f) else (maxWidth * 0.28f).coerceIn(150.dp, 240.dp)
+        val cell = if (slides) 50.dp else maxOf(34.dp, (maxWidth - nameWidth - totalWidth) / 12)
+        val across = rememberScrollState()
+        val ground = Ink.surface
+        // A month picked on the bars is brought to the middle of what shows.
+        val step = with(LocalDensity.current) { cell.roundToPx() }
+        val room = with(LocalDensity.current) { (maxWidth - nameWidth).roundToPx() }
+        LaunchedEffect(picked) { if (slides && picked != null) across.animateScrollTo((picked * step - (room - step) / 2).coerceAtLeast(0)) }
+
+        Row(Modifier.fillMaxWidth()) {
+            // The names, which stay where they are.
+            Column(Modifier.width(nameWidth)) {
+                Box(Modifier.height(head), contentAlignment = Alignment.BottomStart) { Box(Modifier.padding(bottom = 8.dp)) { Eyebrow(by) } }
+                Hairline()
+                for (line in lines) {
+                    Row(Modifier.fillMaxWidth().height(tall(line)).then(line.action?.let { Modifier.clickable(onClick = it) } ?: Modifier)
+                            .padding(start = if (line.inset) 12.dp else 0.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        line.chevron?.let { Text(if (it) "⌄" else "›", color = Ink.faint, fontSize = 14.sp, modifier = Modifier.width(18.dp)) }
+                        Column {
+                            Text(line.title, color = Ink.text, fontSize = if (line.strong) 15.sp else 14.sp,
+                                 fontWeight = if (line.strong) FontWeight.Medium else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            // The holding's name where its symbol heads the row, else how it pays.
+                            val under = line.lead.ifEmpty { line.detail }
+                            if (under.isNotEmpty()) Text(under, color = Ink.muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    Hairline()
+                }
+            }
+            // The months and the total, which slide beside them on a phone.
+            Column(Modifier.weight(1f).then(if (slides) Modifier.horizontalScroll(across) else Modifier)) {
+                Row(Modifier.height(head), verticalAlignment = Alignment.Bottom) {
+                    for ((index, month) in result.months.withIndex()) {
+                        val parsed = runCatching { YearMonth.parse(month) }.getOrNull()
+                        Column(Modifier.width(cell).marked(index == picked, ground).padding(bottom = 4.dp), horizontalAlignment = Alignment.End) {
+                            Text(monthName(month, year = false).uppercase(), color = if (index == real && real < 12) Ink.text else Ink.muted,
+                                 fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp, maxLines = 1)
+                            // The year, where it starts.
+                            Text(if (parsed != null && (index == 0 || parsed.monthValue == 1)) parsed.year.toString() else " ", color = Ink.faint, fontSize = 9.sp, maxLines = 1)
+                        }
+                    }
+                    Box(Modifier.width(totalWidth).padding(bottom = 8.dp), contentAlignment = Alignment.BottomEnd) { Eyebrow("Total") }
+                }
+                Box(Modifier.width(cell * 12 + totalWidth).height(1.dp).background(Ink.line))
+                for (line in lines) {
+                    Row(Modifier.height(tall(line)).then(line.action?.let { Modifier.clickable(onClick = it) } ?: Modifier), verticalAlignment = Alignment.CenterVertically) {
+                        for ((index, amount) in line.amounts.withIndex()) {
+                            // What is still to come from a yield, or from principal put to work again, is a guess: grey.
+                            val guessed = index >= real && (line.grey || (line.greyFrom?.let { index >= it } ?: false))
+                            Box(Modifier.width(cell).height(tall(line)).marked(index == picked, ground), contentAlignment = Alignment.CenterEnd) {
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(compact(amount), color = if (guessed) Ink.muted else Ink.text, fontSize = 12.sp,
+                                         fontWeight = if (line.strong) FontWeight.Medium else FontWeight.Normal, maxLines = 1)
+                                    // The month it matures is underlined.
+                                    if (line.matures == index) Box(Modifier.width(cell - 14.dp).height(1.dp).background(Ink.muted))
+                                }
+                            }
+                        }
+                        Text(if (Format.hidden) "•••" else java.text.NumberFormat.getIntegerInstance().format(Math.round(line.total)),
+                             color = if (line.grey) Ink.muted else Ink.text, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1,
+                             textAlign = TextAlign.End, modifier = Modifier.width(totalWidth))
+                    }
+                    Box(Modifier.width(cell * 12 + totalWidth).height(1.dp).background(Ink.line))
+                }
+            }
+        }
+    }
+}
+
+/** The column of the month picked on the bars stands on a faint ground. */
+private fun Modifier.marked(picked: Boolean, ground: androidx.compose.ui.graphics.Color): Modifier = if (picked) background(ground) else this
 
 /** A bar a month; a tap picks one. Months from `ahead` on are still to come and are drawn fainter than what was received. */
 /** The margin at the start of [Bars] where its scale stands; what is written under the bars starts after it. */
