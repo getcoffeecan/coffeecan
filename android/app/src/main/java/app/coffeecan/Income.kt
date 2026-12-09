@@ -213,7 +213,10 @@ private fun IncomeTable(model: AppModel, result: Income, by: String, open: Set<S
         Row(Modifier.fillMaxWidth()) {
             // The names, which stay where they are.
             Column(Modifier.width(nameWidth)) {
-                Box(Modifier.height(head), contentAlignment = Alignment.BottomStart) { Box(Modifier.padding(bottom = 8.dp)) { Eyebrow(by) } }
+                // On the months' own line, not half-way down to the year under them.
+                Box(Modifier.height(head), contentAlignment = Alignment.BottomStart) {
+                    Column(Modifier.padding(bottom = 4.dp)) { Eyebrow(by); Text(" ", fontSize = 9.sp, maxLines = 1) }
+                }
                 Hairline()
                 for (line in lines) {
                     Row(Modifier.fillMaxWidth().height(tall(line)).then(line.action?.let { Modifier.clickable(onClick = it) } ?: Modifier)
@@ -242,7 +245,7 @@ private fun IncomeTable(model: AppModel, result: Income, by: String, open: Set<S
                             Text(if (parsed != null && (index == 0 || parsed.monthValue == 1)) parsed.year.toString() else " ", color = Ink.faint, fontSize = 9.sp, maxLines = 1)
                         }
                     }
-                    Box(Modifier.width(totalWidth).padding(bottom = 8.dp), contentAlignment = Alignment.BottomEnd) { Eyebrow("Total") }
+                    Column(Modifier.width(totalWidth).padding(bottom = 4.dp), horizontalAlignment = Alignment.End) { Eyebrow("Total"); Text(" ", fontSize = 9.sp, maxLines = 1) }
                 }
                 Box(Modifier.width(cell * 12 + totalWidth).height(1.dp).background(Ink.line))
                 for (line in lines) {
