@@ -1326,7 +1326,10 @@ fn run(args: &[String]) -> Result<(), String> {
             reader.sync(id, true).map_err(fail)?;
             let update = reader.update_history(id).map_err(fail)?;
             let sample = json!({
-                "taken": coffeecan::dates::iso(coffeecan::dates::today_utc()),
+                // The day the history ends on, which is the spreadsheet's today: by the clock of another
+                // time zone the sample would end a day out.
+                "taken": update.history.dates.last().cloned()
+                    .unwrap_or_else(|| coffeecan::dates::iso(coffeecan::dates::today_utc())),
                 "view": update.view,
                 "history": update.history,
             });
