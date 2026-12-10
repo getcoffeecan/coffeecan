@@ -95,6 +95,19 @@ struct ClosedView: View {
     /// A sold lot can be put right where the spreadsheet can be written to.
     private var canEdit: Bool { !model.viewOnly && !model.sample }
 
+    /// What to call the group of sold lots that have no label of the kind grouped by.
+    private var unlabelled: String {
+        switch by {
+        case .assetType: Dimension.type.unlabelled
+        case .subtype: Dimension.subtype.unlabelled
+        case .theme: Dimension.theme.unlabelled
+        case .account: Dimension.account.unlabelled
+        case .owner: Dimension.owner.unlabelled
+        case .tax: Dimension.tax.unlabelled
+        default: Dimension.holding.unlabelled
+        }
+    }
+
     private static let cuts: [(ClosedCut, String)] = [
         (.holding, "Holding"), (.year, "Year sold"), (.assetType, "Asset type"), (.subtype, "Subtype"),
         (.theme, "Theme"), (.account, "Account"), (.owner, "Owner"), (.tax, "Tax"),
@@ -298,7 +311,7 @@ struct ClosedView: View {
                     || group.rows.contains { editing != nil && $0.lot.row == editing }
                 // A group of one sold lot opens straight to its form: there is nothing else in it to see.
                 let only = group.rows.count == 1 && canEdit && group.rows[0].lot.row > 0 ? group.rows[0].lot.row : nil
-                ClosedLine(name: group.label.isEmpty ? "None" : group.label,
+                ClosedLine(name: group.label.isEmpty ? unlabelled : group.label,
                            detail: "\(group.rows.count) sold lot\(group.rows.count == 1 ? "" : "s")",
                            cost: group.measure.cost, measure: group.measure, strong: true, chevron: isOpen,
                            editWord: only.map { editing == $0 ? "Close" : "Edit" }) {

@@ -459,7 +459,15 @@ impl Atom<'_> {
             Cut::Holding => self.holding.name.as_str(),
         };
         if text.is_empty() {
-            "None".into()
+            match cut {
+                Cut::AssetType => "No asset type",
+                Cut::Subtype => "No subtype",
+                Cut::Theme => "No theme",
+                Cut::Account | Cut::Tax => "Not in an account",
+                Cut::Owner => "No owner set",
+                Cut::Holding => "Unnamed",
+            }
+            .into()
         } else {
             text.into()
         }

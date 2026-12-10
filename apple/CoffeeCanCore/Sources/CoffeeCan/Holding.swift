@@ -387,7 +387,7 @@ struct HoldingPage: View {
         case "formula": source = "A formula in the spreadsheet"
         case "estimated": source = "Estimated from cost to maturity"
         case "manual": source = "Typed by hand"
-        default: source = "None"
+        default: source = "No price yet"
         }
         rows.append(Fact("Priced by", source))
         if let quoted = holding.asOf, holding.priceSource == "ticker" { rows.append(Fact("Last trade", quoted)) }

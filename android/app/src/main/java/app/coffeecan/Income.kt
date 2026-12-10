@@ -188,7 +188,7 @@ private fun IncomeTable(model: AppModel, result: Income, by: String, open: Set<S
             } else {
                 val shown = group.label in open
                 val count = group.holdings.size
-                add(IncomeLine(group.label.ifEmpty { "None" }, "", "$count holding${if (count == 1) "" else "s"}", group.amounts, group.total,
+                add(IncomeLine(group.label.ifEmpty { unnamed(by) }, "", "$count holding${if (count == 1) "" else "s"}", group.amounts, group.total,
                                strong = true, chevron = shown) { toggle(group.label) })
                 if (shown) for (row in group.holdings) add(line(row, true))
             }

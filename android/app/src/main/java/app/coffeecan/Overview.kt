@@ -126,12 +126,8 @@ private fun <T> List<T>.ordered(sort: String, value: (T) -> Double?, gain: (T) -
     return sortedWith(compareBy<T> { figure(it) == null }.thenByDescending { figure(it) ?: 0.0 })
 }
 
-private fun unnamed(grouping: String) = when (grouping) {
-    "Account" -> "Not in an account"
-    "Owner" -> "No owner"
-    "Tax" -> "No tax treatment"
-    else -> "No ${grouping.lowercase()}"
-}
+/** What to call the group of things that have no label of the kind grouped by: the same words on every page. */
+fun unnamed(grouping: String) = Dimension.entries.firstOrNull { it.title == grouping }?.unlabelled ?: "No ${grouping.lowercase()}"
 
 @Composable
 fun Overview(model: AppModel, view: PortfolioView) {

@@ -226,7 +226,7 @@ fun HoldingPage(model: AppModel, view: PortfolioView, holding: HoldingView) {
                     "formula" -> "A formula in the spreadsheet"
                     "estimated" -> "Estimated from cost to maturity"
                     "manual" -> "Typed by hand"
-                    else -> "None"
+                    else -> "No price yet"
                 }))
                 if (holding.priceSource == "ticker") holding.asOf?.let { add(Fact("Last trade", it)) }
                 if (holding.priceSource == "manual" && holding.bond == null) add(Fact("Last checked", holding.reviewed?.let(Dates::show) ?: "Not since it was entered"))

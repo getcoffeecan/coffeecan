@@ -411,7 +411,7 @@ fun ClosedPage(model: AppModel, view: PortfolioView) {
             val known = group.measure.measured > 0u
             // A group of one sold lot opens straight to its form: there is nothing else in it to see.
             val only = group.rows.singleOrNull()?.lot?.row?.takeIf { canEdit && it > 0u }
-            Entry((if (shown) "⌄  " else "›  ") + group.label.ifEmpty { "None" },
+            Entry((if (shown) "⌄  " else "›  ") + group.label.ifEmpty { unnamed(by) },
                   "${group.rows.size} sold lot${if (group.rows.size == 1) "" else "s"}" + if (only != null && editing != only) "  ·  Tap to edit or delete" else "",
                   if (known) Format.signedMoney(group.measure.gain) else "–", group.measure.simplePct?.let { Format.percent(it) } ?: "–",
                   if (known) tone(group.measure.gain) else Ink.faint, strong = true) {

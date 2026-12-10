@@ -157,7 +157,7 @@ fun PerformancePage(model: AppModel, view: PortfolioView) {
             } else {
                 // While searching, the groups stand open on what was found.
                 val shown = group.label in open || search.isNotBlank()
-                Entry((if (shown) "⌄  " else "›  ") + group.label.ifEmpty { "None" }, since(group.measure),
+                Entry((if (shown) "⌄  " else "›  ") + group.label.ifEmpty { unnamed(by) }, since(group.measure),
                       Format.signedMoney(group.measure.gain), rates(group.measure), tone(group.measure.gain), strong = true) {
                     open = if (shown) open - group.label else open + group.label
                 }
