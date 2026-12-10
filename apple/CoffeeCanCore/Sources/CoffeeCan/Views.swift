@@ -395,9 +395,12 @@ enum Grouping: String, CaseIterable, Identifiable {
     /// What to call the line for things that have no label.
     var unlabelled: String {
         switch self {
+        case .type: "No asset type"
+        case .subtype: "No subtype"
+        case .theme: "No theme"
         case .account, .tax: "Not in an account"
         case .owner: "No owner set"
-        default: "Unlabelled"
+        case .holding: "Unnamed"
         }
     }
 }
