@@ -404,6 +404,10 @@ struct HoldingEditor: View {
     let target: EditorTarget
     /// Goes up each time something outside asks the editor to close.
     var closeRequests = 0
+    /// Development only: what a new form starts as ("bank", "bond", "formula"...), in place of COFFEECAN_SHOW.
+    var starting: String?
+    /// Development only: the form at its full height with nothing scrolled away, for a picture of all of it.
+    var unrolled = false
     let close: () -> Void
 
     /// The form as it was when it opened, to tell whether anything was typed.
@@ -568,31 +572,20 @@ struct HoldingEditor: View {
             .padding(.top, Device.panelTop)
             .padding(.bottom, 18)
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 30) {
-                    // Development only: COFFEECAN_ONLY_LOTS shows the lots alone.
-                    let whole = ProcessInfo.processInfo.environment["COFFEECAN_ONLY_LOTS"] == nil
-                    if whole { priceSection }
-                    // What it is, then how much of it: the two things every holding needs. Its labels come after,
-                    // and what few holdings need is folded away under them.
-                    lotsSection
-                    if whole { groupingSection }
-                    if whole, paysIncome { incomeSection }
-                    if !debt, !isDebt { paymentsSection }
-                    if let holding = existing, !holding.debt, !holding.lots.isEmpty { saleSection(holding) }
-                }
-                .padding(.horizontal, Device.gutter)
-                .padding(.bottom, 28)
+            if unrolled {
+                sections
+            } else {
+                ScrollView { sections }
+                    .scrollIndicators(.never)
+                    .scrollDismissesKeyboard(.interactively)
+                    .defaultScrollAnchor(Device.scrollStart)
             }
-            .scrollIndicators(.never)
-            .scrollDismissesKeyboard(.interactively)
-            .defaultScrollAnchor(Device.scrollStart)
 
             Hairline()
             bottomBar
         }
         .frame(width: Device.panelWidth)
-        .frame(maxWidth: Device.phone ? .infinity : nil, maxHeight: .infinity)
+        .frame(maxWidth: Device.phone ? .infinity : nil, maxHeight: unrolled ? nil : .infinity)
         .background(Ink.background)
         .overlay(alignment: .leading) { Rectangle().fill(Ink.line).frame(width: 1) }
         .onAppear {
@@ -625,6 +618,23 @@ struct HoldingEditor: View {
     }
 
     // MARK: Sections
+
+    private var sections: some View {
+        VStack(alignment: .leading, spacing: 30) {
+            // Development only: COFFEECAN_ONLY_LOTS shows the lots alone.
+            let whole = ProcessInfo.processInfo.environment["COFFEECAN_ONLY_LOTS"] == nil
+            if whole { priceSection }
+            // What it is, then how much of it: the two things every holding needs. Its labels come after,
+            // and what few holdings need is folded away under them.
+            lotsSection
+            if whole { groupingSection }
+            if whole, paysIncome { incomeSection }
+            if !debt, !isDebt { paymentsSection }
+            if let holding = existing, !holding.debt, !holding.lots.isEmpty { saleSection(holding) }
+        }
+        .padding(.horizontal, Device.gutter)
+        .padding(.bottom, 28)
+    }
 
     private var priceSection: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -993,7 +1003,7 @@ struct HoldingEditor: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                if moreOpen { moreOptions }
+                if moreOpen || unrolled { moreOptions }
             }
         }
     }
@@ -1793,31 +1803,18 @@ struct HoldingEditor: View {
             symbol = ProcessInfo.processInfo.environment["COFFEECAN_TYPE"] ?? ""
             // Development only: a date that cannot be read, to check how it is marked.
             if let bad = ProcessInfo.processInfo.environment["COFFEECAN_BAD_DATE"] { lots[0].date = bad }
-            if ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] == "bank" {
+            // Development only: the kind of thing the form starts on.
+            let presets: [String: ValuePreset] = ["plain": .plain, "bank": .bank, "deposit": .deposit, "fund": .fund, "personal": .personal,
+                                                  "home": .property, "construction": .offPlan, "newbond": .bond, "newproperty": .property,
+                                                  "newdebt": .debt, "mortgage": .mortgage, "newprivate": .privateFund]
+            let show = starting ?? ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] ?? ""
+            if let preset = presets[show] {
                 kind = .manual
-                choose(.bank)
+                choose(preset)
+                if show == "home" { setLivedIn(true) }
             }
-            if ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] == "deposit" {
-                kind = .manual
-                choose(.deposit)
-            }
-            if ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] == "fund" {
-                kind = .manual
-                choose(.fund)
-            }
-            if ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] == "personal" {
-                kind = .manual
-                choose(.personal)
-            }
-            if ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] == "home" {
-                kind = .manual
-                choose(.property)
-                setLivedIn(true)
-            }
-            if ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] == "construction" {
-                kind = .manual
-                choose(.offPlan)
-            }
+            if show == "formula" { kind = .formula }
+            if show == "newgold" { symbol = goldSymbol }
             return
         }
         fill(from: holding)

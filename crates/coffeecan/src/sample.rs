@@ -48,6 +48,15 @@ fn shifted(text: &str, days: i64) -> String {
     out
 }
 
+/// The day the sample is shown as of: today. Development only: COFFEECAN_SAMPLE_DAY=2026-12-11 holds it at a
+/// day, so that pictures of the app taken for comparison do not change from one day to the next.
+pub fn day() -> i64 {
+    std::env::var("COFFEECAN_SAMPLE_DAY")
+        .ok()
+        .and_then(|text| dates::parse_iso(&text))
+        .unwrap_or_else(dates::today_utc)
+}
+
 /// The sample as of `today`. `None` only if the file carried is broken,
 /// which the tests would have caught.
 pub fn sample(today: i64) -> Option<(PortfolioView, History)> {

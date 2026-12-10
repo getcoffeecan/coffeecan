@@ -575,7 +575,7 @@ impl Engine {
     /// The view from the last successful sync, if one was cached.
     pub fn cached_view(&self, spreadsheet_id: &str) -> Option<PortfolioView> {
         if spreadsheet_id == sample::SAMPLE_ID {
-            return sample::sample(dates::today_utc()).map(|(view, _)| view);
+            return sample::sample(sample::day()).map(|(view, _)| view);
         }
         self.read_cache(spreadsheet_id).map(|cached| cached.view)
     }
@@ -593,7 +593,7 @@ impl Engine {
     pub fn sync(&self, spreadsheet_id: &str, force_refresh: bool) -> Result<Synced> {
         // The sample portfolio is carried in the app: Google is not asked.
         if spreadsheet_id == sample::SAMPLE_ID {
-            let (view, _) = sample::sample(dates::today_utc())
+            let (view, _) = sample::sample(sample::day())
                 .ok_or_else(|| Error::Unexpected("the sample portfolio cannot be read".into()))?;
             return Ok(Synced {
                 view,
@@ -779,7 +779,7 @@ impl Engine {
     /// one day or none.
     pub fn update_history(&self, spreadsheet_id: &str) -> Result<HistoryUpdate> {
         if spreadsheet_id == sample::SAMPLE_ID {
-            let (view, history) = sample::sample(dates::today_utc())
+            let (view, history) = sample::sample(sample::day())
                 .ok_or_else(|| Error::Unexpected("the sample portfolio cannot be read".into()))?;
             return Ok(HistoryUpdate {
                 history,

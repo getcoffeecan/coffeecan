@@ -562,6 +562,12 @@ struct PortfolioScreen: View {
             }
             // Development only: COFFEECAN_OWNER=name narrows the app to one owner.
             if let name = ProcessInfo.processInfo.environment["COFFEECAN_OWNER"] { owner = name }
+            #if os(macOS)
+            // Development only: COFFEECAN_FORMS=folder writes a picture of every form there and quits.
+            if Device.development, let folder = ProcessInfo.processInfo.environment["COFFEECAN_FORMS"] {
+                FormPictures.write(to: folder, model: model)
+            }
+            #endif
             switch ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] {
             case "add", "bank", "deposit", "fund", "construction", "personal", "home": editing = .new
             case "holding":
