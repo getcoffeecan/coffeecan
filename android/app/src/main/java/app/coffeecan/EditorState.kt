@@ -11,25 +11,25 @@ import androidx.compose.runtime.setValue
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
-import java.time.temporal.ChronoUnit
-import kotlin.math.abs
-import kotlin.math.pow
 import kotlin.math.roundToLong
-import uniffi.coffeecan.BondTerms
+import uniffi.coffeecan.DateStyle
+import uniffi.coffeecan.FormDates
+import uniffi.coffeecan.FormKind
+import uniffi.coffeecan.FormLot
+import uniffi.coffeecan.FormPayment
+import uniffi.coffeecan.FormPreset
+import uniffi.coffeecan.HoldingForm
+import uniffi.coffeecan.formChoose
+import uniffi.coffeecan.formFill
+import uniffi.coffeecan.formLivedIn
+import uniffi.coffeecan.formPayments
+import uniffi.coffeecan.formSave
 import uniffi.coffeecan.CoffeeCanException
-import uniffi.coffeecan.CountsAs
 import uniffi.coffeecan.Distribution
-import uniffi.coffeecan.HoldingChanges
 import uniffi.coffeecan.HoldingView
-import uniffi.coffeecan.LotChanges
-import uniffi.coffeecan.LotEdit
 import uniffi.coffeecan.LotView
-import uniffi.coffeecan.NewHolding
-import uniffi.coffeecan.NewLot
-import uniffi.coffeecan.OffPlanView
 import uniffi.coffeecan.Pieces
 import uniffi.coffeecan.PortfolioView
-import uniffi.coffeecan.PriceInput
 import uniffi.coffeecan.Sale
 import uniffi.coffeecan.SymbolCheck
 import uniffi.coffeecan.SymbolStatus
@@ -70,6 +70,15 @@ object Dates {
     private val Months = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
     fun today(): String = LocalDate.now().toString()
+
+    /** What the core needs to read and write dates as this device does. */
+    val forCore: FormDates
+        get() = FormDates(when (style) {
+            Style.Iso -> DateStyle.ISO
+            Style.Us -> DateStyle.US
+            Style.DayFirst -> DateStyle.DAY_FIRST
+            Style.Words -> DateStyle.WORDS
+        }, monthFirstRegion, today())
 
     /**
      * Reads a date as typed. Year-month-day is always understood, and so is a month written as a word. Figures with
@@ -136,15 +145,18 @@ fun plain(value: Double): String =
     if (value.isNaN() || value.isInfinite()) ""
     else java.text.DecimalFormat("#,##0.########", java.text.DecimalFormatSymbols(java.util.Locale.US)).apply { roundingMode = RoundingMode.HALF_UP }.format(BigDecimal(value))
 
-enum class PriceKind(val title: String) { Market("Market price"), Manual("My own value"), Formula("Formula") }
+enum class PriceKind(val title: String, val core: FormKind) {
+    Market("Market price", FormKind.MARKET), Manual("My own value", FormKind.MANUAL), Formula("Formula", FormKind.FORMULA)
+}
 
 /** What an own-value holding is, which decides what the form asks for. */
-enum class Preset(val title: String) {
-    Plain("Plain value"), Bank("Bank account"), Deposit("Deposit or CD"), Fund("Money market fund"), Bond("Bond or bill"),
-    Property("Real estate"), OffPlan("Property under construction"),
+enum class Preset(val title: String, val core: FormPreset) {
+    Plain("Plain value", FormPreset.PLAIN), Bank("Bank account", FormPreset.BANK), Deposit("Deposit or CD", FormPreset.DEPOSIT),
+    Fund("Money market fund", FormPreset.FUND), Bond("Bond or bill", FormPreset.BOND),
+    Property("Real estate", FormPreset.PROPERTY), OffPlan("Property under construction", FormPreset.OFF_PLAN),
     /** Something used and not invested in: a watch, a car, jewellery, art. Entered like a property, and left out of target plans. */
-    Personal("Personal item"),
-    PrivateFund("Private fund"), Mortgage("Mortgage"), Debt("Debt"),
+    Personal("Personal item", FormPreset.PERSONAL),
+    PrivateFund("Private fund", FormPreset.PRIVATE_FUND), Mortgage("Mortgage", FormPreset.MORTGAGE), Debt("Debt", FormPreset.DEBT),
 }
 
 /** What a lot's fields mean for the holding it belongs to. */
@@ -233,71 +245,15 @@ class LotDraft(val original: LotView? = null) {
         return if (parts.isEmpty()) "New item" else parts.joinToString("  ·  ")
     }
 
-    /** Whether the row, as typed, is still a plan: dated ahead, or in the past, never confirmed and left as it was. */
-    fun staysPlanned(plansAhead: Boolean, day: String?, amount: Double?): Boolean {
-        if (!plansAhead || day == null) return false
-        if (day > Dates.today()) return true
-        return planned && plannedAs == "$day|${amount?.let(::plain) ?: ""}"
-    }
+    /** The lot as the core reads it. */
+    fun form() = FormLot(original?.id ?: "", quantity, date, cost, account, owner, share, note, count, weight, unit, karat, planned, plannedAs)
 
-    /** The lot as a new row, with the figures the holding's kind puts in place of the typed ones. */
-    fun asNew(quantity: String = this.quantity, date: String = this.date, cost: String = this.cost, gold: Boolean = false, plansAhead: Boolean = false): NewLot {
-        val pieces = pieces(gold)
-        // By weight, the quantity is the pure gold in troy ounces.
-        val amount = (if (pieces == null) parseNumber(quantity) else fineOunces()) ?: throw FormError("Each lot needs a quantity.")
-        if (cost.isNotBlank() && parseNumber(cost) == null) throw FormError("“$cost” is not a number.")
-        val day = date.trim()
-        if (day.isNotEmpty() && Dates.parse(day) == null) throw FormError("Write the purchase date as ${Dates.hint("2024-03-15")}.")
-        val dated = if (day.isEmpty()) null else Dates.normal(day)
-        return NewLot(amount, dated, parseNumber(cost), account.ifEmpty { null }, ownOwner.ifEmpty { null }, pieces, note.trim().ifEmpty { null },
-                      staysPlanned(plansAhead, dated, parseNumber(cost)), false)
+    /** Takes what the core filled in. */
+    fun take(lot: FormLot) = apply {
+        quantity = lot.quantity; date = lot.date; cost = lot.cost; account = lot.account; owner = lot.owner; share = lot.share
+        note = lot.note; count = lot.count; weight = lot.weight; unit = lot.unit; karat = lot.karat
+        planned = lot.planned; plannedAs = lot.plannedAs
     }
-
-    /** What changed against the lot in the sheet, if anything. */
-    fun changes(new: NewLot): LotChanges? {
-        val original = original ?: return null
-        var changes = LotChanges()
-        var changed = false
-        if (new.pieces != original.pieces) {
-            changes = changes.copy(pieces = new.pieces, clearPieces = new.pieces == null)
-            changed = true
-        } else if (new.pieces == null && new.quantity != original.quantity) {
-            changes = changes.copy(quantity = new.quantity)
-            changed = true
-        }
-        if ((new.note ?: "") != original.note) {
-            changes = changes.copy(note = new.note ?: "")
-            changed = true
-        }
-        if (new.planned != original.planned) {
-            changes = changes.copy(planned = new.planned)
-            changed = true
-        }
-        if (new.purchaseDate != original.purchaseDate) {
-            changes = changes.copy(purchaseDate = new.purchaseDate, clearPurchaseDate = new.purchaseDate == null)
-            changed = true
-        }
-        if (new.costBasis != original.costBasis) {
-            changes = changes.copy(costBasis = new.costBasis, clearCostBasis = new.costBasis == null)
-            changed = true
-        }
-        if (account != original.account) {
-            changes = changes.copy(account = account)
-            changed = true
-        }
-        val before = if (original.account.isEmpty()) original.owner else ""
-        if (ownOwner != before || (account.isEmpty() && original.account.isNotEmpty())) {
-            changes = changes.copy(owner = ownOwner)
-            changed = true
-        }
-        return if (changed) changes else null
-    }
-}
-
-/** A lot with the figures it is saved with. */
-private class Saved(val lot: LotDraft, val quantity: String = lot.quantity, val date: String = lot.date, val cost: String = lot.cost,
-                    val gold: Boolean = false, val plansAhead: Boolean = false) {
-    fun asNew() = lot.asNew(quantity, date, cost, gold, plansAhead)
 }
 
 class EditorState(private val model: AppModel, target: HoldingView?) {
@@ -387,16 +343,8 @@ class EditorState(private val model: AppModel, target: HoldingView?) {
     /** A property that is a home lived in: left out of target plans, and it pays nothing. */
     val livedIn get() = preset == Preset.Property && notInvestable && paysNothing
 
-    fun setLivedIn(home: Boolean) {
-        notInvestable = home
-        paysNothing = home
-        if (home) {
-            income = ""
-            if (subtype.isEmpty()) subtype = "Primary home"
-        } else if (subtype == "Primary home") {
-            subtype = ""
-        }
-    }
+    fun setLivedIn(home: Boolean) = take(formLivedIn(form(), home), lots = false)
+
     val isBank get() = manual(Preset.Bank)
     val isFund get() = manual(Preset.Fund)
     val isPrivate get() = manual(Preset.PrivateFund)
@@ -516,76 +464,9 @@ class EditorState(private val model: AppModel, target: HoldingView?) {
 
     // MARK: Choosing
 
+    /** What the kind sets by itself, and what the kind before had set, is the core's to say (form.rs choose). */
     fun choose(next: Preset) {
-        val before = preset
-        preset = next
-        val owed = { p: Preset -> p == Preset.Debt || p == Preset.Mortgage }
-        if (owed(before) && !owed(next)) {
-            debt = false
-            if (assetType == "Debt") assetType = ""
-        }
-        if (before == Preset.Mortgage && next != Preset.Mortgage) {
-            securedBy = ""
-            if (subtype == "Mortgage") subtype = ""
-        }
-        if (before == Preset.Property && next != Preset.Property && next != Preset.OffPlan && assetType == "Real estate") assetType = ""
-        if (before == Preset.Property && next != Preset.Property && subtype == "Primary home") {
-            subtype = ""
-            notInvestable = false
-            paysNothing = false
-        }
-        if (before == Preset.Personal && next != Preset.Personal) {
-            if (assetType == "Personal") assetType = ""
-            notInvestable = false
-            paysNothing = false
-        }
-        if (before == Preset.OffPlan && next != Preset.OffPlan) {
-            if (assetType == "Real estate" && next != Preset.Property) assetType = ""
-            if (subtype == "Under construction") subtype = ""
-        }
-        if (before == Preset.Bank && next != Preset.Bank) {
-            if (assetType == "Cash") assetType = ""
-            if (subtype in BankKinds) subtype = ""
-        }
-        if (before == Preset.Fund && next != Preset.Fund) {
-            if (assetType == "Cash") assetType = ""
-            if (subtype == "Money market") subtype = ""
-        }
-        if (before == Preset.Deposit && next != Preset.Deposit) {
-            if (assetType == "Cash") assetType = ""
-            if (subtype == "CDs") subtype = ""
-        }
-        when (next) {
-            Preset.Deposit -> {
-                if (assetType.isEmpty()) assetType = "Cash"
-                if (subtype.isEmpty()) subtype = "CDs"
-            }
-            Preset.Fund -> {
-                if (assetType.isEmpty()) assetType = "Cash"
-                if (subtype.isEmpty()) subtype = "Money market"
-            }
-            Preset.Bank -> if (assetType.isEmpty()) assetType = "Cash"
-            Preset.Debt, Preset.Mortgage -> {
-                debt = true
-                if (assetType.isEmpty()) assetType = "Debt"
-                if (next == Preset.Mortgage && subtype.isEmpty()) subtype = "Mortgage"
-            }
-            Preset.Property -> if (assetType.isEmpty()) assetType = "Real estate"
-            Preset.Personal -> {
-                if (assetType.isEmpty()) assetType = "Personal"
-                notInvestable = true
-                paysNothing = true
-            }
-            Preset.PrivateFund -> {
-                if (assetType.isEmpty()) assetType = "Private equity"
-                if (subtype.isEmpty()) subtype = "Funds"
-            }
-            Preset.OffPlan -> {
-                if (assetType.isEmpty()) assetType = "Real estate"
-                if (subtype.isEmpty()) subtype = "Under construction"
-            }
-            else -> {}
-        }
+        take(formChoose(form(), next.core), lots = false)
         if (lots.isEmpty()) lots += LotDraft()
     }
 
@@ -616,93 +497,38 @@ class EditorState(private val model: AppModel, target: HoldingView?) {
         opening = ""
     }
 
-    private fun fill(holding: HoldingView) {
-        val source = holding.priceSource
-        kind = when (source) {
-            "ticker" -> PriceKind.Market
-            "formula" -> PriceKind.Formula
-            else -> PriceKind.Manual
-        }
-        symbol = holding.key
-        name = holding.key
-        value = holding.price?.let(::plain) ?: ""
-        val costs = holding.lots.mapNotNull { it.costBasis }
-        val paidInAll = if (costs.isNotEmpty() && costs.size == holding.lots.size) plain(costs.sum()) else ""
-        val bond = holding.bond
-        val first = holding.lots.firstOrNull()
-        preset = Preset.Plain
-        if (bond != null) {
-            preset = Preset.Bond
-            maturity = bond.maturityDate?.let(Dates::show) ?: ""
-            coupon = bond.couponPct?.let(::plain) ?: ""
-            frequency = bond.couponFrequency?.let(::plain) ?: ""
-            identifier = bond.identifier
-            // A bond's price is per 1 of face inside the app and per 100 on screen. An estimated price is an empty field.
-            value = if (source == "estimated") "" else holding.price?.let { plain((it * 100 * 1e6).roundToLong() / 1e6) } ?: ""
-            // A deposit: one purchase, a yearly rate and no coupon.
-            val yearly = holding.yieldPct
-            if (source == "estimated" && bond.couponPct == null && holding.lots.size == 1 && yearly != null && first?.costBasis != null && first.purchaseDate != null) {
-                preset = Preset.Deposit
-                rate = plain(yearly)
-                principal = plain(first.costBasis!!)
-                opened = Dates.show(first.purchaseDate!!)
-            }
-        } else if (source == "manual" && !holding.debt && holding.offPlan != null) {
-            preset = Preset.OffPlan
-        } else if (source == "manual" && !holding.debt && holding.commitment != null) {
-            preset = Preset.PrivateFund
-            commitment = plain(holding.commitment!!)
-        } else if (holding.debt && source == "manual") {
-            preset = if (holding.securedBy != null || holding.subtype.equals("Mortgage", ignoreCase = true)) Preset.Mortgage else Preset.Debt
-            rate = holding.yieldPct?.let(::plain) ?: ""
-            securedBy = holdings.firstOrNull { it.id == holding.securedBy }?.key ?: ""
-            propertyDate = first?.purchaseDate?.let(Dates::show) ?: ""
-            propertyPaid = paidInAll
-        } else if (source == "manual" && !holding.debt && holding.price == 1.0 && holding.subtype.equals("Money market", ignoreCase = true)) {
-            preset = Preset.Fund
-            rate = holding.yieldPct?.let(::plain) ?: ""
-        } else if (source == "manual" && !holding.debt && holding.assetType.equals("Cash", ignoreCase = true) && holding.lots.size == 1 && first?.quantity == 1.0) {
-            preset = Preset.Bank
-            rate = holding.yieldPct?.let(::plain) ?: ""
-        } else if (source == "manual" && holding.assetType.equals("Real estate", ignoreCase = true)) {
-            preset = Preset.Property
-            paysNothing = holding.incomeMonthly == 0.0
-            income = if (paysNothing) "" else holding.incomeMonthly?.let(::plain) ?: ""
-            propertyDate = first?.purchaseDate?.let(Dates::show) ?: ""
-            propertyPaid = paidInAll
-        } else if (source == "manual" && !holding.debt && holding.assetType.equals("Personal", ignoreCase = true)) {
-            preset = Preset.Personal
-            paysNothing = true
-            propertyDate = first?.purchaseDate?.let(Dates::show) ?: ""
-            propertyPaid = paidInAll
-        }
-        currency = holding.currency
-        assetType = holding.assetType
-        subtype = holding.subtype
-        theme = holding.theme
-        debt = holding.debt
-        taxKind = holding.taxKind
-        notInvestable = holding.notInvestable
-        countsAs = holding.countsAs.joinToString("; ") { "${it.label} ${plain(it.pct)}%" }
-        payments.clear()
-        payments += holding.distributions.map { PaymentDraft(it) }
-        if (preset == Preset.Plain || preset == Preset.PrivateFund) {
-            paysNothing = holding.yieldPct == 0.0 && holding.dividend == null
-            payYield = if (paysNothing) "" else holding.yieldPct?.let(::plain) ?: ""
-            payDividend = holding.dividend?.let(::plain) ?: ""
-            payMonths = holding.payMonths.toSet()
-        }
-        // With them, for a private fund, the calls entered ahead of their date.
-        lots.clear()
-        lots += (holding.lots + holding.scheduled).map { LotDraft(it) }
-        holding.offPlan?.let { if (preset == Preset.OffPlan) fillSchedule(holding, it) }
-        if (preset == Preset.Property || preset == Preset.Personal || preset == Preset.Debt || preset == Preset.Mortgage) {
-            // Each entry is an owner; its quantity is the share owned.
-            val alone = holding.lots.size == 1 && first?.quantity == 1.0
-            if (!alone) holding.lots.forEachIndexed { index, lot ->
-                lots.getOrNull(index)?.share = lot.quantity?.let { plain((it * 100 * 1e6).roundToLong() / 1e6) } ?: ""
-            }
-        }
+    /** The holding read into the fields: the core's reading (form.rs fill). */
+    private fun fill(holding: HoldingView) = take(formFill(holding, holdings, Dates.forCore), lots = true)
+
+    // MARK: The form, for the core
+
+    /** Everything typed, as the core takes it. */
+    fun form() = HoldingForm(
+        kind.core, preset.core, symbol, name, value, formula, currency, assetType, subtype, theme, debt, principal, opened, securedBy,
+        maturity, coupon, frequency, identifier, rate, propertyDate, propertyPaid, income, payYield, payDividend, payMonths.sorted(),
+        paysNothing, taxKind, notInvestable, countsAs, commitment, contract,
+        lots.map { it.form() }, planOwners.map { it.form() }, fees.map { it.form() },
+        payments.map { FormPayment(it.date, it.amount, it.note, it.kind) })
+
+    /** Takes a form back from the core. The lots only where the core filled them in: a draft on screen keeps its place. */
+    private fun take(form: HoldingForm, lots: Boolean) {
+        kind = PriceKind.entries.first { it.core == form.kind }
+        preset = Preset.entries.first { it.core == form.preset }
+        symbol = form.symbol; name = form.name; value = form.value; formula = form.formula; currency = form.currency
+        assetType = form.assetType; subtype = form.subtype; theme = form.theme; debt = form.debt
+        principal = form.principal; opened = form.opened; securedBy = form.securedBy
+        maturity = form.maturity; coupon = form.coupon; frequency = form.frequency; identifier = form.identifier; rate = form.rate
+        propertyDate = form.propertyDate; propertyPaid = form.propertyPaid; income = form.income
+        payYield = form.payYield; payDividend = form.payDividend; payMonths = form.payMonths.toSet(); paysNothing = form.paysNothing
+        taxKind = form.taxKind; notInvestable = form.notInvestable; countsAs = form.countsAs
+        commitment = form.commitment; contract = form.contract
+        if (!lots) return
+        val held = existing?.let { it.lots + it.scheduled }?.associateBy { it.id } ?: emptyMap()
+        val drafts = { rows: List<FormLot> -> rows.map { LotDraft(held[it.original]).take(it) } }
+        this.lots.clear(); this.lots += drafts(form.lots)
+        planOwners.clear(); planOwners += drafts(form.planOwners)
+        fees.clear(); fees += drafts(form.fees)
+        payments.clear(); payments += form.payments.map { PaymentDraft(Distribution(it.date, 0.0, it.kind, it.note)).apply { date = it.date; amount = it.amount } }
     }
 
     // MARK: A property under construction
@@ -726,250 +552,7 @@ class EditorState(private val model: AppModel, target: HoldingView?) {
         return "$text."
     }
 
-    private fun contractPrice(): Double =
-        parseNumber(contract)?.takeIf { it > 0 } ?: throw FormError("Enter the contract price of the whole property, as a number.")
-
-    /** The rows a property under construction is saved as: one for each payment and owner. */
-    private fun instalments(): List<NewLot> {
-        val price = contractPrice()
-        val owners = planOwners.map { entry ->
-            val typed = entry.share.replace("%", "").trim()
-            val share = if (typed.isEmpty()) {
-                if (planOwners.size != 1) throw FormError("Enter each owner's share of the property.")
-                100.0
-            } else {
-                parseNumber(typed)?.takeIf { it > 0 && it <= 100 } ?: throw FormError("An owner's share is a percent between 0 and 100.")
-            }
-            Triple(entry.account, if (entry.account.isEmpty()) entry.owner.trim() else "", share)
-        }
-        val owned = owners.sumOf { it.third }
-        if (planOwners.size != 1 && abs(owned - 100) >= 0.01) {
-            throw FormError("The owners' shares add up to ${plain(owned)}%, not 100%. For a part you own with someone outside, enter your part of the price as the contract price.")
-        }
-        val rows = mutableListOf<NewLot>()
-        // A fee left wholly empty is dropped.
-        val extra = fees.filter { (it.cost + it.date + it.note).isNotBlank() }
-        (lots + extra).forEachIndexed { index, payment ->
-            val fee = index >= lots.size
-            val what = if (fee) "Fee ${index - lots.size + 1}" else "Payment ${index + 1}"
-            val amount = parseNumber(payment.cost)?.takeIf { it > 0 } ?: throw FormError("$what: enter its amount as a number.")
-            val day = Dates.normal(payment.date) ?: throw FormError("$what: write its date as ${Dates.hint("2027-06-01")}.")
-            val planned = payment.staysPlanned(true, day, amount)
-            for ((account, owner, share) in owners) {
-                val part = (amount * share / owned * 100).roundToLong() / 100.0
-                // A fee pays off none of the price: it holds no share of it.
-                rows += NewLot(if (fee) 0.0 else Math.round(part / price * 1e10) / 1e10, day, part, account.ifEmpty { null }, owner.ifEmpty { null },
-                               null, payment.note.trim().ifEmpty { null }, planned, fee)
-            }
-        }
-        if (scheduleTooMuch) throw FormError("The payments add up to more than the contract price.")
-        return rows
-    }
-
-    /** Whether the rows in the sheet already say what the form says. */
-    private fun sameInstalments(rows: List<NewLot>, held: List<LotView>): Boolean {
-        val wanted = rows.map { "${it.purchaseDate ?: ""}|${plain(it.costBasis ?: 0.0)}|${it.account ?: ""}|${it.owner ?: ""}|${it.note ?: ""}|${it.planned}|${it.fee}" }.sorted()
-        val found = held.map { "${it.purchaseDate ?: ""}|${plain(it.costBasis ?: 0.0)}|${it.account}|${if (it.account.isEmpty()) it.owner else ""}|${it.note}|${it.planned}|${it.fee}" }.sorted()
-        return wanted == found
-    }
-
-    /** Reads the rows of a property under construction back into a schedule and its owners. */
-    private fun fillSchedule(holding: HoldingView, plan: OffPlanView) {
-        val everything = holding.lots + holding.scheduled
-        val rows = everything.filter { !it.fee && (it.quantity ?: 0.0) > 0 }
-        val whole = rows.sumOf { it.quantity ?: 0.0 }
-        // Owners, in the order they first appear, each with their part of the whole.
-        val owners = LinkedHashMap<Pair<String, String>, Double>()
-        for (row in rows) {
-            val who = row.account to (if (row.account.isEmpty()) row.owner else "")
-            owners[who] = (owners[who] ?: 0.0) + (row.quantity ?: 0.0)
-        }
-        planOwners.clear()
-        planOwners += owners.map { (who, part) ->
-            LotDraft().apply {
-                account = who.first
-                owner = who.second
-                share = if (owners.size == 1) "" else plain(Math.round(part / maxOf(whole, 1e-12) * 100 * 1e4) / 1e4)
-            }
-        }
-        if (planOwners.isEmpty()) planOwners += LotDraft()
-        lots.clear()
-        lots += drafts(rows, plan.contractPrice)
-        if (lots.isEmpty()) lots += LotDraft()
-        fees.clear()
-        fees += drafts(everything.filter { it.fee }, plan.contractPrice)
-        contract = plain(plan.contractPrice)
-        value = plan.fullValue?.let(::plain) ?: ""
-    }
-
-    /** Rows gathered by day and what they are for: a payment split between owners is one payment. */
-    private fun drafts(rows: List<LotView>, price: Double): List<LotDraft> {
-        val payments = mutableListOf<LotDraft>()
-        val sums = mutableListOf<Double>()
-        for (row in rows.sortedBy { it.purchaseDate ?: "" }) {
-            val day = row.purchaseDate?.let(Dates::show) ?: ""
-            val amount = row.costBasis ?: ((row.quantity ?: 0.0) * price)
-            val index = payments.indexOfFirst { it.date == day && it.note == row.note }
-            if (index >= 0) {
-                sums[index] += amount
-                payments[index].planned = payments[index].planned || row.planned
-            } else {
-                payments += LotDraft().apply {
-                    date = day
-                    note = row.note
-                    planned = row.planned
-                }
-                sums += amount
-            }
-        }
-        payments.forEachIndexed { index, payment ->
-            val amount = (sums[index] * 100).roundToLong() / 100.0
-            payment.cost = plain(amount)
-            payment.plannedAs = "${Dates.normal(payment.date) ?: ""}|${plain(amount)}"
-        }
-        return payments
-    }
-
-    // MARK: What is typed, as figures
-
-    private fun optional(text: String, what: String): Double? =
-        if (text.isBlank()) null else parseNumber(text) ?: throw FormError("“$text” is not a number for $what.")
-
-    private fun interest(): Double? = optional(rate, "the interest rate")
-
-    /** The monthly income as typed. A property that pays nothing is kept as an income of zero. */
-    private fun monthlyIncome(): Double? = if (paysNothing) 0.0 else optional(income, "the monthly income")
-
-    private fun payNumber(text: String, what: String): Double? =
-        if (text.isBlank()) null else parseNumber(text)?.takeIf { it >= 0 } ?: throw FormError("“$text” is not a number for the $what.")
-
-    /** What the Income section says: a holding that pays nothing has a yield of zero and nothing else. */
-    private fun paid(): Triple<Double?, Double?, List<UInt>> =
-        if (paysNothing) Triple(0.0, null, emptyList()) else Triple(payNumber(payYield, "yield"), payNumber(payDividend, "dividend"), payMonths.sorted())
-
-    private fun committed(): Double =
-        parseNumber(commitment)?.takeIf { it > 0 } ?: throw FormError("Enter what you committed to the fund in all, as a number.")
-
-    /** What the holding counts as in target plans, as typed. Empty for a debt or gold. */
-    private fun countedParts(): List<CountsAs> {
-        val typed = countsAs.trim()
-        if (typed.isEmpty() || debt || isDebt || isGold) return emptyList()
-        val parts = parseCounts(typed)
-        // Every piece typed must have been understood.
-        val pieces = typed.split(';', ',', '\n').filter { it.isNotBlank() }
-        if (parts.isEmpty() || parts.size != pieces.size) throw FormError("Write what it counts as like this: US stocks 55%; Developed markets stocks 30%.")
-        if (parts.sumOf { it.pct } > 100.0001) throw FormError("The parts it counts as add up to more than 100%.")
-        return parts
-    }
-
-    /** What a deposit pays at maturity, with the amount put in and the day it was opened. */
-    private fun depositTerms(): Triple<Double, Double, String> {
-        val paid = parseNumber(principal)?.takeIf { it > 0 } ?: throw FormError("Enter the amount deposited as a number.")
-        val yearly = interest() ?: throw FormError("Enter the interest rate, as a percent a year.")
-        val from = Dates.parse(opened) ?: throw FormError("Write the day it was opened as ${Dates.hint("2026-05-20")}.")
-        val to = Dates.parse(maturity) ?: throw FormError("Write the maturity date as ${Dates.hint("2027-05-20")}.")
-        val years = ChronoUnit.DAYS.between(from, to) / 365.25
-        if (years <= 0) throw FormError("The maturity date must be after the day it was opened.")
-        return Triple((paid * (1 + yearly / 100).pow(years) * 100).roundToLong() / 100.0, paid, opened.trim())
-    }
-
-    private fun bondTerms(): BondTerms {
-        val day = Dates.normal(maturity) ?: throw FormError("Write the maturity date as ${Dates.hint("2027-05-20")}.")
-        if (isDeposit) return BondTerms(day, null, null, "")
-        return BondTerms(day, optional(coupon, "the coupon"), optional(frequency, "coupons per year"), identifier.trim())
-    }
-
-    /** Each owner's share of a property or a debt as a fraction. A single owner with nothing typed has all of it. */
-    private fun ownedShares(): List<Double> {
-        val shares = lots.map { lot ->
-            val typed = lot.share.replace("%", "").trim()
-            if (typed.isEmpty()) {
-                if (lots.size == 1) 1.0 else throw FormError("Enter each owner's share.")
-            } else {
-                (parseNumber(typed)?.takeIf { it > 0 && it <= 100 } ?: throw FormError("A share is a percent between 0 and 100.")) / 100
-            }
-        }
-        if (shares.sum() > 1.000001) throw FormError("The shares add up to more than 100%.")
-        return shares
-    }
-
-    /** Lots as they are saved, with what the holding's kind works out for them. */
-    private fun savedLots(): List<Saved> {
-        if (isPrivate) {
-            // The fund is one thing worth its latest value; each call owns the part of it that it paid for.
-            val paid = lots.map { parseNumber(it.cost) ?: 0.0 }
-            val total = paid.sum()
-            if (total <= 0 || paid.any { it <= 0 }) {
-                throw FormError("Enter what was paid for each capital call. A fund with nothing called yet can wait until its first call.")
-            }
-            return lots.mapIndexed { index, lot -> Saved(lot, quantity = plain(paid[index] / total), plansAhead = true) }
-        }
-        // A share of a money market fund costs 1, so what was put in is the number of shares.
-        if (isFund) return lots.map { Saved(it, cost = parseNumber(it.quantity)?.let(::plain) ?: "") }
-        if (simpleDeposit) {
-            val (face, paid, start) = depositTerms()
-            return listOf(Saved(lots[0], quantity = plain(face), date = start, cost = plain(paid)))
-        }
-        if (simpleBank) return listOf(Saved(lots[0], quantity = "1"))
-        if (isGold) return lots.map { Saved(it, gold = true) }
-        if (!simpleProperty && !simpleDebt) return lots.map { Saved(it) }
-        val shares = ownedShares()
-        val total = shares.sum()
-        val paid = if (propertyPaid.isBlank()) null else parseNumber(propertyPaid) ?: throw FormError("“$propertyPaid” is not a number for what you paid.")
-        return lots.mapIndexed { index, lot ->
-            Saved(lot, quantity = plain(shares[index]), date = propertyDate.trim(),
-                  cost = paid?.let { plain((it * shares[index] / total * 100).roundToLong() / 100.0) } ?: "")
-        }
-    }
-
-    /** The price input for the form as it stands, or none when it is unchanged. */
-    private fun priceInput(): PriceInput? {
-        val was = existing
-        when (kind) {
-            PriceKind.Market -> return if (was?.priceSource == "ticker") null else PriceInput.Ticker
-            PriceKind.Formula -> {
-                val text = formula.trim()
-                if (text.isEmpty()) {
-                    if (was?.priceSource == "formula") return null
-                    throw FormError("Enter the formula, starting with =.")
-                }
-                return PriceInput.Formula(text)
-            }
-            PriceKind.Manual -> {
-                // Turning a holding into a bond or back changes what the price cell means, so it is always written then.
-                val wasBond = was?.bond != null
-                val estimated = if (wasBond && was?.priceSource == "estimated") null else PriceInput.Estimated
-                if (preset == Preset.Deposit) return estimated
-                if (preset == Preset.Bond) {
-                    if (value.isBlank()) return estimated
-                    val number = parseNumber(value) ?: run { valueRefused = true; throw FormError("Enter the price per 100 as a number, or leave it empty.") }
-                    val price = was?.price
-                    if (wasBond && was?.priceSource == "manual" && price != null && abs(price * 100 - number) < 1e-6) return null
-                    return PriceInput.Manual(number)
-                }
-                if (preset == Preset.OffPlan) {
-                    // What the whole property is worth: its price, unless a better figure is typed.
-                    val number = if (value.isBlank()) contractPrice()
-                                 else parseNumber(value) ?: run { valueRefused = true; throw FormError("Enter what the property is worth now as a number, or leave it empty.") }
-                    return if (was?.offPlan?.fullValue == number) null else PriceInput.Manual(number)
-                }
-                // A money market fund share is always worth 1.
-                val number = if (preset == Preset.Fund) 1.0 else parseNumber(value) ?: run { valueRefused = true; throw FormError("Enter a number in the box outlined in red.") }
-                if (!wasBond && was?.priceSource == "manual" && was.price == number) return null
-                return PriceInput.Manual(number)
-            }
-        }
-    }
-
     // MARK: Saving
-
-    /** Runs a check on one entry and, when there are several, says which one a problem is in. */
-    private fun <T> numbered(index: Int, count: Int, body: () -> T): T =
-        try {
-            body()
-        } catch (error: FormError) {
-            if (count > 1) throw FormError("${if (isGold) "Item" else if (simpleEntry) "Owner" else "Lot"} ${index + 1}: ${error.message}") else throw error
-        }
 
     suspend fun lookUp() {
         val asked = symbol
@@ -1037,130 +620,31 @@ class EditorState(private val model: AppModel, target: HoldingView?) {
         }
     }
 
+    /** What a save does is the core's to say (form.rs save): here it is only sent. */
     private suspend fun add() {
-        val price = priceInput() ?: return
-        val income = if (paysIncome) paid() else null
-        val holding = NewHolding(
-            key = key, name = null, assetType = assetType, subtype = subtype, theme = theme, debt = debt || isDebt,
-            // A ticker takes the currency Google quotes it in.
-            currency = if (kind == PriceKind.Market) null else currency,
-            price = price,
-            yieldPct = if (isDebt || isBank || isDeposit || isFund) interest() else income?.first,
-            // Nothing is rented out while it is being built: the Income view need not ask.
-            incomeMonthly = if (isProperty) monthlyIncome() else if (isOffPlan) 0.0 else null,
-            dividend = income?.second, payMonths = income?.third ?: emptyList(),
-            taxKind = taxKind.ifEmpty { null }, notInvestable = notInvestable && !debt && !isDebt,
-            commitment = if (isPrivate) committed() else null, contractPrice = if (isOffPlan) contractPrice() else null,
-            countsAs = countedParts(), bond = if (isBond || isDeposit) bondTerms() else null,
-            securedBy = if (isMortgage && securedBy.isNotEmpty()) securedBy else null,
-        )
-        // Read before anything is saved, so a slip here stops the whole save.
-        val received = if (debt || isDebt) emptyList() else recordedPayments()
-        if (isOffPlan) {
-            model.addHolding(holding, instalments())
-        } else {
-            val entries = savedLots()
-            model.addHolding(holding, entries.mapIndexed { index, entry -> numbered(index, entries.size) { entry.asNew() } })
-        }
+        val saved = formSave(form(), null, holdings, Dates.forCore)
+        saved.problem?.let { valueRefused = saved.valueRefused; throw FormError(it) }
+        val adding = saved.add ?: return
+        model.addHolding(adding.holding, adding.lots)
         // Payments typed on the way in go to the holding just made: they need its id, which it has only now.
-        if (received.isNotEmpty()) {
-            model.view?.holdings?.firstOrNull { it.key.equals(key, ignoreCase = true) }?.let { model.saveDistributions(it.id, received) }
+        if (adding.payments.isNotEmpty()) {
+            model.view?.holdings?.firstOrNull { it.key.equals(key, ignoreCase = true) }?.let { model.saveDistributions(it.id, adding.payments) }
         }
     }
 
     private suspend fun update(holding: HoldingView) {
-        var changes = HoldingChanges()
-        if (key != holding.key) changes = changes.copy(key = key)
-        if (assetType != holding.assetType) changes = changes.copy(assetType = assetType)
-        if (subtype != holding.subtype) changes = changes.copy(subtype = subtype)
-        if (theme != holding.theme) changes = changes.copy(theme = theme)
-        if ((debt || isDebt) != holding.debt) changes = changes.copy(debt = debt || isDebt)
-        if (taxKind != holding.taxKind) changes = changes.copy(taxKind = taxKind)
-        if (notInvestable != holding.notInvestable) changes = changes.copy(notInvestable = notInvestable)
-        val pledged = if (isPrivate) committed() else null
-        if (pledged != holding.commitment) changes = changes.copy(commitment = pledged, clearCommitment = pledged == null)
-        val agreed = if (isOffPlan) contractPrice() else null
-        if (agreed != holding.offPlan?.contractPrice) changes = changes.copy(contractPrice = agreed, clearContractPrice = agreed == null)
-        val parts = countedParts()
-        if (parts != holding.countsAs) changes = changes.copy(countsAs = parts)
-        if (kind != PriceKind.Market && currency.uppercase() != holding.currency) changes = changes.copy(currency = currency)
-        changes = changes.copy(price = priceInput())
-        if (isBond || isDeposit) {
-            val terms = bondTerms()
-            val before = holding.bond
-            if (before == null || before.maturityDate != terms.maturityDate || before.couponPct != terms.couponPct
-                || before.couponFrequency != terms.couponFrequency || before.identifier != terms.identifier) {
-                changes = changes.copy(bond = terms)
-            }
-        } else if (holding.bond != null) {
-            changes = changes.copy(clearBond = true)
-        }
-        // Only a mortgage is secured by a property.
-        val securedBefore = holdings.firstOrNull { it.id == holding.securedBy }?.key ?: ""
-        val securedNow = if (isMortgage) securedBy else ""
-        if (!securedNow.equals(securedBefore, ignoreCase = true)) changes = changes.copy(securedBy = securedNow)
-        if (isProperty) {
-            val typed = monthlyIncome()
-            if (typed != holding.incomeMonthly) changes = changes.copy(incomeMonthly = typed, clearIncome = typed == null)
-        }
-        if (isDebt || isBank || isDeposit || isFund) {
-            val typed = interest()
-            if (typed != holding.yieldPct) changes = changes.copy(yieldPct = typed, clearYield = typed == null)
-        }
-        if (paysIncome) {
-            val (typed, each, months) = paid()
-            if (typed != holding.yieldPct) changes = changes.copy(yieldPct = typed, clearYield = typed == null)
-            if (each != holding.dividend) changes = changes.copy(dividend = each, clearDividend = each == null)
-            if (months != holding.payMonths) changes = changes.copy(payMonths = months)
-        }
-
-        val held = holding.lots + holding.scheduled
-        val record = !debt && !isDebt
-        if (isOffPlan) {
-            // The schedule is written as a whole: when it differs from the rows in the sheet, they are replaced.
-            val rows = instalments()
-            val same = sameInstalments(rows, held)
-            val received = recordedPayments()
-            model.saveHolding(holding.id, changes, emptyList(), if (same) emptyList() else rows, if (same) emptyList() else held.map { it.id })
-            if (record && received != holding.distributions) model.saveDistributions(holding.id, received)
-            return
-        }
-        val entries = savedLots()
-        val edits = mutableListOf<LotEdit>()
-        val added = mutableListOf<NewLot>()
-        entries.forEachIndexed { index, entry ->
-            numbered(index, entries.size) {
-                val new = entry.asNew()
-                val original = entry.lot.original
-                if (original == null) added += new else entry.lot.changes(new)?.let { edits += LotEdit(original.id, it) }
-            }
-        }
-        val kept = lots.mapNotNull { it.original?.id }.toSet()
-        // Read before anything is saved, so a slip here stops the whole save.
-        val received = recordedPayments()
-        model.saveHolding(holding.id, changes, edits, added, held.map { it.id }.filter { it !in kept })
-        if (record && received != holding.distributions) model.saveDistributions(holding.id, received)
+        val saved = formSave(form(), holding, holdings, Dates.forCore)
+        saved.problem?.let { valueRefused = saved.valueRefused; throw FormError(it) }
+        val changing = saved.update ?: return
+        model.saveHolding(holding.id, changing.changes, changing.lotEdits, changing.newLots, changing.deletedLots)
+        changing.payments?.let { model.saveDistributions(holding.id, it) }
     }
-
-    // MARK: Payments received
-
-    private val paymentKind: String
-        get() = when {
-            isPrivate -> "distribution"
-            isBond || isDeposit || isBank || isFund -> "interest"
-            isProperty -> "rent"
-            else -> "dividend"
-        }
 
     /** The payments as typed, oldest first. A row left wholly empty is dropped. */
     private fun recordedPayments(): List<Distribution> {
-        val filled = payments.filter { (it.date + it.amount + it.note).isNotBlank() }
-        return filled.mapIndexed { index, payment ->
-            val label = if (filled.size > 1) "Payment ${index + 1}: " else ""
-            val date = Dates.normal(payment.date) ?: throw FormError("${label}write the date it was paid as ${Dates.hint("2026-09-15")}.")
-            val amount = parseNumber(payment.amount)?.takeIf { it != 0.0 } ?: throw FormError("${label}enter the amount received as a number.")
-            Distribution(date, amount, payment.kind.ifEmpty { paymentKind }, payment.note.trim())
-        }.sortedBy { it.date }
+        val read = formPayments(form(), Dates.forCore)
+        read.problem?.let { throw FormError(it) }
+        return read.payments
     }
 
     // MARK: Selling

@@ -580,7 +580,11 @@ struct PortfolioScreen: View {
                         ?? (holding.priceSource == "ticker" && holding.assetType == "Stocks")
                 }?.id
             case "offplan": editing = model.view?.holdings.first { $0.offPlan != nil }.map(EditorTarget.existing)
-            case "edit": editing = model.view?.holdings.first.map(EditorTarget.existing)
+            case "edit":
+                // Development only: COFFEECAN_HOLDING=name picks which; the first otherwise.
+                let wanted = ProcessInfo.processInfo.environment["COFFEECAN_HOLDING"]?.lowercased()
+                editing = (wanted.flatMap { name in model.view?.holdings.first { $0.name.lowercased() == name || $0.key.lowercased() == name } }
+                           ?? model.view?.holdings.first).map(EditorTarget.existing)
             case "property": editing = model.view?.holdings.first { $0.assetType == "Real estate" }.map(EditorTarget.existing)
             case "debt": editing = model.view?.holdings.first { $0.debt }.map(EditorTarget.existing)
             case "plaindebt": editing = model.view?.holdings.first { $0.debt && $0.securedBy == nil && $0.subtype != "Mortgage" }.map(EditorTarget.existing)

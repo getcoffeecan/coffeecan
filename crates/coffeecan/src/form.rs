@@ -1775,6 +1775,15 @@ fn same_instalments(rows: &[NewLot], held: &[&LotView]) -> bool {
 
 // MARK: Saving
 
+/// The payments received as typed, oldest first, as they would be saved: for
+/// a sale, which takes its share of them with it.
+pub fn payments(
+    form: &HoldingForm,
+    dates: &FormDates,
+) -> std::result::Result<Vec<Distribution>, Refusal> {
+    form.recorded_payments(dates)
+}
+
 /// What saving the form does: a new holding, or the changes to `existing`.
 /// `holdings` are the portfolio's, for the property a mortgage is secured by.
 pub fn save(

@@ -1573,3 +1573,27 @@ pub fn form_save(
         },
     }
 }
+
+/// The payments typed on the form, as they would be saved, or why they cannot be.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FormPayments {
+    pub problem: Option<String>,
+    pub payments: Vec<crate::valuation::Distribution>,
+}
+
+#[uniffi::export]
+pub fn form_payments(
+    form: crate::form::HoldingForm,
+    dates: crate::form::FormDates,
+) -> FormPayments {
+    match crate::form::payments(&form, &dates) {
+        Ok(payments) => FormPayments {
+            problem: None,
+            payments,
+        },
+        Err(refusal) => FormPayments {
+            problem: Some(refusal.message),
+            payments: Vec::new(),
+        },
+    }
+}

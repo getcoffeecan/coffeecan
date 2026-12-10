@@ -22,6 +22,14 @@ enum PriceKind: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
+    var core: FormKind {
+        switch self {
+        case .market: .market
+        case .manual: .manual
+        case .formula: .formula
+        }
+    }
+
     init(source: String?) {
         switch source {
         case "ticker": self = .market
@@ -59,6 +67,17 @@ enum Dates {
     }
 
     nonisolated(unsafe) static var style = Style.iso
+
+    /// What the core needs to read and write dates as this device does.
+    static var forCore: FormDates {
+        let core: DateStyle = switch style {
+        case .iso: .iso
+        case .us: .us
+        case .dayFirst: .dayFirst
+        case .words: .words
+        }
+        return FormDates(style: core, monthFirstRegion: monthFirstRegion, today: iso(Date()))
+    }
 
     private static var region: String { Locale.current.region?.identifier ?? "" }
     private static var monthFirstRegion: Bool { ["US", "PH", "PR", "GU", "VI", "AS", "MP", "UM", "FM", "PW", "MH"].contains(region) }
@@ -161,7 +180,23 @@ func plain(_ value: Double) -> String {
 }
 
 /// What an own-value holding is, which decides what the form asks for.
-enum ValuePreset {
+enum ValuePreset: CaseIterable {
+    var core: FormPreset {
+        switch self {
+        case .plain: .plain
+        case .bond: .bond
+        case .debt: .debt
+        case .mortgage: .mortgage
+        case .property: .property
+        case .personal: .personal
+        case .bank: .bank
+        case .deposit: .deposit
+        case .fund: .fund
+        case .privateFund: .privateFund
+        case .offPlan: .offPlan
+        }
+    }
+
     case plain
     /// A bond, bill, note or CD: it pays its face value on a set date.
     case bond
@@ -249,14 +284,6 @@ struct LotDraft: Identifiable {
     var planned = false
     var plannedAs = ""
 
-    /// Whether the row, as typed, is still a plan: dated ahead, or dated
-    /// in the past, never confirmed and left as it was.
-    func staysPlanned(date day: String?, amount: Double?) -> Bool {
-        guard plansAhead, let day else { return false }
-        if day > Dates.iso(Date()) { return true }
-        return planned && plannedAs == "\(day)|\(amount.map(plain) ?? "")"
-    }
-
     /// Entered by weight: a gold lot, unless it came from the sheet as a
     /// plain quantity.
     var weighed: Bool { gold && (original == nil || original?.pieces != nil) }
@@ -301,6 +328,19 @@ struct LotDraft: Identifiable {
         owner = previous?.owner ?? ""
     }
 
+    /// The lot as the core reads it.
+    var form: FormLot {
+        FormLot(original: original?.id ?? "", quantity: quantity, date: date, cost: cost, account: account, owner: owner, share: share,
+                note: note, count: count, weight: weight, unit: unit, karat: karat, planned: planned, plannedAs: plannedAs)
+    }
+
+    /// A lot as the core filled it in. `original` is the lot it came from, if it is one of the sheet's.
+    init(_ lot: FormLot, original: LotView?) {
+        self.original = original
+        (quantity, date, cost, account, owner, share, note) = (lot.quantity, lot.date, lot.cost, lot.account, lot.owner, lot.share, lot.note)
+        (count, weight, unit, karat, planned, plannedAs) = (lot.count, lot.weight, lot.unit, lot.karat, lot.planned, lot.plannedAs)
+    }
+
     init(_ lot: LotView) {
         original = lot
         quantity = lot.quantity.map(plain) ?? ""
@@ -327,69 +367,6 @@ struct LotDraft: Identifiable {
 
     private var ownOwner: String { account.isEmpty ? owner.trimmingCharacters(in: .whitespaces) : "" }
 
-    /// The lot as a new row. Throws a sentence the form can show.
-    func asNew() throws -> NewLot {
-        let pieces = try pieces()
-        // By weight, the quantity is the pure gold in troy ounces.
-        guard let quantity = pieces == nil ? parseNumber(quantity) : fineOunces else { throw FormError("Each lot needs a quantity.") }
-        if !cost.trimmingCharacters(in: .whitespaces).isEmpty, parseNumber(cost) == nil {
-            throw FormError("“\(cost)” is not a number.")
-        }
-        let day = date.trimmingCharacters(in: .whitespaces)
-        if !day.isEmpty, Dates.parse(day) == nil {
-            throw FormError("Write the purchase date as \(Dates.hint("2024-03-15")).")
-        }
-        let label = note.trimmingCharacters(in: .whitespaces)
-        let dated = day.isEmpty ? nil : Dates.normal(day)
-        return NewLot(quantity: quantity, purchaseDate: dated, costBasis: parseNumber(cost),
-                      account: account.isEmpty ? nil : account, owner: ownOwner.isEmpty ? nil : ownOwner,
-                      pieces: pieces, note: label.isEmpty ? nil : label,
-                      planned: staysPlanned(date: dated, amount: parseNumber(cost)))
-    }
-
-    /// What changed against the lot in the sheet, if anything.
-    func changes() throws -> LotChanges? {
-        guard let original else { return nil }
-        let new = try asNew()
-        var changes = LotChanges()
-        var changed = false
-        if new.pieces != original.pieces {
-            changes.pieces = new.pieces
-            changes.clearPieces = new.pieces == nil
-            changed = true
-        } else if new.pieces == nil, new.quantity != original.quantity {
-            changes.quantity = new.quantity
-            changed = true
-        }
-        if (new.note ?? "") != original.note {
-            changes.note = new.note ?? ""
-            changed = true
-        }
-        if new.planned != original.planned {
-            changes.planned = new.planned
-            changed = true
-        }
-        if new.purchaseDate != original.purchaseDate {
-            changes.purchaseDate = new.purchaseDate
-            changes.clearPurchaseDate = new.purchaseDate == nil
-            changed = true
-        }
-        if new.costBasis != original.costBasis {
-            changes.costBasis = new.costBasis
-            changes.clearCostBasis = new.costBasis == nil
-            changed = true
-        }
-        if account != original.account {
-            changes.account = account
-            changed = true
-        }
-        let before = original.account.isEmpty ? original.owner : ""
-        if ownOwner != before || (account.isEmpty && !original.account.isEmpty) {
-            changes.owner = ownOwner
-            changed = true
-        }
-        return changed ? changes : nil
-    }
 }
 
 struct FormError: LocalizedError {
@@ -595,6 +572,31 @@ struct HoldingEditor: View {
             // Development only: COFFEECAN_TRY_SAVE fills in or changes a property
             // under construction and saves it, to check the form's way to the
             // sheet without a hand on the keyboard. Only ever on the dev sheet.
+            // For any other kind: a new plain value of that name with a lot and a payment, or, on a holding
+            // opened to edit, a new theme, a new cost for its first lot, one more lot and one more payment.
+            if Device.development, let trial = ProcessInfo.processInfo.environment["COFFEECAN_TRY_SAVE"], !isOffPlan,
+               ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] != "construction" {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                    var paid = PaymentDraft()
+                    if existing == nil {
+                        kind = .manual
+                        (name, value, theme) = (trial, "250", "Try")
+                        var lot = LotDraft()
+                        (lot.quantity, lot.date, lot.cost) = ("2", Dates.show("2026-01-15"), "400")
+                        lots = [lot]
+                        (paid.date, paid.amount) = (Dates.show("2026-06-01"), "5")
+                    } else {
+                        theme = trial
+                        if !lots.isEmpty { lots[0].cost = "450" }
+                        var lot = LotDraft()
+                        (lot.quantity, lot.date) = ("1", Dates.show("2026-02-20"))
+                        lots.append(lot)
+                        (paid.date, paid.amount, paid.note) = (Dates.show("2026-09-01"), "7.5", "second")
+                    }
+                    payments.append(paid)
+                    save()
+                }
+            }
             if Device.development, let trial = ProcessInfo.processInfo.environment["COFFEECAN_TRY_SAVE"], isOffPlan {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
                     if existing == nil {
@@ -1098,40 +1100,9 @@ struct HoldingEditor: View {
         }
     }
 
-    /// What the Income section says: a holding that pays nothing has a yield
-    /// of zero and nothing else.
-    private func paid() throws -> (yield: Double?, dividend: Double?, months: [UInt32]) {
-        if paysNothing { return (0, nil, []) }
-        return (try payNumber(payYield, "yield"), try payNumber(payDividend, "dividend"), payMonths.sorted())
-    }
-
     /// The parts as text, for the field.
     private static func countsText(_ parts: [CountsAs]) -> String {
         parts.map { "\($0.label) \(plain($0.pct))%" }.joined(separator: "; ")
-    }
-
-    /// What the holding counts as, as typed. Empty for a debt or gold.
-    private func countedParts() throws -> [CountsAs] {
-        let typed = countsAs.trimmingCharacters(in: .whitespacesAndNewlines)
-        if typed.isEmpty || debt || isDebt || isGold { return [] }
-        let parts = parseCounts(text: typed)
-        // Every piece typed must have been understood.
-        let pieces = typed.split(whereSeparator: { ";,\n".contains($0) })
-            .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-        guard !parts.isEmpty, parts.count == pieces.count else {
-            throw FormError("Write what it counts as like this: US stocks 55%; Developed markets stocks 30%.")
-        }
-        if parts.reduce(0, { $0 + $1.pct }) > 100.0001 {
-            throw FormError("The parts it counts as add up to more than 100%.")
-        }
-        return parts
-    }
-
-    /// A number typed in one of the income fields, or nil when it is empty.
-    private func payNumber(_ text: String, _ what: String) throws -> Double? {
-        if text.trimmingCharacters(in: .whitespaces).isEmpty { return nil }
-        guard let number = parseNumber(text), number >= 0 else { throw FormError("“\(text)” is not a number for the \(what).") }
-        return number
     }
 
     /// A field with the values already in use offered underneath.
@@ -1338,22 +1309,7 @@ struct HoldingEditor: View {
     /// A deposit is kept as a bond with one purchase.
     private var simpleDeposit: Bool { isDeposit && lots.count == 1 }
 
-    /// What a deposit pays at maturity, with the amount put in and the day
-    /// it was opened.
-    private func depositTerms() throws -> (face: Double, paid: Double, opened: String) {
-        guard let paid = parseNumber(principal), paid > 0 else { throw FormError("Enter the amount deposited as a number.") }
-        guard let yearly = try interest() else { throw FormError("Enter the interest rate, as a percent a year.") }
-        let start = opened.trimmingCharacters(in: .whitespaces)
-        guard let from = Dates.parse(start) else { throw FormError("Write the day it was opened as \(Dates.hint("2026-05-20")).") }
-        guard let to = Dates.parse(maturity.trimmingCharacters(in: .whitespaces)) else {
-            throw FormError("Write the maturity date as \(Dates.hint("2027-05-20")).")
-        }
-        let years = to.timeIntervalSince(from) / (365.25 * 86400)
-        guard years > 0 else { throw FormError("The maturity date must be after the day it was opened.") }
-        let face = paid * pow(1 + yearly / 100, years)
-        return ((face * 100).rounded() / 100, paid, start)
-    }
-    private var isDebt: Bool { kind == .manual && (preset == .debt || preset == .mortgage) }
+   private var isDebt: Bool { kind == .manual && (preset == .debt || preset == .mortgage) }
     private var isMortgage: Bool { kind == .manual && preset == .mortgage }
 
     /// A debt entered the usual way: taken out in one go, with one entry per
@@ -1377,15 +1333,9 @@ struct HoldingEditor: View {
     private var livedIn: Bool { preset == .property && notInvestable && paysNothing }
 
     private func setLivedIn(_ home: Bool) {
-        notInvestable = home
-        paysNothing = home
-        if home {
-            income = ""
-            if subtype.isEmpty { subtype = "Primary home" }
-        } else if subtype == "Primary home" {
-            subtype = ""
-        }
+        take(formLivedIn(form: form, home: home), lots: false)
     }
+
     private var isBank: Bool { kind == .manual && preset == .bank }
     private var isFund: Bool { kind == .manual && preset == .fund }
     private var isPrivate: Bool { kind == .manual && preset == .privateFund }
@@ -1421,133 +1371,6 @@ struct HoldingEditor: View {
         return text + "."
     }
 
-    private func contractPrice() throws -> Double {
-        guard let amount = parseNumber(contract), amount > 0 else {
-            throw FormError("Enter the contract price of the whole property, as a number.")
-        }
-        return amount
-    }
-
-    /// The rows a property under construction is saved as: one for each
-    /// payment and owner. The quantity is that part's share of the price.
-    private func instalments() throws -> [NewLot] {
-        let price = try contractPrice()
-        var owners: [(account: String, owner: String, share: Double)] = []
-        for entry in planOwners {
-            let typed = entry.share.replacingOccurrences(of: "%", with: "").trimmingCharacters(in: .whitespaces)
-            let share: Double
-            if typed.isEmpty {
-                guard planOwners.count == 1 else { throw FormError("Enter each owner's share of the property.") }
-                share = 100
-            } else {
-                guard let percent = parseNumber(typed), percent > 0, percent <= 100 else {
-                    throw FormError("An owner's share is a percent between 0 and 100.")
-                }
-                share = percent
-            }
-            owners.append((entry.account, entry.account.isEmpty ? entry.owner.trimmingCharacters(in: .whitespaces) : "", share))
-        }
-        let owned = owners.map(\.share).reduce(0, +)
-        guard planOwners.count == 1 || abs(owned - 100) < 0.01 else {
-            throw FormError("The owners' shares add up to \(plain(owned))%, not 100%. For a part you own with someone outside, enter your part of the price as the contract price.")
-        }
-        var rows: [NewLot] = []
-        // A fee left wholly empty is dropped.
-        let extra = fees.filter { !($0.cost + $0.date + $0.note).trimmingCharacters(in: .whitespaces).isEmpty }
-        for (index, payment) in (lots + extra).enumerated() {
-            let fee = index >= lots.count
-            let what = fee ? "Fee \(index - lots.count + 1)" : "Payment \(index + 1)"
-            guard let amount = parseNumber(payment.cost), amount > 0 else {
-                throw FormError("\(what): enter its amount as a number.")
-            }
-            guard let day = Dates.normal(payment.date) else {
-                throw FormError("\(what): write its date as \(Dates.hint("2027-06-01")).")
-            }
-            let label = payment.note.trimmingCharacters(in: .whitespaces)
-            var entry = payment
-            entry.plansAhead = true
-            let planned = entry.staysPlanned(date: day, amount: amount)
-            for owner in owners {
-                let part = (amount * owner.share / owned * 100).rounded() / 100
-                // A fee pays off none of the price: it holds no share of it.
-                rows.append(NewLot(quantity: fee ? 0 : (part / price * 1e10).rounded() / 1e10, purchaseDate: day, costBasis: part,
-                                   account: owner.account.isEmpty ? nil : owner.account,
-                                   owner: owner.owner.isEmpty ? nil : owner.owner,
-                                   pieces: nil, note: label.isEmpty ? nil : label, planned: planned, fee: fee))
-            }
-        }
-        guard !scheduleTooMuch else { throw FormError("The payments add up to more than the contract price.") }
-        return rows
-    }
-
-    /// Whether the rows in the sheet already say what the form says.
-    private func sameInstalments(_ rows: [NewLot], as held: [LotView]) -> Bool {
-        // The share of the price follows from the amount, so it is not compared.
-        let wanted = rows.map { "\($0.purchaseDate ?? "")|\(plain($0.costBasis ?? 0))|\($0.account ?? "")|\($0.owner ?? "")|\($0.note ?? "")|\($0.planned)|\($0.fee)" }.sorted()
-        let found = held.map { "\($0.purchaseDate ?? "")|\(plain($0.costBasis ?? 0))|\($0.account)|\($0.account.isEmpty ? $0.owner : "")|\($0.note)|\($0.planned)|\($0.fee)" }.sorted()
-        return wanted == found
-    }
-
-    /// Reads the rows of a property under construction back into a schedule
-    /// and its owners.
-    private func fillSchedule(from holding: HoldingView, plan: OffPlanView) {
-        let everything = holding.lots + holding.scheduled
-        let rows = everything.filter { !$0.fee && ($0.quantity ?? 0) > 0 }
-        let whole = rows.compactMap(\.quantity).reduce(0, +)
-        // Owners, in the order they first appear, each with their part of the whole.
-        var owners: [LotDraft] = []
-        for row in rows {
-            let owner = row.account.isEmpty ? row.owner : ""
-            if let index = owners.firstIndex(where: { $0.account == row.account && $0.owner == owner }) {
-                owners[index].quantity = plain((parseNumber(owners[index].quantity) ?? 0) + (row.quantity ?? 0))
-            } else {
-                var entry = LotDraft()
-                entry.account = row.account
-                entry.owner = owner
-                entry.quantity = plain(row.quantity ?? 0)
-                owners.append(entry)
-            }
-        }
-        for index in owners.indices {
-            let part = (parseNumber(owners[index].quantity) ?? 0) / max(whole, 1e-12)
-            owners[index].share = owners.count == 1 ? "" : plain((part * 100 * 1e4).rounded() / 1e4)
-            owners[index].quantity = ""
-        }
-        planOwners = owners.isEmpty ? [LotDraft()] : owners
-        lots = drafts(of: rows, price: plan.contractPrice)
-        if lots.isEmpty { lots = [LotDraft()] }
-        fees = drafts(of: everything.filter(\.fee), price: plan.contractPrice)
-        contract = plain(plan.contractPrice)
-        value = plan.fullValue.map(plain) ?? ""
-    }
-
-    /// Rows gathered by day and what they are for, each with its amount: a
-    /// payment split between owners is one payment.
-    private func drafts(of rows: [LotView], price: Double) -> [LotDraft] {
-        var payments: [LotDraft] = []
-        var sums: [Double] = []
-        for row in rows.sorted(by: { ($0.purchaseDate ?? "") < ($1.purchaseDate ?? "") }) {
-            let day = row.purchaseDate.map(Dates.show) ?? ""
-            let amount = row.costBasis ?? (row.quantity ?? 0) * price
-            if let index = payments.firstIndex(where: { $0.date == day && $0.note == row.note }) {
-                sums[index] += amount
-                payments[index].planned = payments[index].planned || row.planned
-            } else {
-                var entry = LotDraft()
-                entry.date = day
-                entry.note = row.note
-                entry.planned = row.planned
-                payments.append(entry)
-                sums.append(amount)
-            }
-        }
-        for index in payments.indices {
-            let amount = (sums[index] * 100).rounded() / 100
-            payments[index].cost = plain(amount)
-            payments[index].plannedAs = "\(Dates.normal(payments[index].date) ?? "")|\(plain(amount))"
-        }
-        return payments
-    }
     private let bankKinds = ["Checking", "Savings", "Business checking"]
 
     /// A bank account entered the usual way: one entry, a balance, no quantity.
@@ -1576,195 +1399,10 @@ struct HoldingEditor: View {
     }
     private var simpleEntry: Bool { simpleDebt || simpleProperty || simpleBank || simpleDeposit }
 
+    /// What the kind sets by itself, and what the kind before had set, is the core's to say (form.rs choose).
     private func choose(_ next: ValuePreset) {
-        let before = preset
-        preset = next
-        let owed = { (preset: ValuePreset) in preset == .debt || preset == .mortgage }
-        if owed(before), !owed(next) {
-            debt = false
-            if assetType == "Debt" { assetType = "" }
-        }
-        if before == .mortgage, next != .mortgage {
-            securedBy = ""
-            if subtype == "Mortgage" { subtype = "" }
-        }
-        if before == .property, next != .property, next != .offPlan, assetType == "Real estate" { assetType = "" }
-        if before == .property, next != .property, subtype == "Primary home" {
-            subtype = ""
-            notInvestable = false
-            paysNothing = false
-        }
-        if before == .personal, next != .personal {
-            if assetType == "Personal" { assetType = "" }
-            notInvestable = false
-            paysNothing = false
-        }
-        if before == .offPlan, next != .offPlan {
-            if assetType == "Real estate", next != .property { assetType = "" }
-            if subtype == "Under construction" { subtype = "" }
-        }
-        if before == .bank, next != .bank {
-            if assetType == "Cash" { assetType = "" }
-            if bankKinds.contains(subtype) { subtype = "" }
-        }
-        if before == .fund, next != .fund {
-            if assetType == "Cash" { assetType = "" }
-            if subtype == "Money market" { subtype = "" }
-        }
-        if before == .deposit, next != .deposit {
-            if assetType == "Cash" { assetType = "" }
-            if subtype == "CDs" { subtype = "" }
-        }
-        switch next {
-        case .deposit:
-            if assetType.isEmpty { assetType = "Cash" }
-            if subtype.isEmpty { subtype = "CDs" }
-        case .fund:
-            if assetType.isEmpty { assetType = "Cash" }
-            if subtype.isEmpty { subtype = "Money market" }
-        case .bank:
-            if assetType.isEmpty { assetType = "Cash" }
-        case .debt, .mortgage:
-            debt = true
-            if assetType.isEmpty { assetType = "Debt" }
-            if next == .mortgage, subtype.isEmpty { subtype = "Mortgage" }
-        case .property:
-            if assetType.isEmpty { assetType = "Real estate" }
-        case .personal:
-            if assetType.isEmpty { assetType = "Personal" }
-            notInvestable = true
-            paysNothing = true
-        case .privateFund:
-            if assetType.isEmpty { assetType = "Private equity" }
-            if subtype.isEmpty { subtype = "Funds" }
-        case .offPlan:
-            if assetType.isEmpty { assetType = "Real estate" }
-            if subtype.isEmpty { subtype = "Under construction" }
-        default:
-            break
-        }
+        take(formChoose(form: form, preset: next.core), lots: false)
         if lots.isEmpty { lots = [LotDraft()] }
-    }
-
-    /// Each owner's share of the property as a fraction. A single owner with
-    /// nothing typed owns all of it.
-    private func ownedShares() throws -> [Double] {
-        let shares: [Double] = try lots.map { lot in
-            let typed = lot.share.replacingOccurrences(of: "%", with: "").trimmingCharacters(in: .whitespaces)
-            if typed.isEmpty {
-                if lots.count == 1 { return 1 }
-                throw FormError("Enter each owner's share.")
-            }
-            guard let percent = parseNumber(typed), percent > 0, percent <= 100 else {
-                throw FormError("A share is a percent between 0 and 100.")
-            }
-            return percent / 100
-        }
-        if shares.reduce(0, +) > 1.000001 { throw FormError("The shares add up to more than 100%.") }
-        return shares
-    }
-
-    /// The monthly income as typed, or nil when the field is empty.
-    private func monthlyIncome() throws -> Double? {
-        // A property that pays nothing is kept as an income of zero.
-        if paysNothing { return 0 }
-        if income.trimmingCharacters(in: .whitespaces).isEmpty { return nil }
-        guard let number = parseNumber(income) else { throw FormError("“\(income)” is not a number for the monthly income.") }
-        return number
-    }
-
-    /// The interest rate as typed, or nil when the field is empty.
-    private func interest() throws -> Double? {
-        if rate.trimmingCharacters(in: .whitespaces).isEmpty { return nil }
-        guard let number = parseNumber(rate) else { throw FormError("“\(rate)” is not a number for the interest rate.") }
-        return number
-    }
-
-    /// Lots as they are saved. A debt's single entry has a quantity of 1. A
-    /// property has one entry per owner: the quantity is that owner's share,
-    /// and the purchase price is divided between the owners by share.
-    private func savedLots() throws -> [LotDraft] {
-        if isPrivate {
-            // The fund is one thing worth its latest value; each call owns
-            // the part of it that it paid for.
-            let paid = lots.map { parseNumber($0.cost) ?? 0 }
-            let total = paid.reduce(0, +)
-            guard total > 0, paid.allSatisfy({ $0 > 0 }) else {
-                throw FormError("Enter what was paid for each capital call. A fund with nothing called yet can wait until its first call.")
-            }
-            return zip(lots, paid).map { lot, amount in
-                var entry = lot
-                entry.quantity = plain(amount / total)
-                // A call dated ahead is a plan until it is confirmed.
-                entry.plansAhead = true
-                return entry
-            }
-        }
-        if isFund {
-            // A share of a money market fund costs 1, so what was put in
-            // is the number of shares. With a date, that gives the fund a
-            // return to measure.
-            return lots.map { lot in
-                var entry = lot
-                entry.cost = parseNumber(lot.quantity).map(plain) ?? ""
-                return entry
-            }
-        }
-        if simpleDeposit {
-            let terms = try depositTerms()
-            var entry = lots[0]
-            entry.quantity = plain(terms.face)
-            entry.date = terms.opened
-            entry.cost = plain(terms.paid)
-            return [entry]
-        }
-        if simpleBank {
-            var entry = lots[0]
-            entry.quantity = "1"
-            return [entry]
-        }
-        if isGold {
-            return lots.map { lot in
-                var entry = lot
-                entry.gold = true
-                return entry
-            }
-        }
-        guard simpleProperty || simpleDebt else { return lots }
-        let shares = try ownedShares()
-        let total = shares.reduce(0, +)
-        var paid: Double?
-        if !propertyPaid.trimmingCharacters(in: .whitespaces).isEmpty {
-            guard let number = parseNumber(propertyPaid) else { throw FormError("“\(propertyPaid)” is not a number for what you paid.") }
-            paid = number
-        }
-        return zip(lots, shares).map { lot, share in
-            var entry = lot
-            entry.quantity = plain(share)
-            entry.date = propertyDate.trimmingCharacters(in: .whitespaces)
-            entry.cost = paid.map { plain(($0 * share / total * 100).rounded() / 100) } ?? ""
-            return entry
-        }
-    }
-
-    /// The bond terms as typed. Throws a sentence the form can show.
-    private func bondTerms() throws -> BondTerms {
-        // Kept as year-month-day, however it was typed.
-        guard let day = Dates.normal(maturity) else {
-            throw FormError("Write the maturity date as \(Dates.hint("2027-05-20")).")
-        }
-        func optional(_ text: String, _ what: String) throws -> Double? {
-            if text.trimmingCharacters(in: .whitespaces).isEmpty { return nil }
-            guard let number = parseNumber(text) else { throw FormError("“\(text)” is not a number for \(what).") }
-            return number
-        }
-        if isDeposit { return BondTerms(maturityDate: day, couponPct: nil, couponFrequency: nil, identifier: "") }
-        return BondTerms(
-            maturityDate: day,
-            couponPct: try optional(coupon, "the coupon"),
-            couponFrequency: try optional(frequency, "coupons per year"),
-            identifier: identifier.trimmingCharacters(in: .whitespaces)
-        )
     }
 
     // MARK: Suggestions
@@ -1832,89 +1470,47 @@ struct HoldingEditor: View {
         lots += typed.isEmpty ? [LotDraft(like: lots.last)] : typed
     }
 
+    /// The holding read into the fields: the core's reading (form.rs fill).
     private func fill(from holding: HoldingView) {
-        kind = PriceKind(source: holding.priceSource)
-        symbol = holding.key
-        name = holding.key
-        value = holding.price.map(plain) ?? ""
-        if let bond = holding.bond {
-            preset = .bond
-            maturity = bond.maturityDate.map(Dates.show) ?? ""
-            coupon = bond.couponPct.map(plain) ?? ""
-            frequency = bond.couponFrequency.map(plain) ?? ""
-            identifier = bond.identifier
-            // A bond's price is per 1 of face inside the app and per 100 on
-            // screen. An estimated price is shown as an empty field.
-            value = holding.priceSource == "estimated" ? "" : holding.price.map { plain(($0 * 100 * 1e6).rounded() / 1e6) } ?? ""
-            // A deposit: one purchase, a yearly rate and no coupon.
-            if holding.priceSource == "estimated", bond.couponPct == nil, holding.lots.count == 1,
-               let yearly = holding.yieldPct, let paid = holding.lots[0].costBasis, let start = holding.lots[0].purchaseDate {
-                preset = .deposit
-                rate = plain(yearly)
-                principal = plain(paid)
-                opened = Dates.show(start)
-            }
-        } else if holding.priceSource == "manual", !holding.debt, holding.offPlan != nil {
-            preset = .offPlan
-        } else if holding.priceSource == "manual", !holding.debt, let committed = holding.commitment {
-            preset = .privateFund
-            commitment = plain(committed)
-        } else if holding.debt, holding.priceSource == "manual" {
-            let onProperty = holding.securedBy != nil || holding.subtype.caseInsensitiveCompare("Mortgage") == .orderedSame
-            preset = onProperty ? .mortgage : .debt
-            rate = holding.yieldPct.map(plain) ?? ""
-            securedBy = model.view?.holdings.first { $0.id == holding.securedBy }?.key ?? ""
-            propertyDate = holding.lots.first?.purchaseDate.map(Dates.show) ?? ""
-            let costs = holding.lots.compactMap(\.costBasis)
-            propertyPaid = !costs.isEmpty && costs.count == holding.lots.count ? plain(costs.reduce(0, +)) : ""
-        } else if holding.priceSource == "manual", !holding.debt, holding.price == 1,
-                  holding.subtype.caseInsensitiveCompare("Money market") == .orderedSame {
-            preset = .fund
-            rate = holding.yieldPct.map(plain) ?? ""
-        } else if holding.priceSource == "manual", !holding.debt, holding.assetType.caseInsensitiveCompare("Cash") == .orderedSame,
-                  holding.lots.count == 1, holding.lots[0].quantity == 1 {
-            preset = .bank
-            rate = holding.yieldPct.map(plain) ?? ""
-        } else if holding.priceSource == "manual", holding.assetType.caseInsensitiveCompare("Real estate") == .orderedSame {
-            preset = .property
-            paysNothing = holding.incomeMonthly == 0
-            income = paysNothing ? "" : holding.incomeMonthly.map(plain) ?? ""
-            propertyDate = holding.lots.first?.purchaseDate.map(Dates.show) ?? ""
-            let costs = holding.lots.compactMap(\.costBasis)
-            propertyPaid = !costs.isEmpty && costs.count == holding.lots.count ? plain(costs.reduce(0, +)) : ""
-        } else if holding.priceSource == "manual", !holding.debt, holding.assetType.caseInsensitiveCompare("Personal") == .orderedSame {
-            preset = .personal
-            paysNothing = true
-            propertyDate = holding.lots.first?.purchaseDate.map(Dates.show) ?? ""
-            let costs = holding.lots.compactMap(\.costBasis)
-            propertyPaid = !costs.isEmpty && costs.count == holding.lots.count ? plain(costs.reduce(0, +)) : ""
-        } else {
-            preset = .plain
-        }
-        currency = holding.currency
-        assetType = holding.assetType
-        subtype = holding.subtype
-        theme = holding.theme
-        debt = holding.debt
-        taxKind = holding.taxKind
-        notInvestable = holding.notInvestable
-        countsAs = Self.countsText(holding.countsAs)
-        payments = holding.distributions.map(PaymentDraft.init)
-        if preset == .plain || preset == .privateFund {
-            paysNothing = holding.yieldPct == 0 && holding.dividend == nil
-            payYield = paysNothing ? "" : holding.yieldPct.map(plain) ?? ""
-            payDividend = holding.dividend.map(plain) ?? ""
-            payMonths = Set(holding.payMonths)
-        }
-        // With them, for a private fund, the calls entered ahead of their date.
-        lots = (holding.lots + holding.scheduled).map(LotDraft.init)
-        if let plan = holding.offPlan, preset == .offPlan { fillSchedule(from: holding, plan: plan) }
-        if preset == .property || preset == .personal || preset == .debt || preset == .mortgage {
-            // Each entry is an owner; its quantity is the share owned.
-            let alone = holding.lots.count == 1 && holding.lots[0].quantity == 1
-            for index in lots.indices where !alone {
-                lots[index].share = holding.lots[index].quantity.map { plain(($0 * 100 * 1e6).rounded() / 1e6) } ?? ""
-            }
+        take(formFill(holding: holding, holdings: model.view?.holdings ?? [], dates: Dates.forCore), lots: true, of: holding)
+    }
+
+    // MARK: The form, for the core
+
+    /// Everything typed, as the core takes it.
+    private var form: HoldingForm {
+        HoldingForm(kind: kind.core, preset: preset.core, symbol: symbol, name: name, value: value, formula: formula, currency: currency,
+                    assetType: assetType, subtype: subtype, theme: theme, debt: debt, principal: principal, opened: opened,
+                    securedBy: securedBy, maturity: maturity, coupon: coupon, frequency: frequency, identifier: identifier, rate: rate,
+                    propertyDate: propertyDate, propertyPaid: propertyPaid, income: income, payYield: payYield, payDividend: payDividend,
+                    payMonths: payMonths.sorted(), paysNothing: paysNothing, taxKind: taxKind, notInvestable: notInvestable,
+                    countsAs: countsAs, commitment: commitment, contract: contract,
+                    lots: lots.map(\.form), planOwners: planOwners.map(\.form), fees: fees.map(\.form),
+                    payments: payments.map { FormPayment(date: $0.date, amount: $0.amount, note: $0.note, kind: $0.kind) })
+    }
+
+    /// Takes a form back from the core. The lots only where the core filled them in from `holding`: a draft on
+    /// screen keeps its place.
+    private func take(_ form: HoldingForm, lots filled: Bool, of holding: HoldingView? = nil) {
+        kind = PriceKind.allCases.first { $0.core == form.kind } ?? kind
+        preset = ValuePreset.allCases.first { $0.core == form.preset } ?? preset
+        (symbol, name, value, formula, currency) = (form.symbol, form.name, form.value, form.formula, form.currency)
+        (assetType, subtype, theme, debt) = (form.assetType, form.subtype, form.theme, form.debt)
+        (principal, opened, securedBy) = (form.principal, form.opened, form.securedBy)
+        (maturity, coupon, frequency, identifier, rate) = (form.maturity, form.coupon, form.frequency, form.identifier, form.rate)
+        (propertyDate, propertyPaid, income) = (form.propertyDate, form.propertyPaid, form.income)
+        (payYield, payDividend, payMonths, paysNothing) = (form.payYield, form.payDividend, Set(form.payMonths), form.paysNothing)
+        (taxKind, notInvestable, countsAs, commitment, contract) = (form.taxKind, form.notInvestable, form.countsAs, form.commitment, form.contract)
+        guard filled else { return }
+        let held = Dictionary(((holding?.lots ?? []) + (holding?.scheduled ?? [])).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let drafts = { (rows: [FormLot]) in rows.map { LotDraft($0, original: held[$0.original]) } }
+        lots = drafts(form.lots)
+        planOwners = drafts(form.planOwners)
+        fees = drafts(form.fees)
+        payments = form.payments.map { paid in
+            var draft = PaymentDraft()
+            (draft.date, draft.amount, draft.note, draft.kind) = (paid.date, paid.amount, paid.note, paid.kind)
+            return draft
         }
     }
 
@@ -1942,51 +1538,6 @@ struct HoldingEditor: View {
                 problem = plainWords(error)
             }
             checking = false
-        }
-    }
-
-    /// The price input for the current form, or nil when it is unchanged.
-    private func priceInput() throws -> PriceInput? {
-        switch kind {
-        case .market:
-            return existing?.priceSource == "ticker" ? nil : .ticker
-        case .manual:
-            // Turning a holding into a bond or back changes what the price
-            // cell means, so it is always written then.
-            let wasBond = existing?.bond != nil
-            if preset == .deposit {
-                return wasBond && existing?.priceSource == "estimated" ? nil : .estimated
-            }
-            if preset == .bond {
-                if value.trimmingCharacters(in: .whitespaces).isEmpty {
-                    return wasBond && existing?.priceSource == "estimated" ? nil : .estimated
-                }
-                guard let number = parseNumber(value) else { valueRefused = true; throw FormError("Enter the price per 100 as a number, or leave it empty.") }
-                if wasBond, existing?.priceSource == "manual",
-                   let price = existing?.price, abs(price * 100 - number) < 1e-6 { return nil }
-                return .manual(number)
-            }
-            if preset == .offPlan {
-                // What the whole property is worth: its price, unless a better figure is typed.
-                let typed = value.trimmingCharacters(in: .whitespaces)
-                guard let number = typed.isEmpty ? try contractPrice() : parseNumber(typed) else {
-                    valueRefused = true
-                    throw FormError("Enter what the property is worth now as a number, or leave it empty.")
-                }
-                if existing?.offPlan?.fullValue == number { return nil }
-                return .manual(number)
-            }
-            // A money market fund share is always worth 1.
-            guard let number = preset == .fund ? 1 : parseNumber(value) else { valueRefused = true; throw FormError("Enter a number in the box outlined in red.") }
-            if !wasBond, existing?.priceSource == "manual", existing?.price == number { return nil }
-            return .manual(number)
-        case .formula:
-            let text = formula.trimmingCharacters(in: .whitespaces)
-            if text.isEmpty {
-                if existing?.priceSource == "formula" { return nil }
-                throw FormError("Enter the formula, starting with =.")
-            }
-            return .formula(text)
         }
     }
 
@@ -2042,158 +1593,33 @@ struct HoldingEditor: View {
         (kind == .market ? symbol : name).trimmingCharacters(in: .whitespaces)
     }
 
-    /// Runs a check on one entry and, when there are several, says which one
-    /// a problem is in: the fields at fault are outlined in red as well.
-    private func numbered<T>(_ index: Int, of count: Int, _ body: () throws -> T) throws -> T {
-        do {
-            return try body()
-        } catch let error as FormError where count > 1 {
-            throw FormError("\(isGold ? "Item" : simpleEntry ? "Owner" : "Lot") \(index + 1): \(error.message)")
-        }
-    }
-
+    /// What a save does is the core's to say (form.rs save): here it is only sent.
     private func add() async throws {
-        guard let price = try priceInput() else { return }
-        let holding = NewHolding(
-            key: key,
-            name: nil,
-            assetType: assetType,
-            subtype: subtype,
-            theme: theme,
-            debt: debt || isDebt,
-            // A ticker takes the currency Google quotes it in.
-            currency: kind == .market ? nil : currency,
-            price: price,
-            yieldPct: isDebt || isBank || isDeposit || isFund ? try interest() : paysIncome ? try paid().yield : nil,
-            // Nothing is rented out while it is being built: the Income view need not ask.
-            incomeMonthly: isProperty ? try monthlyIncome() : isOffPlan ? 0 : nil,
-            dividend: paysIncome ? try paid().dividend : nil,
-            payMonths: paysIncome ? try paid().months : [],
-            taxKind: taxKind.isEmpty ? nil : taxKind,
-            notInvestable: notInvestable && !debt && !isDebt,
-            commitment: isPrivate ? try committed() : nil,
-            contractPrice: isOffPlan ? try contractPrice() : nil,
-            countsAs: try countedParts(),
-            bond: isBond || isDeposit ? try bondTerms() : nil,
-            securedBy: isMortgage && !securedBy.isEmpty ? securedBy : nil
-        )
-        // Read before anything is saved, so a slip here stops the whole save.
-        let received = debt || isDebt ? [] : try recordedPayments()
-        if isOffPlan {
-            try await model.addHolding(holding, lots: try instalments())
-        } else {
-            let entries = try savedLots()
-            try await model.addHolding(holding, lots: try entries.indices.map { index in
-                try numbered(index, of: entries.count) { try entries[index].asNew() }
-            })
+        let saved = formSave(form: form, existing: nil, holdings: model.view?.holdings ?? [], dates: Dates.forCore)
+        if let problem = saved.problem {
+            valueRefused = saved.valueRefused
+            throw FormError(problem)
         }
+        guard let adding = saved.add else { return }
+        try await model.addHolding(adding.holding, lots: adding.lots)
         // Payments typed on the way in go to the holding just made: they need its id, which it has only now.
-        if !received.isEmpty,
+        if !adding.payments.isEmpty,
            let made = model.view?.holdings.first(where: { $0.key.caseInsensitiveCompare(key) == .orderedSame }) {
-            try await model.saveDistributions(holdingId: made.id, payments: received)
+            try await model.saveDistributions(holdingId: made.id, payments: adding.payments)
         }
     }
 
     private func update(_ holding: HoldingView) async throws {
-        var changes = HoldingChanges()
-        if key != holding.key { changes.key = key }
-        if assetType != holding.assetType { changes.assetType = assetType }
-        if subtype != holding.subtype { changes.subtype = subtype }
-        if theme != holding.theme { changes.theme = theme }
-        if (debt || isDebt) != holding.debt { changes.debt = debt || isDebt }
-        if taxKind != holding.taxKind { changes.taxKind = taxKind }
-        if notInvestable != holding.notInvestable { changes.notInvestable = notInvestable }
-        let pledged = isPrivate ? try committed() : nil
-        if pledged != holding.commitment {
-            changes.commitment = pledged
-            changes.clearCommitment = pledged == nil
+        let saved = formSave(form: form, existing: holding, holdings: model.view?.holdings ?? [], dates: Dates.forCore)
+        if let problem = saved.problem {
+            valueRefused = saved.valueRefused
+            throw FormError(problem)
         }
-        let agreed = isOffPlan ? try contractPrice() : nil
-        if agreed != holding.offPlan?.contractPrice {
-            changes.contractPrice = agreed
-            changes.clearContractPrice = agreed == nil
-        }
-        let parts = try countedParts()
-        if parts != holding.countsAs { changes.countsAs = parts }
-        if kind != .market, currency.uppercased() != holding.currency { changes.currency = currency }
-        changes.price = try priceInput()
-        if isBond || isDeposit {
-            let terms = try bondTerms()
-            let before = holding.bond
-            if before == nil || before?.maturityDate != terms.maturityDate || before?.couponPct != terms.couponPct
-                || before?.couponFrequency != terms.couponFrequency || before?.identifier != terms.identifier {
-                changes.bond = terms
-            }
-        } else if holding.bond != nil {
-            changes.clearBond = true
-        }
-        // Only a mortgage is secured by a property.
-        let securedBefore = model.view?.holdings.first { $0.id == holding.securedBy }?.key ?? ""
-        let securedNow = isMortgage ? securedBy : ""
-        if securedNow.caseInsensitiveCompare(securedBefore) != .orderedSame { changes.securedBy = securedNow }
-        if isProperty {
-            let typed = try monthlyIncome()
-            if typed != holding.incomeMonthly {
-                changes.incomeMonthly = typed
-                changes.clearIncome = typed == nil
-            }
-        }
-        if isDebt || isBank || isDeposit || isFund {
-            let typed = try interest()
-            if typed != holding.yieldPct {
-                changes.yieldPct = typed
-                changes.clearYield = typed == nil
-            }
-        }
-
-        if paysIncome {
-            let (typed, each, months) = try paid()
-            if typed != holding.yieldPct {
-                changes.yieldPct = typed
-                changes.clearYield = typed == nil
-            }
-            if each != holding.dividend {
-                changes.dividend = each
-                changes.clearDividend = each == nil
-            }
-            if months != holding.payMonths { changes.payMonths = months }
-        }
-
-        var edits: [LotEdit] = []
-        var added: [NewLot] = []
-        let held = holding.lots + holding.scheduled
-        if isOffPlan {
-            // The schedule is written as a whole: when it differs from the
-            // rows in the sheet, they are replaced.
-            let rows = try instalments()
-            let same = sameInstalments(rows, as: held)
-            let received = try recordedPayments()
-            try await model.saveHolding(id: holding.id, changes: changes, lotEdits: [], newLots: same ? [] : rows,
-                                        deleted: same ? [] : held.map(\.id))
-            if received != holding.distributions {
-                try await model.saveDistributions(holdingId: holding.id, payments: received)
-            }
-            return
-        }
-        let entries = try savedLots()
-        for (index, lot) in entries.enumerated() {
-            try numbered(index, of: entries.count) {
-                if let original = lot.original {
-                    if let changed = try lot.changes() {
-                        edits.append(LotEdit(lotId: original.id, changes: changed))
-                    }
-                } else {
-                    added.append(try lot.asNew())
-                }
-            }
-        }
-        let kept = Set(lots.compactMap { $0.original?.id })
-        let deleted = held.map(\.id).filter { !kept.contains($0) }
-        // Read before anything is saved, so a slip here stops the whole save.
-        let received = try recordedPayments()
-        try await model.saveHolding(id: holding.id, changes: changes, lotEdits: edits, newLots: added, deleted: deleted)
-        if received != holding.distributions {
-            try await model.saveDistributions(holdingId: holding.id, payments: received)
+        guard let changing = saved.update else { return }
+        try await model.saveHolding(id: holding.id, changes: changing.changes, lotEdits: changing.lotEdits, newLots: changing.newLots,
+                                    deleted: changing.deletedLots)
+        if let payments = changing.payments {
+            try await model.saveDistributions(holdingId: holding.id, payments: payments)
         }
     }
 
@@ -2311,15 +1737,6 @@ struct HoldingEditor: View {
 
     // MARK: Payments received
 
-    /// What a payment from this holding is called when the user has not said.
-    /// A private fund's commitment as typed.
-    private func committed() throws -> Double {
-        guard let amount = parseNumber(commitment), amount > 0 else {
-            throw FormError("Enter what you committed to the fund in all, as a number.")
-        }
-        return amount
-    }
-
     private var paymentKind: String {
         if isPrivate { return "distribution" }
         if isBond || isDeposit || isBank || isFund { return "interest" }
@@ -2356,21 +1773,9 @@ struct HoldingEditor: View {
 
     /// The payments as typed, oldest first. A row left wholly empty is dropped.
     private func recordedPayments() throws -> [Distribution] {
-        var result: [Distribution] = []
-        let filled = payments.filter { !($0.date + $0.amount + $0.note).trimmingCharacters(in: .whitespaces).isEmpty }
-        for (index, payment) in filled.enumerated() {
-            let label = filled.count > 1 ? "Payment \(index + 1): " : ""
-            guard let date = Dates.normal(payment.date) else {
-                throw FormError("\(label)write the date it was paid as \(Dates.hint("2026-09-15")).")
-            }
-            guard let amount = parseNumber(payment.amount), amount != 0 else {
-                throw FormError("\(label)enter the amount received as a number.")
-            }
-            result.append(Distribution(date: date, amount: amount,
-                                       kind: payment.kind.isEmpty ? paymentKind : payment.kind,
-                                       note: payment.note.trimmingCharacters(in: .whitespaces)))
-        }
-        return result.sorted { $0.date < $1.date }
+        let read = formPayments(form: form, dates: Dates.forCore)
+        if let problem = read.problem { throw FormError(problem) }
+        return read.payments
     }
 
     private func delete() {
