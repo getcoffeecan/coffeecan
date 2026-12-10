@@ -1617,6 +1617,12 @@ struct SettingsView: View {
                     Button("Sign out") { confirmingSignOut = true }
                         .buttonStyle(QuietButtonStyle()).padding(.leading, -10)
                 }
+                // Coffee Can keeps no account of its own: what can be withdrawn is its access to the Google
+                // account, and that is done at Google (Isaac, 2026-12-10, for Apple's review).
+                Text("Coffee Can has no account of its own. To take away its access to your Google account, on every device, remove it at Google. Your spreadsheets stay in your Drive.")
+                    .font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                Button("Remove Coffee Can's access at Google") { open("https://myaccount.google.com/permissions") }
+                    .buttonStyle(QuietButtonStyle()).padding(.leading, -10)
             }
             }
             }

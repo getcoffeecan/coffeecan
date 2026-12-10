@@ -238,6 +238,9 @@ fun SettingsPage(model: AppModel, view: PortfolioView) {
                     Aside("Sign out", strong = false) { confirmingSignOut = true }
                 }
             }
+            // No account of the app's own: what can be withdrawn is its access, at Google. As on Apple.
+            Words("Coffee Can has no account of its own. To take away its access to your Google account, on every device, remove it at Google. Your spreadsheets stay in your Drive.")
+            Aside("Remove Coffee Can's access at Google", strong = false) { visit("https://myaccount.google.com/permissions") }
         }
         }
         if (shown == "Help") Part("Help") {
