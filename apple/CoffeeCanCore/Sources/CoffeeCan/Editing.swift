@@ -454,6 +454,10 @@ struct HoldingEditor: View {
     /// What a fund that spans several kinds of asset is made of, as typed:
     /// "US stocks 55%; Developed markets stocks 30%".
     @State private var countsAs = ""
+    /// The field whose suggestions are showing: one at a time, the one last clicked into.
+    @State private var choosing = ""
+    /// "More options" is open: what few holdings need, folded away until asked for.
+    @State private var moreOpen = false
     /// A private fund's commitment, as typed.
     @State private var commitment = ""
     /// A property under construction: the agreed price of the whole of it, as
@@ -568,12 +572,11 @@ struct HoldingEditor: View {
                 VStack(alignment: .leading, spacing: 30) {
                     // Development only: COFFEECAN_ONLY_LOTS shows the lots alone.
                     let whole = ProcessInfo.processInfo.environment["COFFEECAN_ONLY_LOTS"] == nil
-                    if whole {
-                        priceSection
-                        groupingSection
-                    }
-                    // Lots come before income: they are what is always filled in, and what an edit is usually for.
+                    if whole { priceSection }
+                    // What it is, then how much of it: the two things every holding needs. Its labels come after,
+                    // and what few holdings need is folded away under them.
                     lotsSection
+                    if whole { groupingSection }
                     if whole, paysIncome { incomeSection }
                     if !debt, !isDebt { paymentsSection }
                     if let holding = existing, !holding.debt, !holding.lots.isEmpty { saleSection(holding) }
@@ -976,6 +979,40 @@ struct HoldingEditor: View {
                 }
             suggesting("Subtype", $subtype, subtypeSuggestions)
             suggesting("Theme", $theme, themeSuggestions, prompt: "Optional, for example AI or Rental")
+            if hasMore {
+                Button {
+                    moreOpen.toggle()
+                } label: {
+                    HStack(spacing: 6) {
+                        Text("More options").font(.ui(size: 13, weight: .medium)).foregroundStyle(Ink.muted)
+                        if !moreOpen, !moreSet.isEmpty {
+                            Text(moreSet).font(.ui(size: 12)).foregroundStyle(Ink.faint).lineLimit(1)
+                        }
+                        Image(systemName: moreOpen ? "chevron.up" : "chevron.down").font(.ui(size: 9, weight: .bold)).foregroundStyle(Ink.muted)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                if moreOpen { moreOptions }
+            }
+        }
+    }
+
+    /// Whether this kind of holding has anything under "More options".
+    private var hasMore: Bool { !(debt || isDebt) || (!isDebt && !isProperty && !isBank && !isDeposit && !isFund) }
+
+    /// What is set under "More options", said beside it while it is folded, so that nothing set is out of sight.
+    private var moreSet: String {
+        var said: [String] = []
+        if debt, !isDebt, !isProperty, !isBank, !isDeposit, !isFund { said.append("counts as a debt") }
+        if notInvestable, !debt, !isDebt { said.append("left out of target plans") }
+        if !countsAs.trimmingCharacters(in: .whitespaces).isEmpty { said.append("counts as several types") }
+        if !taxKind.isEmpty { said.append("taxed its own way") }
+        return said.joined(separator: ", ")
+    }
+
+    private var moreOptions: some View {
+        VStack(alignment: .leading, spacing: 16) {
             // The debt preset says so already, and a property is never one.
             if !isDebt && !isProperty && !isBank && !isDeposit && !isFund {
                 Chip(title: debt ? "Counts as a debt" : "Count as a debt", selected: debt) { debt.toggle() }
@@ -1023,7 +1060,7 @@ struct HoldingEditor: View {
             Eyebrow("Income")
             Chip(title: "Pays no income", selected: paysNothing) { paysNothing.toggle() }
             if paysNothing {
-                hint("Kept as a yield of 0. The Income view will not list this holding as missing a yield or a dividend.")
+                hint("Nothing is expected from it from here on. Payments it has already made are kept below and still count.")
             } else {
             HStack(spacing: 10) {
                 Field(label: "Yield %", text: $payYield, kind: .number, prompt: "Optional, a year").frame(width: 150)
@@ -1090,12 +1127,15 @@ struct HoldingEditor: View {
     /// A field with the values already in use offered underneath.
     private func suggesting(_ label: String, _ text: Binding<String>, _ suggestions: [String], prompt: String = "") -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Field(label: label, text: text, prompt: prompt)
+            Field(label: label, text: text, prompt: prompt, onFocus: { if $0 { choosing = label } })
+            // Suggestions show for one field at a time: the one clicked into, or the asset type while it is empty,
+            // since every holding needs one. They stay until a choice is made or another field is clicked into.
             let offered = suggestions.filter { $0.caseInsensitiveCompare(text.wrappedValue) != .orderedSame }
-            if !offered.isEmpty {
+            let asked = choosing == label || (choosing.isEmpty && label == "Asset type" && text.wrappedValue.trimmingCharacters(in: .whitespaces).isEmpty)
+            if asked, !offered.isEmpty {
                 Flow(spacing: 5) {
                     ForEach(offered, id: \.self) { suggestion in
-                        Chip(title: suggestion) { text.wrappedValue = suggestion }
+                        Chip(title: suggestion) { text.wrappedValue = suggestion; choosing = "" }
                     }
                 }
             }

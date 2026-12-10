@@ -108,9 +108,10 @@ fun Editor(model: AppModel, target: HoldingView?) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 18.dp),
                verticalArrangement = Arrangement.spacedBy(30.dp)) {
             PriceSection(s) { scope.launch { s.lookUp() } }
-            GroupingSection(s)
-            // Lots come before income: they are what is always filled in, and what an edit is usually for.
+            // What it is, then how much of it: the two things every holding needs. Its labels come after,
+            // and what few holdings need is folded away under them.
             LotsSection(model, s)
+            GroupingSection(s)
             if (s.paysIncome) IncomeSection(s)
             if (!s.debt && !s.isDebt) PaymentsSection(s)
             if (existing != null && !existing.debt && existing.lots.isNotEmpty()) SaleSection(s, existing) { scope.launch { if (s.sell(existing)) close() } }
@@ -402,46 +403,72 @@ private fun CheckResult(check: SymbolCheck) {
 
 // MARK: Grouping and income
 
-/** A field with the values already in use offered underneath. */
+/** A field with the values already in use offered underneath. With [asked], only while it says so; [focused] tells
+ *  when the field takes the cursor and [chosen] when a suggestion is taken. */
 @Composable
-fun Suggesting(label: String, text: String, suggestions: List<String>, prompt: String = "", change: (String) -> Unit) {
+fun Suggesting(label: String, text: String, suggestions: List<String>, prompt: String = "", asked: Boolean = true,
+               focused: ((Boolean) -> Unit)? = null, chosen: () -> Unit = {}, change: (String) -> Unit) {
     Group(8) {
-        Field(label, text, prompt, change = change)
+        Field(label, text, prompt, focused = focused, change = change)
         val offered = suggestions.filter { !it.equals(text, ignoreCase = true) }
-        if (offered.isNotEmpty()) Chips { for (suggestion in offered) Chip(suggestion, false) { change(suggestion) } }
+        if (asked && offered.isNotEmpty()) Chips { for (suggestion in offered) Chip(suggestion, false) { change(suggestion); chosen() } }
     }
 }
 
 @Composable
 private fun GroupingSection(s: EditorState) {
+    // Suggestions show for one field at a time: the one last tapped into, or the asset type while it is empty,
+    // since every holding needs one. They stay until a choice is made or another field is tapped into.
+    var choosing by remember { mutableStateOf("") }
+    var moreOpen by remember { mutableStateOf(false) }
     Group(16) {
-        Suggesting("Asset type", s.assetType, s.typeSuggestions) {
+        Suggesting("Asset type", s.assetType, s.typeSuggestions,
+                   asked = choosing == "Asset type" || (choosing.isEmpty() && s.assetType.isBlank()),
+                   focused = { if (it) choosing = "Asset type" }, chosen = { choosing = "" }) {
             s.assetType = it
             s.typeChanged()
         }
-        Suggesting("Subtype", s.subtype, s.subtypeSuggestions) { s.subtype = it }
-        Suggesting("Theme", s.theme, s.themeSuggestions, "Optional, for example AI or Rental") { s.theme = it }
+        Suggesting("Subtype", s.subtype, s.subtypeSuggestions, asked = choosing == "Subtype",
+                   focused = { if (it) choosing = "Subtype" }, chosen = { choosing = "" }) { s.subtype = it }
+        Suggesting("Theme", s.theme, s.themeSuggestions, "Optional, for example AI or Rental", asked = choosing == "Theme",
+                   focused = { if (it) choosing = "Theme" }, chosen = { choosing = "" }) { s.theme = it }
         val owed = s.debt || s.isDebt
-        Chips {
-            // The debt preset says so already, and a property is never one.
-            if (!s.isDebt && !s.isProperty && !s.isBank && !s.isDeposit && !s.isFund) {
-                Chip(if (s.debt) "Counts as a debt" else "Count as a debt", s.debt) { s.debt = !s.debt }
+        // The debt preset says so already, and a property is never one.
+        val debtAsked = !s.isDebt && !s.isProperty && !s.isBank && !s.isDeposit && !s.isFund
+        if (!owed || debtAsked) {
+            // What is set under "More options" is said beside it while it is folded, so that nothing set is out of sight.
+            val set = listOfNotNull(
+                "counts as a debt".takeIf { s.debt && debtAsked },
+                "left out of target plans".takeIf { s.notInvestable && !owed },
+                "counts as several types".takeIf { s.countsAs.isNotBlank() },
+                "taxed its own way".takeIf { s.taxKind.isNotEmpty() }).joinToString(", ")
+            Row(Modifier.clickable { moreOpen = !moreOpen }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("More options", color = Ink.muted, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                if (!moreOpen && set.isNotEmpty()) Text(set, color = Ink.faint, fontSize = 13.sp, maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                Text(if (moreOpen) "\u25B4" else "\u25BE", color = Ink.muted, fontSize = 12.sp)
             }
-            if (!owed) Chip(if (s.notInvestable) "Left out of target plans" else "Leave out of target plans", s.notInvestable) { s.notInvestable = !s.notInvestable }
-        }
-        if (!owed && !s.isGold) {
-            Group(6) {
-                Field("Counts as, in target plans", s.countsAs, "Optional: US stocks 55%; Developed markets stocks 30%") { s.countsAs = it }
-                Hint("For a fund that holds several kinds of asset, such as a global fund. Name each part by a subtype or an asset type with its share, separated by semicolons. Each part is placed in your target plans as if it were held on its own; whatever is left over counts as the subtype above.")
-            }
-            // For the tax estimate. A debt and gold pay nothing to tax.
-            Group(7) {
-                Eyebrow("Income is taxed as")
+            if (moreOpen) {
                 Chips {
-                    Chip("Usual for its type", s.taxKind.isEmpty()) { s.taxKind = "" }
-                    Chip("Qualified dividends", s.taxKind == "qualified") { s.taxKind = "qualified" }
-                    Chip("Ordinary income", s.taxKind == "ordinary") { s.taxKind = "ordinary" }
-                    Chip("Tax-exempt", s.taxKind == "exempt") { s.taxKind = "exempt" }
+                    if (debtAsked) Chip(if (s.debt) "Counts as a debt" else "Count as a debt", s.debt) { s.debt = !s.debt }
+                    if (!owed) Chip(if (s.notInvestable) "Left out of target plans" else "Leave out of target plans", s.notInvestable) { s.notInvestable = !s.notInvestable }
+                }
+                if (!owed && !s.isGold) {
+                    Group(6) {
+                        Field("Counts as, in target plans", s.countsAs, "Optional: US stocks 55%; Developed markets stocks 30%") { s.countsAs = it }
+                        Hint("For a fund that holds several kinds of asset, such as a global fund. Name each part by a subtype or an asset type with its share, separated by semicolons. Each part is placed in your target plans as if it were held on its own; whatever is left over counts as the subtype above.")
+                    }
+                    // For the tax estimate. A debt and gold pay nothing to tax.
+                    Group(7) {
+                        Eyebrow("Income is taxed as")
+                        Chips {
+                            Chip("Usual for its type", s.taxKind.isEmpty()) { s.taxKind = "" }
+                            Chip("Qualified dividends", s.taxKind == "qualified") { s.taxKind = "qualified" }
+                            Chip("Ordinary income", s.taxKind == "ordinary") { s.taxKind = "ordinary" }
+                            Chip("Tax-exempt", s.taxKind == "exempt") { s.taxKind = "exempt" }
+                        }
+                    }
                 }
             }
         }
@@ -458,7 +485,7 @@ private fun IncomeSection(s: EditorState) {
         Eyebrow("Income")
         Chips { Chip("Pays no income", s.paysNothing) { s.paysNothing = !s.paysNothing } }
         if (s.paysNothing) {
-            Hint("Kept as a yield of 0. The Income view will not list this holding as missing a yield or a dividend.")
+            Hint("Nothing is expected from it from here on. Payments it has already made are kept below and still count.")
         } else {
             Line {
                 Field("Yield %", s.payYield, "Optional", Modifier.weight(1f), Typing.Number) { s.payYield = it }
