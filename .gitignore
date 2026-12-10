@@ -6,6 +6,11 @@ SCOPE.md
 notes/
 spikes/
 
+# Design notes and working files of the Impeccable design skill (private)
+/PRODUCT.md
+/DESIGN.md
+.impeccable/
+
 # What makes a build the publisher's own, with the free trial and the purchase (apple/Build.xcconfig)
 apple/Store.xcconfig
 
