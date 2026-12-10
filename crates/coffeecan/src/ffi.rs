@@ -1385,3 +1385,191 @@ mod tests {
             .any(|s| s.symbol == "COMEX:GCW00" && !s.note.is_empty()));
     }
 }
+
+// MARK: The holding editor's form
+
+fn unpatch<T>(value: Option<Option<T>>) -> (Option<T>, bool) {
+    match value {
+        None => (None, false),
+        Some(None) => (None, true),
+        Some(Some(value)) => (Some(value), false),
+    }
+}
+
+impl From<HoldingPatch> for HoldingChanges {
+    fn from(patch: HoldingPatch) -> Self {
+        let (yield_pct, clear_yield) = unpatch(patch.yield_pct);
+        let (income_monthly, clear_income) = unpatch(patch.income_monthly);
+        let (dividend, clear_dividend) = unpatch(patch.dividend);
+        let (commitment, clear_commitment) = unpatch(patch.commitment);
+        let (contract_price, clear_contract_price) = unpatch(patch.contract_price);
+        let (bond, clear_bond) = unpatch(patch.bond);
+        HoldingChanges {
+            key: patch.key,
+            name: patch.name,
+            asset_type: patch.asset_type,
+            subtype: patch.subtype,
+            theme: patch.theme,
+            debt: patch.debt,
+            currency: patch.currency,
+            price: patch.price,
+            yield_pct,
+            clear_yield,
+            income_monthly,
+            clear_income,
+            dividend,
+            clear_dividend,
+            pay_months: patch.pay_months,
+            tax_kind: patch.tax_kind,
+            commitment,
+            clear_commitment,
+            contract_price,
+            clear_contract_price,
+            not_investable: patch.not_investable,
+            counts_as: patch.counts_as,
+            bond,
+            clear_bond,
+            secured_by: patch.secured_by,
+        }
+    }
+}
+
+impl From<LotPatch> for LotChanges {
+    fn from(patch: LotPatch) -> Self {
+        let (purchase_date, clear_purchase_date) = unpatch(patch.purchase_date);
+        let (cost_basis, clear_cost_basis) = unpatch(patch.cost_basis);
+        let (pieces, clear_pieces) = unpatch(patch.pieces);
+        LotChanges {
+            quantity: patch.quantity,
+            purchase_date,
+            clear_purchase_date,
+            cost_basis,
+            clear_cost_basis,
+            account: patch.account,
+            owner: patch.owner,
+            pieces,
+            clear_pieces,
+            note: patch.note,
+            planned: patch.planned,
+        }
+    }
+}
+
+/// A new holding as the form says it: what `add_holding` takes, and the
+/// payments typed on the way in, which go to the holding once it has an id.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FormAdd {
+    pub holding: NewHolding,
+    pub lots: Vec<NewLot>,
+    pub payments: Vec<crate::valuation::Distribution>,
+}
+
+/// The changes to a holding as the form says them: what `save_holding`
+/// takes, and the payments where they changed.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FormUpdate {
+    pub changes: HoldingChanges,
+    pub lot_edits: Vec<LotEdit>,
+    pub new_lots: Vec<NewLot>,
+    pub deleted_lots: Vec<String>,
+    pub payments: Option<Vec<crate::valuation::Distribution>>,
+}
+
+/// What saving the form would do. One of `add` and `update` is set, or
+/// `problem` says why it cannot be saved as it stands.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FormSaved {
+    pub problem: Option<String>,
+    /// It was refused over the value: its box is outlined.
+    pub value_refused: bool,
+    pub add: Option<FormAdd>,
+    pub update: Option<FormUpdate>,
+}
+
+/// An empty form for a new holding.
+#[uniffi::export]
+pub fn form_blank(currency: String) -> crate::form::HoldingForm {
+    crate::form::blank(&currency)
+}
+
+/// The form filled in from a holding of the portfolio.
+#[uniffi::export]
+pub fn form_fill(
+    holding: crate::valuation::HoldingView,
+    holdings: Vec<crate::valuation::HoldingView>,
+    dates: crate::form::FormDates,
+) -> crate::form::HoldingForm {
+    crate::form::fill(&holding, &holdings, &dates)
+}
+
+/// The form after another kind of own value is chosen.
+#[uniffi::export]
+pub fn form_choose(
+    form: crate::form::HoldingForm,
+    preset: crate::form::FormPreset,
+) -> crate::form::HoldingForm {
+    crate::form::choose(&form, preset)
+}
+
+/// The form of a property said to be the home lived in, or not.
+#[uniffi::export]
+pub fn form_lived_in(form: crate::form::HoldingForm, home: bool) -> crate::form::HoldingForm {
+    crate::form::set_lived_in(&form, home)
+}
+
+/// What saving the form does: nothing is written here.
+#[uniffi::export]
+pub fn form_save(
+    form: crate::form::HoldingForm,
+    existing: Option<crate::valuation::HoldingView>,
+    holdings: Vec<crate::valuation::HoldingView>,
+    dates: crate::form::FormDates,
+) -> FormSaved {
+    use crate::form::Plan;
+    match crate::form::save(&form, existing.as_ref(), &holdings, &dates) {
+        Err(refusal) => FormSaved {
+            problem: Some(refusal.message),
+            value_refused: refusal.value,
+            add: None,
+            update: None,
+        },
+        Ok(Plan::Add {
+            holding,
+            lots,
+            payments,
+        }) => FormSaved {
+            problem: None,
+            value_refused: false,
+            add: Some(FormAdd {
+                holding,
+                lots,
+                payments,
+            }),
+            update: None,
+        },
+        Ok(Plan::Update {
+            patch,
+            edits,
+            added,
+            removed,
+            payments,
+        }) => FormSaved {
+            problem: None,
+            value_refused: false,
+            add: None,
+            update: Some(FormUpdate {
+                changes: patch.into(),
+                lot_edits: edits
+                    .into_iter()
+                    .map(|(lot_id, patch)| LotEdit {
+                        lot_id,
+                        changes: patch.into(),
+                    })
+                    .collect(),
+                new_lots: added,
+                deleted_lots: removed,
+                payments,
+            }),
+        },
+    }
+}

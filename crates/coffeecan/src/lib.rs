@@ -15,6 +15,7 @@ pub mod estimate;
 pub mod export;
 #[cfg(feature = "ffi")]
 pub mod ffi;
+pub mod form;
 pub mod formulas;
 pub mod google;
 pub mod history;
