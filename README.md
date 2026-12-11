@@ -10,7 +10,7 @@
     <br>
     Everything you own and owe, in your own Google Sheet. Nothing we can see.
     <br>
-    Share it to edit or only to view. Prices and history keep themselves up to date.
+    Share it to edit or only to view. Prices update on their own, and history fills in whenever you open it.
   </p>
 
   <p>
@@ -30,138 +30,142 @@
   </p>
 
   <p>
-    Mac · iPhone · iPad · Android
+    Look around with sample data first, with no sign-in.
     <br>
-    Coming soon to the App Store. Free for 14 days, then a one-time $19.99.
+    Free for 14 days, then a one-time $19.99.
+    <br>
+    Mac, iPhone and iPad: coming soon to the App Store.
   </p>
 </div>
 
 ![The Coffee Can overview on a Mac: net worth, a chart of it over the years, and holdings grouped by asset type](https://getcoffeecan.com/media/mac-overview.webp)
 
-## Private by design, not by promise
+## Private by design
 
 Your data goes from your device to your own Google Sheet, and never to us.
 
-- **Your Google Sheet is the database.** The app creates a spreadsheet in your
-  own Google Drive and reads and writes only the files it created or you chose
-  for it (OAuth scope `drive.file`). It cannot see anything else in your Drive.
-- **There is no Coffee Can server.** No account with us, no analytics in the
-  app, nothing we could look at.
-  [Every connection, listed](https://getcoffeecan.com/security).
-- **No bank or brokerage logins.** Enter what you hold once, or bring it in
-  from a file. Prices update on their own.
+- **One Google permission.** The app asks Google for one permission,
+  `drive.file`: it can open only the spreadsheets it made or you picked for it.
+  Nothing else in your Drive, no mail, no contacts.
+- **There is no Coffee Can server.** No account with us, no analytics, nothing
+  we could look at. [Every connection, listed](https://getcoffeecan.com/security).
+- **No bank or brokerage logins.** You enter what you hold, or import a file
+  you downloaded. Nobody signs in to your bank.
 
-What you are still trusting: Google, which stores your spreadsheet and can read
-it; your Google account, which should have 2-step verification; and us for one
-thing, that the app in the stores is built from the code in this repository.
+What you're still trusting: Google, which stores your spreadsheet and can read
+it; your Google account, which should have 2-step verification; and us, for one
+thing: that the store's app is built from the code in this repository.
+[How it works, and how to check for yourself](https://getcoffeecan.com/security).
+
+## The spreadsheet stays yours
+
+The app keeps nothing of its own. What you see in it is what is in your sheet:
+open it whenever you like, edit it directly, and stop using the app whenever
+you like and keep it.
+
+<p align="center"><img src="https://getcoffeecan.com/media/part-sheet.webp" alt="The sample portfolio's spreadsheet open in Google Sheets: the Holdings tab with a row for each holding" width="620"></p>
 
 ## Share a portfolio, to edit or only to view
 
-Share it from the app with somebody's Google account; they open it in their own
+Share it from the app with their Google account; they open it in their own
 Coffee Can. No accounts with us, no seats to pay for.
 
 - **As an editor**, for a partner who keeps it up with you.
 - **As a viewer**, for an adviser, an accountant or family: their app shows
   everything and can change nothing.
 
+<p align="center"><img src="https://getcoffeecan.com/media/part-sharing.webp" alt="Sharing in the app's settings, on the sample portfolio: the owner, an editor, and a field to share with somebody else" width="760"></p>
+
 ## It keeps itself up to date
 
-- **Prices keep themselves current**, from `GOOGLEFINANCE` formulas in your
-  sheet. Anything Google cannot price is entered by hand or with your own
-  formula.
-- **History and income work themselves out**: the app logs each day it is
-  opened and estimates the days before.
-- **Start from a file**: a broker's positions and transactions as CSV, read
-  into lots, with dividends and interest.
-  [Which file to download](https://getcoffeecan.com/import).
+Enter what you hold once, or bring it in from a file. After that you type only
+what changes.
 
-## What it does
+- **Prices come from Google Finance.** Formulas in your own sheet fetch prices
+  and exchange rates. They can be late, and what Google has no price for, you
+  type.
+- **History and income work themselves out.** Days you were away are estimated
+  and filled in, and what each holding should pay is worked out month by month.
+- **Start from a file.** [Import an account](https://getcoffeecan.com/import)
+  from the CSV your bank or broker lets you download.
 
-- **All of it, not only the brokerage account.** Stocks, funds, crypto, bonds,
-  deposits and cash; property, rentals, mortgages and other debts; things you
-  own and use, such as a car or a watch.
-- **Any currency.** Hold things in any currency and see the total in yours,
-  converted at each day's rate, in the history as well as today.
+It does not connect to your bank. [Who that suits, and who it does not](#is-it-for-you).
+
+## Features
+
+### All of it, not only the brokerage account
+
+- Stocks, funds, crypto, gold, bonds, deposits and cash
+- Property, rentals, private funds, mortgages and other debts
+- Any currency, converted at each day's rate
+
+<p align="center"><img src="https://getcoffeecan.com/media/part-allocation.webp" alt="The allocation page: a portfolio as a treemap by asset type, with a table of value and share" width="860"></p>
+
+### See how each thing has really done
+
+- Money-weighted returns that count when you put money in
+- By period, for one holding or any group of them
+- Value against money in, with or without income
+
+<p align="center"><img src="https://getcoffeecan.com/media/mac-holding-chart.webp" alt="A holding's page: its value over time against the money put in, and the same with the income it paid" width="860"></p>
+
+### Set a plan, watch the drift, rebalance on paper first
+
+- A target share for each group, and a band it may drift in
+- A proposed rebalance that moves no more than the bands ask for
+- The gain and an estimated tax on what you would sell
+- All on paper: nothing is traded
+
+<p align="center"><img src="https://getcoffeecan.com/media/part-rebalance.webp" alt="The targets page while rebalancing: stocks are over their band, a sale is chosen, and each group shows where it would stand" width="640"></p>
+
+### Know what is coming in, month by month
+
+- Dividends, interest, rent and coupons for the next twelve months
+- What actually arrived, beside what was expected
+- A US federal tax estimate from the same figures
+
+<p align="center"><img src="https://getcoffeecan.com/media/part-income.webp" alt="The income page: what is expected over the next twelve months, a bar for each month, and the first holdings" width="560"></p>
+
+<p align="center"><sub>Light bars: the past year, as received. Dark bars: the next twelve months, as expected.</sub></p>
+
+### Look back on every sale
+
+- Cost, proceeds, income while held and the return, sale by sale
+- Each sale on a chart, by its date and its return
+- By holding, year, asset type, account or owner
+
+<p align="center"><img src="https://getcoffeecan.com/media/part-sold.webp" alt="The Sold page: the realised gain on eight sold lots, and each sale as a bubble by its date and return" width="760"></p>
+
+### Yours, theirs and the trust's
+
+- See what each person, a trust or a company holds
+- A separate spreadsheet for each entity, switched like profiles
+- A short review list of what needs a look
+
+<p align="center"><img src="https://getcoffeecan.com/media/part-owners.webp" alt="The overview grouped by owner: what two people hold together and what each holds alone" width="860"></p>
+
+### On the Mac, ask your own AI assistant about your portfolio
+
+- An assistant that runs on your Mac can read your portfolio (a local MCP server)
+- Read-only, and off until you turn it on
+- For each profile: nothing, percentages only, or everything
+- No server of ours in between; what it reads goes to the company that runs
+  the assistant
+
+<p align="center"><img src="https://getcoffeecan.com/media/part-assistant.webp" alt="The Mac app's settings: Connect an AI assistant turned on, with a level for the profile" width="760"></p>
+
+### And the rest
+
 - **Property under construction.** An off-plan purchase with its schedule of
-  instalments: what is paid counts, what is still due is shown ahead, and fees
-  and taxes on top of the price are part of the return.
-- **Private funds.** A commitment with its capital calls and distributions:
-  what is called, what is still to come, and the return on what went in.
-- **Bonds and deposits.** Maturity, coupon and the payments to come, with a
-  reminder as one comes due.
+  instalments; fees and taxes on top of the price are part of the return.
+- **Private funds.** A commitment with its capital calls and distributions.
+- **Bonds and deposits.** Maturity, coupon and the payments to come.
 - **Physical gold.** Entered by weight and karat, valued at the gold price.
-- **Returns you can trust.** Money-weighted returns that count when you put
-  money in, for any period, for one holding or any slice, lot by lot.
-- **Allocation, targets and rebalancing.** See what you hold by asset type,
-  theme, account, owner or tax treatment. Set a target share for each group
-  and a band it may drift in, then try a rebalance with the gain and an
-  estimated tax on what you would sell. All on paper: nothing is traded.
-- **Income.** Dividends, interest, rent and coupons for the next twelve months,
-  what actually arrived beside what was expected.
-- **Taxes.** A US federal estimate for the year from that income and a few
-  figures of your own: ordinary brackets, the lower rates on qualified
-  dividends and long-term gains, and the net investment income tax. Income
-  inside tax-deferred and tax-free accounts is left out. An estimate, not a
-  return.
-- **What you sold.** Cost, proceeds, income while held and the return, sale by
-  sale.
-- **Made for households.** See what each person, a trust or a company holds,
-  by account and by how it is taxed, and keep a separate spreadsheet for each
-  entity, switched like profiles.
-- **A short review list.** Maturities, payments to record, hand-typed values
-  to confirm and details worth completing.
-- **Import and export.** Bring an account in from a broker's CSV. Take
-  positions, lots, transactions, income and performance out as CSV, XLSX or
-  PDF.
-- **Your own AI assistant.** A local, read-only MCP server in the Mac app, off
-  until you turn it on, with a level for each profile: nothing, percentages
-  only, or everything.
+- **Export.** Positions, lots, transactions, income and performance as CSV,
+  XLSX or PDF.
 - **Kept to yourself on the device.** Lock the app with Touch ID, Face ID or
-  your fingerprint, and hide balances with one tap when someone is looking.
+  your fingerprint, and hide balances with one tap.
 - **Light, dark and four looks.**
-- **Try it first.** "Look around with sample data" opens a made-up household
-  without signing in.
-
-<table>
-  <tr>
-    <td colspan="2" align="center">
-      <strong>Returns you can trust</strong>
-      <br><br>
-      <img src="https://getcoffeecan.com/media/mac-holding-chart.webp" alt="A fund's page: its value over time against the money put in" width="860">
-    </td>
-  </tr>
-  <tr>
-    <td colspan="2" align="center">
-      <strong>Allocation</strong>
-      <br><br>
-      <img src="https://getcoffeecan.com/media/mac-composition.webp" alt="The allocation page: what is held, as a map of tiles and a table of value and share" width="860">
-    </td>
-  </tr>
-  <tr>
-    <td align="center" width="50%">
-      <strong>Performance</strong>
-      <br><br>
-      <img src="https://getcoffeecan.com/media/mac-performance.webp" alt="The performance page: returns by holding over a period">
-    </td>
-    <td align="center" width="50%">
-      <strong>Targets and rebalancing</strong>
-      <br><br>
-      <img src="https://getcoffeecan.com/media/mac-rebalance.webp" alt="The targets page while rebalancing">
-    </td>
-  </tr>
-  <tr>
-    <td align="center">
-      <strong>Income</strong>
-      <br><br>
-      <img src="https://getcoffeecan.com/media/mac-income.webp" alt="Expected income month by month">
-    </td>
-    <td align="center">
-      <strong>What you sold</strong>
-      <br><br>
-      <img src="https://getcoffeecan.com/media/mac-sold.webp" alt="Every sale on a chart, by its date and return">
-    </td>
-  </tr>
-</table>
 
 ## A desktop app and a phone app
 
@@ -169,32 +173,57 @@ A full app on the Mac, and the same app on iPhone, iPad and Android, on the
 same spreadsheet. The apps are native on each platform (SwiftUI, Jetpack
 Compose) and share one core written in Rust.
 
+**On the Mac, a native desktop app.** A sidebar, sortable tables and every page
+at full width.
+
+<p align="center"><img src="https://getcoffeecan.com/media/mac-performance.webp" alt="The performance page in the Mac app, with the sidebar, the return of the whole portfolio, and each holding's" width="860"></p>
+
+**On iPhone and iPad, the same portfolio in your pocket.** The same pages,
+folded for a small screen. A wide iPad gets the Mac's layout.
+
 <p align="center">
   <img src="https://getcoffeecan.com/media/iphone-overview.webp" alt="The overview on an iPhone" width="200">
-  <img src="https://getcoffeecan.com/media/iphone-holding.webp" alt="A holding's page on an iPhone" width="200">
+  <img src="https://getcoffeecan.com/media/iphone-performance.webp" alt="The performance page on an iPhone" width="200">
+  <img src="https://getcoffeecan.com/media/iphone-rental.webp" alt="A rental property's page on an iPhone" width="200">
+  <img src="https://getcoffeecan.com/media/iphone-review.webp" alt="The review page on an iPhone" width="200">
+</p>
+
+**The same app on Android.** For phones, tablets and foldables, from Google Play.
+
+<p align="center">
   <img src="https://getcoffeecan.com/media/android-overview.webp" alt="The overview on an Android phone" width="200">
+  <img src="https://getcoffeecan.com/media/android-holding.webp" alt="An index fund's page on an Android phone" width="200">
   <img src="https://getcoffeecan.com/media/android-income.webp" alt="The income page on an Android phone" width="200">
+  <img src="https://getcoffeecan.com/media/android-allocation.webp" alt="The allocation page on an Android phone" width="200">
 </p>
 
 ## Is it for you?
 
-**A good fit if you** buy and hold and trade a few times a year, want one view
-across accounts, countries and currencies, would rather not hand out bank
-logins, and like owning a spreadsheet you can open and edit.
+**A good fit if you**
 
-**Not a fit if you** want every transaction brought in automatically, trade
-often, need Windows or Linux, won't keep financial data in Google, or want
-budgeting or spending tracking.
+- buy and hold, and trade a few times a year
+- want one view across accounts, countries and currencies
+- would rather not hand out bank logins
+- like owning a spreadsheet you can open and edit
 
-The spreadsheet stays yours: open it whenever you like, edit it directly, and
-stop using the app whenever you like and keep it.
+**Not a fit if you**
 
-## Price
+- want every transaction brought in automatically
+- trade often
+- need Windows or Linux
+- won't keep financial data in Google
+- want budgeting or spending tracking
 
-The App Store and Google Play versions are free for 14 days, then $19.99, once.
-No subscription, no ads, no tracking. A copy you build from this repository, for
-any platform, has no trial and asks for no purchase; there are no built apps to
-download here.
+## Free for 14 days. Then $19.99, once.
+
+No subscription, no ads, no tracking. One purchase covers the Mac, iPhone and
+iPad, and your Family Sharing group. Android is the same price on Google Play;
+if you use both, you pay once: send us the receipt.
+
+Look around with sample data first, with no sign-in.
+
+A copy you build from this repository, for any platform, has no trial and asks
+for no purchase; there are no built apps to download here.
 
 ## Repository layout
 
