@@ -417,8 +417,8 @@ private fun CheckResult(check: SymbolCheck) {
     val (text, color) = when (check.status) {
         SymbolStatus.PRICED -> "${check.name ?: check.symbol}  ·  ${Format.number(check.price)} ${check.currency ?: ""}" to Ink.up
         SymbolStatus.KNOWN_BUT_UNPRICED -> "Google knows ${check.symbol} but is not giving a price right now. You can still add it." to Ink.down
-        SymbolStatus.UNSUPPORTED_EXCHANGE -> "Google has no prices for this exchange. Use “My own value” instead." to Ink.alert
-        SymbolStatus.NOT_FOUND -> "Google has no price for “${check.symbol}”. Check the spelling. If it is right, Google does not cover it: this is common for money market funds and some mutual funds. Use “My own value” instead, which has a preset for money market funds." to Ink.alert
+        SymbolStatus.UNSUPPORTED_EXCHANGE -> "Google has no prices for this exchange. Press Change and pick “Something else” to keep its value yourself." to Ink.alert
+        SymbolStatus.NOT_FOUND -> "Google has no price for “${check.symbol}”. Check the spelling. If it is right, Google does not cover it: this is common for money market funds and some mutual funds. Press Change and pick “Money market fund” or “Something else” to keep its value yourself." to Ink.alert
     }
     Text(text, color = color, fontSize = 13.sp)
 }

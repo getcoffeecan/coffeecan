@@ -22,7 +22,7 @@ struct PrivateFundsView: View {
         VStack(alignment: .leading, spacing: 0) {
             Eyebrow("Private funds")
             if result.funds.isEmpty {
-                Text("No private funds yet. Add one with Add, under “My own value”, by picking “Private fund”: what you committed, what it is worth now, and each capital call.")
+                Text("No private funds yet. Add one with Add, by picking “Private fund”: what you committed, what it is worth now, and each capital call.")
                     .font(.body14).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: 560, minHeight: 140, alignment: .leading)
             } else {

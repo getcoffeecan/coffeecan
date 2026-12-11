@@ -581,6 +581,27 @@ struct HoldingEditor: View {
             // Development only: COFFEECAN_TRY_SAVE fills in or changes a property
             // under construction and saves it, to check the form's way to the
             // sheet without a hand on the keyboard. Only ever on the dev sheet.
+            // Development only: COFFEECAN_TRY_KIND=<a square's title> goes through the first question's choice for
+            // that kind, fills in made-up figures and saves, to try each kind where nothing can tap the screen
+            // (the iPhone simulator). The dev sheet only.
+            if Device.development, existing == nil, let title = ProcessInfo.processInfo.environment["COFFEECAN_TRY_KIND"],
+               let start = Self.startGroups.flatMap(\.1).first(where: { $0.title == title }) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                    begin(start)
+                    if kind == .market, symbol.isEmpty { symbol = ProcessInfo.processInfo.environment["COFFEECAN_TRY_SYMBOL"] ?? "PEP" }
+                    name = "Zq " + title
+                    (value, rate, principal, coupon, commitment, income) = ("1200", "4", "10000", "4", "100000", "90")
+                    (opened, maturity) = (Dates.show("2026-06-01"), Dates.show("2028-06-01"))
+                    (propertyDate, propertyPaid) = (Dates.show("2022-01-05"), "1000")
+                    var lot = lots.first ?? LotDraft()
+                    (lot.quantity, lot.date, lot.cost) = ("5", Dates.show("2026-01-15"), "400")
+                    lots = [lot]
+                    var paid = PaymentDraft()
+                    (paid.date, paid.amount) = (Dates.show("2026-06-01"), "5")
+                    if !debt && !isDebt { payments = [paid] }
+                    save()
+                }
+            }
             // For any other kind: a new plain value of that name with a lot and a payment, or, on a holding
             // opened to edit, a new theme, a new cost for its first lot, one more lot and one more payment.
             if Device.development, let trial = ProcessInfo.processInfo.environment["COFFEECAN_TRY_SAVE"], !isOffPlan,
@@ -665,7 +686,7 @@ struct HoldingEditor: View {
             Start(title: "Personal item", about: "A car, a watch, art", glyph: "tag", preset: .personal),
         ]),
         ("Other investments", [
-            Start(title: "Bond or bill", about: "Pays its face value on a set date", glyph: "doc.text", preset: .bond),
+            Start(title: "Bond or bill", about: "Pays its face value on a set date", glyph: "doc.text", preset: .bond, assetType: "Bonds"),
             Start(title: "Private fund", about: "A commitment, called over time", glyph: "briefcase", preset: .privateFund),
             Start(title: "Something else", about: "Anything whose value you keep up to date", glyph: "circle.grid.2x2", preset: .plain),
             Start(title: "Priced by a formula", about: "Your own formula in the spreadsheet", glyph: "function", kind: .formula),
@@ -1075,9 +1096,9 @@ struct HoldingEditor: View {
         case .knownButUnpriced:
             ("Google knows \(check.symbol) but is not giving a price right now. You can still add it.", Ink.down)
         case .unsupportedExchange:
-            ("Google has no prices for this exchange. Use “My own value” instead.", Ink.alert)
+            ("Google has no prices for this exchange. Press Change and pick “Something else” to keep its value yourself.", Ink.alert)
         case .notFound:
-            ("Google has no price for “\(check.symbol)”. Check the spelling. If it is right, Google does not cover it: this is common for money market funds and some mutual funds. Use “My own value” instead, which has a preset for money market funds.", Ink.alert)
+            ("Google has no price for “\(check.symbol)”. Check the spelling. If it is right, Google does not cover it: this is common for money market funds and some mutual funds. Press Change and pick “Money market fund” or “Something else” to keep its value yourself.", Ink.alert)
         }
         return Text(text).font(.body13).foregroundStyle(color).fixedSize(horizontal: false, vertical: true)
     }
@@ -1687,9 +1708,9 @@ struct HoldingEditor: View {
         case .priced, .knownButUnpriced:
             symbol = result.symbol
         case .unsupportedExchange:
-            throw FormError("Google has no prices for this exchange. Use “My own value” instead.")
+            throw FormError("Google has no prices for this exchange. Press Change and pick “Something else” to keep its value yourself.")
         case .notFound:
-            throw FormError("Google has no price for “\(result.symbol)”. Use “My own value” instead.")
+            throw FormError("Google has no price for “\(result.symbol)”. Press Change and pick “Something else” to keep its value yourself.")
         }
     }
 

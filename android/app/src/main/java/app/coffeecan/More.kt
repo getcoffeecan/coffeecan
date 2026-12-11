@@ -249,7 +249,7 @@ fun PrivateFundsPage(model: AppModel, view: PortfolioView) {
     val total = result.total
     Screen(model, "Private funds") {
         if (result.funds.isEmpty()) {
-            Note("No private funds yet. Add one with Add, under “My own value”, by picking “Private fund”: what you committed, what it is worth now, and each capital call.")
+            Note("No private funds yet. Add one with Add, by picking “Private fund”: what you committed, what it is worth now, and each capital call.")
             return@Screen
         }
         Headline(Format.money(total.unfunded), "still to be called", "of ${Format.money(total.commitment)} committed")

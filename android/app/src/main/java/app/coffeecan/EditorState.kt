@@ -183,7 +183,7 @@ val StartGroups: List<Pair<String, List<Start>>> = listOf(
         Start("Personal item", "A car, a watch, art", "tag", preset = Preset.Personal),
     ),
     "Other investments" to listOf(
-        Start("Bond or bill", "Pays its face value on a set date", "paper", preset = Preset.Bond),
+        Start("Bond or bill", "Pays its face value on a set date", "paper", preset = Preset.Bond, assetType = "Bonds"),
         Start("Private fund", "A commitment, called over time", "case", preset = Preset.PrivateFund),
         Start("Something else", "Anything whose value you keep up to date", "dots", preset = Preset.Plain),
         Start("Priced by a formula", "Your own formula in the spreadsheet", "ƒ", sign = true, kind = PriceKind.Formula),
@@ -669,8 +669,8 @@ class EditorState(private val model: AppModel, target: HoldingView?) {
         check = result
         when (result.status) {
             SymbolStatus.PRICED, SymbolStatus.KNOWN_BUT_UNPRICED -> symbol = result.symbol
-            SymbolStatus.UNSUPPORTED_EXCHANGE -> throw FormError("Google has no prices for this exchange. Use “My own value” instead.")
-            SymbolStatus.NOT_FOUND -> throw FormError("Google has no price for “${result.symbol}”. Use “My own value” instead.")
+            SymbolStatus.UNSUPPORTED_EXCHANGE -> throw FormError("Google has no prices for this exchange. Press Change and pick “Something else” to keep its value yourself.")
+            SymbolStatus.NOT_FOUND -> throw FormError("Google has no price for “${result.symbol}”. Press Change and pick “Something else” to keep its value yourself.")
         }
     }
 
