@@ -14,7 +14,7 @@ enum FormPictures {
 
     /// The forms: each kind a new holding can start as, then every holding of the portfolio open for editing.
     private static func forms(_ model: AppModel) -> [(name: String, target: EditorTarget, starting: String?)] {
-        let fresh = ["add", "newgold", "formula", "plain", "bank", "deposit", "fund", "newbond", "newproperty", "home",
+        let fresh = ["choose", "add", "newgold", "formula", "plain", "bank", "deposit", "fund", "newbond", "newproperty", "home",
                      "construction", "personal", "newprivate", "mortgage", "newdebt"]
         var all: [(String, EditorTarget, String?)] = fresh.map { ("new-" + $0.replacingOccurrences(of: "new", with: ""), EditorTarget.new, $0) }
         for holding in (model.view?.holdings ?? []).sorted(by: { $0.name < $1.name }) {

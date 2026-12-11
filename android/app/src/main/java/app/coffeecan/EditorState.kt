@@ -159,6 +159,41 @@ enum class Preset(val title: String, val core: FormPreset) {
     PrivateFund("Private fund", FormPreset.PRIVATE_FUND), Mortgage("Mortgage", FormPreset.MORTGAGE), Debt("Debt", FormPreset.DEBT),
 }
 
+/** One thing a holding can start as: a square of the first question, "What are you adding?". */
+class Start(val title: String, val about: String, val glyph: String, val sign: Boolean = false, val kind: PriceKind = PriceKind.Manual,
+            val preset: Preset? = null, val symbol: String = "", val assetType: String = "", val subtype: String = "")
+
+/** The first question's kinds, in their groups. The same as Editing.swift's startGroups: keep the two in step. */
+val StartGroups: List<Pair<String, List<Start>>> = listOf(
+    "Followed by its market price" to listOf(
+        Start("Stock, ETF or fund", "By its symbol", "chart", kind = PriceKind.Market),
+        Start("Bond fund or ETF", "By its symbol; counts as bonds", "paper", kind = PriceKind.Market, assetType = "Bonds", subtype = "Funds"),
+        Start("Crypto", "Bitcoin, Ether and others, by symbol", "₿", sign = true, kind = PriceKind.Market, assetType = "Crypto"),
+        Start("Physical gold", "By weight and karat, at the price of gold", "gold", kind = PriceKind.Market, symbol = GoldSymbol),
+        Start("Silver", "By the troy ounce", "Ag", sign = true, kind = PriceKind.Market, symbol = "COMEX:SIW00"),
+    ),
+    "Cash" to listOf(
+        Start("Bank account", "A balance, and perhaps an interest rate", "bank", preset = Preset.Bank),
+        Start("Deposit or CD", "An amount at a rate until a date", "lock", preset = Preset.Deposit),
+        Start("Money market fund", "Shares worth 1 each, with a yield", "$", sign = true, preset = Preset.Fund),
+    ),
+    "Property and things you own" to listOf(
+        Start("Real estate", "A home, a rental, land", "house", preset = Preset.Property),
+        Start("Under construction", "Paid in instalments before it is built", "hammer", preset = Preset.OffPlan),
+        Start("Personal item", "A car, a watch, art", "tag", preset = Preset.Personal),
+    ),
+    "Other investments" to listOf(
+        Start("Bond or bill", "Pays its face value on a set date", "paper", preset = Preset.Bond),
+        Start("Private fund", "A commitment, called over time", "case", preset = Preset.PrivateFund),
+        Start("Something else", "Anything whose value you keep up to date", "dots", preset = Preset.Plain),
+        Start("Priced by a formula", "Your own formula in the spreadsheet", "ƒ", sign = true, kind = PriceKind.Formula),
+    ),
+    "What you owe" to listOf(
+        Start("Mortgage", "A debt on a property", "house", preset = Preset.Mortgage),
+        Start("Debt", "A loan, a credit line, a card", "card", preset = Preset.Debt),
+    ),
+)
+
 /** What a lot's fields mean for the holding it belongs to. */
 enum class LotStyle { Units, Face, Property, Bank, Gold, Fund, Call, Instalment, Fee }
 
@@ -465,6 +500,53 @@ class EditorState(private val model: AppModel, target: HoldingView?) {
     // MARK: Choosing
 
     /** What the kind sets by itself, and what the kind before had set, is the core's to say (form.rs choose). */
+    /** The first question is showing: a new holding starts there, and "Change" beside the kind goes back to it. */
+    var picking by mutableStateOf(target == null)
+    /** The asset type and subtype the kind chosen set by itself, to take back when another kind is chosen. */
+    private var startLabels = "" to ""
+
+    /** What the form is of, in the first question's words. */
+    val kindTitle: String get() {
+        val all = StartGroups.flatMap { it.second }
+        return when (kind) {
+            PriceKind.Formula -> "Priced by a formula"
+            PriceKind.Manual -> if (preset == Preset.OffPlan) "Property under construction" else all.firstOrNull { it.preset == preset }?.title ?: "Something else"
+            PriceKind.Market -> all.firstOrNull { it.symbol.isNotEmpty() && it.symbol.equals(symbol.trim(), ignoreCase = true) }?.title
+                ?: if (assetType == "Bonds" && subtype == "Funds") "Bond fund or ETF"
+                else if (assetType.equals("Crypto", ignoreCase = true)) "Crypto" else "Stock, ETF or fund"
+        }
+    }
+
+    /**
+     * Sets the form up as the kind chosen. What was typed stays; the labels the kind before had set by itself are
+     * taken back, for a holding being added. True when the kind comes with a symbol to look up.
+     */
+    fun begin(start: Start): Boolean {
+        if (existing == null) {
+            if (assetType == startLabels.first) assetType = ""
+            if (subtype == startLabels.second) subtype = ""
+            // A kind of own value takes back what it had set (the core's choose), before another way of pricing.
+            if (kind == PriceKind.Manual && start.kind != PriceKind.Manual) choose(Preset.Plain)
+            if (StartGroups.flatMap { it.second }.any { it.symbol.isNotEmpty() && it.symbol.equals(symbol, ignoreCase = true) }) { symbol = ""; check = null }
+        }
+        kind = start.kind
+        start.preset?.let { choose(it) }
+        var set = "" to ""
+        if (start.symbol.isNotEmpty()) {
+            symbol = start.symbol
+            check = null
+            catalog.symbols.firstOrNull { it.symbol == start.symbol }?.let { known ->
+                if (assetType.isEmpty() && known.assetType.isNotEmpty()) { assetType = known.assetType; set = set.copy(first = known.assetType) }
+                if (subtype.isEmpty() && known.subtype.isNotEmpty()) { subtype = known.subtype; set = set.copy(second = known.subtype) }
+            }
+        }
+        if (start.assetType.isNotEmpty() && assetType.isEmpty()) { assetType = start.assetType; set = set.copy(first = start.assetType) }
+        if (start.subtype.isNotEmpty() && subtype.isEmpty()) { subtype = start.subtype; set = set.copy(second = start.subtype) }
+        startLabels = set
+        picking = false
+        return start.symbol.isNotEmpty()
+    }
+
     fun choose(next: Preset) {
         take(formChoose(form(), next.core), lots = false)
         if (lots.isEmpty()) lots += LotDraft()

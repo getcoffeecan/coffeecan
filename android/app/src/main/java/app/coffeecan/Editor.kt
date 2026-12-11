@@ -13,6 +13,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -105,6 +110,10 @@ fun Editor(model: AppModel, target: HoldingView?) {
             QuietButton("Close", action = attemptClose)
         }
         Hairline()
+        if (s.picking) {
+            Starts(s) { scope.launch { s.lookUp() } }
+            return@Column
+        }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 18.dp),
                verticalArrangement = Arrangement.spacedBy(30.dp)) {
             PriceSection(s) { scope.launch { s.lookUp() } }
@@ -171,12 +180,47 @@ fun Editor(model: AppModel, target: HoldingView?) {
     }
 }
 
+// MARK: The first question
+
+/** "What are you adding?": the kinds as squares, three across, under their groups. */
+@Composable
+private fun Starts(s: EditorState, lookUp: () -> Unit) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 18.dp),
+           verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        Text("What are you adding?", color = Ink.muted, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        for ((group, kinds) in StartGroups) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(group.uppercase(), color = Ink.muted, fontSize = 11.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.8.sp)
+                for (row in kinds.chunked(3)) {
+                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (start in row) {
+                            Column(Modifier.weight(1f).fillMaxHeight().heightIn(min = 98.dp).clip(RoundedCornerShape(8.dp))
+                                       .border(1.dp, Ink.line, RoundedCornerShape(8.dp))
+                                       .clickable(onClickLabel = start.about) { if (s.begin(start)) lookUp() }
+                                       .padding(start = 6.dp, end = 6.dp, top = 16.dp, bottom = 10.dp),
+                                   horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                KindTile(start.glyph, start.sign, 34.dp)
+                                Text(start.title, color = Ink.text, fontSize = 13.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
+                            }
+                        }
+                        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // MARK: Price
 
 @Composable
 private fun PriceSection(s: EditorState, lookUp: () -> Unit) {
     Group {
-        Row(Modifier.offset(x = (-11).dp)) { for (kind in PriceKind.entries) Pill(kind.title, s.kind == kind) { s.kind = kind } }
+        // What it is, and the way back to the first question.
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(s.kindTitle, color = Ink.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            QuietButton("Change") { s.picking = true }
+        }
         when (s.kind) {
             PriceKind.Market -> {
                 Line {
@@ -188,33 +232,11 @@ private fun PriceSection(s: EditorState, lookUp: () -> Unit) {
                     QuietButton(if (s.checking) "Checking" else "Look up", strong = true) { if (!s.checking && s.symbol.isNotBlank()) lookUp() }
                 }
                 AlreadyHeld(s, s.symbol)
-                // A fund or an ETF of bonds: followed by its symbol, of asset type Bonds, with a yield under Income.
-                // It stands on the line of the suggestions, not on one of its own.
-                val bondFund = s.assetType == "Bonds" && s.subtype == "Funds"
-                val bondChip: @Composable () -> Unit = {
-                    if (s.existing == null) Chip("Bond fund or ETF", bondFund) {
-                        if (bondFund) { s.assetType = ""; s.subtype = "" } else { s.assetType = "Bonds"; s.subtype = "Funds" }
-                    }
-                }
                 val check = s.check
-                if (check != null) {
-                    Chips { bondChip() }
-                    CheckResult(check)
-                } else {
-                    Chips {
-                        bondChip()
-                        for (item in s.catalog.symbols) Chip(item.label, false) {
-                            s.symbol = item.symbol
-                            if (s.assetType.isEmpty()) s.assetType = item.assetType
-                            if (s.subtype.isEmpty()) s.subtype = item.subtype
-                            lookUp()
-                        }
-                    }
-                    Hint("Prices come from Google Finance. Look the symbol up to see what Google has for it.")
-                }
+                if (check != null) CheckResult(check)
+                else Hint("Prices come from Google Finance. Look the symbol up to see what Google has for it.")
             }
             PriceKind.Manual -> {
-                Chips { for (preset in Preset.entries) Chip(preset.title, s.preset == preset) { s.choose(preset) } }
                 ManualFields(s)
             }
             PriceKind.Formula -> {

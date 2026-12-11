@@ -307,82 +307,112 @@ fun HoldingTile(holding: uniffi.coffeecan.HoldingView, size: Dp) {
         } else {
             // Which glyph is the core's to say (tiles.rs), so that every device shows the same.
             val glyph = if (bullion) "gold" else uniffi.coffeecan.tileGlyph(holding.assetType, holding.subtype, holding.name, holding.debt)
-            Canvas(Modifier.size(size * 0.5f)) {
-                val w = this.size.width
-                val h = this.size.height
-                val line = Stroke(width = w * 0.09f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                fun path(vararg points: Pair<Float, Float>, closed: Boolean = false) = Path().apply {
-                    points.forEachIndexed { index, (x, y) -> if (index == 0) moveTo(x * w, y * h) else lineTo(x * w, y * h) }
-                    if (closed) close()
-                }
-                when (glyph) {
-                    "house" -> {
-                        drawPath(path(0.05f to 0.5f, 0.5f to 0.08f, 0.95f to 0.5f), hue, style = line)
-                        drawPath(path(0.2f to 0.45f, 0.2f to 0.92f, 0.8f to 0.92f, 0.8f to 0.45f), hue, style = line)
-                    }
-                    "bank" -> {
-                        drawPath(path(0.05f to 0.36f, 0.5f to 0.08f, 0.95f to 0.36f, closed = true), hue, style = line)
-                        for (x in listOf(0.22f, 0.5f, 0.78f)) drawLine(hue, Offset(x * w, 0.5f * h), Offset(x * w, 0.78f * h), line.width, StrokeCap.Round)
-                        drawLine(hue, Offset(0.06f * w, 0.93f * h), Offset(0.94f * w, 0.93f * h), line.width, StrokeCap.Round)
-                    }
-                    "paper" -> {
-                        drawPath(path(0.2f to 0.06f, 0.6f to 0.06f, 0.82f to 0.28f, 0.82f to 0.94f, 0.2f to 0.94f, closed = true), hue, style = line)
-                        for (y in listOf(0.5f, 0.7f)) drawLine(hue, Offset(0.36f * w, y * h), Offset(0.66f * w, y * h), line.width, StrokeCap.Round)
-                    }
-                    "card" -> {
-                        drawRoundRect(hue, Offset(0.04f * w, 0.2f * h), Size(0.92f * w, 0.6f * h), CornerRadius(w * 0.1f), style = line)
-                        drawLine(hue, Offset(0.04f * w, 0.42f * h), Offset(0.96f * w, 0.42f * h), line.width)
-                    }
-                    "case" -> {
-                        drawRoundRect(hue, Offset(0.05f * w, 0.3f * h), Size(0.9f * w, 0.6f * h), CornerRadius(w * 0.1f), style = line)
-                        drawPath(path(0.35f to 0.3f, 0.35f to 0.12f, 0.65f to 0.12f, 0.65f to 0.3f), hue, style = line)
-                    }
-                    "gold" -> {
-                        drawPath(path(0.24f to 0.32f, 0.76f to 0.32f, 0.94f to 0.78f, 0.06f to 0.78f, closed = true), hue, style = line)
-                        drawLine(hue, Offset(0.34f * w, 0.55f * h), Offset(0.66f * w, 0.55f * h), line.width, StrokeCap.Round)
-                    }
-                    "coin" -> {
-                        drawCircle(hue, w * 0.42f, Offset(0.5f * w, 0.5f * h), style = line)
-                        drawCircle(hue, w * 0.2f, Offset(0.5f * w, 0.5f * h), style = line)
-                    }
-                    "car" -> {
-                        drawPath(path(0.06f to 0.66f, 0.06f to 0.5f, 0.22f to 0.44f, 0.32f to 0.24f, 0.68f to 0.24f, 0.78f to 0.44f, 0.94f to 0.5f, 0.94f to 0.66f, closed = true), hue, style = line)
-                        for (x in listOf(0.28f, 0.72f)) drawCircle(hue, w * 0.09f, Offset(x * w, 0.72f * h), style = line)
-                    }
-                    "bike" -> {
-                        for (x in listOf(0.22f, 0.78f)) drawCircle(hue, w * 0.17f, Offset(x * w, 0.64f * h), style = line)
-                        drawPath(path(0.22f to 0.64f, 0.42f to 0.34f, 0.66f to 0.34f, 0.78f to 0.64f), hue, style = line)
-                        drawPath(path(0.42f to 0.34f, 0.52f to 0.64f, 0.66f to 0.34f), hue, style = line)
-                    }
-                    "boat" -> {
-                        drawPath(path(0.06f to 0.66f, 0.94f to 0.66f, 0.76f to 0.9f, 0.24f to 0.9f, closed = true), hue, style = line)
-                        drawPath(path(0.48f to 0.66f, 0.48f to 0.08f, 0.84f to 0.52f, 0.48f to 0.52f), hue, style = line)
-                    }
-                    "watch" -> {
-                        drawCircle(hue, w * 0.27f, Offset(0.5f * w, 0.5f * h), style = line)
-                        drawPath(path(0.36f to 0.26f, 0.4f to 0.04f, 0.6f to 0.04f, 0.64f to 0.26f), hue, style = line)
-                        drawPath(path(0.36f to 0.74f, 0.4f to 0.96f, 0.6f to 0.96f, 0.64f to 0.74f), hue, style = line)
-                        drawPath(path(0.5f to 0.38f, 0.5f to 0.5f, 0.6f to 0.56f), hue, style = line)
-                    }
-                    "gem" -> {
-                        drawPath(path(0.3f to 0.12f, 0.7f to 0.12f, 0.94f to 0.4f, 0.5f to 0.92f, 0.06f to 0.4f, closed = true), hue, style = line)
-                        drawLine(hue, Offset(0.06f * w, 0.4f * h), Offset(0.94f * w, 0.4f * h), line.width, StrokeCap.Round)
-                    }
-                    "bag" -> {
-                        drawRoundRect(hue, Offset(0.12f * w, 0.38f * h), Size(0.76f * w, 0.54f * h), CornerRadius(w * 0.1f), style = line)
-                        drawPath(path(0.34f to 0.38f, 0.34f to 0.24f, 0.42f to 0.1f, 0.58f to 0.1f, 0.66f to 0.24f, 0.66f to 0.38f), hue, style = line)
-                    }
-                    "art" -> {
-                        drawRoundRect(hue, Offset(0.08f * w, 0.14f * h), Size(0.84f * w, 0.72f * h), CornerRadius(w * 0.06f), style = line)
-                        drawPath(path(0.2f to 0.72f, 0.4f to 0.44f, 0.54f to 0.6f, 0.64f to 0.5f, 0.8f to 0.72f), hue, style = line)
-                    }
-                    "sofa", "wine", "music", "camera", "computer", "tag" -> {
-                        drawPath(path(0.1f to 0.1f, 0.52f to 0.1f, 0.92f to 0.5f, 0.52f to 0.9f, 0.1f to 0.48f, closed = true), hue, style = line)
-                        drawCircle(hue, w * 0.05f, Offset(0.32f * w, 0.3f * h))
-                    }
-                    else -> for (x in listOf(0.28f, 0.72f)) for (y in listOf(0.28f, 0.72f)) drawCircle(hue, w * 0.13f, Offset(x * w, y * h), style = line)
-                }
-            }
+            TileGlyph(glyph, hue, size)
         }
+    }
+}
+
+/** A tile's drawing, by the core's name for it (tiles.rs), and a few more for kinds of holding (chart, lock, hammer). */
+@Composable
+fun TileGlyph(glyph: String, hue: androidx.compose.ui.graphics.Color, size: Dp) {
+    Canvas(Modifier.size(size * 0.5f)) {
+        val w = this.size.width
+        val h = this.size.height
+        val line = Stroke(width = w * 0.09f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        fun path(vararg points: Pair<Float, Float>, closed: Boolean = false) = Path().apply {
+            points.forEachIndexed { index, (x, y) -> if (index == 0) moveTo(x * w, y * h) else lineTo(x * w, y * h) }
+            if (closed) close()
+        }
+        when (glyph) {
+            "house" -> {
+                drawPath(path(0.05f to 0.5f, 0.5f to 0.08f, 0.95f to 0.5f), hue, style = line)
+                drawPath(path(0.2f to 0.45f, 0.2f to 0.92f, 0.8f to 0.92f, 0.8f to 0.45f), hue, style = line)
+            }
+            "bank" -> {
+                drawPath(path(0.05f to 0.36f, 0.5f to 0.08f, 0.95f to 0.36f, closed = true), hue, style = line)
+                for (x in listOf(0.22f, 0.5f, 0.78f)) drawLine(hue, Offset(x * w, 0.5f * h), Offset(x * w, 0.78f * h), line.width, StrokeCap.Round)
+                drawLine(hue, Offset(0.06f * w, 0.93f * h), Offset(0.94f * w, 0.93f * h), line.width, StrokeCap.Round)
+            }
+            "paper" -> {
+                drawPath(path(0.2f to 0.06f, 0.6f to 0.06f, 0.82f to 0.28f, 0.82f to 0.94f, 0.2f to 0.94f, closed = true), hue, style = line)
+                for (y in listOf(0.5f, 0.7f)) drawLine(hue, Offset(0.36f * w, y * h), Offset(0.66f * w, y * h), line.width, StrokeCap.Round)
+            }
+            "card" -> {
+                drawRoundRect(hue, Offset(0.04f * w, 0.2f * h), Size(0.92f * w, 0.6f * h), CornerRadius(w * 0.1f), style = line)
+                drawLine(hue, Offset(0.04f * w, 0.42f * h), Offset(0.96f * w, 0.42f * h), line.width)
+            }
+            "case" -> {
+                drawRoundRect(hue, Offset(0.05f * w, 0.3f * h), Size(0.9f * w, 0.6f * h), CornerRadius(w * 0.1f), style = line)
+                drawPath(path(0.35f to 0.3f, 0.35f to 0.12f, 0.65f to 0.12f, 0.65f to 0.3f), hue, style = line)
+            }
+            "gold" -> {
+                drawPath(path(0.24f to 0.32f, 0.76f to 0.32f, 0.94f to 0.78f, 0.06f to 0.78f, closed = true), hue, style = line)
+                drawLine(hue, Offset(0.34f * w, 0.55f * h), Offset(0.66f * w, 0.55f * h), line.width, StrokeCap.Round)
+            }
+            "coin" -> {
+                drawCircle(hue, w * 0.42f, Offset(0.5f * w, 0.5f * h), style = line)
+                drawCircle(hue, w * 0.2f, Offset(0.5f * w, 0.5f * h), style = line)
+            }
+            "car" -> {
+                drawPath(path(0.06f to 0.66f, 0.06f to 0.5f, 0.22f to 0.44f, 0.32f to 0.24f, 0.68f to 0.24f, 0.78f to 0.44f, 0.94f to 0.5f, 0.94f to 0.66f, closed = true), hue, style = line)
+                for (x in listOf(0.28f, 0.72f)) drawCircle(hue, w * 0.09f, Offset(x * w, 0.72f * h), style = line)
+            }
+            "bike" -> {
+                for (x in listOf(0.22f, 0.78f)) drawCircle(hue, w * 0.17f, Offset(x * w, 0.64f * h), style = line)
+                drawPath(path(0.22f to 0.64f, 0.42f to 0.34f, 0.66f to 0.34f, 0.78f to 0.64f), hue, style = line)
+                drawPath(path(0.42f to 0.34f, 0.52f to 0.64f, 0.66f to 0.34f), hue, style = line)
+            }
+            "boat" -> {
+                drawPath(path(0.06f to 0.66f, 0.94f to 0.66f, 0.76f to 0.9f, 0.24f to 0.9f, closed = true), hue, style = line)
+                drawPath(path(0.48f to 0.66f, 0.48f to 0.08f, 0.84f to 0.52f, 0.48f to 0.52f), hue, style = line)
+            }
+            "watch" -> {
+                drawCircle(hue, w * 0.27f, Offset(0.5f * w, 0.5f * h), style = line)
+                drawPath(path(0.36f to 0.26f, 0.4f to 0.04f, 0.6f to 0.04f, 0.64f to 0.26f), hue, style = line)
+                drawPath(path(0.36f to 0.74f, 0.4f to 0.96f, 0.6f to 0.96f, 0.64f to 0.74f), hue, style = line)
+                drawPath(path(0.5f to 0.38f, 0.5f to 0.5f, 0.6f to 0.56f), hue, style = line)
+            }
+            "gem" -> {
+                drawPath(path(0.3f to 0.12f, 0.7f to 0.12f, 0.94f to 0.4f, 0.5f to 0.92f, 0.06f to 0.4f, closed = true), hue, style = line)
+                drawLine(hue, Offset(0.06f * w, 0.4f * h), Offset(0.94f * w, 0.4f * h), line.width, StrokeCap.Round)
+            }
+            "bag" -> {
+                drawRoundRect(hue, Offset(0.12f * w, 0.38f * h), Size(0.76f * w, 0.54f * h), CornerRadius(w * 0.1f), style = line)
+                drawPath(path(0.34f to 0.38f, 0.34f to 0.24f, 0.42f to 0.1f, 0.58f to 0.1f, 0.66f to 0.24f, 0.66f to 0.38f), hue, style = line)
+            }
+            "art" -> {
+                drawRoundRect(hue, Offset(0.08f * w, 0.14f * h), Size(0.84f * w, 0.72f * h), CornerRadius(w * 0.06f), style = line)
+                drawPath(path(0.2f to 0.72f, 0.4f to 0.44f, 0.54f to 0.6f, 0.64f to 0.5f, 0.8f to 0.72f), hue, style = line)
+            }
+            "sofa", "wine", "music", "camera", "computer", "tag" -> {
+                drawPath(path(0.1f to 0.1f, 0.52f to 0.1f, 0.92f to 0.5f, 0.52f to 0.9f, 0.1f to 0.48f, closed = true), hue, style = line)
+                drawCircle(hue, w * 0.05f, Offset(0.32f * w, 0.3f * h))
+            }
+            "chart" -> {
+                drawPath(path(0.08f to 0.08f, 0.08f to 0.92f, 0.94f to 0.92f), hue, style = line)
+                drawPath(path(0.26f to 0.7f, 0.46f to 0.46f, 0.6f to 0.58f, 0.88f to 0.22f), hue, style = line)
+            }
+            "lock" -> {
+                drawRoundRect(hue, Offset(0.16f * w, 0.44f * h), Size(0.68f * w, 0.5f * h), CornerRadius(w * 0.1f), style = line)
+                drawPath(path(0.32f to 0.44f, 0.32f to 0.24f, 0.4f to 0.08f, 0.6f to 0.08f, 0.68f to 0.24f, 0.68f to 0.44f), hue, style = line)
+            }
+            "hammer" -> {
+                drawLine(hue, Offset(0.1f * w, 0.9f * h), Offset(0.6f * w, 0.4f * h), line.width, StrokeCap.Round)
+                drawPath(path(0.4f to 0.22f, 0.6f to 0.06f, 0.94f to 0.4f, 0.78f to 0.56f, closed = true), hue, style = line)
+            }
+            else -> for (x in listOf(0.28f, 0.72f)) for (y in listOf(0.28f, 0.72f)) drawCircle(hue, w * 0.13f, Offset(x * w, y * h), style = line)
+        }
+    }
+}
+
+/**
+ * The tile of a kind of holding, where there is no holding yet (the first question of the add form): a drawing
+ * or, with `sign`, a character or two, in grey.
+ */
+@Composable
+fun KindTile(glyph: String, sign: Boolean, size: Dp) {
+    Box(Modifier.size(size).clip(RoundedCornerShape(size * 0.28f)).background(Ink.muted.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
+        if (sign) Text(glyph, color = Ink.muted, fontSize = (size.value * if (glyph.length == 1) 0.52f else 0.38f).sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        else TileGlyph(glyph, Ink.muted, size)
     }
 }

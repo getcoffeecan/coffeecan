@@ -1068,6 +1068,31 @@ struct HoldingTile: View {
 }
 
 
+/// The tile of a kind of holding, where there is no holding yet (the first question of the add form): the glyph a
+/// holding of that kind would get, or a sign, in grey (Isaac, 2026-12-11: "grey is fine").
+struct KindTile: View {
+    /// An SF Symbol's name, "gold" for the bar of gold, or, with `sign`, a character or two.
+    let glyph: String
+    var sign = false
+    let size: CGFloat
+
+    var body: some View {
+        Group {
+            if sign {
+                Text(glyph).font(.system(size: size * (glyph.count == 1 ? 0.52 : 0.38), weight: .semibold))
+            } else if glyph == "gold" {
+                GoldBar().stroke(style: StrokeStyle(lineWidth: size * 0.05, lineCap: .round, lineJoin: .round))
+                    .frame(width: size * 0.5, height: size * 0.5)
+            } else {
+                Image(systemName: glyph).font(.system(size: size * 0.42, weight: .medium))
+            }
+        }
+        .foregroundStyle(Ink.muted)
+        .frame(width: size, height: size)
+        .background(RoundedRectangle(cornerRadius: size * 0.28).fill(Ink.muted.opacity(0.12)))
+    }
+}
+
 /// A small picture of a look, to choose it by: its paper, a figure in its type, a few lines in its inks and its
 /// button, with its name under it. Drawn in the look's own colours, whichever look the app is in.
 struct LookPreview: View {
