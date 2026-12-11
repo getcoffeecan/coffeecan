@@ -490,6 +490,7 @@ struct PortfolioScreen: View {
             if let target = editing {
                 HoldingEditor(target: target, closeRequests: closeRequests) { editing = nil }
                     .id(target.id)
+                    .geometryGroup()
                     .transition(.move(edge: .bottom))
                     .zIndex(3)
             }
@@ -529,6 +530,7 @@ struct PortfolioScreen: View {
                     .transition(.opacity)
                 HoldingEditor(target: target, closeRequests: closeRequests) { editing = nil }
                     .id(target.id)
+                    .geometryGroup()
                     .transition(.move(edge: .trailing))
             }
             if showingAccounts {

@@ -441,7 +441,16 @@ struct HoldingEditor: View {
     @State private var moreOpen = false
     /// The first question, "What are you adding?", is showing: a new holding starts there, and "Change" beside
     /// the kind goes back to it.
-    @State private var picking = false
+    @State private var asked: Bool?
+    /// Until something is chosen or Change is pressed, a new holding stands on the question. Worked out, not set
+    /// when the panel appears: a change of content while the panel slides in made its parts move apart.
+    private var picking: Bool {
+        if let asked { return asked }
+        guard existing == nil else { return false }
+        let environment = ProcessInfo.processInfo.environment
+        if starting == "choose" { return true }
+        return starting == nil && ["", "add"].contains(environment["COFFEECAN_SHOW"] ?? "") && (environment["COFFEECAN_TYPE"] ?? "").isEmpty
+    }
     /// The asset type and subtype the kind chosen set by itself, to take back when another kind is chosen.
     @State private var startLabels = ("", "")
     /// A private fund's commitment, as typed.
@@ -575,7 +584,10 @@ struct HoldingEditor: View {
         .background(Ink.background)
         .overlay(alignment: .leading) { Rectangle().fill(Ink.line).frame(width: 1) }
         .onAppear {
-            load()
+            // Without animation: the panel is sliding in, and what load sets must not move inside it.
+            var still = Transaction()
+            still.disablesAnimations = true
+            withTransaction(still) { load() }
             // Once the fields have taken their starting values.
             DispatchQueue.main.async { opening = typed }
             // Development only: COFFEECAN_TRY_SAVE fills in or changes a property
@@ -664,36 +676,38 @@ struct HoldingEditor: View {
         var symbol = ""
         var assetType = ""
         var subtype = ""
+        /// The asset types that suit this kind, for the suggestions; none means any.
+        var types: [String] = []
         var id: String { title }
     }
 
     private static let startGroups: [(String, [Start])] = [
         ("Followed by its market price", [
-            Start(title: "Stock, ETF or fund", about: "By its symbol", glyph: "chart.line.uptrend.xyaxis", kind: .market),
-            Start(title: "Bond fund or ETF", about: "By its symbol; counts as bonds", glyph: "doc.text", kind: .market, assetType: "Bonds", subtype: "Funds"),
-            Start(title: "Crypto", about: "Bitcoin, Ether and others, by symbol", glyph: "₿", sign: true, kind: .market, assetType: "Crypto"),
-            Start(title: "Physical gold", about: "By weight and karat, at the price of gold", glyph: "gold", kind: .market, symbol: goldSymbol),
-            Start(title: "Silver", about: "By the troy ounce", glyph: "Ag", sign: true, kind: .market, symbol: "COMEX:SIW00"),
+            Start(title: "Stock, ETF or fund", about: "By its symbol", glyph: "chart.line.uptrend.xyaxis", kind: .market, types: ["Stocks", "Bonds", "Real estate", "Gold", "Crypto", "Other"]),
+            Start(title: "Bond fund or ETF", about: "By its symbol; counts as bonds", glyph: "doc.text", kind: .market, assetType: "Bonds", subtype: "Funds", types: ["Bonds"]),
+            Start(title: "Crypto", about: "Bitcoin, Ether and others, by symbol", glyph: "₿", sign: true, kind: .market, assetType: "Crypto", types: ["Crypto"]),
+            Start(title: "Physical gold", about: "By weight and karat, at the price of gold", glyph: "gold", kind: .market, symbol: goldSymbol, types: ["Gold"]),
+            Start(title: "Silver", about: "By the troy ounce", glyph: "Ag", sign: true, kind: .market, symbol: "COMEX:SIW00", types: ["Other", "Gold"]),
         ]),
         ("Cash", [
-            Start(title: "Bank account", about: "A balance, and perhaps an interest rate", glyph: "building.columns", preset: .bank),
-            Start(title: "Deposit or CD", about: "An amount at a rate until a date", glyph: "lock", preset: .deposit),
-            Start(title: "Money market fund", about: "Shares worth 1 each, with a yield", glyph: "dollarsign", preset: .fund),
+            Start(title: "Bank account", about: "A balance, and perhaps an interest rate", glyph: "building.columns", preset: .bank, types: ["Cash"]),
+            Start(title: "Deposit or CD", about: "An amount at a rate until a date", glyph: "lock", preset: .deposit, types: ["Cash"]),
+            Start(title: "Money market fund", about: "Shares worth 1 each, with a yield", glyph: "dollarsign", preset: .fund, types: ["Cash"]),
         ]),
         ("Property and things you own", [
-            Start(title: "Real estate", about: "A home, a rental, land", glyph: "house", preset: .property),
-            Start(title: "Under construction", about: "Paid in instalments before it is built", glyph: "hammer", preset: .offPlan),
-            Start(title: "Personal item", about: "A car, a watch, art", glyph: "tag", preset: .personal),
+            Start(title: "Real estate", about: "A home, a rental, land", glyph: "house", preset: .property, types: ["Real estate"]),
+            Start(title: "Under construction", about: "Paid in instalments before it is built", glyph: "hammer", preset: .offPlan, types: ["Real estate"]),
+            Start(title: "Personal item", about: "A car, a watch, art", glyph: "tag", preset: .personal, types: ["Personal"]),
         ]),
         ("Other investments", [
-            Start(title: "Bond or bill", about: "Pays its face value on a set date", glyph: "doc.text", preset: .bond, assetType: "Bonds"),
-            Start(title: "Private fund", about: "A commitment, called over time", glyph: "briefcase", preset: .privateFund),
+            Start(title: "Bond or bill", about: "Pays its face value on a set date", glyph: "doc.text", preset: .bond, assetType: "Bonds", types: ["Bonds"]),
+            Start(title: "Private fund", about: "A commitment, called over time", glyph: "briefcase", preset: .privateFund, types: ["Private equity", "Real estate", "Business ownership"]),
             Start(title: "Something else", about: "Anything whose value you keep up to date", glyph: "circle.grid.2x2", preset: .plain),
             Start(title: "Priced by a formula", about: "Your own formula in the spreadsheet", glyph: "function", kind: .formula),
         ]),
         ("What you owe", [
-            Start(title: "Mortgage", about: "A debt on a property", glyph: "house", preset: .mortgage),
-            Start(title: "Debt", about: "A loan, a credit line, a card", glyph: "creditcard", preset: .debt),
+            Start(title: "Mortgage", about: "A debt on a property", glyph: "house", preset: .mortgage, types: ["Debt"]),
+            Start(title: "Debt", about: "A loan, a credit line, a card", glyph: "creditcard", preset: .debt, types: ["Debt"]),
         ]),
     ]
 
@@ -772,7 +786,7 @@ struct HoldingEditor: View {
         if !start.assetType.isEmpty, assetType.isEmpty { assetType = start.assetType; set.0 = start.assetType }
         if !start.subtype.isEmpty, subtype.isEmpty { subtype = start.subtype; set.1 = start.subtype }
         startLabels = set
-        picking = false
+        asked = false
         if !start.symbol.isEmpty { lookUp() }
     }
 
@@ -801,7 +815,7 @@ struct HoldingEditor: View {
             // three tabs and eleven chips over a form already drawn).
             HStack(spacing: 10) {
                 Text(kindTitle).font(.ui(size: 14, weight: .semibold)).foregroundStyle(Ink.text)
-                Button("Change") { picking = true }.buttonStyle(QuietButtonStyle())
+                Button("Change") { asked = true }.buttonStyle(QuietButtonStyle())
             }
             .padding(.bottom, 2)
             switch kind {
@@ -823,6 +837,19 @@ struct HoldingEditor: View {
                 if let check {
                     checkResult(check)
                 } else {
+                    // The largest coins, for a holding that is crypto (Isaac, 2026-12-11): a click types the
+                    // symbol as Google spells it and looks it up.
+                    if existing == nil, kindTitle == "Crypto" {
+                        Flow(spacing: 6) {
+                            ForEach(catalog.symbols.filter { $0.assetType == "Crypto" }, id: \.symbol) { coin in
+                                Chip(title: coin.label) {
+                                    symbol = coin.symbol
+                                    if subtype.isEmpty || catalog.symbols.contains(where: { $0.subtype == subtype }) { subtype = coin.subtype }
+                                    lookUp()
+                                }
+                            }
+                        }
+                    }
                     hint("Prices come from Google Finance. Look the symbol up to see what Google has for it.")
                 }
             case .manual:
@@ -895,8 +922,9 @@ struct HoldingEditor: View {
                     }
                     currencyChoices
                     HStack(spacing: 5) {
-                        Chip(title: "Investment or rental", selected: !livedIn) { setLivedIn(false) }
+                        Chip(title: "Investment or rental", selected: !livedIn && !vacation) { setLivedIn(false) }
                         Chip(title: "Home you live in", selected: livedIn) { setLivedIn(true) }
+                        Chip(title: "Vacation home", selected: vacation) { take(formVacation(form: form), lots: false) }
                     }
                     if !livedIn {
                         if !paysNothing {
@@ -1454,6 +1482,7 @@ struct HoldingEditor: View {
     private var isPersonal: Bool { kind == .manual && preset == .personal }
     /// A property that is a home lived in: left out of target plans, and it pays nothing.
     private var livedIn: Bool { preset == .property && notInvestable && paysNothing }
+    private var vacation: Bool { preset == .property && !livedIn && subtype == "Vacation home" }
 
     private func setLivedIn(_ home: Bool) {
         take(formLivedIn(form: form, home: home), lots: false)
@@ -1540,8 +1569,14 @@ struct HoldingEditor: View {
         return out
     }
 
+    /// Asset types to suggest: only those that suit the kind chosen at the first question (Isaac, 2026-12-11),
+    /// or, for a kind that can be anything, the shipped ones and those already in use.
     private var typeSuggestions: [String] {
-        merged(catalog.assetTypes.map(\.name), holdings.map(\.assetType))
+        let all = Self.startGroups.flatMap(\.1)
+        let title = kindTitle
+        let start = kind == .manual ? all.first { $0.preset == preset } : all.first { $0.title == title }
+        if let suited = start?.types, !suited.isEmpty { return suited }
+        return merged(catalog.assetTypes.map(\.name), holdings.map(\.assetType))
     }
 
     private var subtypeSuggestions: [String] {
@@ -1570,7 +1605,6 @@ struct HoldingEditor: View {
                                                   "newdebt": .debt, "mortgage": .mortgage, "newprivate": .privateFund]
             let show = starting ?? ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] ?? ""
             // A new holding starts on the first question, unless a development switch says what it is.
-            picking = starting == "choose" || (starting == nil && ["", "add"].contains(show) && symbol.isEmpty)
             if let preset = presets[show] {
                 kind = .manual
                 choose(preset)

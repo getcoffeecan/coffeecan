@@ -1517,6 +1517,12 @@ pub fn form_lived_in(form: crate::form::HoldingForm, home: bool) -> crate::form:
     crate::form::set_lived_in(&form, home)
 }
 
+/// The form of a property said to be a vacation home.
+#[uniffi::export]
+pub fn form_vacation(form: crate::form::HoldingForm) -> crate::form::HoldingForm {
+    crate::form::set_vacation(&form)
+}
+
 /// What saving the form does: nothing is written here.
 #[uniffi::export]
 pub fn form_save(

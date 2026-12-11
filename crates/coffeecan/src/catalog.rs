@@ -127,6 +127,57 @@ pub const SYMBOLS: &[Symbol] = &[
         subtype: "Ether",
         note: "",
     },
+    // The largest coins that Google has a price for, as Google spells them (asked on 2026-12-11: most need
+    // "CURRENCY:" before them; Dogecoin, Chainlink, Avalanche and Tron have no price either way).
+    Symbol {
+        symbol: "CURRENCY:USDTUSD",
+        label: "Tether",
+        asset_type: "Crypto",
+        subtype: "Tether",
+        note: "",
+    },
+    Symbol {
+        symbol: "CURRENCY:XRPUSD",
+        label: "XRP",
+        asset_type: "Crypto",
+        subtype: "XRP",
+        note: "",
+    },
+    Symbol {
+        symbol: "CURRENCY:BNBUSD",
+        label: "BNB",
+        asset_type: "Crypto",
+        subtype: "BNB",
+        note: "",
+    },
+    Symbol {
+        symbol: "CURRENCY:SOLUSD",
+        label: "Solana",
+        asset_type: "Crypto",
+        subtype: "Solana",
+        note: "",
+    },
+    Symbol {
+        symbol: "CURRENCY:ADAUSD",
+        label: "Cardano",
+        asset_type: "Crypto",
+        subtype: "Cardano",
+        note: "",
+    },
+    Symbol {
+        symbol: "BCHUSD",
+        label: "Bitcoin Cash",
+        asset_type: "Crypto",
+        subtype: "Bitcoin Cash",
+        note: "",
+    },
+    Symbol {
+        symbol: "CURRENCY:LTCUSD",
+        label: "Litecoin",
+        asset_type: "Crypto",
+        subtype: "Litecoin",
+        note: "",
+    },
     Symbol {
         symbol: "COMEX:GCW00",
         label: "Physical gold",

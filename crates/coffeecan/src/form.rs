@@ -677,6 +677,9 @@ pub fn choose(form: &HoldingForm, next: FormPreset) -> HoldingForm {
 /// A property said to be the home lived in, or an investment again.
 pub fn set_lived_in(form: &HoldingForm, home: bool) -> HoldingForm {
     let mut form = form.clone();
+    if form.subtype == VACATION_HOME {
+        form.subtype.clear();
+    }
     form.not_investable = home;
     form.pays_nothing = home;
     if home {
@@ -687,6 +690,17 @@ pub fn set_lived_in(form: &HoldingForm, home: bool) -> HoldingForm {
     } else if form.subtype == "Primary home" {
         form.subtype.clear();
     }
+    form
+}
+
+/// The subtype of a property kept for holidays.
+pub const VACATION_HOME: &str = "Vacation home";
+
+/// A property said to be a vacation home: counted like an investment (it stays in target plans and may pay
+/// rent), under its own subtype.
+pub fn set_vacation(form: &HoldingForm) -> HoldingForm {
+    let mut form = set_lived_in(form, false);
+    form.subtype = VACATION_HOME.to_string();
     form
 }
 
@@ -3031,5 +3045,18 @@ mod tests {
         );
         assert!(!manual(FormPreset::Mortgage, "Loan").has_more());
         assert!(manual(FormPreset::Bank, "Checking").has_more());
+    }
+
+    #[test]
+    fn a_vacation_home_is_its_own_subtype_and_gives_way_to_the_other_two() {
+        let property = choose(&blank("USD"), FormPreset::Property);
+        let vacation = set_vacation(&set_lived_in(&property, true));
+        assert_eq!(vacation.subtype, VACATION_HOME);
+        assert!(!vacation.not_investable && !vacation.pays_nothing);
+        let home = set_lived_in(&vacation, true);
+        assert_eq!(home.subtype, "Primary home");
+        assert!(home.not_investable && home.pays_nothing);
+        let rental = set_lived_in(&vacation, false);
+        assert_eq!(rental.subtype, "");
     }
 }

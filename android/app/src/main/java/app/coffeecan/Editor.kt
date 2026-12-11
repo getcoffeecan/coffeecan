@@ -234,7 +234,17 @@ private fun PriceSection(s: EditorState, lookUp: () -> Unit) {
                 AlreadyHeld(s, s.symbol)
                 val check = s.check
                 if (check != null) CheckResult(check)
-                else Hint("Prices come from Google Finance. Look the symbol up to see what Google has for it.")
+                else {
+                    // The largest coins, for a holding that is crypto: a tap types the symbol as Google spells it and looks it up.
+                    if (s.existing == null && s.kindTitle == "Crypto") Chips {
+                        for (coin in s.catalog.symbols.filter { it.assetType == "Crypto" }) Chip(coin.label, false) {
+                            s.symbol = coin.symbol
+                            if (s.subtype.isEmpty() || s.catalog.symbols.any { it.subtype == s.subtype }) s.subtype = coin.subtype
+                            lookUp()
+                        }
+                    }
+                    Hint("Prices come from Google Finance. Look the symbol up to see what Google has for it.")
+                }
             }
             PriceKind.Manual -> {
                 ManualFields(s)
@@ -316,8 +326,9 @@ private fun ManualFields(s: EditorState) {
             number("Property value", s.value, "650,000", wrong = s.valueWrong) { s.value = it }
             Currency(s)
             Chips {
-                Chip("Investment or rental", !s.livedIn) { s.setLivedIn(false) }
+                Chip("Investment or rental", !s.livedIn && !s.vacation) { s.setLivedIn(false) }
                 Chip("Home you live in", s.livedIn) { s.setLivedIn(true) }
+                Chip("Vacation home", s.vacation) { s.setVacation() }
             }
             if (!s.livedIn) {
                 if (!s.paysNothing) number("Net monthly income", s.income, "Optional, for rentals") { s.income = it }

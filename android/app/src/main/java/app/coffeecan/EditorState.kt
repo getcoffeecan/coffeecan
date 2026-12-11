@@ -161,36 +161,38 @@ enum class Preset(val title: String, val core: FormPreset) {
 
 /** One thing a holding can start as: a square of the first question, "What are you adding?". */
 class Start(val title: String, val about: String, val glyph: String, val sign: Boolean = false, val kind: PriceKind = PriceKind.Manual,
-            val preset: Preset? = null, val symbol: String = "", val assetType: String = "", val subtype: String = "")
+            val preset: Preset? = null, val symbol: String = "", val assetType: String = "", val subtype: String = "",
+            /** The asset types that suit this kind, for the suggestions; none means any. */
+            val types: List<String> = emptyList())
 
 /** The first question's kinds, in their groups. The same as Editing.swift's startGroups: keep the two in step. */
 val StartGroups: List<Pair<String, List<Start>>> = listOf(
     "Followed by its market price" to listOf(
-        Start("Stock, ETF or fund", "By its symbol", "chart", kind = PriceKind.Market),
-        Start("Bond fund or ETF", "By its symbol; counts as bonds", "paper", kind = PriceKind.Market, assetType = "Bonds", subtype = "Funds"),
-        Start("Crypto", "Bitcoin, Ether and others, by symbol", "₿", sign = true, kind = PriceKind.Market, assetType = "Crypto"),
-        Start("Physical gold", "By weight and karat, at the price of gold", "gold", kind = PriceKind.Market, symbol = GoldSymbol),
-        Start("Silver", "By the troy ounce", "Ag", sign = true, kind = PriceKind.Market, symbol = "COMEX:SIW00"),
+        Start("Stock, ETF or fund", "By its symbol", "chart", kind = PriceKind.Market, types = listOf("Stocks", "Bonds", "Real estate", "Gold", "Crypto", "Other")),
+        Start("Bond fund or ETF", "By its symbol; counts as bonds", "paper", kind = PriceKind.Market, assetType = "Bonds", subtype = "Funds", types = listOf("Bonds")),
+        Start("Crypto", "Bitcoin, Ether and others, by symbol", "₿", sign = true, kind = PriceKind.Market, assetType = "Crypto", types = listOf("Crypto")),
+        Start("Physical gold", "By weight and karat, at the price of gold", "gold", kind = PriceKind.Market, symbol = GoldSymbol, types = listOf("Gold")),
+        Start("Silver", "By the troy ounce", "Ag", sign = true, kind = PriceKind.Market, symbol = "COMEX:SIW00", types = listOf("Other", "Gold")),
     ),
     "Cash" to listOf(
-        Start("Bank account", "A balance, and perhaps an interest rate", "bank", preset = Preset.Bank),
-        Start("Deposit or CD", "An amount at a rate until a date", "lock", preset = Preset.Deposit),
-        Start("Money market fund", "Shares worth 1 each, with a yield", "$", sign = true, preset = Preset.Fund),
+        Start("Bank account", "A balance, and perhaps an interest rate", "bank", preset = Preset.Bank, types = listOf("Cash")),
+        Start("Deposit or CD", "An amount at a rate until a date", "lock", preset = Preset.Deposit, types = listOf("Cash")),
+        Start("Money market fund", "Shares worth 1 each, with a yield", "$", sign = true, preset = Preset.Fund, types = listOf("Cash")),
     ),
     "Property and things you own" to listOf(
-        Start("Real estate", "A home, a rental, land", "house", preset = Preset.Property),
-        Start("Under construction", "Paid in instalments before it is built", "hammer", preset = Preset.OffPlan),
-        Start("Personal item", "A car, a watch, art", "tag", preset = Preset.Personal),
+        Start("Real estate", "A home, a rental, land", "house", preset = Preset.Property, types = listOf("Real estate")),
+        Start("Under construction", "Paid in instalments before it is built", "hammer", preset = Preset.OffPlan, types = listOf("Real estate")),
+        Start("Personal item", "A car, a watch, art", "tag", preset = Preset.Personal, types = listOf("Personal")),
     ),
     "Other investments" to listOf(
-        Start("Bond or bill", "Pays its face value on a set date", "paper", preset = Preset.Bond, assetType = "Bonds"),
-        Start("Private fund", "A commitment, called over time", "case", preset = Preset.PrivateFund),
+        Start("Bond or bill", "Pays its face value on a set date", "paper", preset = Preset.Bond, assetType = "Bonds", types = listOf("Bonds")),
+        Start("Private fund", "A commitment, called over time", "case", preset = Preset.PrivateFund, types = listOf("Private equity", "Real estate", "Business ownership")),
         Start("Something else", "Anything whose value you keep up to date", "dots", preset = Preset.Plain),
         Start("Priced by a formula", "Your own formula in the spreadsheet", "ƒ", sign = true, kind = PriceKind.Formula),
     ),
     "What you owe" to listOf(
-        Start("Mortgage", "A debt on a property", "house", preset = Preset.Mortgage),
-        Start("Debt", "A loan, a credit line, a card", "card", preset = Preset.Debt),
+        Start("Mortgage", "A debt on a property", "house", preset = Preset.Mortgage, types = listOf("Debt")),
+        Start("Debt", "A loan, a credit line, a card", "card", preset = Preset.Debt, types = listOf("Debt")),
     ),
 )
 
@@ -379,6 +381,8 @@ class EditorState(private val model: AppModel, target: HoldingView?) {
     val livedIn get() = preset == Preset.Property && notInvestable && paysNothing
 
     fun setLivedIn(home: Boolean) = take(formLivedIn(form(), home), lots = false)
+    val vacation get() = preset == Preset.Property && !livedIn && subtype == "Vacation home"
+    fun setVacation() = take(uniffi.coffeecan.formVacation(form()), lots = false)
 
     val isBank get() = manual(Preset.Bank)
     val isFund get() = manual(Preset.Fund)
@@ -436,7 +440,13 @@ class EditorState(private val model: AppModel, target: HoldingView?) {
         return out
     }
 
-    val typeSuggestions get() = merged(catalog.assetTypes.map { it.name }, holdings.map { it.assetType })
+    /** Asset types to suggest: only those that suit the kind chosen at the first question, or, for a kind that can be anything, all. */
+    val typeSuggestions: List<String> get() {
+        val all = StartGroups.flatMap { it.second }
+        val title = kindTitle
+        val start = if (kind == PriceKind.Manual) all.firstOrNull { it.preset == preset } else all.firstOrNull { it.title == title }
+        return start?.types?.takeIf { it.isNotEmpty() } ?: merged(catalog.assetTypes.map { it.name }, holdings.map { it.assetType })
+    }
     val subtypeSuggestions
         get() = merged(catalog.assetTypes.firstOrNull { it.name.equals(assetType, ignoreCase = true) }?.subtypes ?: emptyList(),
                        holdings.filter { it.assetType.equals(assetType, ignoreCase = true) }.map { it.subtype })
