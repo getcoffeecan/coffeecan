@@ -42,7 +42,7 @@ class MainActivity : FragmentActivity() {
         model.start()
         License.start(this, model.development, if (model.development) intent.getStringExtra("license") else null)
         // A development run can open on a page: scripts/run-android.sh with SHOW=Income.
-        if (savedInstanceState == null && model.development) {
+        if (savedInstanceState == null && (model.development || model.sampleRun)) {
             intent.getStringExtra("show")?.let { asked -> Pages.firstOrNull { it.equals(asked, ignoreCase = true) }?.let(model::show) }
             // EDIT=<a holding's name or symbol>, or EDIT=new, opens the editor once the portfolio is read.
             Dates.Style.of(model.preset["dates"])?.let(model::setDates)

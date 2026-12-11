@@ -217,6 +217,15 @@ fun Targets(model: AppModel, view: PortfolioView) {
         // The groups to sell from open: which positions is the user's choice.
         open = open + result.rows.zip(amounts).filter { it.second < 0 }.map { it.first.group }
     }
+    // Development: PRESET="rebalance=1;pick=Holding's name|Account=amount" opens on a rebalance with a sale typed.
+    if (model.development && model.preset["rebalance"] == "1") {
+        androidx.compose.runtime.LaunchedEffect(plan.name) { if (proposed == null) propose() }
+        androidx.compose.runtime.LaunchedEffect(positions) {
+            val asked = model.preset["pick"]?.split("=", limit = 2)?.takeIf { it.size == 2 }
+            val at = asked?.let { pick -> positions.firstOrNull { "${it.name}|${it.account}" == pick[0] } }
+            if (asked != null && at != null && picked.isEmpty()) picked = mapOf(key(at) to asked[1])
+        }
+    }
     val sold = remember(view, result, picked, rate, positions) {
         rebalanceSale(view, result, positions.filter { selling(it) > 0 }.map { SalePick(it.group, it.holdingId, it.account, selling(it)) }, rate)
     }

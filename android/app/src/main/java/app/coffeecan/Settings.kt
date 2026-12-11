@@ -87,7 +87,7 @@ fun SettingsPage(model: AppModel, view: PortfolioView) {
 
     // The page is a list of groups, each opening to its parts, as on the iPhone (Isaac, 2026-12-06: one scroll
     // of every section was "very unruly"). What belongs to the open profile stands apart from what is the app's.
-    var group by remember { mutableStateOf<String?>(model.preset["settings"].takeIf { model.development }) }
+    var group by remember { mutableStateOf<String?>(model.preset["settings"].takeIf { model.development || model.sampleRun }) }
     val groups = listOfNotNull("Profiles", "This profile".takeIf { model.sample || !model.viewOnly }, "Import and export",
         "Display and privacy", "Account", "Help")
     androidx.activity.compose.BackHandler(enabled = group != null) { group = null }

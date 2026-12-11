@@ -78,6 +78,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     var development = false
         private set
 
+    /** A debug build asked to start in the sample portfolio: PRESET="sample=1", or "sample=Household" to name it so for a picture. */
+    val sampleRun get() = BuildConfig.DEBUG && preset["sample"] != null
+
     private val context: Context get() = getApplication()
     private val settings get() = context.getSharedPreferences("coffeecan", Context.MODE_PRIVATE)
     private val google by lazy { GoogleSession(context) }
@@ -103,6 +106,12 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             // A name for the profile, for screenshots (run-android.sh PROFILE=).
             val name = File(context.filesDir, "dev/profile.txt").takeIf { it.exists() }?.readText()?.trim()?.ifEmpty { null } ?: "Coffee Can (dev)"
             open(SpreadsheetRef(sheet, name, "https://docs.google.com/spreadsheets/d/$sheet/edit"), remember = false)
+            return
+        }
+        // A debug build can start in the sample, for a picture of it: PRESET="sample=1" with SIGNIN=1.
+        if (sampleRun) {
+            stage = Stage.SignedOut
+            openSample()
             return
         }
         // Signed out on this device: Google would still say yes without asking, so it is not asked.
@@ -268,7 +277,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         core = CoffeeCan(cache.path, object : AccessTokens {
             override fun accessToken(): String = throw uniffi.coffeecan.CoffeeCanException.Auth("The sample portfolio is not signed in to Google.")
         })
-        val sheet = SpreadsheetRef("sample", "Sample portfolio", "")
+        val sheet = SpreadsheetRef("sample", preset["sample"]?.takeIf { sampleRun && it != "1" } ?: "Sample portfolio", "")
         // In memory only: it is not one of the user's profiles.
         profiles = listOf(sheet)
         open(sheet, remember = false)
