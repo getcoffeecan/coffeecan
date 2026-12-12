@@ -81,8 +81,8 @@ fun PerformancePage(model: AppModel, view: PortfolioView) {
     val history = model.shownHistory
     var facets by remember { mutableStateOf(Facets()) }
     var caveatsOpen by remember { mutableStateOf(false) }
-    // Whether what was sold is counted too, from the day it was bought to the day it was sold. Remembered.
-    var withSold by remember { mutableStateOf(model.remembered("performance_sold", "0") == "1") }
+    // Whether what was sold is counted too, from the day it was bought to the day it was sold. Off each time the page opens.
+    var withSold by remember { mutableStateOf(model.development && model.preset["performance_sold"] == "1") }
     // With what was sold counted, its labels are there to pick and to leave out too.
     val atoms = remember(view, withSold) { Atom.assets(view) + if (withSold) view.closed.map { Atom(it) } else emptyList() }
     val labels = remember(atoms) { Atom.labels(atoms) }
@@ -164,7 +164,7 @@ fun PerformancePage(model: AppModel, view: PortfolioView) {
         }
         FacetFilter(labels, facets, subtypes = subtypes) { facets = it }
         if (view.closed.isNotEmpty()) Row(Modifier.padding(top = 6.dp)) {
-            Chip("Include sold", withSold) { withSold = !withSold; model.remember("performance_sold", if (withSold) "1" else "0") }
+            Chip("Include sold", withSold) { withSold = !withSold }
         }
         Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {

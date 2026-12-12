@@ -97,8 +97,8 @@ struct PerformanceView: View {
     /// Holding by holding unless another cut was picked. Remembered between launches.
     @AppStorage("performanceBy") private var by = Dimension.holding
     @State private var facets = Facets()
-    /// Whether what was sold is counted too, from the day it was bought to the day it was sold. Remembered.
-    @AppStorage("performanceWithSold") private var withSold = ProcessInfo.processInfo.environment["COFFEECAN_SOLD"] == "1"
+    /// Whether what was sold is counted too, from the day it was bought to the day it was sold. Off each time the app starts.
+    @State private var withSold = ProcessInfo.processInfo.environment["COFFEECAN_SOLD"] == "1"
     @State private var filtering = ProcessInfo.processInfo.environment["COFFEECAN_FILTERING"] == "1"
     @State private var notesOpen = false
     @State private var sort = PerformanceColumn.value
