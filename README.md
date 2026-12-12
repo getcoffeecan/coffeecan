@@ -26,6 +26,8 @@
   </p>
 
   <p>
+    <a href="https://apps.apple.com/app/id6841485268"><img src="https://getcoffeecan.com/media/app-store-badge.svg" alt="Download on the App Store" height="56"></a>
+    &nbsp;
     <a href="https://play.google.com/store/apps/details?id=com.getcoffeecan.app"><img src="https://getcoffeecan.com/media/google-play-badge.svg" alt="Get it on Google Play" height="56"></a>
   </p>
 
@@ -34,7 +36,7 @@
     <br>
     Free for 14 days, then a one-time $19.99.
     <br>
-    Mac, iPhone and iPad: coming soon to the App Store.
+    For iPhone, iPad and Android. The Mac app: coming soon to the App Store.
   </p>
 </div>
 
