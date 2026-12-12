@@ -1341,8 +1341,9 @@ struct SettingsView: View {
         return name
     }
     /// The group shown. On a phone none to begin with: the page is then the list of groups.
-    @State private var group: Group? = Device.phone ? nil
-        : Group.allCases.first { $0.rawValue.caseInsensitiveCompare(ProcessInfo.processInfo.environment["COFFEECAN_SETTINGS"] ?? "") == .orderedSame } ?? .profiles
+    /// Development only: COFFEECAN_SETTINGS="This profile" opens a group, on a phone too.
+    @State private var group: Group? = Group.allCases.first { $0.rawValue.caseInsensitiveCompare(ProcessInfo.processInfo.environment["COFFEECAN_SETTINGS"] ?? "") == .orderedSame }
+        ?? (Device.phone ? nil : .profiles)
 
     /// The groups there is something in, here and now.
     private var groups: [Group] {

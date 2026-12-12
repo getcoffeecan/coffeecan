@@ -390,7 +390,8 @@ final class AppModel: ObservableObject {
         sample = true
         sampleShared = Self.sampleSharedAtFirst
         core = CoffeeCan(cacheDir: cacheDirectory + "-sample", tokens: NoTokens())
-        let sheet = SpreadsheetRef(id: "sample", name: "Sample portfolio", url: "")
+        // Development only: COFFEECAN_SAMPLE_NAME names it for a picture.
+        let sheet = SpreadsheetRef(id: "sample", name: Device.development ? ProcessInfo.processInfo.environment["COFFEECAN_SAMPLE_NAME"] ?? "Sample portfolio" : "Sample portfolio", url: "")
         // In memory only: it is not one of the user's profiles.
         profiles = [sheet]
         open(sheet, remember: false)
