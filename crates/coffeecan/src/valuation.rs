@@ -937,7 +937,13 @@ pub fn scope_to_owner(view: &PortfolioView, owner: &str) -> PortfolioView {
     scoped.tax_inputs = view.tax_inputs.clone();
     scoped.plans = view.plans.clone();
     scoped.import_setups = view.import_setups.clone();
-    scoped.closed = view.closed.clone();
+    // What that owner sold. The Sold page narrows by owner itself and is given the whole view.
+    scoped.closed = view
+        .closed
+        .iter()
+        .filter(|lot| lot.owner.trim() == owner.trim())
+        .cloned()
+        .collect();
     scoped
 }
 

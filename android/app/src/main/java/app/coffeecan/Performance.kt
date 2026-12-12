@@ -60,11 +60,13 @@ fun periodStart(period: String): String? {
 /** A yearly rate is only shown once there is a year to speak of. */
 val Measure.yearly: Double? get() = if (days >= 365u) annualPct else null
 
-private fun since(measure: Measure): String {
+private fun since(measure: Measure, sold: Boolean = false): String {
     val from = measure.since?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: return ""
     var text = "since ${from.month.name.take(3).lowercase().replaceFirstChar { it.uppercase() }} ${from.year}"
     if (measure.lots > 1u) text = "${measure.lots} lots, $text"
     if (kotlin.math.abs(measure.income) >= 0.5) text += ", income ${Format.money(measure.income)}"
+    // Nothing of it is held any more: it is here for what it did while it was.
+    if (sold) text = "sold for ${Format.money(measure.proceeds)}, $text"
     return text
 }
 
@@ -83,9 +85,19 @@ fun PerformancePage(model: AppModel, view: PortfolioView) {
     val subtypes = remember(view) { Atom.subtypes(Atom.assets(view)) }
     // What is typed to find holdings by: the page is then of the holdings that match, figures and chart too.
     var search by remember { mutableStateOf("") }
-    val result = remember(view, history, period, by, facets, search) {
-        val view = if (search.isBlank()) view else view.copy(holdings = view.holdings.filter { it.matches(search) })
-        performance(view, history, PerformanceQuery(periodStart(period), Cuts.first { it.first == by }.second, facets.together(subtypes).hidden(labels)))
+    // Whether what was sold is counted too, from the day it was bought to the day it was sold. Remembered.
+    var withSold by remember { mutableStateOf(model.remembered("performance_sold", "0") == "1") }
+    val result = remember(view, history, period, by, facets, search, withSold) {
+        val words = search.lowercase().split(" ").filter { it.isNotBlank() }
+        val view = if (search.isBlank()) view else view.copy(
+            holdings = view.holdings.filter { it.matches(search) },
+            // What was sold is found by the same words.
+            closed = view.closed.filter { lot ->
+                val text = listOf(lot.holding, lot.name, lot.assetType, lot.subtype, lot.theme, lot.account, lot.owner).joinToString(" ").lowercase()
+                words.all { it in text }
+            })
+        performance(view, history, PerformanceQuery(periodStart(period), Cuts.first { it.first == by }.second, facets.together(subtypes).hidden(labels),
+                                                    withSold && view.closed.isNotEmpty()))
     }
     val total = result.total
 
@@ -110,9 +122,11 @@ fun PerformancePage(model: AppModel, view: PortfolioView) {
         Halves({ Stat("Return in all", total.simplePct?.let { p -> Format.percent(p) } ?: "–", modifier = it) },
                { Stat("Money in", Format.money(total.moneyIn), modifier = it) })
         Spacer(Modifier.height(16.dp))
-        Stat("Value now", Format.money(total.value))
+        if (total.proceeds >= 0.5) Halves({ Stat("Value now", Format.money(total.value), modifier = it) }, { Stat("Sold for", Format.money(total.proceeds), modifier = it) })
+        else Stat("Value now", Format.money(total.value))
         Spacer(Modifier.height(10.dp))
-                val caveats = buildList {
+        val caveats = buildList {
+            add("The large figure is the money-weighted return (IRR): the yearly rate your money earned over the time each amount was invested. Under a year it is not stretched to a year and reads \u201Cso far\u201D. Return in all is the gain over all the money put in, whenever it went in. The two differ when money went in at different times: money added late has had less time, so the same rate leaves a smaller gain.")
             result.coveredPct?.takeIf { it < 99.5 }?.let { add("Covers ${String.format("%.0f", it)}% of your assets by value; the rest is listed at the end.") }
             result.incomeSince?.let { from ->
                 add(when {
@@ -121,7 +135,13 @@ fun PerformancePage(model: AppModel, view: PortfolioView) {
                     else -> "Includes estimated income since ${day(from)}, from the yield, dividend, rent or coupon entered on each holding."
                 })
             }
-            add("Holdings you have sold are not included. Costs in other currencies are converted at today's rate.")
+            if (withSold && view.closed.isNotEmpty()) {
+                var sold = "What you sold is counted from the day it was bought to the day it was sold, at what it fetched, with the income recorded for it."
+                if (result.soldLeftOut > 0u) sold += " ${result.soldLeftOut} sold lot${if (result.soldLeftOut == 1u) " is" else "s are"} left out for want of a purchase date or a cost."
+                if (period != "All") sold += " What was sold before the period began is no part of it."
+                add(sold)
+            } else add(if (view.closed.isEmpty()) "Holdings you have sold are not included." else "What you sold is not included: \u201CInclude sold\u201D counts it.")
+            add("Costs in other currencies are converted at today's rate.")
         }
         // What explains a figure that looks wrong stays by it, short; the method is a tap away.
         val short = result.coveredPct?.takeIf { it < 99.5 }?.let { "Covers ${String.format("%.0f", it)}% of assets" }
@@ -133,7 +153,7 @@ fun PerformancePage(model: AppModel, view: PortfolioView) {
 
         if (result.chart.dates.size >= 2) {
             Spacer(Modifier.height(22.dp))
-            ValueChart(result.chart)
+            ValueChart(result.chart, withSold = total.proceeds >= 0.5)
         }
 
         Spacer(Modifier.height(20.dp))
@@ -141,6 +161,9 @@ fun PerformancePage(model: AppModel, view: PortfolioView) {
             GroupBy(Cuts.map { it.first }, by) { name -> by = name; open = setOf(); model.remember("performance_by", name) }
         }
         FacetFilter(labels, facets, subtypes = subtypes) { facets = it }
+        if (view.closed.isNotEmpty()) Row(Modifier.padding(top = 6.dp)) {
+            Chip("Include sold", withSold) { withSold = !withSold; model.remember("performance_sold", if (withSold) "1" else "0") }
+        }
         Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             Eyebrow(by)
@@ -150,8 +173,9 @@ fun PerformancePage(model: AppModel, view: PortfolioView) {
         for (group in result.groups) {
             if (by == "Holding") {
                 for (row in group.holdings) {
-                    Entry(model.view.heading(row.holdingId, row.name).first, since(row.measure), Format.signedMoney(row.measure.gain), rates(row.measure), tone(row.measure.gain), lead = model.view.heading(row.holdingId, row.name).second) {
-                        model.holding = row.holdingId
+                    Entry(model.view.heading(row.holdingId, row.name).first, since(row.measure, row.sold), Format.signedMoney(row.measure.gain), rates(row.measure), tone(row.measure.gain), lead = model.view.heading(row.holdingId, row.name).second) {
+                        // What was sold altogether has no page of its own.
+                        if (!row.sold && row.holdingId.isNotEmpty()) model.holding = row.holdingId
                     }
                 }
             } else {
@@ -162,8 +186,8 @@ fun PerformancePage(model: AppModel, view: PortfolioView) {
                     open = if (shown) open - group.label else open + group.label
                 }
                 if (shown) for (row in group.holdings) {
-                    Entry(model.view.heading(row.holdingId, row.name).first, since(row.measure), Format.signedMoney(row.measure.gain), rates(row.measure), tone(row.measure.gain), inset = true, lead = model.view.heading(row.holdingId, row.name).second) {
-                        model.holding = row.holdingId
+                    Entry(model.view.heading(row.holdingId, row.name).first, since(row.measure, row.sold), Format.signedMoney(row.measure.gain), rates(row.measure), tone(row.measure.gain), inset = true, lead = model.view.heading(row.holdingId, row.name).second) {
+                        if (!row.sold && row.holdingId.isNotEmpty()) model.holding = row.holdingId
                     }
                 }
             }
@@ -186,7 +210,7 @@ fun PerformancePage(model: AppModel, view: PortfolioView) {
 
 /** Value against the money put in, and with the income counted so far where there is any. */
 @Composable
-fun ValueChart(chart: PerformanceChart) {
+fun ValueChart(chart: PerformanceChart, withSold: Boolean = false) {
     val count = chart.dates.size
     var touched by remember(count) { mutableStateOf<Int?>(null) }
     val at = (touched ?: (count - 1)).coerceIn(0, count - 1)
@@ -197,7 +221,7 @@ fun ValueChart(chart: PerformanceChart) {
     val up = Ink.up
     Column {
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Key("Value", Format.money(chart.value[at]), ink)
+            Key(if (withSold) "Value and sales" else "Value", Format.money(chart.value[at]), ink)
             Key("Money in", Format.money(chart.moneyIn[at]), muted)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.padding(top = 2.dp)) {

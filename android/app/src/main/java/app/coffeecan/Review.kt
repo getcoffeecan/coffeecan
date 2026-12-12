@@ -6,7 +6,10 @@ package app.coffeecan
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
@@ -61,7 +64,17 @@ fun ReviewPage(model: AppModel, view: PortfolioView) {
     fun amount(value: Double?, currency: String) = if (value == null) "" else "${Format.number(value)} $currency".trim()
 
     Screen(model, "Review") {
-        Row(verticalAlignment = Alignment.Bottom) {
+        if (count == 0) {
+            // Nothing to do is said as on the Mac: a tick and "All up to date", not a nought.
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.CheckCircle, null, tint = Ink.up, modifier = Modifier.size(44.dp))
+                Column(Modifier.padding(start = 12.dp)) {
+                    Text("All up to date", color = Ink.text, fontSize = 28.sp, fontFamily = Display, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp)
+                    Text("Nothing needs a look.", color = Ink.faint, fontSize = 13.sp)
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+        } else Row(verticalAlignment = Alignment.Bottom) {
             Text("$count", color = Ink.text, fontSize = 46.sp, fontFamily = Display, fontWeight = FontWeight.SemiBold, letterSpacing = (-1.6).sp)
             Text(if (count == 1) "thing to look at" else "things to look at", color = Ink.muted, fontSize = 16.sp, fontWeight = FontWeight.Medium,
                  modifier = Modifier.padding(start = 12.dp, bottom = 9.dp))

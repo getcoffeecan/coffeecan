@@ -76,6 +76,11 @@ private enum PerformanceColumn: String {
     static let all: [PerformanceColumn] = [.moneyIn, .value, .gain, .simple, .annual]
 }
 
+extension PerformanceRow {
+    /// What tells the rows apart: a holding that is gone has no id, and goes by its name.
+    var rowId: String { holdingId.isEmpty || sold ? "sold:\(name)" : holdingId }
+}
+
 extension Measure {
     /// A yearly rate is only shown once there is a year to speak of: over a
     /// few weeks it says more about the arithmetic than about the holding.
@@ -92,6 +97,8 @@ struct PerformanceView: View {
     /// Holding by holding unless another cut was picked. Remembered between launches.
     @AppStorage("performanceBy") private var by = Dimension.holding
     @State private var facets = Facets()
+    /// Whether what was sold is counted too, from the day it was bought to the day it was sold. Remembered.
+    @AppStorage("performanceWithSold") private var withSold = ProcessInfo.processInfo.environment["COFFEECAN_SOLD"] == "1"
     @State private var filtering = ProcessInfo.processInfo.environment["COFFEECAN_FILTERING"] == "1"
     @State private var notesOpen = false
     @State private var sort = PerformanceColumn.value
@@ -112,7 +119,8 @@ struct PerformanceView: View {
             hidden: facets.together(Atom.subtypes(of: everything)).hidden(among: Atom.labels(of: everything)).flatMap { dimension, labels in
                 // Things without a label are shown under a stand-in name.
                 labels.map { HiddenLabel(cut: dimension.cut, label: $0 == dimension.unlabelled ? "" : $0) }
-            })
+            },
+            withSold: withSold && !view.closed.isEmpty)
         // Prices over time come from the whole history: they are the same
         // whoever owns the holding.
         let searching = !search.trimmingCharacters(in: .whitespaces).isEmpty
@@ -150,7 +158,7 @@ struct PerformanceView: View {
                     notes(result).padding(.top, 18)
                 }
                 if result.chart.dates.count > 2, !tableOnly {
-                    PerformanceChartView(chart: result.chart).padding(.top, 28).id(model.hideBalances)
+                    PerformanceChartView(chart: result.chart, withSold: result.total.proceeds >= 0.5).padding(.top, 28).id(model.hideBalances)
                 }
                 controls(everything, result).padding(.top, 34)
                 table(result).padding(.top, 14).id(model.hideBalances)
@@ -213,6 +221,9 @@ struct PerformanceView: View {
                 stat("Return in all", total.simplePct.map { Format.percent($0) } ?? "–", Ink.text)
                 stat(period == .all ? "Money in" : "Start value and added", Format.money(total.moneyIn), Ink.text)
                 stat("Value now", Format.money(total.value), Ink.text)
+                if total.proceeds >= 0.5 {
+                    stat("Sold for", Format.money(total.proceeds), Ink.text)
+                }
             }
             if Device.phone {
                 LazyVGrid(columns: [GridItem(.flexible(), alignment: .topLeading), GridItem(.flexible(), alignment: .topLeading)],
@@ -234,7 +245,9 @@ struct PerformanceView: View {
 
     /// What the figures cover and what they leave out.
     private func notes(_ result: Performance) -> some View {
-        var lines: [String] = []
+        var lines: [String] = [
+            "The large figure is the money-weighted return (IRR): the yearly rate your money earned over the time each amount was invested. Under a year it is not stretched to a year and reads “so far”. Return in all is the gain over all the money put in, whenever it went in. The two differ when money went in at different times: money added late has had less time, so the same rate leaves a smaller gain."
+        ]
         if let covered = result.coveredPct, covered < 99.5 {
             let count = Set(result.leftOut.map(\.holdingId)).count
             lines.append("Covers \(covered.formatted(.number.precision(.fractionLength(0))))% of your assets. \(count) holding\(count == 1 ? " is" : "s are") left out, in whole or in part, and listed below.")
@@ -256,7 +269,17 @@ struct PerformanceView: View {
                 ? "Price changes only so far. Income is counted from the day a yield, dividend, rent or coupon is first logged for a holding, or from the payments you record on its page."
                 : "Price changes only.")
         }
-        lines.append("Holdings you have sold are not included. Costs in other currencies are converted at today's rate.")
+        if withSold, !view.closed.isEmpty {
+            var sold = "What you sold is counted from the day it was bought to the day it was sold, at what it fetched, with the income recorded for it."
+            if result.soldLeftOut > 0 {
+                sold += " \(result.soldLeftOut) sold lot\(result.soldLeftOut == 1 ? " is" : "s are") left out for want of a purchase date or a cost."
+            }
+            if period != .all { sold += " What was sold before the period began is no part of it." }
+            lines.append(sold)
+        } else {
+            lines.append(view.closed.isEmpty ? "Holdings you have sold are not included." : "What you sold is not included: “Include sold” counts it.")
+        }
+        lines.append("Costs in other currencies are converted at today's rate.")
         // What explains a figure that looks wrong stays by it, short; the method is a tap away.
         let short = result.coveredPct.flatMap { $0 < 99.5 ? "Covers \($0.formatted(.number.precision(.fractionLength(0))))% of assets" : nil }
         return VStack(alignment: .leading, spacing: 4) {
@@ -278,7 +301,7 @@ struct PerformanceView: View {
     // MARK: Controls
 
     private func lotKey(_ group: PerformanceGroup, _ row: PerformanceRow) -> String {
-        "\(group.label)|\(row.holdingId)"
+        "\(group.label)|\(row.rowId)"
     }
 
     /// Every holding on screen that has more than one lot to show.
@@ -304,6 +327,10 @@ struct PerformanceView: View {
                 }
             }
             FacetFilter(labels: Atom.labels(of: everything), facets: $facets, open: $filtering, subtypes: Atom.subtypes(of: everything)) {
+                if !view.closed.isEmpty {
+                    Chip(title: "Include sold", selected: withSold) { withSold.toggle() }
+                        .help("Count what you sold too, from the day it was bought to the day it was sold")
+                }
                 if !withLots.isEmpty {
                     Button(allOpen ? "Hide lots" : "Show all lots") {
                         if allOpen {
@@ -324,6 +351,12 @@ struct PerformanceView: View {
     private var narrowed: PortfolioView {
         var some = view
         some.holdings = view.holdings.filter { $0.matches(search) }
+        // What was sold is found by the same words.
+        let words = search.lowercased().split(separator: " ")
+        some.closed = view.closed.filter { lot in
+            let text = [lot.holding, lot.name, lot.assetType, lot.subtype, lot.theme, lot.account, lot.owner].joined(separator: " ").lowercased()
+            return words.allSatisfy { text.contains($0) }
+        }
         return some
     }
 
@@ -391,15 +424,15 @@ struct PerformanceView: View {
                     let key = lotKey(group, row)
                     let lotsOpen = openLots.contains(key)
                     let head = view.heading(row.holdingId, group.label)
-                    PerformanceLine(name: head.title, under: head.under, detail: sinceText(group.measure), mark: row.incomeLikely,
+                    PerformanceLine(name: head.title, under: head.under, detail: sinceText(group.measure, sold: row.sold), mark: row.incomeLikely,
                                     measure: group.measure, strong: true,
                                     chevron: row.lots.count > 1 ? lotsOpen : nil, slot: 26,
                                     toggle: { openLots.formSymmetricDifference([key]) }) {
-                        edit(row.holdingId)
+                        open(row, key)
                     }
                     if lotsOpen, row.lots.count > 1 {
-                        ForEach(row.lots, id: \.lotId) { lot in
-                            LotLine(lot: lot, among: row.lots, indent: 26) { edit(row.holdingId) }
+                        ForEach(Array(row.lots.enumerated()), id: \.offset) { _, lot in
+                            LotLine(lot: lot, among: row.lots, indent: 26) { open(row, key) }
                         }
                     }
                 } else {
@@ -409,19 +442,19 @@ struct PerformanceView: View {
                         expanded.formSymmetricDifference([group.label])
                     }
                     if isOpen {
-                        ForEach(group.holdings, id: \.holdingId) { row in
+                        ForEach(group.holdings, id: \.rowId) { row in
                             let key = lotKey(group, row)
                             let lotsOpen = openLots.contains(key)
                             let head = view.heading(row.holdingId, row.name)
-                            PerformanceLine(name: head.title, under: head.under, detail: sinceText(row.measure), mark: row.incomeLikely,
+                            PerformanceLine(name: head.title, under: head.under, detail: sinceText(row.measure, sold: row.sold), mark: row.incomeLikely,
                                             measure: row.measure, strong: false,
                                             chevron: row.lots.count > 1 ? lotsOpen : nil, slot: 20, indent: 26,
                                             toggle: { openLots.formSymmetricDifference([key]) }) {
-                                edit(row.holdingId)
+                                open(row, key)
                             }
                             if lotsOpen, row.lots.count > 1 {
-                                ForEach(row.lots, id: \.lotId) { lot in
-                                    LotLine(lot: lot, among: row.lots, indent: 46) { edit(row.holdingId) }
+                                ForEach(Array(row.lots.enumerated()), id: \.offset) { _, lot in
+                                    LotLine(lot: lot, among: row.lots, indent: 46) { open(row, key) }
                                 }
                             }
                         }
@@ -434,12 +467,23 @@ struct PerformanceView: View {
         .animation(.snappy(duration: 0.18), value: openLots)
     }
 
-    private func sinceText(_ measure: Measure) -> String {
+    private func sinceText(_ measure: Measure, sold: Bool = false) -> String {
         guard let since = measure.since.flatMap(Dates.parse) else { return "" }
         var text = "since \(since.formatted(.dateTime.month(.abbreviated).year()))"
         if measure.lots > 1 { text = "\(measure.lots) lots, \(text)" }
         if abs(measure.income) >= 0.5 { text += ", income \(Format.money(measure.income))" }
+        // Nothing of it is held any more: it is here for what it did while it was.
+        if sold { text = "sold for \(Format.money(measure.proceeds)), \(text)" }
         return text
+    }
+
+    /// A click on a row opens its holding; one that was sold altogether has none, and opens to its lots.
+    private func open(_ row: PerformanceRow, _ key: String) {
+        if row.holdingId.isEmpty || row.sold {
+            if row.lots.count > 1 { openLots.formSymmetricDifference([key]) }
+        } else {
+            edit(row.holdingId)
+        }
     }
 
     // MARK: Left out
@@ -582,6 +626,9 @@ private struct LotLine: View {
         if let each = lot.unitCost {
             parts.append("\(Format.quantity(lot.quantity)) at \(Format.price(each, lot.currency))")
         }
+        if let sold = lot.sold {
+            parts.append("sold \(Dates.show(sold))\(lot.proceeds.map { " for \(Format.money($0))" } ?? "")")
+        }
         switch lot.reason {
         case "no_date": parts.append("not measured: no purchase date")
         case "no_cost": parts.append("not measured: no cost")
@@ -612,8 +659,8 @@ private struct LotLine: View {
                         HStack(alignment: .top, spacing: 0) {
                             named
                             Spacer(minLength: 12)
-                            Text(Format.money(lot.value)).font(.ui(size: 13)).monospacedDigit()
-                                .foregroundStyle(measure == nil ? Ink.faint : Ink.text).lineLimit(1).fixedSize()
+                            Text(lot.sold == nil ? Format.money(lot.value) : "sold").font(.ui(size: 13)).monospacedDigit()
+                                .foregroundStyle(measure == nil || lot.sold != nil ? Ink.faint : Ink.text).lineLimit(1).fixedSize()
                         }
                         if let measure {
                             figuresLine(moneyIn: measure.moneyIn, gain: measure.gain, simple: measure.simplePct, annual: measure.shownAnnual)
@@ -623,7 +670,7 @@ private struct LotLine: View {
                 named
                 Spacer(minLength: 12)
                 figure(measure.map { Format.money($0.moneyIn) } ?? "–", measure == nil ? Ink.faint : Ink.muted, .moneyIn)
-                figure(Format.money(lot.value), measure == nil ? Ink.faint : Ink.text, .value)
+                figure(lot.sold == nil ? Format.money(lot.value) : "–", measure == nil || lot.sold != nil ? Ink.faint : Ink.text, .value)
                 figure(measure.map { Format.signedMoney($0.gain) } ?? "–", measure.map { Ink.change($0.gain) } ?? Ink.faint, .gain)
                 figure(measure?.simplePct.map { Format.percent($0) } ?? "–", measure?.simplePct == nil ? Ink.faint : Ink.text, .simple)
                 figure(measure?.shownAnnual.map { Format.percent($0) } ?? "–", measure?.shownAnnual == nil ? Ink.faint : Ink.text, .annual)
@@ -691,6 +738,8 @@ private struct LeftOutLine: View {
 /// Value against money put in. The gap between the two lines is the gain.
 struct PerformanceChartView: View {
     let chart: PerformanceChart
+    /// What was sold is counted: the line is then what is held and what the sales fetched.
+    var withSold = false
     @State private var hover: Point?
     /// Whether the line of value with income is drawn, where there is income.
     @AppStorage("chartWithIncome") private var withIncome = true
@@ -736,7 +785,7 @@ struct PerformanceChartView: View {
                     }
                 }
                 let lines = Group {
-                    key(Ink.text, "Value", Format.money(point.value), dashed: false)
+                    key(Ink.text, withSold ? "Value and sales" : "Value", Format.money(point.value), dashed: false)
                     if !Device.phone { incomeKey }
                     key(Ink.muted, "Money in", Format.money(point.moneyIn), dashed: true)
                 }

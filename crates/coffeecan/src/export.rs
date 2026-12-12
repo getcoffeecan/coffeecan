@@ -374,6 +374,7 @@ pub fn performance(
         from: from.map(str::to_string),
         by: Cut::Holding,
         hidden,
+        with_sold: false,
     };
     let result = crate::performance::performance(view, history, &query, today);
     let line = |symbol: &str, name: &str, m: &crate::performance::Measure| {

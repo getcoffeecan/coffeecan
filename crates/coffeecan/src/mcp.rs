@@ -655,6 +655,7 @@ fn performance_tool(
         from: from.map(dates::iso),
         by,
         hidden: Vec::new(),
+        with_sold: false,
     };
     let found = performance::performance(view, history, &query, today);
     let mut notes = vec!["Holdings that were sold are not included. Costs in other currencies are converted at today's rate.".to_string()];
