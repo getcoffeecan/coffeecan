@@ -146,7 +146,7 @@ fun IncomePage(model: AppModel, view: PortfolioView) {
 private fun compact(value: Double): String {
     val size = Math.abs(value)
     if (size < 0.5) return ""
-    if (Format.hidden) return "•••"
+    if (Format.hidden) return Format.dots
     val number = java.text.NumberFormat.getNumberInstance()
     return when {
         size >= 100_000 -> number.apply { maximumFractionDigits = 0 }.format(value / 1000) + "k"
@@ -262,7 +262,7 @@ private fun IncomeTable(model: AppModel, result: Income, by: String, open: Set<S
                                 }
                             }
                         }
-                        Text(if (Format.hidden) "•••" else java.text.NumberFormat.getIntegerInstance().format(Math.round(line.total)),
+                        Text(if (Format.hidden) Format.dots else java.text.NumberFormat.getIntegerInstance().format(Math.round(line.total)),
                              color = if (line.grey) Ink.muted else Ink.text, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1,
                              textAlign = TextAlign.End, modifier = Modifier.width(totalWidth))
                     }

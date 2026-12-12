@@ -732,7 +732,7 @@ enum Format {
     /// When set, amounts and quantities are written as dots. Percentages
     /// and prices per unit still show. Set through `AppModel.hideBalances`.
     nonisolated(unsafe) static var hidden = false
-    static let dots = "•••••"
+    static let dots = "•••"
 
     static func money(_ value: Double?) -> String {
         guard let value else { return "–" }

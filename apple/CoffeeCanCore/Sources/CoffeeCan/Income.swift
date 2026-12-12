@@ -364,7 +364,7 @@ struct IncomeView: View {
 /// a hundred thousand on, and nothing at all for nothing.
 private func compact(_ value: Double, tight: Bool = false) -> String {
     if abs(value) < 0.5 { return "" }
-    if Format.hidden { return "•••" }
+    if Format.hidden { return Format.dots }
     // In a narrow column five figures do not fit: 12,500 becomes 12.5k.
     if tight, abs(value) >= 10_000, abs(value) < 100_000 {
         return "\((value / 1000).formatted(.number.precision(.fractionLength(0...1))))k"
@@ -441,7 +441,7 @@ private struct IncomeLine: View {
                         .frame(width: cell, alignment: .trailing)
                         .help(ends ? "Matures this month: \(Format.money(principal)) comes back as well" : "")
                 }
-                Text(Format.hidden ? "•••" : total.formatted(.number.precision(.fractionLength(0))))
+                Text(Format.hidden ? Format.dots : total.formatted(.number.precision(.fractionLength(0))))
                     .font(.ui(size: 12, weight: .medium)).monospacedDigit()
                     .foregroundStyle(grey ? Ink.muted : Ink.text)
                     .lineLimit(1).minimumScaleFactor(0.75)
