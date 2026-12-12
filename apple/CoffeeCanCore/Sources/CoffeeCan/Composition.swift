@@ -61,6 +61,20 @@ struct Atom {
         self.labels = labels
     }
 
+    /// A sold lot, for the labels it brings to a filter: it is worth nothing now.
+    init(sold lot: ClosedLot) {
+        self.value = 0
+        var labels: [Dimension: String] = [
+            .type: lot.assetType, .subtype: lot.subtype, .theme: lot.theme, .holding: lot.name.isEmpty ? lot.holding : lot.name,
+            .account: lot.account, .owner: lot.owner, .tax: lot.taxTreatment,
+        ]
+        for (key, label) in labels {
+            let trimmed = label.trimmingCharacters(in: .whitespaces)
+            labels[key] = trimmed.isEmpty ? key.unlabelled : trimmed
+        }
+        self.labels = labels
+    }
+
     func label(_ dimension: Dimension) -> String { labels[dimension] ?? dimension.unlabelled }
 
     /// Every asset in the view, in pieces. Debts are left out: a tile cannot

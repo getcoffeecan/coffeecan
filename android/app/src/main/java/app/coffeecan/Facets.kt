@@ -46,13 +46,21 @@ enum class Dimension(val title: String, val cut: Cut, val unlabelled: String) {
 }
 
 /** One piece of a holding: what one owner has of it in one account. */
-class Atom(holding: HoldingView, position: Position?, val value: Double) {
-    val holdingId = holding.id
-    private val labels: Map<Dimension, String> = mapOf(
+class Atom private constructor(val holdingId: String, val value: Double, said: Map<Dimension, String>) {
+    private val labels: Map<Dimension, String> = said.mapValues { (dimension, label) -> label.trim().ifEmpty { dimension.unlabelled } }
+
+    constructor(holding: HoldingView, position: Position?, value: Double) : this(holding.id, value, mapOf(
         Dimension.Type to holding.assetType, Dimension.Subtype to holding.subtype, Dimension.Theme to holding.theme,
         Dimension.Holding to holding.rowTitle, Dimension.Account to (position?.account ?: ""),
         Dimension.Owner to (position?.owner ?: ""), Dimension.Tax to (position?.taxTreatment ?: ""),
-    ).mapValues { (dimension, label) -> label.trim().ifEmpty { dimension.unlabelled } }
+    ))
+
+    /** A sold lot, for the labels it brings to a filter: it is worth nothing now. */
+    constructor(lot: uniffi.coffeecan.ClosedLot) : this("", 0.0, mapOf(
+        Dimension.Type to lot.assetType, Dimension.Subtype to lot.subtype, Dimension.Theme to lot.theme,
+        Dimension.Holding to lot.name.ifEmpty { lot.holding }, Dimension.Account to lot.account,
+        Dimension.Owner to lot.owner, Dimension.Tax to lot.taxTreatment,
+    ))
 
     fun label(dimension: Dimension) = labels[dimension] ?: dimension.unlabelled
 

@@ -112,7 +112,8 @@ struct PerformanceView: View {
     @State private var choosingSort = false
 
     var body: some View {
-        let everything = Atom.assets(in: view)
+        // With what was sold counted, its labels are there to pick and to leave out too.
+        let everything = Atom.assets(in: view) + (withSold ? view.closed.map { Atom(sold: $0) } : [])
         let query = PerformanceQuery(
             from: period.start(),
             by: by.cut,

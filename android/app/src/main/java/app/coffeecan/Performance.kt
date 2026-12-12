@@ -81,12 +81,14 @@ fun PerformancePage(model: AppModel, view: PortfolioView) {
     val history = model.shownHistory
     var facets by remember { mutableStateOf(Facets()) }
     var caveatsOpen by remember { mutableStateOf(false) }
-    val labels = remember(view) { Atom.labels(Atom.assets(view)) }
-    val subtypes = remember(view) { Atom.subtypes(Atom.assets(view)) }
-    // What is typed to find holdings by: the page is then of the holdings that match, figures and chart too.
-    var search by remember { mutableStateOf("") }
     // Whether what was sold is counted too, from the day it was bought to the day it was sold. Remembered.
     var withSold by remember { mutableStateOf(model.remembered("performance_sold", "0") == "1") }
+    // With what was sold counted, its labels are there to pick and to leave out too.
+    val atoms = remember(view, withSold) { Atom.assets(view) + if (withSold) view.closed.map { Atom(it) } else emptyList() }
+    val labels = remember(atoms) { Atom.labels(atoms) }
+    val subtypes = remember(atoms) { Atom.subtypes(atoms) }
+    // What is typed to find holdings by: the page is then of the holdings that match, figures and chart too.
+    var search by remember { mutableStateOf("") }
     val result = remember(view, history, period, by, facets, search, withSold) {
         val words = search.lowercase().split(" ").filter { it.isNotBlank() }
         val view = if (search.isBlank()) view else view.copy(
