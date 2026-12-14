@@ -108,6 +108,10 @@ fun TaxesPage(model: AppModel, view: PortfolioView) {
     var deduction by remember(saved) { mutableStateOf(saved.deduction?.let(::plain) ?: "") }
     var saving by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
+    // The holding whose way of being taxed is open to change, and the one being saved.
+    var opened by remember { mutableStateOf<String?>(null) }
+    var changing by remember { mutableStateOf<String?>(null) }
+    var changeFault by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val joint = status == "joint"
     val inputs = TaxInputs(status, parseNumber(earned) ?: 0.0, if (joint) parseNumber(spouseEarned) ?: 0.0 else 0.0, earnedForeign, joint && spouseForeign,
@@ -196,18 +200,64 @@ fun TaxesPage(model: AppModel, view: PortfolioView) {
         if (income.rows.isEmpty()) {
             Note("No taxable income from holdings yet. Enter yields, dividends and rent on the Income view.")
         }
-        for (row in income.rows) {
-            Entry(row.name, when (row.line) {
-                "qualified_dividends" -> "Qualified dividends"
-                "ordinary_dividends" -> "Ordinary dividends"
-                "rent" -> "Rental income"
-                "exempt" -> "Tax-exempt, left out"
-                else -> "Interest"
-            }, Format.money(row.amount)) { model.holding = row.holdingId }
+        for (group in income.groups) {
+            Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(taxLineTitle(group.line), color = Ink.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Text(when (group.rates) { "lower" -> "lower rates"; "none" -> "not taxed, left out"; else -> "ordinary rates" }, color = Ink.muted, fontSize = 12.sp)
+                }
+                Text(Format.money(group.total), color = if (group.rates == "none") Ink.muted else Ink.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            }
             Hairline()
+            for (row in group.rows) {
+                val open = opened == row.holdingId
+                Entry(row.name, if (model.viewOnly) "" else if (open) "Close" else if (row.taxKind.isNotEmpty()) "Taxed as you said · not right?" else "Not right?",
+                      Format.money(row.amount)) {
+                    if (model.viewOnly) model.holding = row.holdingId
+                    else { opened = if (open) null else row.holdingId; changeFault = null }
+                }
+                if (open) {
+                    Column(Modifier.padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Hint(if (changing == row.holdingId) "Saving" else "Its income is taxed as")
+                        val choose = { kind: String ->
+                            if (changing == null && kind != row.taxKind) {
+                                changing = row.holdingId
+                                changeFault = null
+                                scope.launch {
+                                    try {
+                                        model.saveHolding(row.holdingId, uniffi.coffeecan.HoldingChanges(taxKind = kind), emptyList(), emptyList(), emptyList())
+                                        opened = null
+                                    } catch (error: Exception) {
+                                        changeFault = "${row.name} was not changed: ${words(error)}"
+                                    }
+                                    changing = null
+                                }
+                            }
+                        }
+                        Chips {
+                            Chip("Usual for its type", row.taxKind.isEmpty()) { choose("") }
+                            Chip("Qualified dividends", row.taxKind == "qualified") { choose("qualified") }
+                            Chip("Ordinary income", row.taxKind == "ordinary") { choose("ordinary") }
+                            Chip("Tax-exempt", row.taxKind == "exempt") { choose("exempt") }
+                        }
+                        QuietButton("Open the holding") { model.holding = row.holdingId }
+                        changeFault?.let { Text(it, color = Ink.alert, fontSize = 13.sp) }
+                    }
+                }
+                Hairline()
+            }
         }
         if (income.sheltered >= 0.5) Note("Left out: ${Format.money(income.sheltered)} paid inside tax-deferred and tax-free accounts.")
     }
+}
+
+/** The words for a line of portfolio income. */
+private fun taxLineTitle(line: String) = when (line) {
+    "qualified_dividends" -> "Qualified dividends"
+    "ordinary_dividends" -> "Ordinary dividends"
+    "rent" -> "Rental income"
+    "exempt" -> "Tax-exempt"
+    else -> "Interest"
 }
 
 /** How a loss and a gain were set against each other. */

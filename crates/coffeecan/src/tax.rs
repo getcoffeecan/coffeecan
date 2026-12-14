@@ -191,6 +191,32 @@ pub struct PortfolioIncome {
     pub sheltered: f64,
     /// Largest first.
     pub rows: Vec<TaxedIncome>,
+    /// The same rows under the line each is counted on, in the order of
+    /// [`LINES`]; a line with nothing on it is left out.
+    pub groups: Vec<TaxedGroup>,
+}
+
+/// The lines portfolio income is counted on, in the order they are shown:
+/// what is taxed at the ordinary rates, then at the lower ones, then not at all.
+pub const LINES: &[&str] = &[
+    "interest",
+    "rent",
+    "ordinary_dividends",
+    "qualified_dividends",
+    "exempt",
+];
+
+/// The holdings whose income is counted on one line.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct TaxedGroup {
+    /// One of [`LINES`].
+    pub line: String,
+    /// `ordinary`, `lower` or `none`: the rates the line is taxed at.
+    pub rates: String,
+    pub total: f64,
+    /// Largest first.
+    pub rows: Vec<TaxedIncome>,
 }
 
 /// One holding's taxable income for the year.
@@ -203,6 +229,9 @@ pub struct TaxedIncome {
     /// `interest`, `rent`, `ordinary_dividends`, `qualified_dividends` or
     /// `exempt`.
     pub line: String,
+    /// What the user said of how it is taxed (one of [`TAX_KINDS`]); empty
+    /// when the line is the app's own reading of what the holding is.
+    pub tax_kind: String,
 }
 
 /// The line a holding's income goes on. `source` is how the income view
@@ -262,6 +291,7 @@ pub fn portfolio_income(view: &PortfolioView, reinvest: bool, today: i64) -> Por
                 name: row.name,
                 amount: row.total,
                 line: line.to_string(),
+                tax_kind: holding.tax_kind.clone(),
             });
         }
     }
@@ -270,6 +300,28 @@ pub fn portfolio_income(view: &PortfolioView, reinvest: bool, today: i64) -> Por
             .total_cmp(&a.amount)
             .then_with(|| a.name.cmp(&b.name))
     });
+    result.groups = LINES
+        .iter()
+        .filter_map(|line| {
+            let rows: Vec<TaxedIncome> = result
+                .rows
+                .iter()
+                .filter(|r| r.line == *line)
+                .cloned()
+                .collect();
+            (!rows.is_empty()).then(|| TaxedGroup {
+                line: line.to_string(),
+                rates: match *line {
+                    "qualified_dividends" => "lower",
+                    "exempt" => "none",
+                    _ => "ordinary",
+                }
+                .to_string(),
+                total: rows.iter().map(|r| r.amount).sum(),
+                rows,
+            })
+        })
+        .collect();
     result
 }
 
@@ -603,5 +655,73 @@ mod tests {
         let result = estimate(&itemised, paid(10_000.0, 0.0, 0.0));
         assert!(!result.deduction_is_standard);
         assert!(close(result.total_tax, 0.0));
+    }
+
+    #[test]
+    fn portfolio_income_is_grouped_by_the_line_it_is_taxed_on() {
+        let today = crate::dates::parse_iso("2026-12-11").unwrap();
+        let (mut view, _) = crate::sample::sample(today).unwrap();
+        let income = portfolio_income(&view, true, today);
+        assert!(!income.groups.is_empty());
+        // Every row is in exactly one group, the one of its line, and the
+        // groups come in the order of LINES with their rows largest first.
+        let grouped: usize = income.groups.iter().map(|g| g.rows.len()).sum();
+        assert_eq!(grouped, income.rows.len());
+        let order: Vec<usize> = income
+            .groups
+            .iter()
+            .map(|g| LINES.iter().position(|l| *l == g.line).unwrap())
+            .collect();
+        assert!(order.windows(2).all(|w| w[0] < w[1]));
+        for group in &income.groups {
+            assert!(group.rows.iter().all(|r| r.line == group.line));
+            assert!(group.rows.windows(2).all(|w| w[0].amount >= w[1].amount));
+            assert!(close(
+                group.total,
+                group.rows.iter().map(|r| r.amount).sum()
+            ));
+        }
+        let total = |line: &str| {
+            income
+                .groups
+                .iter()
+                .find(|g| g.line == line)
+                .map_or(0.0, |g| g.total)
+        };
+        assert!(close(total("interest"), income.interest));
+        assert!(close(
+            total("qualified_dividends"),
+            income.qualified_dividends
+        ));
+
+        // What the user says of a holding moves it, and is carried on its row.
+        let moved = income
+            .groups
+            .iter()
+            .find(|g| g.line == "qualified_dividends")
+            .unwrap()
+            .rows[0]
+            .clone();
+        assert_eq!(moved.tax_kind, "");
+        let holding = view
+            .holdings
+            .iter_mut()
+            .find(|h| h.id == moved.holding_id)
+            .unwrap();
+        holding.tax_kind = "ordinary".to_string();
+        let again = portfolio_income(&view, true, today);
+        let row = again
+            .rows
+            .iter()
+            .find(|r| r.holding_id == moved.holding_id)
+            .unwrap();
+        assert_eq!(
+            (row.line.as_str(), row.tax_kind.as_str()),
+            ("ordinary_dividends", "ordinary")
+        );
+        assert!(close(
+            again.qualified_dividends,
+            income.qualified_dividends - moved.amount
+        ));
     }
 }

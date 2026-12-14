@@ -24,6 +24,10 @@ struct TaxesView: View {
     @State private var deduction = ""
     @State private var saving = false
     @State private var problem: String?
+    /// The holding whose way of being taxed is open to change, and the one being saved.
+    @State private var opened: String?
+    @State private var changing: String?
+    @State private var changeFault: String?
 
     /// The figures as typed. A field that cannot be read counts as nothing;
     /// the field itself is outlined in red.
@@ -59,13 +63,22 @@ struct TaxesView: View {
                 Spacer()
                 Text("\(String(result.year)) · US federal · an estimate").font(.body13).foregroundStyle(Ink.muted).lineLimit(1)
             }
-            headline(result).padding(.top, 18).id(model.hideBalances)
-            notes.padding(.top, 18)
-            figures(inputs).padding(.top, 34)
-            calculation(result).padding(.top, 34).id(model.hideBalances)
+            // Development only: COFFEECAN_TAX_LIST=1 leaves the list of holdings alone, which is otherwise below a capture.
+            if ProcessInfo.processInfo.environment["COFFEECAN_TAX_LIST"] != "1" {
+                headline(result).padding(.top, 18).id(model.hideBalances)
+                notes.padding(.top, 18)
+                figures(inputs).padding(.top, 34)
+                calculation(result).padding(.top, 34).id(model.hideBalances)
+            }
             sources(result.income).padding(.top, 34).id(model.hideBalances)
         }
-        .onAppear { load(saved) }
+        .onAppear {
+            load(saved)
+            // Development only: COFFEECAN_TAX_OPEN=1 opens the first holding's way of being taxed.
+            if ProcessInfo.processInfo.environment["COFFEECAN_TAX_OPEN"] == "1" {
+                opened = taxEstimate(view: view, inputs: saved, reinvest: reinvest).income.groups.first?.rows.first?.holdingId
+            }
+        }
         .onChange(of: saved) { load(saved) }
     }
 
@@ -283,9 +296,21 @@ struct TaxesView: View {
                     .font(.body13).foregroundStyle(Ink.muted).padding(.horizontal, Device.rowEdge).padding(.vertical, 12)
                 Hairline()
             }
-            ForEach(income.rows, id: \.holdingId) { row in
-                SourceLine(row: row) { edit(row.holdingId) }
+            ForEach(income.groups, id: \.line) { group in
+                groupHead(group)
                 Hairline()
+                ForEach(group.rows, id: \.holdingId) { row in
+                    SourceLine(row: row, open: opened == row.holdingId, changing: changing == row.holdingId,
+                               canChange: !model.viewOnly,
+                               toggle: { opened = opened == row.holdingId ? nil : row.holdingId; changeFault = nil },
+                               choose: { kind in tax(row, as: kind) },
+                               edit: { edit(row.holdingId) })
+                    if opened == row.holdingId, let changeFault {
+                        Text(changeFault).font(.body13).foregroundStyle(Ink.alert).fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, Device.rowEdge).padding(.bottom, 10)
+                    }
+                    Hairline()
+                }
             }
             if income.sheltered >= 0.5 {
                 Text("Left out: \(Format.money(income.sheltered)) paid inside tax-deferred and tax-free accounts.")
@@ -293,42 +318,112 @@ struct TaxesView: View {
             }
         }
     }
+
+    /// A line of the sum, heading the holdings counted on it.
+    private func groupHead(_ group: TaxedGroup) -> some View {
+        HStack(spacing: 8) {
+            Text(TaxLineName.title(group.line)).font(.ui(size: 14, weight: .medium)).foregroundStyle(Ink.text)
+            Text(TaxLineName.rates(group.rates)).font(.ui(size: 12)).foregroundStyle(Ink.muted)
+            Spacer(minLength: 12)
+            Text(Format.money(group.total)).font(.ui(size: 14, weight: .medium)).monospacedDigit()
+                .foregroundStyle(group.rates == "none" ? Ink.muted : Ink.text)
+        }
+        .padding(.horizontal, Device.rowEdge)
+        .padding(.top, 18).padding(.bottom, 9)
+    }
+
+    /// Says how a holding's income is taxed: kept on the holding, in the
+    /// spreadsheet's column Taxed as. Empty hands it back to the app.
+    private func tax(_ row: TaxedIncome, as kind: String) {
+        guard changing == nil, kind != row.taxKind else { return }
+        changing = row.holdingId
+        changeFault = nil
+        Task {
+            do {
+                var changes = HoldingChanges()
+                changes.taxKind = kind
+                try await model.saveHolding(id: row.holdingId, changes: changes, lotEdits: [], newLots: [], deleted: [])
+                opened = nil
+            } catch {
+                changeFault = "\(row.name) was not changed: \(plainWords(error))"
+            }
+            changing = nil
+        }
+    }
 }
 
-/// One holding's taxable income, and the line it is counted on.
-private struct SourceLine: View {
-    let row: TaxedIncome
-    let action: () -> Void
-    @State private var hovering = false
-
-    private var kind: String {
-        switch row.line {
+/// The words for a line of portfolio income and for the rates it is taxed at.
+enum TaxLineName {
+    static func title(_ line: String) -> String {
+        switch line {
         case "qualified_dividends": "Qualified dividends"
         case "ordinary_dividends": "Ordinary dividends"
         case "rent": "Rental income"
-        case "exempt": "Tax-exempt, left out"
+        case "exempt": "Tax-exempt"
         default: "Interest"
         }
     }
 
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 0) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(row.name).font(.ui(size: 14)).foregroundStyle(Ink.text).lineLimit(1)
-                    Text(kind).font(.ui(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
-                }
-                Spacer(minLength: 12)
-                Text(Format.money(row.amount)).font(.figure)
-                    .foregroundStyle(row.line == "exempt" ? Ink.faint : Ink.text)
-            }
-            .padding(.horizontal, Device.rowEdge)
-            .padding(.vertical, 9)
-            .background(RoundedRectangle(cornerRadius: 10).fill(hovering ? Ink.surface : .clear))
-            .contentShape(Rectangle())
+    static func rates(_ rates: String) -> String {
+        switch rates {
+        case "lower": "lower rates"
+        case "none": "not taxed, left out"
+        default: "ordinary rates"
         }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .help("Open it to change how its income is taxed")
+    }
+}
+
+/// One holding's taxable income. A click opens how its income is taxed, to
+/// be put right where the app read it wrongly.
+private struct SourceLine: View {
+    let row: TaxedIncome
+    let open: Bool
+    let changing: Bool
+    let canChange: Bool
+    let toggle: () -> Void
+    let choose: (String) -> Void
+    let edit: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button(action: canChange ? toggle : edit) {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(row.name).font(.ui(size: 14)).foregroundStyle(Ink.text).lineLimit(1)
+                        if !row.taxKind.isEmpty {
+                            Text("Taxed as you said").font(.ui(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 12)
+                    if canChange, hovering || open || Device.touch {
+                        Text(open ? "Close" : "Not right?").font(.ui(size: 12, weight: .medium)).foregroundStyle(Ink.muted)
+                    }
+                    Text(Format.money(row.amount)).font(.figure)
+                        .foregroundStyle(row.line == "exempt" ? Ink.faint : Ink.text)
+                }
+                .padding(.horizontal, Device.rowEdge)
+                .padding(.vertical, 9)
+                .background(RoundedRectangle(cornerRadius: 10).fill(hovering && !open ? Ink.surface : .clear))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { hovering = $0 }
+            if open {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(changing ? "Saving" : "Its income is taxed as").font(.ui(size: 12)).foregroundStyle(Ink.muted)
+                    Flow(spacing: 6) {
+                        Chip(title: "Usual for its type", selected: row.taxKind.isEmpty) { choose("") }
+                        Chip(title: "Qualified dividends", selected: row.taxKind == "qualified") { choose("qualified") }
+                        Chip(title: "Ordinary income", selected: row.taxKind == "ordinary") { choose("ordinary") }
+                        Chip(title: "Tax-exempt", selected: row.taxKind == "exempt") { choose("exempt") }
+                    }
+                    .disabled(changing)
+                    Button("Open the holding", action: edit).buttonStyle(QuietButtonStyle())
+                }
+                .padding(.horizontal, Device.rowEdge)
+                .padding(.top, 2).padding(.bottom, 12)
+            }
+        }
     }
 }
