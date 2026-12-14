@@ -507,7 +507,7 @@ pub struct RealisedLot {
 
 /// The gains and losses realised in `year`, from the sold lots of `view`:
 /// those sold in that calendar year in a taxable account (or in none), each
-/// at its proceeds less its cost. Held over a year is long-term: sold after
+/// at its proceeds less its cost; one that comes to nothing is passed over. Held over a year is long-term: sold after
 /// the same day a year on.
 pub fn realised(view: &PortfolioView, year: u32) -> Realised {
     let mut result = Realised {
@@ -546,6 +546,11 @@ pub fn realised(view: &PortfolioView, year: u32) -> Realised {
             continue;
         };
         let gain = (lot.proceeds - cost) * lot.to_view.unwrap_or(1.0);
+        // Sold for what it cost (cash, a deposit paid back): nothing to tax
+        // and nothing to list.
+        if gain.abs() < 0.5 {
+            continue;
+        }
         let long = crate::dates::months_before(sold, 12) > bought;
         if long {
             result.long_term += gain;
@@ -979,6 +984,8 @@ mod tests {
             ),
             sold(Some("2024-01-01"), "2026-02-01", None, 900.0, ""),
             sold(None, "2026-02-01", Some(1.0), 900.0, ""),
+            // Sold for what it cost: neither counted nor listed.
+            sold(Some("2026-01-05"), "2026-03-01", Some(700.0), 700.0, ""),
         ];
         let result = realised(&view, 2026);
         assert!(close(result.long_term, 410.0));
