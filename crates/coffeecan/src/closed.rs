@@ -155,6 +155,26 @@ pub struct Sale {
     pub proceeds: f64,
 }
 
+/// Amounts that are shares of one sum, each brought down to the cent, with
+/// the cents that leaves over given one each to those that lost the most,
+/// so that they still add up to the sum (itself to the nearest cent).
+pub fn to_cents(amounts: &[f64]) -> Vec<f64> {
+    let total = (amounts.iter().sum::<f64>() * 100.0).round() as i64;
+    let mut cents: Vec<i64> = amounts
+        .iter()
+        .map(|amount| (amount * 100.0 + 1e-6).floor() as i64)
+        .collect();
+    let mut order: Vec<usize> = (0..amounts.len()).collect();
+    let lost = |i: usize| amounts[i] * 100.0 - (amounts[i] * 100.0 + 1e-6).floor();
+    order.sort_by(|a, b| lost(*b).total_cmp(&lost(*a)));
+    let mut over = total - cents.iter().sum::<i64>();
+    for i in order.into_iter().cycle().take(over.unsigned_abs() as usize) {
+        cents[i] += over.signum();
+        over -= over.signum();
+    }
+    cents.into_iter().map(|c| c as f64 / 100.0).collect()
+}
+
 /// How much of a holding was held on `day`: the lots it has now that were
 /// bought by then, and what has since been sold but was still held. A lot
 /// with no purchase date counts as held all along.
@@ -732,6 +752,18 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(both.0, "AAA");
+    }
+
+    #[test]
+    fn shares_of_a_sum_are_whole_cents_that_still_add_up() {
+        // 1,000,000.01 over three lots of 1, 1 and 1.
+        let third = 1_000_000.01 / 3.0;
+        let shares = to_cents(&[third, third, third]);
+        assert_eq!(shares, [333_333.34, 333_333.34, 333_333.33]);
+        let uneven = to_cents(&[406_932.418_652_85, 93_067.581_347_15]);
+        assert_eq!(uneven, [406_932.42, 93_067.58]);
+        assert_eq!(to_cents(&[12.5, 7.25]), [12.5, 7.25]);
+        assert!(to_cents(&[]).is_empty());
     }
 
     #[test]

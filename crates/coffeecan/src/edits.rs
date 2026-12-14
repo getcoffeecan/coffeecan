@@ -1637,6 +1637,12 @@ pub fn close_lots(
         parts.push((lot, if all { whole } else { sale.quantity }, sale.proceeds));
     }
 
+    // What each lot fetched is in whole cents, and together still the sum.
+    let fetched: Vec<f64> = parts.iter().map(|(_, _, proceeds)| *proceeds).collect();
+    for (part, cents) in parts.iter_mut().zip(crate::closed::to_cents(&fetched)) {
+        part.2 = cents;
+    }
+
     // The rows for the Closed tab, written under what is there.
     let rows = crate::closed::closed_rows(book, holding, &parts, date, note);
     let mut requests = write_closed(sheet, &rows)?;
