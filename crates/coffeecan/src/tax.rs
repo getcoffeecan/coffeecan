@@ -450,19 +450,41 @@ pub struct TaxEstimate {
     /// The year the typed gains were of, when that year is over: they are
     /// not counted.
     pub gains_passed_over: Option<u32>,
+    /// The part of `short_term_gains` and `long_term_gains` that was typed:
+    /// the rest is the year's sales from the sold lots.
+    pub other_short_term: f64,
+    pub other_long_term: f64,
 }
 
 /// The estimate as [`estimate`] gives it, in the calendar year `this_year`:
-/// gains typed for an earlier year are not counted, and tables of an
-/// earlier year are said to be.
-pub fn estimate_in(inputs: &TaxInputs, income: PortfolioIncome, this_year: u32) -> TaxEstimate {
+/// the year's sales (`sold`) are counted, and what is typed is on top of
+/// them, for gains and losses the app has no sale of. Gains typed for an
+/// earlier year are not counted, and tables of an earlier year are said to
+/// be.
+pub fn estimate_in(
+    inputs: &TaxInputs,
+    income: PortfolioIncome,
+    this_year: u32,
+    sold: &Realised,
+) -> TaxEstimate {
     let over = inputs.gains_year != 0 && inputs.gains_year < this_year;
+    let finite = |value: f64| if value.is_finite() { value } else { 0.0 };
+    let (other_short, other_long) = if over {
+        (0.0, 0.0)
+    } else {
+        (
+            finite(inputs.short_term_gains),
+            finite(inputs.long_term_gains),
+        )
+    };
     let counted = TaxInputs {
-        short_term_gains: if over { 0.0 } else { inputs.short_term_gains },
-        long_term_gains: if over { 0.0 } else { inputs.long_term_gains },
+        short_term_gains: other_short + sold.short_term,
+        long_term_gains: other_long + sold.long_term,
         ..inputs.clone()
     };
     let mut result = estimate(&counted, income);
+    result.other_short_term = other_short;
+    result.other_long_term = other_long;
     result.this_year = this_year;
     result.tables_stale = this_year > YEAR;
     result.gains_passed_over = (over
@@ -745,6 +767,8 @@ pub fn estimate(inputs: &TaxInputs, income: PortfolioIncome) -> TaxEstimate {
         this_year: YEAR,
         tables_stale: false,
         gains_passed_over: None,
+        other_short_term: typed_short,
+        other_long_term: typed_long,
         income,
     }
 }
@@ -1071,22 +1095,44 @@ mod tests {
             gains_year: 2026,
             ..Default::default()
         };
-        let this = estimate_in(&inputs, paid(10_000.0, 0.0, 0.0), 2026);
+        let this = estimate_in(
+            &inputs,
+            paid(10_000.0, 0.0, 0.0),
+            2026,
+            &Realised::default(),
+        );
         assert!(close(this.long_term_gains, 60_000.0));
         assert_eq!((this.tables_stale, this.gains_passed_over), (false, None));
-        let next = estimate_in(&inputs, paid(10_000.0, 0.0, 0.0), 2027);
+        let next = estimate_in(
+            &inputs,
+            paid(10_000.0, 0.0, 0.0),
+            2027,
+            &Realised::default(),
+        );
         assert!(close(next.long_term_gains, 0.0));
         assert_eq!(
             (next.tables_stale, next.gains_passed_over),
             (true, Some(2026))
         );
+        // The year's sales are counted by themselves, what is typed on top.
+        let sold = Realised {
+            year: 2026,
+            short_term: -500.0,
+            long_term: 1_500.0,
+            ..Default::default()
+        };
+        let both = estimate_in(&inputs, paid(10_000.0, 0.0, 0.0), 2026, &sold);
+        assert!(close(both.long_term_gains, 61_500.0) && close(both.short_term_gains, -500.0));
+        assert!(close(both.other_long_term, 60_000.0) && close(both.other_short_term, 0.0));
+        let next = estimate_in(&inputs, paid(10_000.0, 0.0, 0.0), 2027, &sold);
+        assert!(close(next.long_term_gains, 1_500.0) && close(next.other_long_term, 0.0));
         // Figures from before the year was kept are counted as ever.
         let old = TaxInputs {
             gains_year: 0,
             ..inputs
         };
         assert!(close(
-            estimate_in(&old, paid(10_000.0, 0.0, 0.0), 2027).long_term_gains,
+            estimate_in(&old, paid(10_000.0, 0.0, 0.0), 2027, &Realised::default()).long_term_gains,
             60_000.0
         ));
     }

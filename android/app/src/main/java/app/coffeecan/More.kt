@@ -244,30 +244,15 @@ fun TaxesPage(model: AppModel, view: PortfolioView) {
                     Field("Spouse's earned income", spouseEarned, "Wages for the year, before tax", typing = Typing.Number) { spouseEarned = it }
                     Chips { Chip("Earned abroad", spouseForeign) { spouseForeign = !spouseForeign } }
                 }
-                Field("Short-term gain or loss", shortGains, "A loss as -5,000") { shortGains = it }
-                Field("Long-term gain or loss", longGains, "A loss as -5,000") { longGains = it }
+                Field("Other short-term gains", shortGains, "Not from sales recorded here") { shortGains = it }
+                Field("Other long-term gains", longGains, "Not from sales recorded here") { longGains = it }
                 Field("Itemised deductions", deduction, "Empty for the standard one", typing = Typing.Number) { deduction = it }
                 result.gainsPassedOver?.let { year ->
                     Hint("The gains above were typed for $year, which is over: they are not counted.", color = Ink.alert)
                     QuietButton("Clear them") { shortGains = ""; longGains = "" }
                 }
-                val offered = sold.sales > 0u && (Math.round(sold.shortTerm) != Math.round(inputs.shortTermGains)
-                    || Math.round(sold.longTerm) != Math.round(inputs.longTermGains) || result.gainsPassedOver != null)
-                if (offered) {
-                    val lots = if (sold.sales == 1u) "1 sold lot" else "${sold.sales} sold lots"
-                    val missing = when (sold.leftOut) {
-                        0u -> ""
-                        1u -> " One more has no purchase date or cost and is not in it."
-                        else -> " ${sold.leftOut} more have no purchase date or cost and are not in it."
-                    }
-                    Hint("From what you sold in ${sold.year}: short-term ${signed(sold.shortTerm)}, long-term ${signed(sold.longTerm)}, from $lots in taxable accounts.$missing")
-                    QuietButton("Use these", strong = true) {
-                        shortGains = text(Math.round(sold.shortTerm).toDouble())
-                        longGains = text(Math.round(sold.longTerm).toDouble())
-                    }
-                } else {
-                    Hint("Realised in the year: short-term is what you held a year or less, long-term over a year. Type a loss as a negative number.")
-                }
+                Hint(if (sold.sales > 0u) "What you sold in ${sold.year} is counted from the Sold page. Type here only gains or losses from elsewhere, or a loss carried from earlier years, a loss as a negative number."
+                     else "Sales recorded in the app are counted by themselves. Type here gains or losses from elsewhere, or a loss carried from earlier years, a loss as a negative number.")
                 if (keeping.startsWith("Not saved")) Text(keeping, color = Ink.alert, fontSize = 13.sp)
             }
         }
@@ -405,14 +390,16 @@ fun TaxesPage(model: AppModel, view: PortfolioView) {
                 saleHead("gain-$term", label, note, signed(amount), false)
                 if ("gain-$term" in openLines) {
                     for (lot in lots) sale(lot)
-                    if (Math.round(amount) != Math.round(from)) Column(Modifier.padding(start = 18.dp, bottom = 8.dp)) {
-                        Hint("What you sold in ${sold.year} comes to ${signed(from)}; the figure counted is the one typed above.")
+                    // What was typed on top of the sales, for what the app has no sale of.
+                    if (abs(from) >= 0.5) Row(Modifier.fillMaxWidth().padding(start = 18.dp, top = 9.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Other, typed above", color = Ink.text, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                        Text(signed(from), color = Ink.muted, fontSize = 13.sp)
                     }
                 }
             }
         }
-        gain("short", "Short-term gain or loss", result.shortTermGains, if (result.netShortTerm > 0) "ordinary rates" else "", sold.shortTerm)
-        gain("long", "Long-term gain or loss", result.longTermGains, if (result.netLongTerm > 0) "lower rates" else "", sold.longTerm)
+        gain("short", "Short-term gain or loss", result.shortTermGains, if (result.netShortTerm > 0) "ordinary rates" else "", result.otherShortTerm)
+        gain("long", "Long-term gain or loss", result.longTermGains, if (result.netLongTerm > 0) "lower rates" else "", result.otherLongTerm)
         if (result.shortTermGains < 0 || result.longTermGains < 0) Note(netting(result))
         TaxLine("Gross income", result.grossIncome, strong = true, always = true)
         Hairline()

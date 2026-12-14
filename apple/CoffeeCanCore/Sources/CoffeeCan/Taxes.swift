@@ -232,8 +232,8 @@ struct TaxesView: View {
                     }
                 }
                 let amounts = Group {
-                    Field(label: "Short-term gain or loss", text: $shortGains, kind: .number, prompt: "A loss as -5,000")
-                    Field(label: "Long-term gain or loss", text: $longGains, kind: .number, prompt: "A loss as -5,000")
+                    Field(label: "Other short-term gains", text: $shortGains, kind: .number, prompt: "Not from sales recorded here")
+                    Field(label: "Other long-term gains", text: $longGains, kind: .number, prompt: "Not from sales recorded here")
                     Field(label: "Itemised deductions", text: $deduction, kind: .number, prompt: "Empty for the standard one")
                 }
                 if Device.phone {
@@ -274,27 +274,10 @@ struct TaxesView: View {
                 Button("Clear them") { shortGains = ""; longGains = "" }.buttonStyle(QuietButtonStyle())
             }
         }
-        let offered = sold.sales > 0
-            && (sold.shortTerm.rounded() != inputs.shortTermGains.rounded() || sold.longTerm.rounded() != inputs.longTermGains.rounded()
-                || result.gainsPassedOver != nil)
-        if offered {
-            let lots = sold.sales == 1 ? "1 sold lot" : "\(sold.sales) sold lots"
-            let missing = sold.leftOut == 0 ? "" : sold.leftOut == 1
-                ? " One more has no purchase date or cost and is not in it."
-                : " \(sold.leftOut) more have no purchase date or cost and are not in it."
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("From what you sold in \(String(sold.year)): short-term \(signed(sold.shortTerm)), long-term \(signed(sold.longTerm)), from \(lots) in taxable accounts.\(missing)")
-                    .font(.ui(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
-                Button("Use these") {
-                    shortGains = sold.shortTerm.rounded() == 0 ? "" : plain(sold.shortTerm.rounded())
-                    longGains = sold.longTerm.rounded() == 0 ? "" : plain(sold.longTerm.rounded())
-                }
-                .buttonStyle(QuietButtonStyle())
-            }
-        } else {
-            Text("Realised in the year: short-term is what you held a year or less, long-term over a year. Type a loss as a negative number.")
-                .font(.ui(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
-        }
+        Text(sold.sales > 0
+             ? "What you sold in \(String(sold.year)) is counted from the Sold page. Type here only gains or losses from elsewhere, or a loss carried from earlier years, a loss as a negative number."
+             : "Sales recorded in the app are counted by themselves. Type here gains or losses from elsewhere, or a loss carried from earlier years, a loss as a negative number.")
+            .font(.ui(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
     }
 
     /// Keeps what is typed a moment after the typing stops.
@@ -352,9 +335,9 @@ struct TaxesView: View {
             ForEach(counted, id: \.line) { opening($0) }
             line("Earned income", result.earned)
             gain("short", "Short-term gain or loss", result.shortTermGains,
-                 note: result.netShortTerm > 0 ? "ordinary rates" : "", sold: sold, from: sold.shortTerm)
+                 note: result.netShortTerm > 0 ? "ordinary rates" : "", sold: sold, other: result.otherShortTerm)
             gain("long", "Long-term gain or loss", result.longTermGains,
-                 note: result.netLongTerm > 0 ? "lower rates" : "", sold: sold, from: sold.longTerm)
+                 note: result.netLongTerm > 0 ? "lower rates" : "", sold: sold, other: result.otherLongTerm)
             if netted(result) {
                 Text(netting(result)).font(.ui(size: 12)).foregroundStyle(Ink.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -422,7 +405,7 @@ struct TaxesView: View {
     /// A line of realised gains: where the year has sales of that kind it
     /// opens to them, as a line of income opens to its holdings.
     @ViewBuilder
-    private func gain(_ term: String, _ label: String, _ amount: Double, note: String, sold: Realised, from: Double) -> some View {
+    private func gain(_ term: String, _ label: String, _ amount: Double, note: String, sold: Realised, other: Double) -> some View {
         let lots = sold.lots.filter { $0.term == term }
         if lots.isEmpty {
             line(label, amount, note: abs(amount) >= 0.5 ? note : "")
@@ -432,11 +415,14 @@ struct TaxesView: View {
             saleHead(key, label, note: note, amount: signed(amount), off: false, count: lots.count)
             if isOpen {
                 ForEach(lots, id: \.index) { sale($0) }
-                // The figure counted is the one typed: where it is not what was sold, both are said.
-                if amount.rounded() != from.rounded() {
-                    Text("What you sold in \(String(sold.year)) comes to \(signed(from)); the figure counted is the one typed above.")
-                        .font(.ui(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
-                        .padding(.leading, Device.rowEdge + 18).padding(.trailing, Device.rowEdge).padding(.vertical, 6)
+                // What was typed on top of the sales, for what the app has no sale of.
+                if abs(other) >= 0.5 {
+                    HStack(spacing: 8) {
+                        Text("Other, typed above").font(.ui(size: 13)).foregroundStyle(Ink.text).lineLimit(1)
+                        Spacer(minLength: 12)
+                        Text(signed(other)).font(.ui(size: 13)).monospacedDigit().foregroundStyle(Ink.muted)
+                    }
+                    .padding(.leading, Device.rowEdge + 18).padding(.trailing, Device.rowEdge).padding(.vertical, 7)
                 }
             }
         }

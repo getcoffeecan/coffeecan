@@ -932,7 +932,9 @@ pub fn tax_estimate(
 ) -> crate::tax::TaxEstimate {
     let today = crate::dates::today_utc();
     let income = crate::tax::portfolio_income(&view, reinvest, today);
-    crate::tax::estimate_in(&inputs, income, crate::tax::year_of(today))
+    let year = crate::tax::year_of(today);
+    let sold = crate::tax::realised(&view, year);
+    crate::tax::estimate_in(&inputs, income, year, &sold)
 }
 
 /// The gains and losses realised this calendar year, from the sold lots of
