@@ -939,6 +939,9 @@ fn tax_inputs(settings: &[(String, Cell)]) -> crate::tax::TaxInputs {
         spouse_earned_foreign: flag(key::SPOUSE_EARNED_FOREIGN),
         short_term_gains: number(key::SHORT_TERM_GAINS).unwrap_or(0.0),
         long_term_gains: number(key::LONG_TERM_GAINS).unwrap_or(0.0),
+        gains_year: number(key::GAINS_YEAR)
+            .filter(|y| (1900.0..3000.0).contains(y))
+            .map_or(0, |y| y as u32),
         deduction: number(key::DEDUCTION).filter(|d| *d > 0.0),
     }
 }

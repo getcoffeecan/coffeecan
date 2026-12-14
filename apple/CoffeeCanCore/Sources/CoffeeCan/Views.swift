@@ -694,7 +694,7 @@ struct PortfolioScreen: View {
                     case .composition: CompositionView(view: view, whole: whole) { edit($0) }.padding(.top, pageTop)
                     case .performance: PerformanceView(view: view) { edit($0) }.padding(.top, pageTop)
                     case .income: IncomeView(view: view) { edit($0) }.padding(.top, pageTop)
-                    case .taxes: TaxesView(view: view, saved: whole.taxInputs) { edit($0) }.padding(.top, pageTop)
+                    case .taxes: TaxesView(view: view, saved: whole.taxInputs, owner: owner) { edit($0) }.padding(.top, pageTop)
                     case .closed: ClosedView(view: whole, owner: owner).padding(.top, pageTop)
                     case .privateFunds: PrivateFundsView(view: view) { edit($0) }.padding(.top, pageTop)
                     // What Review lists is there to be changed: it opens the editor.

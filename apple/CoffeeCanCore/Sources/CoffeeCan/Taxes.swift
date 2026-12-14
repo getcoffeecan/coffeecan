@@ -1,6 +1,9 @@
 // An estimate of a year's US federal income tax: what the portfolio is
 // expected to pay, plus a few figures typed here and kept in the
-// spreadsheet's settings. The sums are done in the core.
+// spreadsheet's settings. The sums and the rules are the core's.
+//
+// The page is one sum. The lines of portfolio income open to the holdings
+// counted on them, and a holding opens to how its income is taxed.
 
 import CoffeeCanCore
 import SwiftUI
@@ -10,7 +13,10 @@ struct TaxesView: View {
     let view: PortfolioView
     /// The figures saved in the spreadsheet.
     let saved: TaxInputs
-    let edit: (String) -> Void
+    /// The owner picked in the sidebar, if one is.
+    var owner: String?
+    /// Opens a holding's page.
+    let open: (String) -> Void
 
     @EnvironmentObject private var model: AppModel
     @AppStorage("incomeReinvest") private var reinvest = true
@@ -22,24 +28,54 @@ struct TaxesView: View {
     @State private var shortGains = ""
     @State private var longGains = ""
     @State private var deduction = ""
-    @State private var saving = false
-    @State private var problem: String?
-    /// The holding whose way of being taxed is open to change, and the one being saved.
+    /// The figures on their way to the spreadsheet, and how that went.
+    @State private var waiting: Task<Void, Never>?
+    @State private var sent: TaxInputs?
+    @State private var keeping = Keeping.idle
+    /// The fuller account of what the estimate covers, shown when asked for.
+    @State private var covers = false
+    /// The lines of the sum that stand open, the holding whose way of being
+    /// taxed is open, and the one being saved.
+    @State private var openLines: Set<String> = []
     @State private var opened: String?
     @State private var changing: String?
     @State private var changeFault: String?
+    /// The last holding whose way of being taxed was changed here.
+    @State private var moved: Moved?
+
+    private enum Keeping: Equatable { case idle, saving, saved, failed(String) }
+
+    private struct Moved: Equatable {
+        let id: String
+        let name: String
+        /// The line it was on and what was said of it before, to put it back.
+        let from: String
+        let was: String
+    }
+
+    private var environment: [String: String] { ProcessInfo.processInfo.environment }
+
+    /// Whether what is typed is kept: not for a viewer, the sample, or after the trial.
+    private var kept: Bool { !model.viewOnly && !License.shared.readOnly }
 
     /// The figures as typed. A field that cannot be read counts as nothing;
     /// the field itself is outlined in red.
-    private var draft: TaxInputs {
-        TaxInputs(filingStatus: status,
-                  earned: parseNumber(earned) ?? 0,
-                  spouseEarned: parseNumber(spouseEarned) ?? 0,
-                  earnedForeign: earnedForeign,
-                  spouseEarnedForeign: spouseForeign,
-                  shortTermGains: parseNumber(shortGains) ?? 0,
-                  longTermGains: parseNumber(longGains) ?? 0,
-                  deduction: parseNumber(deduction).flatMap { $0 > 0 ? $0 : nil })
+    private func draft(year: UInt32) -> TaxInputs {
+        let short = parseNumber(shortGains) ?? 0
+        let long = parseNumber(longGains) ?? 0
+        // Gains keep the year they were typed in: untouched, the year they had.
+        let gainsYear: UInt32 = short == saved.shortTermGains && long == saved.longTermGains
+            ? saved.gainsYear
+            : (short == 0 && long == 0 ? 0 : year)
+        return TaxInputs(filingStatus: status,
+                         earned: parseNumber(earned) ?? 0,
+                         spouseEarned: parseNumber(spouseEarned) ?? 0,
+                         earnedForeign: earnedForeign,
+                         spouseEarnedForeign: spouseForeign,
+                         shortTermGains: short,
+                         longTermGains: long,
+                         gainsYear: gainsYear,
+                         deduction: parseNumber(deduction).flatMap { $0 > 0 ? $0 : nil })
     }
 
     private func load(_ inputs: TaxInputs) {
@@ -55,31 +91,47 @@ struct TaxesView: View {
     }
 
     var body: some View {
-        let inputs = draft
+        let sold = taxRealised(view: view)
+        let inputs = draft(year: sold.year)
         let result = taxEstimate(view: view, inputs: inputs, reinvest: reinvest)
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Eyebrow("Taxes")
                 Spacer()
-                Text("\(String(result.year)) · US federal · an estimate").font(.body13).foregroundStyle(Ink.muted).lineLimit(1)
+                Text(result.tablesStale
+                     ? "\(String(result.year)) rates, the latest the app has · US federal"
+                     : "\(String(result.year)) · US federal · an estimate")
+                    .font(.body13).foregroundStyle(Ink.muted).lineLimit(1)
             }
-            // Development only: COFFEECAN_TAX_LIST=1 leaves the list of holdings alone, which is otherwise below a capture.
-            if ProcessInfo.processInfo.environment["COFFEECAN_TAX_LIST"] != "1" {
-                headline(result).padding(.top, 18).id(model.hideBalances)
-                notes.padding(.top, 18)
-                figures(inputs).padding(.top, 34)
-                calculation(result).padding(.top, 34).id(model.hideBalances)
+            if view.viewCurrency != "USD" {
+                otherCurrency.padding(.top, 18)
+            } else {
+                // Development only: COFFEECAN_TAX_LIST=1 leaves the sum alone, which is otherwise below a capture.
+                if environment["COFFEECAN_TAX_LIST"] != "1" {
+                    headline(result).padding(.top, 18).id(model.hideBalances)
+                    notes.padding(.top, 18)
+                    figures(inputs, result, sold).padding(.top, 34)
+                }
+                sum(result).padding(.top, 34).id(model.hideBalances)
             }
-            sources(result.income).padding(.top, 34).id(model.hideBalances)
         }
         .onAppear {
             load(saved)
-            // Development only: COFFEECAN_TAX_OPEN=1 opens the first holding's way of being taxed.
-            if ProcessInfo.processInfo.environment["COFFEECAN_TAX_OPEN"] == "1" {
-                opened = taxEstimate(view: view, inputs: saved, reinvest: reinvest).income.groups.first?.rows.first?.holdingId
+            // Development only: COFFEECAN_TAX_OPEN=1 opens the first line and its first holding.
+            if environment["COFFEECAN_TAX_OPEN"] == "1", let first = result.income.groups.first {
+                openLines = [first.line]
+                opened = first.rows.first?.holdingId
             }
         }
-        .onChange(of: saved) { load(saved) }
+        // Another device's change is shown; the echo of what was just sent is not typed over.
+        .onChange(of: saved) { if saved != sent { load(saved) } }
+        .onChange(of: inputs) { keep(inputs) }
+        .onChange(of: view) { reveal(result) }
+        .onDisappear {
+            // What was typed is not lost by leaving the page.
+            waiting?.cancel()
+            if kept, inputs != saved, sent != inputs { Task { await save(inputs) } }
+        }
     }
 
     // MARK: Headline
@@ -94,13 +146,13 @@ struct TaxesView: View {
                     .foregroundStyle(Ink.text)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("federal tax").font(.ui(size: 16, weight: .medium)).foregroundStyle(Ink.muted)
-                    Text("on a year at today's income").font(.ui(size: 13)).foregroundStyle(Ink.faint)
+                    Text("on a year of this income, at \(String(result.year)) rates").font(.ui(size: 13)).foregroundStyle(Ink.faint)
                 }
             }
             Stats {
                 stat("Of all income", rate(result.effectivePct))
                 stat("On the next dollar", rate(result.marginalPct))
-                stat("Income after tax", Format.money(result.netIncome))
+                stat("After federal tax", Format.money(result.netIncome))
             }
             .padding(.top, 6)
         }
@@ -117,27 +169,46 @@ struct TaxesView: View {
         }
     }
 
+    /// One line, and the rest for whoever asks.
     private var notes: some View {
-        var lines = [
-            "An estimate, not a tax return. It covers the income tax brackets, the lower rates on long-term gains and qualified dividends, the net investment income tax and the foreign earned income exclusion. State tax, payroll tax, the alternative minimum tax and credits are left out.",
-            "Portfolio income is the next 12 months from the Income view, for taxable accounts only. Earned income and realised gains are what you type below.",
-        ]
-        if view.viewCurrency != "USD" {
-            lines.append("Amounts are in \(view.viewCurrency) and are read as if they were dollars. Switch the view currency to USD for a figure that means something.")
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text("An estimate for planning, not a tax return.").font(.body13).foregroundStyle(Ink.muted)
+                Button(covers ? "Hide" : "What it covers") { covers.toggle() }
+                    .buttonStyle(.plain).font(.ui(size: 13, weight: .medium)).foregroundStyle(Ink.text)
+            }
+            if covers {
+                Text("It covers the income tax brackets, the lower rates on long-term gains and qualified dividends, the net investment income tax and the foreign earned income exclusion. State tax, payroll tax, the alternative minimum tax and credits are left out.")
+                    .font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                Text("Portfolio income is the next 12 months from the Income view, for taxable accounts only. Earned income and realised gains are what you type.")
+                    .font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+            }
         }
-        return VStack(alignment: .leading, spacing: 4) {
-            ForEach(lines, id: \.self) { line in
-                Text(line).font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// The tables are in dollars: another currency gets no figure, and a way out.
+    private var otherCurrency: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("This estimate works in US dollars, and this profile is shown in \(view.viewCurrency).")
+                .font(.ui(size: 15)).foregroundStyle(Ink.text).fixedSize(horizontal: false, vertical: true)
+            if model.viewOnly {
+                Text("The display currency is set by whoever shares the profile with you.")
+                    .font(.body13).foregroundStyle(Ink.muted)
+            } else {
+                Button("Show the profile in USD") { model.setViewCurrency("USD") }.buttonStyle(PrimaryButtonStyle())
             }
         }
     }
 
     // MARK: Your figures
 
-    private func figures(_ inputs: TaxInputs) -> some View {
+    private func figures(_ inputs: TaxInputs, _ result: TaxEstimate, _ sold: Realised) -> some View {
         let joint = status == "joint"
         return VStack(alignment: .leading, spacing: 16) {
-            Eyebrow("Your figures")
+            HStack(spacing: 10) {
+                Eyebrow("Your figures")
+                keepingNote
+            }
             if model.hideBalances {
                 Text("Hidden while balances are hidden.").font(.body13).foregroundStyle(Ink.muted)
             } else {
@@ -170,57 +241,115 @@ struct TaxesView: View {
                 } else {
                     HStack(spacing: 10) { amounts }.frame(maxWidth: 640)
                 }
-                Text("Realised in the year: short-term is what you held a year or less, long-term over a year. Type a loss as a negative number.")
-                    .font(.ui(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
-                if inputs != saved, model.viewOnly {
-                    // A viewer may try figures: they are counted above and kept nowhere.
-                    Text("The figures above use what you typed. They are not kept: this profile is shared with you to view.")
-                        .font(.ui(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
-                } else if inputs != saved {
-                    let explained = Text("The figures above already use what you typed. Saving keeps it in your spreadsheet's Settings tab.")
-                        .font(.ui(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
-                    HStack(spacing: 6) {
-                        Button(saving ? "Saving" : "Save") { save(inputs) }
-                            .buttonStyle(PrimaryButtonStyle())
-                            .disabled(saving)
-                        Button("Revert") { load(saved); problem = nil }
-                            .buttonStyle(QuietButtonStyle())
-                            .disabled(saving)
-                        if !Device.phone { explained }
-                    }
-                    if Device.phone { explained }
-                }
-                if let problem {
+                gains(inputs, result, sold)
+                if case .failed(let problem) = keeping {
                     Text(problem).font(.body13).foregroundStyle(Ink.alert).fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
     }
 
-    private func save(_ inputs: TaxInputs) {
-        saving = true
-        problem = nil
-        Task {
-            do {
-                try await model.setTaxInputs(inputs)
-            } catch {
-                problem = plainWords(error)
+    /// Beside the heading: what became of what was typed.
+    @ViewBuilder
+    private var keepingNote: some View {
+        if !kept {
+            Text(model.viewOnly ? "Try figures: they are not kept" : "Not kept after the trial")
+                .font(.ui(size: 12)).foregroundStyle(Ink.muted)
+        } else {
+            switch keeping {
+            case .saving: Text("Saving").font(.ui(size: 12)).foregroundStyle(Ink.muted)
+            case .saved: Text("Saved in your spreadsheet").font(.ui(size: 12)).foregroundStyle(Ink.muted)
+            default: EmptyView()
             }
-            saving = false
         }
     }
 
-    // MARK: Calculation
+    /// Under the gains: the year's sales as the Sold page has them, and gains of a year that is over.
+    @ViewBuilder
+    private func gains(_ inputs: TaxInputs, _ result: TaxEstimate, _ sold: Realised) -> some View {
+        if let year = result.gainsPassedOver {
+            HStack(spacing: 8) {
+                Text("The gains above were typed for \(String(year)), which is over: they are not counted.")
+                    .font(.ui(size: 12)).foregroundStyle(Ink.alert).fixedSize(horizontal: false, vertical: true)
+                Button("Clear them") { shortGains = ""; longGains = "" }.buttonStyle(QuietButtonStyle())
+            }
+        }
+        let offered = sold.sales > 0
+            && (sold.shortTerm.rounded() != inputs.shortTermGains.rounded() || sold.longTerm.rounded() != inputs.longTermGains.rounded()
+                || result.gainsPassedOver != nil)
+        if offered {
+            let lots = sold.sales == 1 ? "1 sold lot" : "\(sold.sales) sold lots"
+            let missing = sold.leftOut == 0 ? "" : sold.leftOut == 1
+                ? " One more has no purchase date or cost and is not in it."
+                : " \(sold.leftOut) more have no purchase date or cost and are not in it."
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("From what you sold in \(String(sold.year)): short-term \(signed(sold.shortTerm)), long-term \(signed(sold.longTerm)), from \(lots) in taxable accounts.\(missing)")
+                    .font(.ui(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                Button("Use these") {
+                    shortGains = sold.shortTerm.rounded() == 0 ? "" : plain(sold.shortTerm.rounded())
+                    longGains = sold.longTerm.rounded() == 0 ? "" : plain(sold.longTerm.rounded())
+                }
+                .buttonStyle(QuietButtonStyle())
+            }
+        } else {
+            Text("Realised in the year: short-term is what you held a year or less, long-term over a year. Type a loss as a negative number.")
+                .font(.ui(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+        }
+    }
 
-    private func calculation(_ result: TaxEstimate) -> some View {
+    /// Keeps what is typed a moment after the typing stops.
+    private func keep(_ inputs: TaxInputs) {
+        waiting?.cancel()
+        guard kept, inputs != saved else { return }
+        waiting = Task {
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            if !Task.isCancelled { await save(inputs) }
+        }
+    }
+
+    private func save(_ inputs: TaxInputs) async {
+        sent = inputs
+        keeping = .saving
+        do {
+            try await model.setTaxInputs(inputs)
+            keeping = .saved
+        } catch {
+            keeping = .failed("Not saved: \(plainWords(error))")
+        }
+    }
+
+    // MARK: The sum
+
+    private func sum(_ result: TaxEstimate) -> some View {
         let income = result.income
+        let counted = income.groups.filter { $0.rates != "none" }
+        let exempt = income.groups.filter { $0.rates == "none" }
         return VStack(alignment: .leading, spacing: 0) {
-            Eyebrow("How it adds up").padding(.horizontal, Device.rowEdge).padding(.bottom, 8)
+            HStack {
+                Eyebrow("How it adds up")
+                Spacer()
+                if let owner {
+                    Text("Portfolio income is \(owner)'s alone").font(.ui(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
+                }
+            }
+            .padding(.horizontal, Device.rowEdge).padding(.bottom, 8)
             Hairline()
-            line("Interest", income.interest)
-            line("Rental income", income.rent)
-            line("Ordinary dividends", income.ordinaryDividends)
-            line("Qualified dividends", income.qualifiedDividends, note: "lower rates")
+            if let moved, let now = income.rows.first(where: { $0.holdingId == moved.id })?.line, now != moved.from {
+                HStack(spacing: 8) {
+                    Text("\(moved.name) is now under \(TaxLineName.title(now)).").font(.ui(size: 13)).foregroundStyle(Ink.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Undo") { tax(id: moved.id, name: moved.name, line: now, said: moved.was, as: moved.was, undoing: true) }
+                        .buttonStyle(QuietButtonStyle()).disabled(changing != nil)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, Device.rowEdge).padding(.vertical, 4)
+                Hairline()
+            }
+            if income.rows.isEmpty, income.sheltered < 0.5 {
+                Text("No income from holdings yet. Enter yields, dividends and rent on the Income view.")
+                    .font(.body13).foregroundStyle(Ink.muted).padding(.horizontal, Device.rowEdge).padding(.vertical, 10)
+            }
+            ForEach(counted, id: \.line) { opening($0) }
             line("Earned income", result.earned)
             line(result.shortTermGains < 0 ? "Short-term loss" : "Short-term gain", result.shortTermGains)
             line(result.longTermGains < 0 ? "Long-term loss" : "Long-term gain", result.longTermGains,
@@ -241,7 +370,77 @@ struct TaxesView: View {
             line("Net investment income tax", result.investmentTax, always: true)
             line("Total federal tax", result.totalTax, strong: true, always: true)
             Hairline()
+            // Not in the sum: said after it, and open to the same look.
+            ForEach(exempt, id: \.line) { opening($0) }
+            if income.sheltered >= 0.5 {
+                opening(TaxedGroup(line: "sheltered", rates: "none", total: income.sheltered, rows: income.shelteredRows))
+            }
         }
+    }
+
+    /// A line of portfolio income: it opens to the holdings counted on it.
+    @ViewBuilder
+    private func opening(_ group: TaxedGroup) -> some View {
+        let isOpen = openLines.contains(group.line)
+        let off = group.rates == "none"
+        Button {
+            if isOpen { openLines.remove(group.line) } else { openLines.insert(group.line) }
+        } label: {
+            HStack(spacing: 8) {
+                Text(TaxLineName.title(group.line)).font(.ui(size: 14)).foregroundStyle(off ? Ink.muted : Ink.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(TaxLineName.rates(group.rates)).font(.ui(size: 12)).foregroundStyle(Ink.muted)
+                Turn(open: isOpen)
+                Spacer(minLength: 12)
+                Text(Format.money(group.total)).font(.ui(size: 14)).monospacedDigit().foregroundStyle(off ? Ink.muted : Ink.text)
+            }
+            .padding(.horizontal, Device.rowEdge)
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(TaxLineName.title(group.line)), \(group.rows.count) holdings")
+        .accessibilityValue(isOpen ? "open" : "closed")
+        if isOpen {
+            ForEach(group.rows, id: \.holdingId) { row in
+                SourceLine(row: row, isOpen: opened == row.holdingId, changing: changing == row.holdingId,
+                           // What is in a sheltered account has nothing to say of its tax here.
+                           canChange: kept && !row.choices.isEmpty,
+                           toggle: { opened = opened == row.holdingId ? nil : row.holdingId; changeFault = nil },
+                           choose: { kind in tax(id: row.holdingId, name: row.name, line: row.line, said: row.taxKind, as: kind) },
+                           page: { open(row.holdingId) })
+                if opened == row.holdingId, let changeFault {
+                    Text(changeFault).font(.body13).foregroundStyle(Ink.alert).fixedSize(horizontal: false, vertical: true)
+                        .padding(.leading, Device.rowEdge + 18).padding(.trailing, Device.rowEdge).padding(.bottom, 10)
+                }
+            }
+        }
+    }
+
+    /// Says how a holding's income is taxed: kept on the holding, in the
+    /// spreadsheet's column Taxed as. Empty hands it back to the app.
+    private func tax(id: String, name: String, line: String, said: String, as kind: String, undoing: Bool = false) {
+        guard changing == nil, kind != said || undoing else { return }
+        changing = id
+        changeFault = nil
+        Task {
+            do {
+                var changes = HoldingChanges()
+                changes.taxKind = kind
+                try await model.saveHolding(id: id, changes: changes, lotEdits: [], newLots: [], deleted: [])
+                opened = nil
+                moved = undoing ? nil : Moved(id: id, name: name, from: line, was: said)
+            } catch {
+                changeFault = "\(name) was not changed: \(plainWords(error))"
+            }
+            changing = nil
+        }
+    }
+
+    /// Opens the line a holding has just moved to, so it is not lost from sight.
+    private func reveal(_ result: TaxEstimate) {
+        guard let moved, let now = result.income.rows.first(where: { $0.holdingId == moved.id })?.line else { return }
+        openLines.insert(now)
     }
 
     /// Whether a loss changed what is taxed.
@@ -267,6 +466,11 @@ struct TaxesView: View {
         return "The loss and the gain cancel out."
     }
 
+    /// An amount with a true minus before a loss or a deduction.
+    private func signed(_ amount: Double) -> String {
+        amount.rounded() < 0 && !model.hideBalances ? "−\(Format.money(-amount))" : Format.money(amount)
+    }
+
     /// One line of the sum. A line with nothing on it is left out unless it
     /// is one of the fixed ones.
     @ViewBuilder
@@ -277,77 +481,11 @@ struct TaxesView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 if !note.isEmpty { Text(note).font(.ui(size: 12)).foregroundStyle(Ink.muted) }
                 Spacer(minLength: 12)
-                Text(Format.money(amount)).font(.ui(size: 14, weight: strong ? .medium : .regular)).monospacedDigit()
-                    .foregroundStyle(amount < 0 ? Ink.muted : Ink.text)
+                Text(signed(amount)).font(.ui(size: 14, weight: strong ? .medium : .regular)).monospacedDigit()
+                    .foregroundStyle(Ink.text)
             }
             .padding(.horizontal, Device.rowEdge)
             .padding(.vertical, strong ? 11 : 8)
-        }
-    }
-
-    // MARK: From the portfolio
-
-    private func sources(_ income: PortfolioIncome) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Eyebrow("From your portfolio").padding(.horizontal, Device.rowEdge).padding(.bottom, 8)
-            Hairline()
-            if income.rows.isEmpty {
-                Text("No taxable income from holdings yet. Enter yields, dividends and rent on the Income view.")
-                    .font(.body13).foregroundStyle(Ink.muted).padding(.horizontal, Device.rowEdge).padding(.vertical, 12)
-                Hairline()
-            }
-            ForEach(income.groups, id: \.line) { group in
-                groupHead(group)
-                Hairline()
-                ForEach(group.rows, id: \.holdingId) { row in
-                    SourceLine(row: row, open: opened == row.holdingId, changing: changing == row.holdingId,
-                               canChange: !model.viewOnly,
-                               toggle: { opened = opened == row.holdingId ? nil : row.holdingId; changeFault = nil },
-                               choose: { kind in tax(row, as: kind) },
-                               edit: { edit(row.holdingId) })
-                    if opened == row.holdingId, let changeFault {
-                        Text(changeFault).font(.body13).foregroundStyle(Ink.alert).fixedSize(horizontal: false, vertical: true)
-                            .padding(.horizontal, Device.rowEdge).padding(.bottom, 10)
-                    }
-                    Hairline()
-                }
-            }
-            if income.sheltered >= 0.5 {
-                Text("Left out: \(Format.money(income.sheltered)) paid inside tax-deferred and tax-free accounts.")
-                    .font(.body13).foregroundStyle(Ink.muted).padding(.horizontal, Device.rowEdge).padding(.top, 10)
-            }
-        }
-    }
-
-    /// A line of the sum, heading the holdings counted on it.
-    private func groupHead(_ group: TaxedGroup) -> some View {
-        HStack(spacing: 8) {
-            Text(TaxLineName.title(group.line)).font(.ui(size: 14, weight: .medium)).foregroundStyle(Ink.text)
-            Text(TaxLineName.rates(group.rates)).font(.ui(size: 12)).foregroundStyle(Ink.muted)
-            Spacer(minLength: 12)
-            Text(Format.money(group.total)).font(.ui(size: 14, weight: .medium)).monospacedDigit()
-                .foregroundStyle(group.rates == "none" ? Ink.muted : Ink.text)
-        }
-        .padding(.horizontal, Device.rowEdge)
-        .padding(.top, 18).padding(.bottom, 9)
-    }
-
-    /// Says how a holding's income is taxed: kept on the holding, in the
-    /// spreadsheet's column Taxed as. Empty hands it back to the app.
-    private func tax(_ row: TaxedIncome, as kind: String) {
-        guard changing == nil, kind != row.taxKind else { return }
-        changing = row.holdingId
-        changeFault = nil
-        Task {
-            do {
-                var changes = HoldingChanges()
-                changes.taxKind = kind
-                try await model.saveHolding(id: row.holdingId, changes: changes, lotEdits: [], newLots: [], deleted: [])
-                opened = nil
-            } catch {
-                changeFault = "\(row.name) was not changed: \(plainWords(error))"
-            }
-            changing = nil
         }
     }
 }
@@ -359,7 +497,8 @@ enum TaxLineName {
         case "qualified_dividends": "Qualified dividends"
         case "ordinary_dividends": "Ordinary dividends"
         case "rent": "Rental income"
-        case "exempt": "Tax-exempt"
+        case "exempt": "Tax-exempt income"
+        case "sheltered": "In tax-deferred and tax-free accounts"
         default: "Interest"
         }
     }
@@ -367,61 +506,79 @@ enum TaxLineName {
     static func rates(_ rates: String) -> String {
         switch rates {
         case "lower": "lower rates"
-        case "none": "not taxed, left out"
+        case "none": "not counted"
         default: "ordinary rates"
+        }
+    }
+
+    /// What a choice of how income is taxed is called, for a holding whose usual line is `usual`.
+    static func choice(_ kind: String, usual: String) -> String {
+        switch kind {
+        case "qualified": "Qualified dividends"
+        case "ordinary": "Ordinary income"
+        case "exempt": "Tax-exempt"
+        default: "Usual for its type: \(title(usual).lowercased())"
         }
     }
 }
 
-/// One holding's taxable income. A click opens how its income is taxed, to
-/// be put right where the app read it wrongly.
+/// The small arrow of a line that opens: it points down while open.
+private struct Turn: View {
+    let open: Bool
+
+    var body: some View {
+        Image(systemName: "chevron.right")
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(Ink.faint)
+            .rotationEffect(.degrees(open ? 90 : 0))
+            .accessibilityHidden(true)
+    }
+}
+
+/// One holding under a line of the sum. It opens to how its income is
+/// taxed, to be put right where the app read it wrongly.
 private struct SourceLine: View {
     let row: TaxedIncome
-    let open: Bool
+    let isOpen: Bool
     let changing: Bool
     let canChange: Bool
     let toggle: () -> Void
     let choose: (String) -> Void
-    let edit: () -> Void
+    let page: () -> Void
     @State private var hovering = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Button(action: canChange ? toggle : edit) {
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(row.name).font(.ui(size: 14)).foregroundStyle(Ink.text).lineLimit(1)
-                        if !row.taxKind.isEmpty {
-                            Text("Taxed as you said").font(.ui(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
-                        }
+            Button(action: canChange ? toggle : page) {
+                HStack(spacing: 8) {
+                    Text(row.name).font(.ui(size: 13)).foregroundStyle(Ink.text).lineLimit(1)
+                    if !row.taxKind.isEmpty {
+                        Text("as you said").font(.ui(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
                     }
+                    if canChange { Turn(open: isOpen) }
                     Spacer(minLength: 12)
-                    if canChange, hovering || open || Device.touch {
-                        Text(open ? "Close" : "Not right?").font(.ui(size: 12, weight: .medium)).foregroundStyle(Ink.muted)
-                    }
-                    Text(Format.money(row.amount)).font(.figure)
-                        .foregroundStyle(row.line == "exempt" ? Ink.faint : Ink.text)
+                    Text(Format.money(row.amount)).font(.ui(size: 13)).monospacedDigit().foregroundStyle(Ink.muted)
                 }
-                .padding(.horizontal, Device.rowEdge)
-                .padding(.vertical, 9)
-                .background(RoundedRectangle(cornerRadius: 10).fill(hovering && !open ? Ink.surface : .clear))
+                .padding(.leading, Device.rowEdge + 18).padding(.trailing, Device.rowEdge)
+                .padding(.vertical, 7)
+                .background(RoundedRectangle(cornerRadius: 10).fill(hovering && !isOpen ? Ink.surface : .clear))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .onHover { hovering = $0 }
-            if open {
+            .accessibilityHint(canChange ? "Opens how its income is taxed" : "Opens the holding")
+            if isOpen {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(changing ? "Saving" : "Its income is taxed as").font(.ui(size: 12)).foregroundStyle(Ink.muted)
                     Flow(spacing: 6) {
-                        Chip(title: "Usual for its type", selected: row.taxKind.isEmpty) { choose("") }
-                        Chip(title: "Qualified dividends", selected: row.taxKind == "qualified") { choose("qualified") }
-                        Chip(title: "Ordinary income", selected: row.taxKind == "ordinary") { choose("ordinary") }
-                        Chip(title: "Tax-exempt", selected: row.taxKind == "exempt") { choose("exempt") }
+                        ForEach(row.choices, id: \.self) { kind in
+                            Chip(title: TaxLineName.choice(kind, usual: row.usual), selected: row.taxKind == kind) { choose(kind) }
+                        }
                     }
                     .disabled(changing)
-                    Button("Open the holding", action: edit).buttonStyle(QuietButtonStyle())
+                    Button("Open the holding", action: page).buttonStyle(QuietButtonStyle())
                 }
-                .padding(.horizontal, Device.rowEdge)
+                .padding(.leading, Device.rowEdge + 18).padding(.trailing, Device.rowEdge)
                 .padding(.top, 2).padding(.bottom, 12)
             }
         }

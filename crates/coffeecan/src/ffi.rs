@@ -930,8 +930,16 @@ pub fn tax_estimate(
     inputs: crate::tax::TaxInputs,
     reinvest: bool,
 ) -> crate::tax::TaxEstimate {
-    let income = crate::tax::portfolio_income(&view, reinvest, crate::dates::today_utc());
-    crate::tax::estimate(&inputs, income)
+    let today = crate::dates::today_utc();
+    let income = crate::tax::portfolio_income(&view, reinvest, today);
+    crate::tax::estimate_in(&inputs, income, crate::tax::year_of(today))
+}
+
+/// The gains and losses realised this calendar year, from the sold lots of
+/// `view`: what the tax page offers in place of typing them.
+#[uniffi::export]
+pub fn tax_realised(view: PortfolioView) -> crate::tax::Realised {
+    crate::tax::realised(&view, crate::tax::year_of(crate::dates::today_utc()))
 }
 
 /// The version of the core, for the About box and for `created_with`.

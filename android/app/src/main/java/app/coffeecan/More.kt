@@ -45,6 +45,12 @@ import uniffi.coffeecan.PortfolioView
 import uniffi.coffeecan.PrivateMeasure
 import uniffi.coffeecan.TaxEstimate
 import uniffi.coffeecan.TaxInputs
+import uniffi.coffeecan.taxRealised
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.delay
 import uniffi.coffeecan.ClosedFilter
 import uniffi.coffeecan.closedReport
 import uniffi.coffeecan.privateFunds
@@ -98,37 +104,130 @@ private fun rate(percent: Double?): String = percent?.let { "${Format.open(it, 1
 fun TaxesPage(model: AppModel, view: PortfolioView) {
     val saved = view.taxInputs
     val text = { value: Double -> if (value == 0.0) "" else plain(value) }
-    var status by remember(saved) { mutableStateOf(saved.filingStatus.ifEmpty { "single" }) }
-    var earned by remember(saved) { mutableStateOf(text(saved.earned)) }
-    var spouseEarned by remember(saved) { mutableStateOf(text(saved.spouseEarned)) }
-    var earnedForeign by remember(saved) { mutableStateOf(saved.earnedForeign) }
-    var spouseForeign by remember(saved) { mutableStateOf(saved.spouseEarnedForeign) }
-    var shortGains by remember(saved) { mutableStateOf(text(saved.shortTermGains)) }
-    var longGains by remember(saved) { mutableStateOf(text(saved.longTermGains)) }
-    var deduction by remember(saved) { mutableStateOf(saved.deduction?.let(::plain) ?: "") }
-    var saving by remember { mutableStateOf(false) }
-    var problem by remember { mutableStateOf<String?>(null) }
-    // The holding whose way of being taxed is open to change, and the one being saved.
+    var status by remember { mutableStateOf(saved.filingStatus.ifEmpty { "single" }) }
+    var earned by remember { mutableStateOf(text(saved.earned)) }
+    var spouseEarned by remember { mutableStateOf(text(saved.spouseEarned)) }
+    var earnedForeign by remember { mutableStateOf(saved.earnedForeign) }
+    var spouseForeign by remember { mutableStateOf(saved.spouseEarnedForeign) }
+    var shortGains by remember { mutableStateOf(text(saved.shortTermGains)) }
+    var longGains by remember { mutableStateOf(text(saved.longTermGains)) }
+    var deduction by remember { mutableStateOf(saved.deduction?.let(::plain) ?: "") }
+    // What was last sent to the spreadsheet, and how keeping it went: "", saving, saved, or the fault.
+    var sent by remember { mutableStateOf<TaxInputs?>(null) }
+    var keeping by remember { mutableStateOf("") }
+    var covers by remember { mutableStateOf(false) }
+    // The lines of the sum that stand open, the holding whose way of being taxed is open, and the one being saved.
+    var openLines by remember { mutableStateOf(setOf<String>()) }
     var opened by remember { mutableStateOf<String?>(null) }
     var changing by remember { mutableStateOf<String?>(null) }
     var changeFault by remember { mutableStateOf<String?>(null) }
+    // The last holding moved here: its id, name, the line it was on and what was said of it before.
+    var moved by remember { mutableStateOf<List<String>?>(null) }
     val scope = rememberCoroutineScope()
     val joint = status == "joint"
-    val inputs = TaxInputs(status, parseNumber(earned) ?: 0.0, if (joint) parseNumber(spouseEarned) ?: 0.0 else 0.0, earnedForeign, joint && spouseForeign,
-                           parseNumber(shortGains) ?: 0.0, parseNumber(longGains) ?: 0.0, parseNumber(deduction))
+    // Whether what is typed is kept: not for a viewer, the sample, or after the trial.
+    val kept = !model.viewOnly && !License.readOnly
+
+    val sold = remember(view) { taxRealised(view) }
+    val short = parseNumber(shortGains) ?: 0.0
+    val long = parseNumber(longGains) ?: 0.0
+    // Gains keep the year they were typed in: untouched, the year they had.
+    val gainsYear = if (short == saved.shortTermGains && long == saved.longTermGains) saved.gainsYear
+                    else if (short == 0.0 && long == 0.0) 0u else sold.year
+    val inputs = TaxInputs(status, parseNumber(earned) ?: 0.0, parseNumber(spouseEarned) ?: 0.0, earnedForeign, spouseForeign,
+                           short, long, gainsYear, parseNumber(deduction)?.takeIf { it > 0 })
     val result = remember(view, inputs) { taxEstimate(view, inputs, true) }
     val income = result.income
 
-    Screen(model, "Taxes") {
-        Eyebrow("${result.year} · US federal · an estimate")
-        Headline(Format.money(result.totalTax), "federal tax", "on a year at today's income")
-        Stats("Of all income" to rate(result.effectivePct), "On the next dollar" to rate(result.marginalPct), "Income after tax" to Format.money(result.netIncome))
-        Spacer(Modifier.height(10.dp))
-        Note("An estimate, not a tax return. It covers the income tax brackets, the lower rates on long-term gains and qualified dividends, the net investment income tax and the foreign earned income exclusion. State tax, payroll tax, the alternative minimum tax and credits are left out.")
-        Note("Portfolio income is the next 12 months from the Income view, for taxable accounts only. Earned income and realised gains are what you type below.")
-        if (view.viewCurrency != "USD") Note("Amounts are in ${view.viewCurrency} and are read as if they were dollars. Switch the view currency to USD for a figure that means something.")
+    // Another device's change is shown; the echo of what was just sent is not typed over.
+    LaunchedEffect(saved) {
+        if (saved != sent && saved != inputs) {
+            status = saved.filingStatus.ifEmpty { "single" }
+            earned = text(saved.earned); spouseEarned = text(saved.spouseEarned)
+            earnedForeign = saved.earnedForeign; spouseForeign = saved.spouseEarnedForeign
+            shortGains = text(saved.shortTermGains); longGains = text(saved.longTermGains)
+            deduction = saved.deduction?.let(::plain) ?: ""
+        }
+    }
+    // What is typed is kept a moment after the typing stops.
+    LaunchedEffect(inputs) {
+        if (!kept || inputs == saved) return@LaunchedEffect
+        delay(1200)
+        // Kept by the model's own scope, so that leaving the page does not stop it half-way.
+        model.viewModelScope.launch {
+            sent = inputs
+            keeping = "saving"
+            keeping = try { model.setTaxInputs(inputs); "saved" } catch (error: Exception) { "Not saved: ${words(error)}" }
+        }
+    }
+    // What was typed is not lost by leaving the page before that moment.
+    val latest by rememberUpdatedState(inputs)
+    val latestSaved by rememberUpdatedState(saved)
+    DisposableEffect(Unit) {
+        onDispose {
+            val last = latest
+            if (kept && last != latestSaved && last != sent) model.viewModelScope.launch { runCatching { model.setTaxInputs(last) } }
+        }
+    }
+    // The line a holding has just moved to opens, so it is not lost from sight.
+    LaunchedEffect(income) {
+        moved?.let { was -> income.rows.firstOrNull { it.holdingId == was[0] }?.let { openLines = openLines + it.line } }
+    }
 
-        Section("Your figures")
+    val tax = { id: String, name: String, line: String, said: String, kind: String, undoing: Boolean ->
+        if (changing == null && (kind != said || undoing)) {
+            changing = id
+            changeFault = null
+            scope.launch {
+                try {
+                    model.saveHolding(id, uniffi.coffeecan.HoldingChanges(taxKind = kind), emptyList(), emptyList(), emptyList())
+                    opened = null
+                    moved = if (undoing) null else listOf(id, name, line, said)
+                } catch (error: Exception) {
+                    changeFault = "$name was not changed: ${words(error)}"
+                }
+                changing = null
+            }
+        }
+    }
+
+    Screen(model, "Taxes") {
+        Eyebrow(if (result.tablesStale) "${result.year} rates, the latest the app has · US federal" else "${result.year} · US federal · an estimate")
+        if (view.viewCurrency != "USD") {
+            // The tables are in dollars: another currency gets no figure, and a way out.
+            Spacer(Modifier.height(14.dp))
+            Text("This estimate works in US dollars, and this profile is shown in ${view.viewCurrency}.", color = Ink.text, fontSize = 15.sp, lineHeight = 21.sp)
+            Spacer(Modifier.height(12.dp))
+            if (model.viewOnly) Note("The display currency is set by whoever shares the profile with you.")
+            else PrimaryButton("Show the profile in USD") { model.setViewCurrency("USD") }
+            return@Screen
+        }
+        Headline(Format.money(result.totalTax), "federal tax", "on a year of this income")
+        Stats("Of all income" to rate(result.effectivePct), "On the next dollar" to rate(result.marginalPct), "After federal tax" to Format.money(result.netIncome))
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("An estimate for planning, not a tax return.", color = Ink.muted, fontSize = 13.sp, modifier = Modifier.weight(1f, fill = false))
+            QuietButton(if (covers) "Hide" else "What it covers", strong = true) { covers = !covers }
+        }
+        if (covers) {
+            Note("It covers the income tax brackets, the lower rates on long-term gains and qualified dividends, the net investment income tax and the foreign earned income exclusion. State tax, payroll tax, the alternative minimum tax and credits are left out.")
+            Note("Portfolio income is the next 12 months from the Income view, for taxable accounts only. Earned income and realised gains are what you type.")
+        }
+
+        Spacer(Modifier.height(28.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Eyebrow("Your figures")
+            val note = when {
+                model.viewOnly -> "Try figures: they are not kept"
+                !kept -> "Not kept after the trial"
+                keeping == "saving" -> "Saving"
+                keeping == "saved" -> "Saved in your spreadsheet"
+                else -> ""
+            }
+            if (note.isNotEmpty()) Text(note, color = Ink.muted, fontSize = 12.sp)
+        }
+        Spacer(Modifier.height(8.dp))
+        Hairline()
         Spacer(Modifier.height(12.dp))
         if (model.hideBalances) {
             Text("Hidden while balances are hidden.", color = Ink.muted, fontSize = 13.sp)
@@ -148,42 +247,98 @@ fun TaxesPage(model: AppModel, view: PortfolioView) {
                 Field("Short-term gain or loss", shortGains, "A loss as -5,000") { shortGains = it }
                 Field("Long-term gain or loss", longGains, "A loss as -5,000") { longGains = it }
                 Field("Itemised deductions", deduction, "Empty for the standard one", typing = Typing.Number) { deduction = it }
-                Hint("Realised in the year: short-term is what you held a year or less, long-term over a year. Type a loss as a negative number.")
-                if (inputs != saved && model.viewOnly) {
-                    // A viewer may try figures: they are counted above and kept nowhere.
-                    Hint("The figures above use what you typed. They are not kept: this profile is shared with you to view.")
-                } else if (inputs != saved) {
-                    Hint("The figures above already use what you typed. Saving keeps it in your spreadsheet's Settings tab.")
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        PrimaryButton(if (saving) "Saving" else "Save", enabled = !saving) {
-                            saving = true
-                            problem = null
-                            scope.launch {
-                                try {
-                                    model.setTaxInputs(inputs)
-                                } catch (error: Exception) {
-                                    problem = words(error)
-                                }
-                                saving = false
-                            }
-                        }
-                    }
+                result.gainsPassedOver?.let { year ->
+                    Hint("The gains above were typed for $year, which is over: they are not counted.", color = Ink.alert)
+                    QuietButton("Clear them") { shortGains = ""; longGains = "" }
                 }
-                problem?.let { Text(it, color = Ink.alert, fontSize = 13.sp) }
+                val offered = sold.sales > 0u && (Math.round(sold.shortTerm) != Math.round(inputs.shortTermGains)
+                    || Math.round(sold.longTerm) != Math.round(inputs.longTermGains) || result.gainsPassedOver != null)
+                if (offered) {
+                    val lots = if (sold.sales == 1u) "1 sold lot" else "${sold.sales} sold lots"
+                    val missing = when (sold.leftOut) {
+                        0u -> ""
+                        1u -> " One more has no purchase date or cost and is not in it."
+                        else -> " ${sold.leftOut} more have no purchase date or cost and are not in it."
+                    }
+                    Hint("From what you sold in ${sold.year}: short-term ${signed(sold.shortTerm)}, long-term ${signed(sold.longTerm)}, from $lots in taxable accounts.$missing")
+                    QuietButton("Use these", strong = true) {
+                        shortGains = text(Math.round(sold.shortTerm).toDouble())
+                        longGains = text(Math.round(sold.longTerm).toDouble())
+                    }
+                } else {
+                    Hint("Realised in the year: short-term is what you held a year or less, long-term over a year. Type a loss as a negative number.")
+                }
+                if (keeping.startsWith("Not saved")) Text(keeping, color = Ink.alert, fontSize = 13.sp)
             }
         }
 
-        Section("How it adds up")
-        TaxLine("Interest", income.interest)
-        TaxLine("Rental income", income.rent)
-        TaxLine("Ordinary dividends", income.ordinaryDividends)
-        TaxLine("Qualified dividends", income.qualifiedDividends, "lower rates")
+        Spacer(Modifier.height(28.dp))
+        Eyebrow("How it adds up")
+        model.owner?.let { Text("Portfolio income is $it's alone", color = Ink.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp)) }
+        Spacer(Modifier.height(8.dp))
+        Hairline()
+        moved?.let { was ->
+            val now = income.rows.firstOrNull { it.holdingId == was[0] }?.line
+            if (now != null && now != was[2]) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("${was[1]} is now under ${taxLineTitle(now)}.", color = Ink.text, fontSize = 13.sp, modifier = Modifier.weight(1f, fill = false))
+                    QuietButton("Undo", strong = true) { tax(was[0], was[1], now, was[3], was[3], true) }
+                }
+                Hairline()
+            }
+        }
+        if (income.rows.isEmpty() && income.sheltered < 0.5) Note("No income from holdings yet. Enter yields, dividends and rent on the Income view.")
+
+        // A line of portfolio income: it opens to the holdings counted on it.
+        val opening = @Composable { group: uniffi.coffeecan.TaxedGroup ->
+            val isOpen = group.line in openLines
+            val off = group.rates == "none"
+            Row(Modifier.fillMaxWidth().clickable { openLines = if (isOpen) openLines - group.line else openLines + group.line }.padding(vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(taxLineTitle(group.line), color = if (off) Ink.muted else Ink.text, fontSize = 14.sp, modifier = Modifier.weight(1f, fill = false))
+                        Text(if (isOpen) "  ⌄" else "  ›", color = Ink.faint, fontSize = 14.sp)
+                    }
+                    Text(when (group.rates) { "lower" -> "lower rates"; "none" -> "not counted"; else -> "ordinary rates" }, color = Ink.muted, fontSize = 12.sp)
+                }
+                Text(Format.money(group.total), color = if (off) Ink.muted else Ink.text, fontSize = 14.sp)
+            }
+            if (isOpen) for (row in group.rows) {
+                // What is in a sheltered account has nothing to say of its tax here.
+                val canChange = kept && row.choices.isNotEmpty()
+                val rowOpen = opened == row.holdingId
+                Row(Modifier.fillMaxWidth().clickable {
+                        if (canChange) { opened = if (rowOpen) null else row.holdingId; changeFault = null } else model.holding = row.holdingId
+                    }.padding(start = 18.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                        Text(row.name, color = Ink.text, fontSize = 13.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                             modifier = Modifier.weight(1f, fill = false))
+                        if (row.taxKind.isNotEmpty()) Text("  as you said", color = Ink.muted, fontSize = 12.sp, maxLines = 1)
+                        if (canChange) Text(if (rowOpen) "  ⌄" else "  ›", color = Ink.faint, fontSize = 13.sp)
+                    }
+                    Text(Format.money(row.amount), color = Ink.muted, fontSize = 13.sp, modifier = Modifier.padding(start = 12.dp))
+                }
+                if (rowOpen) {
+                    Column(Modifier.padding(start = 18.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Hint(if (changing == row.holdingId) "Saving" else "Its income is taxed as")
+                        Chips {
+                            for (kind in row.choices) {
+                                Chip(taxChoice(kind, row.usual), row.taxKind == kind) { tax(row.holdingId, row.name, row.line, row.taxKind, kind, false) }
+                            }
+                        }
+                        QuietButton("Open the holding") { model.holding = row.holdingId }
+                        changeFault?.let { Text(it, color = Ink.alert, fontSize = 13.sp) }
+                    }
+                }
+            }
+        }
+
+        for (group in income.groups.filter { it.rates != "none" }) opening(group)
         TaxLine("Earned income", result.earned)
         TaxLine(if (result.shortTermGains < 0) "Short-term loss" else "Short-term gain", result.shortTermGains)
         TaxLine(if (result.longTermGains < 0) "Long-term loss" else "Long-term gain", result.longTermGains, if (result.netLongTerm > 0) "lower rates" else "")
-        if ((result.shortTermGains < 0) != (result.longTermGains < 0) && result.shortTermGains != 0.0 && result.longTermGains != 0.0 || result.lossDeducted > 0) {
-            Note(netting(result))
-        }
+        if (result.shortTermGains < 0 || result.longTermGains < 0) Note(netting(result))
         TaxLine("Gross income", result.grossIncome, strong = true, always = true)
         Hairline()
         TaxLine("Foreign earned income excluded", -result.excluded)
@@ -195,59 +350,9 @@ fun TaxesPage(model: AppModel, view: PortfolioView) {
         TaxLine("Net investment income tax", result.investmentTax, always = true)
         TaxLine("Total federal tax", result.totalTax, strong = true, always = true)
         Hairline()
-
-        Section("From your portfolio")
-        if (income.rows.isEmpty()) {
-            Note("No taxable income from holdings yet. Enter yields, dividends and rent on the Income view.")
-        }
-        for (group in income.groups) {
-            Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text(taxLineTitle(group.line), color = Ink.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                    Text(when (group.rates) { "lower" -> "lower rates"; "none" -> "not taxed, left out"; else -> "ordinary rates" }, color = Ink.muted, fontSize = 12.sp)
-                }
-                Text(Format.money(group.total), color = if (group.rates == "none") Ink.muted else Ink.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-            }
-            Hairline()
-            for (row in group.rows) {
-                val open = opened == row.holdingId
-                Entry(row.name, if (model.viewOnly) "" else if (open) "Close" else if (row.taxKind.isNotEmpty()) "Taxed as you said · not right?" else "Not right?",
-                      Format.money(row.amount)) {
-                    if (model.viewOnly) model.holding = row.holdingId
-                    else { opened = if (open) null else row.holdingId; changeFault = null }
-                }
-                if (open) {
-                    Column(Modifier.padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Hint(if (changing == row.holdingId) "Saving" else "Its income is taxed as")
-                        val choose = { kind: String ->
-                            if (changing == null && kind != row.taxKind) {
-                                changing = row.holdingId
-                                changeFault = null
-                                scope.launch {
-                                    try {
-                                        model.saveHolding(row.holdingId, uniffi.coffeecan.HoldingChanges(taxKind = kind), emptyList(), emptyList(), emptyList())
-                                        opened = null
-                                    } catch (error: Exception) {
-                                        changeFault = "${row.name} was not changed: ${words(error)}"
-                                    }
-                                    changing = null
-                                }
-                            }
-                        }
-                        Chips {
-                            Chip("Usual for its type", row.taxKind.isEmpty()) { choose("") }
-                            Chip("Qualified dividends", row.taxKind == "qualified") { choose("qualified") }
-                            Chip("Ordinary income", row.taxKind == "ordinary") { choose("ordinary") }
-                            Chip("Tax-exempt", row.taxKind == "exempt") { choose("exempt") }
-                        }
-                        QuietButton("Open the holding") { model.holding = row.holdingId }
-                        changeFault?.let { Text(it, color = Ink.alert, fontSize = 13.sp) }
-                    }
-                }
-                Hairline()
-            }
-        }
-        if (income.sheltered >= 0.5) Note("Left out: ${Format.money(income.sheltered)} paid inside tax-deferred and tax-free accounts.")
+        // Not in the sum: said after it, and open to the same look.
+        for (group in income.groups.filter { it.rates == "none" }) opening(group)
+        if (income.sheltered >= 0.5) opening(uniffi.coffeecan.TaxedGroup("sheltered", "none", income.sheltered, income.shelteredRows))
     }
 }
 
@@ -256,9 +361,22 @@ private fun taxLineTitle(line: String) = when (line) {
     "qualified_dividends" -> "Qualified dividends"
     "ordinary_dividends" -> "Ordinary dividends"
     "rent" -> "Rental income"
-    "exempt" -> "Tax-exempt"
+    "exempt" -> "Tax-exempt income"
+    "sheltered" -> "In tax-deferred and tax-free accounts"
     else -> "Interest"
 }
+
+/** What a choice of how income is taxed is called, for a holding whose usual line is `usual`. */
+private fun taxChoice(kind: String, usual: String) = when (kind) {
+    "qualified" -> "Qualified dividends"
+    "ordinary" -> "Ordinary income"
+    "exempt" -> "Tax-exempt"
+    else -> "Usual for its type: ${taxLineTitle(usual).lowercase()}"
+}
+
+/** An amount with a true minus before a loss or a deduction. */
+private fun signed(amount: Double): String =
+    if (Math.round(amount) < 0 && Format.money(amount).any { it.isDigit() }) "−${Format.money(-amount)}" else Format.money(amount)
 
 /** How a loss and a gain were set against each other. */
 private fun netting(result: TaxEstimate): String = when {
@@ -277,7 +395,7 @@ private fun TaxLine(label: String, amount: Double, note: String = "", strong: Bo
             Text(label, color = Ink.text, fontSize = 14.sp, fontWeight = if (strong) FontWeight.Medium else FontWeight.Normal)
             if (note.isNotEmpty()) Text(note, color = Ink.muted, fontSize = 12.sp)
         }
-        Text(Format.money(amount), color = Ink.text, fontSize = 14.sp, fontWeight = if (strong) FontWeight.Medium else FontWeight.Normal)
+        Text(signed(amount), color = Ink.text, fontSize = 14.sp, fontWeight = if (strong) FontWeight.Medium else FontWeight.Normal)
     }
 }
 

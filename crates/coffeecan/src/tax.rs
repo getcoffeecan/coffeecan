@@ -35,10 +35,13 @@ pub struct TaxInputs {
     /// The earned income is earned abroad and qualifies for the exclusion.
     pub earned_foreign: bool,
     pub spouse_earned_foreign: bool,
-    /// Gains realised in the year, or losses as negative amounts. The app
-    /// does not record sales yet.
+    /// Gains realised in the year, or losses as negative amounts.
     pub short_term_gains: f64,
     pub long_term_gains: f64,
+    /// The calendar year the two gains are of. Nothing (0) when it was never
+    /// said: figures typed before the app kept the year.
+    #[serde(default)]
+    pub gains_year: u32,
     /// Itemised deductions. `None` takes the standard deduction.
     pub deduction: Option<f64>,
 }
@@ -53,6 +56,7 @@ impl Default for TaxInputs {
             spouse_earned_foreign: false,
             short_term_gains: 0.0,
             long_term_gains: 0.0,
+            gains_year: 0,
             deduction: None,
         }
     }
@@ -67,6 +71,7 @@ pub mod key {
     pub const SPOUSE_EARNED_FOREIGN: &str = "tax_spouse_earned_foreign";
     pub const SHORT_TERM_GAINS: &str = "tax_short_term_gains";
     pub const LONG_TERM_GAINS: &str = "tax_long_term_gains";
+    pub const GAINS_YEAR: &str = "tax_gains_year";
     pub const DEDUCTION: &str = "tax_deduction";
 }
 
@@ -191,6 +196,9 @@ pub struct PortfolioIncome {
     pub sheltered: f64,
     /// Largest first.
     pub rows: Vec<TaxedIncome>,
+    /// What makes up `sheltered`, holding by holding, largest first. Their
+    /// line is `sheltered`.
+    pub sheltered_rows: Vec<TaxedIncome>,
     /// The same rows under the line each is counted on, in the order of
     /// [`LINES`]; a line with nothing on it is left out.
     pub groups: Vec<TaxedGroup>,
@@ -232,15 +240,59 @@ pub struct TaxedIncome {
     /// What the user said of how it is taxed (one of [`TAX_KINDS`]); empty
     /// when the line is the app's own reading of what the holding is.
     pub tax_kind: String,
+    /// The line it would be on if the user had said nothing.
+    pub usual: String,
+    /// Whether what it pays can be qualified dividends at all: interest
+    /// and rent cannot, whatever is said.
+    pub can_qualify: bool,
+    /// The kinds the user may say of it ([`TAX_KINDS`]), the app's own
+    /// reading (empty) first: only those that would change its line, and
+    /// the one it has.
+    pub choices: Vec<String>,
+}
+
+/// The kinds worth offering for a holding: saying "ordinary" of interest
+/// changes nothing, and "qualified" of it means nothing.
+fn choices(usual: &str, can_qualify: bool, said: &str) -> Vec<String> {
+    let mut kinds = vec![""];
+    if can_qualify && usual != "qualified_dividends" {
+        kinds.push("qualified");
+    }
+    if usual == "qualified_dividends" {
+        kinds.push("ordinary");
+    }
+    kinds.push("exempt");
+    if !kinds.contains(&said) && TAX_KINDS.contains(&said) {
+        kinds.push(said);
+    }
+    kinds.into_iter().map(str::to_string).collect()
+}
+
+/// Whether a holding's income can be qualified dividends: what a share or a
+/// fund pays, or income typed by hand for something that is not property,
+/// cash or a bond. Interest and rent never are.
+fn can_qualify(holding: &HoldingView, source: &str) -> bool {
+    let kind = holding.asset_type.trim().to_ascii_lowercase();
+    match source {
+        "dividend" | "yield" => true,
+        "income" => !matches!(kind.as_str(), "real estate" | "cash" | "bonds"),
+        _ => false,
+    }
 }
 
 /// The line a holding's income goes on. `source` is how the income view
 /// says it pays.
 fn line_for(holding: &HoldingView, source: &str) -> &'static str {
+    line_as(holding, source, holding.tax_kind.as_str())
+}
+
+/// The line for a holding's income if the user had said `kind` of it.
+fn line_as(holding: &HoldingView, source: &str, kind: &str) -> &'static str {
     let dividend = matches!(source, "dividend" | "yield");
-    match holding.tax_kind.as_str() {
+    match kind {
         "exempt" => "exempt",
-        "qualified" => "qualified_dividends",
+        // Said of interest or rent it means nothing, and is passed over.
+        "qualified" if can_qualify(holding, source) => "qualified_dividends",
         "ordinary" if dividend => "ordinary_dividends",
         // Left to the app: shares pay qualified dividends, the rest is
         // ordinary income of one kind or another.
@@ -269,6 +321,18 @@ pub fn portfolio_income(view: &PortfolioView, reinvest: bool, today: i64) -> Por
         let taxable = group.label.is_empty() || group.label.eq_ignore_ascii_case("taxable");
         if !taxable {
             result.sheltered += group.total;
+            for row in group.holdings.into_iter().filter(|r| r.total != 0.0) {
+                result.sheltered_rows.push(TaxedIncome {
+                    holding_id: row.holding_id,
+                    name: row.name,
+                    amount: row.total,
+                    line: "sheltered".to_string(),
+                    tax_kind: String::new(),
+                    usual: "sheltered".to_string(),
+                    can_qualify: false,
+                    choices: Vec::new(),
+                });
+            }
             continue;
         }
         for row in group.holdings {
@@ -292,10 +356,22 @@ pub fn portfolio_income(view: &PortfolioView, reinvest: bool, today: i64) -> Por
                 amount: row.total,
                 line: line.to_string(),
                 tax_kind: holding.tax_kind.clone(),
+                usual: line_as(holding, &row.source, "").to_string(),
+                can_qualify: can_qualify(holding, &row.source),
+                choices: choices(
+                    line_as(holding, &row.source, ""),
+                    can_qualify(holding, &row.source),
+                    holding.tax_kind.as_str(),
+                ),
             });
         }
     }
     result.rows.sort_by(|a, b| {
+        b.amount
+            .total_cmp(&a.amount)
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    result.sheltered_rows.sort_by(|a, b| {
         b.amount
             .total_cmp(&a.amount)
             .then_with(|| a.name.cmp(&b.name))
@@ -366,6 +442,96 @@ pub struct TaxEstimate {
     pub effective_pct: Option<f64>,
     /// The rate on the next unit of ordinary income, as a percent.
     pub marginal_pct: f64,
+    /// The calendar year it is now, when the estimate was asked for with
+    /// one ([`estimate_in`]); else the tables' year.
+    pub this_year: u32,
+    /// The tables are an earlier year's than it is now.
+    pub tables_stale: bool,
+    /// The year the typed gains were of, when that year is over: they are
+    /// not counted.
+    pub gains_passed_over: Option<u32>,
+}
+
+/// The estimate as [`estimate`] gives it, in the calendar year `this_year`:
+/// gains typed for an earlier year are not counted, and tables of an
+/// earlier year are said to be.
+pub fn estimate_in(inputs: &TaxInputs, income: PortfolioIncome, this_year: u32) -> TaxEstimate {
+    let over = inputs.gains_year != 0 && inputs.gains_year < this_year;
+    let counted = TaxInputs {
+        short_term_gains: if over { 0.0 } else { inputs.short_term_gains },
+        long_term_gains: if over { 0.0 } else { inputs.long_term_gains },
+        ..inputs.clone()
+    };
+    let mut result = estimate(&counted, income);
+    result.this_year = this_year;
+    result.tables_stale = this_year > YEAR;
+    result.gains_passed_over = (over
+        && (inputs.short_term_gains != 0.0 || inputs.long_term_gains != 0.0))
+        .then_some(inputs.gains_year);
+    result
+}
+
+/// What the year's sales came to, from the sold lots.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct Realised {
+    pub year: u32,
+    /// Held a year or less, in the view currency. A loss is below nothing.
+    pub short_term: f64,
+    /// Held more than a year.
+    pub long_term: f64,
+    /// The sold lots counted.
+    pub sales: u32,
+    /// Sold in the year in a taxable account, but with no day of purchase
+    /// or no cost: not counted.
+    pub left_out: u32,
+}
+
+/// The gains and losses realised in `year`, from the sold lots of `view`:
+/// those sold in that calendar year in a taxable account (or in none), each
+/// at its proceeds less its cost. Held over a year is long-term: sold after
+/// the same day a year on.
+pub fn realised(view: &PortfolioView, year: u32) -> Realised {
+    let mut result = Realised {
+        year,
+        ..Default::default()
+    };
+    for lot in &view.closed {
+        let Some(sold) = crate::dates::parse_iso(&lot.sale_date) else {
+            continue;
+        };
+        if year_of(sold) != year {
+            continue;
+        }
+        let treatment = lot.tax_treatment.trim();
+        if !(treatment.is_empty() || treatment.eq_ignore_ascii_case("taxable")) {
+            continue;
+        }
+        let bought = lot
+            .purchase_date
+            .as_deref()
+            .and_then(crate::dates::parse_iso);
+        let (Some(bought), Some(cost)) = (bought, lot.cost) else {
+            result.left_out += 1;
+            continue;
+        };
+        let gain = (lot.proceeds - cost) * lot.to_view.unwrap_or(1.0);
+        if crate::dates::months_before(sold, 12) > bought {
+            result.long_term += gain;
+        } else {
+            result.short_term += gain;
+        }
+        result.sales += 1;
+    }
+    result
+}
+
+/// The calendar year of a date serial.
+pub fn year_of(day: i64) -> u32 {
+    crate::dates::iso(day)
+        .get(..4)
+        .and_then(|y| y.parse().ok())
+        .unwrap_or(YEAR)
 }
 
 /// The estimate for `inputs` and what the portfolio pays. Earned income and
@@ -482,6 +648,9 @@ pub fn estimate(inputs: &TaxInputs, income: PortfolioIncome) -> TaxEstimate {
         net_income: gross_income - total_tax,
         effective_pct: (gross_income > 0.0).then(|| total_tax / gross_income * 100.0),
         marginal_pct: bracket_rate(&table, stacked) * 100.0,
+        this_year: YEAR,
+        tables_stale: false,
+        gains_passed_over: None,
         income,
     }
 }
@@ -723,5 +892,121 @@ mod tests {
             again.qualified_dividends,
             income.qualified_dividends - moved.amount
         ));
+    }
+
+    #[test]
+    fn the_years_sales_are_sorted_into_short_and_long_term() {
+        use crate::closed::ClosedLot;
+        let today = crate::dates::parse_iso("2026-12-11").unwrap();
+        let (mut view, _) = crate::sample::sample(today).unwrap();
+        let sold = |bought: Option<&str>, on: &str, cost: Option<f64>, proceeds: f64, tax: &str| {
+            ClosedLot {
+                holding: "ABC".into(),
+                purchase_date: bought.map(str::to_string),
+                sale_date: on.into(),
+                cost,
+                proceeds,
+                tax_treatment: tax.into(),
+                ..Default::default()
+            }
+        };
+        view.closed = vec![
+            // Held over a year: long-term, a gain of 400.
+            sold(
+                Some("2024-03-01"),
+                "2026-05-01",
+                Some(1_000.0),
+                1_400.0,
+                "Taxable",
+            ),
+            // Sold on the day a year on: still short-term. A loss of 50.
+            sold(Some("2025-06-10"), "2026-06-10", Some(500.0), 450.0, ""),
+            // The day after: long-term, 10.
+            sold(Some("2025-06-10"), "2026-06-11", Some(500.0), 510.0, ""),
+            // Another year, a sheltered account, no cost, no day: not counted.
+            sold(Some("2024-01-01"), "2025-12-30", Some(1.0), 900.0, ""),
+            sold(
+                Some("2024-01-01"),
+                "2026-02-01",
+                Some(1.0),
+                900.0,
+                "Tax-deferred",
+            ),
+            sold(Some("2024-01-01"), "2026-02-01", None, 900.0, ""),
+            sold(None, "2026-02-01", Some(1.0), 900.0, ""),
+        ];
+        let result = realised(&view, 2026);
+        assert!(close(result.long_term, 410.0));
+        assert!(close(result.short_term, -50.0));
+        assert_eq!((result.sales, result.left_out), (3, 2));
+    }
+
+    #[test]
+    fn gains_of_a_year_that_is_over_are_not_counted() {
+        let inputs = TaxInputs {
+            long_term_gains: 60_000.0,
+            gains_year: 2026,
+            ..Default::default()
+        };
+        let this = estimate_in(&inputs, paid(10_000.0, 0.0, 0.0), 2026);
+        assert!(close(this.long_term_gains, 60_000.0));
+        assert_eq!((this.tables_stale, this.gains_passed_over), (false, None));
+        let next = estimate_in(&inputs, paid(10_000.0, 0.0, 0.0), 2027);
+        assert!(close(next.long_term_gains, 0.0));
+        assert_eq!(
+            (next.tables_stale, next.gains_passed_over),
+            (true, Some(2026))
+        );
+        // Figures from before the year was kept are counted as ever.
+        let old = TaxInputs {
+            gains_year: 0,
+            ..inputs
+        };
+        assert!(close(
+            estimate_in(&old, paid(10_000.0, 0.0, 0.0), 2027).long_term_gains,
+            60_000.0
+        ));
+    }
+
+    #[test]
+    fn interest_and_rent_cannot_be_called_qualified() {
+        let today = crate::dates::parse_iso("2026-12-11").unwrap();
+        let (mut view, _) = crate::sample::sample(today).unwrap();
+        let before = portfolio_income(&view, true, today);
+        let pick = |line: &str| {
+            before
+                .rows
+                .iter()
+                .find(|r| r.line == line)
+                .unwrap_or_else(|| panic!("no {line} in the sample"))
+                .clone()
+        };
+        let (interest, rent, dividend) =
+            (pick("interest"), pick("rent"), pick("qualified_dividends"));
+        assert!(!interest.can_qualify && !rent.can_qualify && dividend.can_qualify);
+        assert_eq!(interest.choices, ["", "exempt"]);
+        assert_eq!(dividend.choices, ["", "ordinary", "exempt"]);
+        assert_eq!(dividend.usual, "qualified_dividends");
+        for holding in view.holdings.iter_mut() {
+            if holding.id == interest.holding_id || holding.id == rent.holding_id {
+                holding.tax_kind = "qualified".to_string();
+            }
+        }
+        let after = portfolio_income(&view, true, today);
+        assert!(close(after.qualified_dividends, before.qualified_dividends));
+        let line = |id: &str| {
+            after
+                .rows
+                .iter()
+                .find(|r| r.holding_id == id)
+                .unwrap()
+                .line
+                .clone()
+        };
+        assert_eq!(line(&interest.holding_id), "interest");
+        assert_eq!(line(&rent.holding_id), "rent");
+        // What is paid in sheltered accounts is listed, and adds up.
+        let listed: f64 = before.sheltered_rows.iter().map(|r| r.amount).sum();
+        assert!(close(listed, before.sheltered));
     }
 }

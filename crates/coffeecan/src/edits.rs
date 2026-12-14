@@ -1871,7 +1871,7 @@ pub fn set_tax_inputs(sheet: &Spreadsheet, inputs: &crate::tax::TaxInputs) -> Re
     }
     let status = crate::tax::clean_status(&inputs.filing_status);
     let flag = |on: bool| if on { Cell::Bool(true) } else { Cell::Blank };
-    let rows: [(&str, Cell); 8] = [
+    let rows: [(&str, Cell); 9] = [
         (key::FILING_STATUS, Cell::Text(status)),
         (key::EARNED, Cell::Number(inputs.earned)),
         (key::SPOUSE_EARNED, Cell::Number(inputs.spouse_earned)),
@@ -1885,6 +1885,14 @@ pub fn set_tax_inputs(sheet: &Spreadsheet, inputs: &crate::tax::TaxInputs) -> Re
         (
             key::DEDUCTION,
             optional_number(inputs.deduction.filter(|d| *d > 0.0)),
+        ),
+        (
+            key::GAINS_YEAR,
+            if inputs.gains_year == 0 {
+                Cell::Blank
+            } else {
+                Cell::Number(f64::from(inputs.gains_year))
+            },
         ),
     ];
 
@@ -2747,8 +2755,8 @@ mod tests {
             ..Default::default()
         };
         let written = writes(&set_tax_inputs(&sheet, &inputs).unwrap());
-        // None of the eight rows exist yet: each is a key and a value.
-        assert_eq!(written.len(), 16);
+        // None of the nine rows exist yet: each is a key and a value.
+        assert_eq!(written.len(), 18);
         let first = written[0].1;
         assert_eq!(
             written[0],
