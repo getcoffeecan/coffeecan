@@ -820,6 +820,14 @@ fn build_closed(sheet: &Spreadsheet) -> Vec<crate::closed::ClosedLot> {
                 note: reader.text(row, "note"),
                 holding,
                 to_view: None,
+                tax_kind: {
+                    let said = reader.text(row, "tax_kind").trim().to_ascii_lowercase();
+                    if matches!(said.as_str(), "short" | "long" | "exempt") {
+                        said
+                    } else {
+                        String::new()
+                    }
+                },
                 row: row.index as u32,
             })
         })

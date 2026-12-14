@@ -376,6 +376,7 @@ struct TaxesView: View {
             if income.sheltered >= 0.5 {
                 opening(TaxedGroup(line: "sheltered", rates: "none", total: income.sheltered, rows: income.shelteredRows))
             }
+            salesOut(sold)
         }
     }
 
@@ -423,50 +424,109 @@ struct TaxesView: View {
     @ViewBuilder
     private func gain(_ term: String, _ label: String, _ amount: Double, note: String, sold: Realised, from: Double) -> some View {
         let lots = sold.lots.filter { $0.term == term }
-        let missing = sold.lots.filter { $0.term == "left_out" }
         if lots.isEmpty {
             line(label, amount, note: abs(amount) >= 0.5 ? note : "")
         } else {
             let key = "gain-\(term)"
             let isOpen = openLines.contains(key)
-            Button {
-                if isOpen { openLines.remove(key) } else { openLines.insert(key) }
-            } label: {
-                HStack(spacing: 8) {
-                    Text(label).font(.ui(size: 14)).foregroundStyle(Ink.text).fixedSize(horizontal: false, vertical: true)
-                    if !note.isEmpty { Text(note).font(.ui(size: 12)).foregroundStyle(Ink.muted) }
-                    Turn(open: isOpen)
-                    Spacer(minLength: 12)
-                    Text(signed(amount)).font(.ui(size: 14)).monospacedDigit().foregroundStyle(Ink.text)
-                }
-                .padding(.horizontal, Device.rowEdge).padding(.vertical, 8)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("\(label), \(lots.count) sold lots")
-            .accessibilityValue(isOpen ? "open" : "closed")
+            saleHead(key, label, note: note, amount: signed(amount), off: false, count: lots.count)
             if isOpen {
-                ForEach(Array(lots.enumerated()), id: \.offset) { _, lot in
-                    HStack(spacing: 8) {
-                        Text(lot.name).font(.ui(size: 13)).foregroundStyle(Ink.text).lineLimit(1)
-                        Text("sold \(Dates.show(lot.sold))").font(.ui(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
-                        Spacer(minLength: 12)
-                        Text(signed(lot.gain ?? 0)).font(.ui(size: 13)).monospacedDigit().foregroundStyle(Ink.muted)
-                    }
-                    .padding(.leading, Device.rowEdge + 18).padding(.trailing, Device.rowEdge).padding(.vertical, 7)
-                }
+                ForEach(lots, id: \.index) { sale($0) }
                 // The figure counted is the one typed: where it is not what was sold, both are said.
                 if amount.rounded() != from.rounded() {
                     Text("What you sold in \(String(sold.year)) comes to \(signed(from)); the figure counted is the one typed above.")
                         .font(.ui(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                         .padding(.leading, Device.rowEdge + 18).padding(.trailing, Device.rowEdge).padding(.vertical, 6)
                 }
-                if !missing.isEmpty {
-                    Text("Not in either line, for want of a purchase date or a cost: \(missing.map(\.name).joined(separator: ", ")).")
-                        .font(.ui(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
-                        .padding(.leading, Device.rowEdge + 18).padding(.trailing, Device.rowEdge).padding(.vertical, 6)
-                }
             }
+        }
+    }
+
+    /// After the total: the year's sales that are in neither line, to be put back or placed.
+    @ViewBuilder
+    private func salesOut(_ sold: Realised) -> some View {
+        let lots = sold.lots.filter { $0.term == "exempt" || $0.term == "left_out" }
+        if !lots.isEmpty {
+            let total = lots.compactMap(\.gain).reduce(0, +)
+            saleHead("gain-out", "Sales not counted", note: "", amount: signed(total), off: true, count: lots.count)
+            if openLines.contains("gain-out") { ForEach(lots, id: \.index) { sale($0) } }
+        }
+    }
+
+    private func saleHead(_ key: String, _ label: String, note: String, amount: String, off: Bool, count: Int) -> some View {
+        let isOpen = openLines.contains(key)
+        return Button {
+            if isOpen { openLines.remove(key) } else { openLines.insert(key) }
+        } label: {
+            HStack(spacing: 8) {
+                Text(label).font(.ui(size: 14)).foregroundStyle(off ? Ink.muted : Ink.text).fixedSize(horizontal: false, vertical: true)
+                if !note.isEmpty { Text(note).font(.ui(size: 12)).foregroundStyle(Ink.muted) }
+                Turn(open: isOpen)
+                Spacer(minLength: 12)
+                Text(amount).font(.ui(size: 14)).monospacedDigit().foregroundStyle(off ? Ink.muted : Ink.text)
+            }
+            .padding(.horizontal, Device.rowEdge).padding(.vertical, 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(label), \(count) sold lots")
+        .accessibilityValue(isOpen ? "open" : "closed")
+    }
+
+    /// One sold lot under its line. It opens to how its gain or loss is taxed.
+    @ViewBuilder
+    private func sale(_ lot: RealisedLot) -> some View {
+        let key = "sale-\(lot.index)"
+        let canChange = kept && !lot.choices.isEmpty
+        let isOpen = opened == key
+        let why = lot.gain == nil ? "no cost" : lot.term == "left_out" ? "no purchase date" : lot.taxKind.isEmpty ? "" : "as you said"
+        Button {
+            if canChange { opened = isOpen ? nil : key; changeFault = nil }
+        } label: {
+            HStack(spacing: 8) {
+                Text(lot.name).font(.ui(size: 13)).foregroundStyle(Ink.text).lineLimit(1)
+                Text("sold \(Dates.show(lot.sold))").font(.ui(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
+                if !why.isEmpty { Text(why).font(.ui(size: 12)).foregroundStyle(Ink.muted).lineLimit(1) }
+                if canChange { Turn(open: isOpen) }
+                Spacer(minLength: 12)
+                Text(lot.gain.map(signed) ?? "–").font(.ui(size: 13)).monospacedDigit().foregroundStyle(Ink.muted)
+            }
+            .padding(.leading, Device.rowEdge + 18).padding(.trailing, Device.rowEdge).padding(.vertical, 7)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint(canChange ? "Opens how it is taxed" : "")
+        if isOpen {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(changing == key ? "Saving" : "Its gain or loss is taxed as").font(.ui(size: 12)).foregroundStyle(Ink.muted)
+                Flow(spacing: 6) {
+                    ForEach(lot.choices, id: \.self) { kind in
+                        Chip(title: TaxLineName.sale(kind, usual: lot.usual), selected: lot.taxKind == kind) { tax(sale: lot, as: kind) }
+                    }
+                }
+                .disabled(changing != nil)
+                if let changeFault { Text(changeFault).font(.body13).foregroundStyle(Ink.alert).fixedSize(horizontal: false, vertical: true) }
+            }
+            .padding(.leading, Device.rowEdge + 18).padding(.trailing, Device.rowEdge).padding(.top, 2).padding(.bottom, 12)
+        }
+    }
+
+    /// Says how a sold lot is taxed: kept on the sale, in the Sold tab's column Taxed as.
+    private func tax(sale lot: RealisedLot, as kind: String) {
+        guard changing == nil, kind != lot.taxKind, view.closed.indices.contains(Int(lot.index)) else { return }
+        let was = view.closed[Int(lot.index)]
+        changing = "sale-\(lot.index)"
+        changeFault = nil
+        Task {
+            do {
+                try await model.setClosedTax(was, kind: kind)
+                opened = nil
+                // It may have left the line it was on: every line of sales it can be on is opened.
+                openLines.formUnion(["gain-short", "gain-long", "gain-out"])
+            } catch {
+                changeFault = "\(lot.name) was not changed: \(plainWords(error))"
+            }
+            changing = nil
         }
     }
 
@@ -561,6 +621,22 @@ enum TaxLineName {
         case "lower": "lower rates"
         case "none": "not counted"
         default: "ordinary rates"
+        }
+    }
+
+    /// What a choice of how a sale is taxed is called, for one whose usual place is `usual`.
+    static func sale(_ kind: String, usual: String) -> String {
+        switch kind {
+        case "short": "Short-term"
+        case "long": "Long-term"
+        case "exempt": "Not counted"
+        default:
+            switch usual {
+            case "short": "Usual: short-term, held a year or less"
+            case "long": "Usual: long-term, held over a year"
+            case "exempt": "Usual for a home you lived in: not counted"
+            default: "As it is: no purchase date"
+            }
         }
     }
 

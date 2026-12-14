@@ -725,7 +725,7 @@ private struct SoldEditor: View {
                         holding: named, name: named, assetType: assetType, subtype: subtype, theme: theme, account: account,
                         owner: owner, taxTreatment: tax, quantity: amount, purchaseDate: purchased, cost: parseNumber(paid),
                         saleDate: sold, proceeds: fetched, income: parseNumber(earned) ?? 0, payments: [],
-                        currency: currency, note: note, toView: nil, row: 0))
+                        currency: currency, note: note, toView: nil, row: 0, taxKind: ""))
                 }
                 done()
             } catch {

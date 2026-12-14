@@ -57,6 +57,11 @@ pub struct ClosedLot {
     /// Nothing (0) for a lot that was not read from a spreadsheet.
     #[serde(default)]
     pub row: u32,
+    /// How its gain or loss is taxed, where the user said: `short`, `long`
+    /// or `exempt` (not counted). Empty for the app's own reading: by how
+    /// long it was held, and a home lived in not at all.
+    #[serde(default)]
+    pub tax_kind: String,
 }
 
 /// What can be put right on a sold lot after the sale. Amounts are in the
@@ -249,6 +254,7 @@ pub fn closed_rows(
                 note: note.trim().to_string(),
                 to_view: None,
                 row: 0,
+                tax_kind: String::new(),
             }
         })
         .collect()

@@ -1273,6 +1273,20 @@ impl CoffeeCan {
         Ok(self.engine.delete_closed(&spreadsheet_id, &was)?.into())
     }
 
+    /// Says how a sold lot's gain or loss is taxed: `short`, `long`,
+    /// `exempt`, or empty for the app's own reading.
+    pub fn set_closed_tax(
+        &self,
+        spreadsheet_id: String,
+        was: crate::closed::ClosedLot,
+        kind: String,
+    ) -> Result<SyncResult> {
+        Ok(self
+            .engine
+            .set_closed_tax(&spreadsheet_id, &was, &kind)?
+            .into())
+    }
+
     /// Replaces the payments recorded for one holding with `payments`.
     pub fn save_distributions(
         &self,

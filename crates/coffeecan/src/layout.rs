@@ -308,6 +308,8 @@ pub const TABS: &[TabSpec] = &[
             col("payments", "Payments"),
             col("currency", "Currency"),
             col("note", "Note"),
+            // `short`, `long`, `exempt`, or empty for the app's own reading.
+            col("tax_kind", "Taxed as"),
         ],
     },
 ];

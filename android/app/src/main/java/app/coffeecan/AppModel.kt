@@ -791,6 +791,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         took(call { core, sheet -> core.updateClosed(sheet, was, now) }, history = false)
 
     /** Takes the record of a sale out. What was sold is not put back. */
+    suspend fun setClosedTax(was: uniffi.coffeecan.ClosedLot, kind: String) =
+        took(call { core, sheet -> core.setClosedTax(sheet, was, kind) }, history = false)
+
     suspend fun deleteClosed(was: uniffi.coffeecan.ClosedLot) =
         took(call { core, sheet -> core.deleteClosed(sheet, was) }, history = false)
 

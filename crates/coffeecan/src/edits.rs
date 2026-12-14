@@ -1362,6 +1362,18 @@ fn write_closed(sheet: &Spreadsheet, rows: &[crate::closed::ClosedLot]) -> Resul
             ("currency", text(&row.currency)),
             ("note", text(&row.note)),
         ];
+        // Written only where it was said: an older spreadsheet may not have
+        // the column until its layout is next repaired.
+        if matches!(row.tax_kind.as_str(), "short" | "long" | "exempt") {
+            if let Some(column) = closed.column("tax_kind") {
+                requests.push(layout::set_cells_request(
+                    closed.sheet_id,
+                    first + offset,
+                    column,
+                    &[Cell::Text(&row.tax_kind)],
+                ));
+            }
+        }
         for (key, cell) in cells {
             let column = closed.column(key).ok_or_else(|| {
                 Error::Unexpected(format!("the Closed tab has lost its {key} column"))
@@ -1539,6 +1551,34 @@ pub fn delete_closed(
         row,
         row + 1,
     )])
+}
+
+/// Says how a sold lot's gain or loss is taxed: `short`, `long`, `exempt`
+/// (not counted), or empty to hand it back to the app's own reading.
+pub fn set_closed_tax(
+    sheet: &Spreadsheet,
+    book: &Book,
+    was: &crate::closed::ClosedLot,
+    counts: &str,
+) -> Result<Vec<Value>> {
+    if !matches!(counts, "" | "short" | "long" | "exempt") {
+        return invalid("a sale is taxed as short, long, exempt or empty");
+    }
+    let row = closed_row(book, was)?;
+    let closed = the_tab(sheet, tab::CLOSED)?;
+    if closed.column("tax_kind").is_none() {
+        return invalid("This spreadsheet has no column for that yet. Refresh and try again.");
+    }
+    let mut writer = RowWriter::new(closed, row);
+    writer.set(
+        "tax_kind",
+        if counts.is_empty() {
+            Cell::Blank
+        } else {
+            Cell::Text(counts)
+        },
+    );
+    Ok(writer.requests)
 }
 
 /// Records the sale of lots of a holding, or of parts of them, on `date`.

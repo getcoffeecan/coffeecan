@@ -1374,6 +1374,19 @@ impl Engine {
         })
     }
 
+    /// Says how a sold lot's gain or loss is taxed: `short`, `long`,
+    /// `exempt`, or empty for the app's own reading.
+    pub fn set_closed_tax(
+        &self,
+        spreadsheet_id: &str,
+        was: &closed::ClosedLot,
+        kind: &str,
+    ) -> Result<Synced> {
+        self.edit(spreadsheet_id, |sheet, book| {
+            edits::set_closed_tax(sheet, book, was, kind)
+        })
+    }
+
     /// Replaces the payments recorded for one holding with `payments`.
     pub fn save_distributions(
         &self,

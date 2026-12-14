@@ -485,8 +485,8 @@ pub struct Realised {
     /// Sold in the year in a taxable account, but with no day of purchase
     /// or no cost: not counted.
     pub left_out: u32,
-    /// The sales counted, the latest first. Those left out come last, with
-    /// no gain.
+    /// The year's sales, the latest first: those counted, those not counted
+    /// (`exempt`) and those that cannot be placed (`left_out`).
     pub lots: Vec<RealisedLot>,
 }
 
@@ -494,27 +494,60 @@ pub struct Realised {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct RealisedLot {
+    /// Where it stands among the view's sold lots, to say something of it.
+    pub index: u32,
     pub name: String,
     /// `YYYY-MM-DD`.
     pub sold: String,
     pub bought: Option<String>,
-    /// `short`, `long`, or `left_out` where it has no day of purchase or
-    /// no cost.
+    /// The line it is on: `short`, `long`, `exempt` (not counted), or
+    /// `left_out` where it cannot be placed for want of a purchase date or
+    /// a cost.
     pub term: String,
-    /// In the view currency. Nothing for one left out.
+    /// In the view currency. Nothing where it has no cost.
     pub gain: Option<f64>,
+    /// What the user said of it ([`SALE_KINDS`]); empty for the app's own
+    /// reading.
+    pub tax_kind: String,
+    /// Where it would be if nothing had been said.
+    pub usual: String,
+    /// The kinds that may be said of it, the app's own reading (empty)
+    /// first. None where it has no cost: nothing said would place it.
+    pub choices: Vec<String>,
+}
+
+/// What can be said of how a sale is taxed. Empty is the app's own reading.
+pub const SALE_KINDS: &[&str] = &["", "short", "long", "exempt"];
+
+/// Where a sale stands when nothing is said of it: a home lived in is not
+/// counted (its gain is mostly excluded and its loss never deductible);
+/// anything else by how long it was held, long-term when sold after the
+/// same day a year on.
+fn usual_term(lot: &crate::closed::ClosedLot, sold: i64) -> &'static str {
+    if lot.subtype.trim().eq_ignore_ascii_case("primary home") {
+        return "exempt";
+    }
+    match lot
+        .purchase_date
+        .as_deref()
+        .and_then(crate::dates::parse_iso)
+    {
+        Some(bought) if crate::dates::months_before(sold, 12) > bought => "long",
+        Some(_) => "short",
+        None => "left_out",
+    }
 }
 
 /// The gains and losses realised in `year`, from the sold lots of `view`:
 /// those sold in that calendar year in a taxable account (or in none), each
-/// at its proceeds less its cost; one that comes to nothing is passed over. Held over a year is long-term: sold after
-/// the same day a year on.
+/// at its proceeds less its cost, on the line the user said or else the
+/// usual one. One that comes to nothing is passed over.
 pub fn realised(view: &PortfolioView, year: u32) -> Realised {
     let mut result = Realised {
         year,
         ..Default::default()
     };
-    for lot in &view.closed {
+    for (index, lot) in view.closed.iter().enumerate() {
         let Some(sold) = crate::dates::parse_iso(&lot.sale_date) else {
             continue;
         };
@@ -525,54 +558,65 @@ pub fn realised(view: &PortfolioView, year: u32) -> Realised {
         if !(treatment.is_empty() || treatment.eq_ignore_ascii_case("taxable")) {
             continue;
         }
-        let bought = lot
-            .purchase_date
-            .as_deref()
-            .and_then(crate::dates::parse_iso);
-        let name = if lot.name.trim().is_empty() {
-            lot.holding.clone()
-        } else {
-            lot.name.clone()
-        };
-        let (Some(bought), Some(cost)) = (bought, lot.cost) else {
-            result.left_out += 1;
-            result.lots.push(RealisedLot {
-                name,
-                sold: lot.sale_date.clone(),
-                bought: lot.purchase_date.clone(),
-                term: "left_out".to_string(),
-                gain: None,
-            });
-            continue;
-        };
-        let gain = (lot.proceeds - cost) * lot.to_view.unwrap_or(1.0);
+        let gain = lot
+            .cost
+            .map(|cost| (lot.proceeds - cost) * lot.to_view.unwrap_or(1.0));
         // Sold for what it cost (cash, a deposit paid back): nothing to tax
         // and nothing to list.
-        if gain.abs() < 0.5 {
+        if gain.is_some_and(|g| g.abs() < 0.5) {
             continue;
         }
-        let long = crate::dates::months_before(sold, 12) > bought;
-        if long {
-            result.long_term += gain;
-        } else {
-            result.short_term += gain;
+        let usual = usual_term(lot, sold);
+        let said = lot.tax_kind.as_str();
+        let term = match (gain, said) {
+            (None, _) => "left_out",
+            (Some(_), "short" | "long" | "exempt") => said,
+            (Some(_), _) => usual,
+        };
+        match (term, gain) {
+            ("short", Some(g)) => result.short_term += g,
+            ("long", Some(g)) => result.long_term += g,
+            _ => {}
         }
-        result.sales += 1;
+        match term {
+            "short" | "long" => result.sales += 1,
+            "left_out" => result.left_out += 1,
+            _ => {}
+        }
         result.lots.push(RealisedLot {
-            name,
+            index: index as u32,
+            name: if lot.name.trim().is_empty() {
+                lot.holding.clone()
+            } else {
+                lot.name.clone()
+            },
             sold: lot.sale_date.clone(),
             bought: lot.purchase_date.clone(),
-            term: if long { "long" } else { "short" }.to_string(),
-            gain: Some(gain),
+            term: term.to_string(),
+            gain,
+            tax_kind: if SALE_KINDS.contains(&said) {
+                said.to_string()
+            } else {
+                String::new()
+            },
+            usual: usual.to_string(),
+            // The usual one is offered once, as the usual; and what was
+            // said stays among them.
+            choices: if gain.is_some() {
+                SALE_KINDS
+                    .iter()
+                    .filter(|kind| **kind != usual || **kind == said)
+                    .map(|kind| kind.to_string())
+                    .collect()
+            } else {
+                Vec::new()
+            },
         });
     }
-    // The latest sale first; what is left out last.
-    result.lots.sort_by(|a, b| {
-        (a.gain.is_none())
-            .cmp(&b.gain.is_none())
-            .then_with(|| b.sold.cmp(&a.sold))
-            .then_with(|| a.name.cmp(&b.name))
-    });
+    // The latest sale first.
+    result
+        .lots
+        .sort_by(|a, b| b.sold.cmp(&a.sold).then_with(|| a.name.cmp(&b.name)));
     result
 }
 
@@ -994,6 +1038,30 @@ mod tests {
         let terms: Vec<&str> = result.lots.iter().map(|l| l.term.as_str()).collect();
         assert_eq!(terms, ["long", "short", "long", "left_out", "left_out"]);
         assert_eq!(result.lots[0].sold, "2026-06-11");
+        assert_eq!(result.lots[0].choices, ["", "short", "exempt"]);
+        // What is said of a sale wins: the long-term one called short-term,
+        // the undated one placed, and one not counted at all. A home lived
+        // in is not counted unless it is said to be.
+        view.closed[0].tax_kind = "short".into();
+        view.closed[6].tax_kind = "long".into();
+        view.closed[2].tax_kind = "exempt".into();
+        let mut home = sold(
+            Some("2015-01-01"),
+            "2026-04-01",
+            Some(300_000.0),
+            500_000.0,
+            "",
+        );
+        home.subtype = "Primary home".into();
+        view.closed.push(home);
+        let said = realised(&view, 2026);
+        assert!(close(said.short_term, 400.0 - 50.0));
+        assert!(close(said.long_term, 899.0));
+        assert_eq!((said.sales, said.left_out), (3, 1));
+        let home = said.lots.iter().find(|l| l.usual == "exempt").unwrap();
+        assert_eq!((home.term.as_str(), home.tax_kind.as_str()), ("exempt", ""));
+        view.closed.last_mut().unwrap().tax_kind = "long".into();
+        assert!(close(realised(&view, 2026).long_term, 899.0 + 200_000.0));
     }
 
     #[test]

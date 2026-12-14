@@ -732,6 +732,12 @@ final class AppModel: ObservableObject {
         apply(try await call { core, sheet in try core.deleteClosed(spreadsheetId: sheet, was: was) }, history: false)
     }
 
+    /// Says how a sold lot's gain or loss is taxed: short, long, exempt, or empty for the app's reading.
+    func setClosedTax(_ was: ClosedLot, kind: String) async throws {
+        try requireWritable()
+        apply(try await call { core, sheet in try core.setClosedTax(spreadsheetId: sheet, was: was, kind: kind) }, history: false)
+    }
+
     /// Replaces the payments recorded as received from one holding.
     func saveDistributions(holdingId: String, payments: [Distribution]) async throws {
         try requireWritable()

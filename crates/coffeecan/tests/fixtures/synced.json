@@ -1213,7 +1213,8 @@
          "effectiveValue": {
           "stringValue": "Planned"
          }
-        },        {
+        },
+        {
          "userEnteredValue": {
           "stringValue": "Fee or tax"
          },
@@ -1835,7 +1836,8 @@
          "metadataValue": "planned"
         }
        ]
-      },      {
+      },
+      {
        "developerMetadata": [
         {
          "metadataId": 990000371,
@@ -2771,7 +2773,7 @@
     "index": 102,
     "gridProperties": {
      "rowCount": 200,
-     "columnCount": 17
+     "columnCount": 18
     }
    },
    "developerMetadata": [
@@ -2920,6 +2922,14 @@
          },
          "effectiveValue": {
           "stringValue": "Note"
+         }
+        },
+        {
+         "userEnteredValue": {
+          "stringValue": "Taxed as"
+         },
+         "effectiveValue": {
+          "stringValue": "Taxed as"
          }
         }
        ]
@@ -3278,6 +3288,15 @@
          "metadataId": 940026,
          "metadataKey": "cc.col",
          "metadataValue": "note"
+        }
+       ]
+      },
+      {
+       "developerMetadata": [
+        {
+         "metadataId": 2107821082,
+         "metadataKey": "cc.col",
+         "metadataValue": "tax_kind"
         }
        ]
       }

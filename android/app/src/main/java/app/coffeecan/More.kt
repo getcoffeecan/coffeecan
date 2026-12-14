@@ -336,39 +336,77 @@ fun TaxesPage(model: AppModel, view: PortfolioView) {
 
         for (group in income.groups.filter { it.rates != "none" }) opening(group)
         TaxLine("Earned income", result.earned)
+        // One sold lot under its line. It opens to how its gain or loss is taxed.
+        val sale = @Composable { lot: uniffi.coffeecan.RealisedLot ->
+            val key = "sale-${lot.index}"
+            val canChange = kept && lot.choices.isNotEmpty()
+            val isOpen = opened == key
+            val why = if (lot.gain == null) "no cost" else if (lot.term == "left_out") "no purchase date" else if (lot.taxKind.isNotEmpty()) "as you said" else ""
+            Row(Modifier.fillMaxWidth().then(if (canChange) Modifier.clickable { opened = if (isOpen) null else key; changeFault = null } else Modifier)
+                    .padding(start = 18.dp, top = 9.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(lot.name, color = Ink.text, fontSize = 13.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                             modifier = Modifier.weight(1f, fill = false))
+                        if (canChange) Text(if (isOpen) "  ⌄" else "  ›", color = Ink.faint, fontSize = 13.sp)
+                    }
+                    Text(listOf("sold ${Dates.show(lot.sold)}", why).filter { it.isNotEmpty() }.joinToString(" · "), color = Ink.muted, fontSize = 12.sp, maxLines = 1)
+                }
+                Text(lot.gain?.let { signed(it) } ?: "–", color = Ink.muted, fontSize = 13.sp, modifier = Modifier.padding(start = 12.dp))
+            }
+            if (isOpen) {
+                Column(Modifier.padding(start = 18.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Hint(if (changing == key) "Saving" else "Its gain or loss is taxed as")
+                    Chips {
+                        for (kind in lot.choices) {
+                            Chip(saleChoice(kind, lot.usual), lot.taxKind == kind) {
+                                val was = view.closed.getOrNull(lot.index.toInt())
+                                if (changing == null && kind != lot.taxKind && was != null) {
+                                    changing = key
+                                    changeFault = null
+                                    scope.launch {
+                                        try {
+                                            model.setClosedTax(was, kind)
+                                            opened = null
+                                            // It may have left the line it was on: every line of sales is opened.
+                                            openLines = openLines + setOf("gain-short", "gain-long", "gain-out")
+                                        } catch (error: Exception) {
+                                            changeFault = "${lot.name} was not changed: ${words(error)}"
+                                        }
+                                        changing = null
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    changeFault?.let { Text(it, color = Ink.alert, fontSize = 13.sp) }
+                }
+            }
+        }
+        val saleHead = @Composable { key: String, label: String, note: String, amount: String, off: Boolean ->
+            val isOpen = key in openLines
+            Row(Modifier.fillMaxWidth().clickable { openLines = if (isOpen) openLines - key else openLines + key }.padding(vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(label, color = if (off) Ink.muted else Ink.text, fontSize = 14.sp, modifier = Modifier.weight(1f, fill = false))
+                        Text(if (isOpen) "  ⌄" else "  ›", color = Ink.faint, fontSize = 14.sp)
+                    }
+                    if (note.isNotEmpty()) Text(note, color = Ink.muted, fontSize = 12.sp)
+                }
+                Text(amount, color = if (off) Ink.muted else Ink.text, fontSize = 14.sp)
+            }
+        }
         // A line of realised gains: where the year has sales of that kind it opens to them.
         val gain = @Composable { term: String, label: String, amount: Double, note: String, from: Double ->
             val lots = sold.lots.filter { it.term == term }
             if (lots.isEmpty()) TaxLine(label, amount, if (abs(amount) >= 0.5) note else "")
             else {
-                val key = "gain-$term"
-                val isOpen = key in openLines
-                Row(Modifier.fillMaxWidth().clickable { openLines = if (isOpen) openLines - key else openLines + key }.padding(vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(label, color = Ink.text, fontSize = 14.sp, modifier = Modifier.weight(1f, fill = false))
-                            Text(if (isOpen) "  ⌄" else "  ›", color = Ink.faint, fontSize = 14.sp)
-                        }
-                        if (note.isNotEmpty()) Text(note, color = Ink.muted, fontSize = 12.sp)
-                    }
-                    Text(signed(amount), color = Ink.text, fontSize = 14.sp)
-                }
-                if (isOpen) {
-                    for (lot in lots) {
-                        Row(Modifier.fillMaxWidth().padding(start = 18.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                                Text(lot.name, color = Ink.text, fontSize = 13.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                     modifier = Modifier.weight(1f, fill = false))
-                                Text("  sold ${Dates.show(lot.sold)}", color = Ink.muted, fontSize = 12.sp, maxLines = 1)
-                            }
-                            Text(signed(lot.gain ?: 0.0), color = Ink.muted, fontSize = 13.sp, modifier = Modifier.padding(start = 12.dp))
-                        }
-                    }
-                    Column(Modifier.padding(start = 18.dp, bottom = 8.dp)) {
-                        if (Math.round(amount) != Math.round(from)) Hint("What you sold in ${sold.year} comes to ${signed(from)}; the figure counted is the one typed above.")
-                        val missing = sold.lots.filter { it.term == "left_out" }
-                        if (missing.isNotEmpty()) Hint("Not in either line, for want of a purchase date or a cost: ${missing.joinToString(", ") { it.name }}.")
+                saleHead("gain-$term", label, note, signed(amount), false)
+                if ("gain-$term" in openLines) {
+                    for (lot in lots) sale(lot)
+                    if (Math.round(amount) != Math.round(from)) Column(Modifier.padding(start = 18.dp, bottom = 8.dp)) {
+                        Hint("What you sold in ${sold.year} comes to ${signed(from)}; the figure counted is the one typed above.")
                     }
                 }
             }
@@ -390,6 +428,12 @@ fun TaxesPage(model: AppModel, view: PortfolioView) {
         // Not in the sum: said after it, and open to the same look.
         for (group in income.groups.filter { it.rates == "none" }) opening(group)
         if (income.sheltered >= 0.5) opening(uniffi.coffeecan.TaxedGroup("sheltered", "none", income.sheltered, income.shelteredRows))
+        // The year's sales that are in neither line, to be put back or placed.
+        val out = sold.lots.filter { it.term == "exempt" || it.term == "left_out" }
+        if (out.isNotEmpty()) {
+            saleHead("gain-out", "Sales not counted", "", signed(out.sumOf { it.gain ?: 0.0 }), true)
+            if ("gain-out" in openLines) for (lot in out) sale(lot)
+        }
     }
 }
 
@@ -409,6 +453,19 @@ private fun taxChoice(kind: String, usual: String) = when (kind) {
     "ordinary" -> "Ordinary income"
     "exempt" -> "Tax-exempt"
     else -> "Usual for its type: ${taxLineTitle(usual).lowercase()}"
+}
+
+/** What a choice of how a sale is taxed is called, for one whose usual place is `usual`. */
+private fun saleChoice(kind: String, usual: String) = when (kind) {
+    "short" -> "Short-term"
+    "long" -> "Long-term"
+    "exempt" -> "Not counted"
+    else -> when (usual) {
+        "short" -> "Usual: short-term, held a year or less"
+        "long" -> "Usual: long-term, held over a year"
+        "exempt" -> "Usual for a home you lived in: not counted"
+        else -> "As it is: no purchase date"
+    }
 }
 
 /** An amount with a true minus before a loss or a deduction. */
@@ -796,7 +853,7 @@ private fun SoldEditor(model: AppModel, view: PortfolioView, lot: uniffi.coffeec
                         holding = named, name = named, assetType = assetType, subtype = subtype, theme = theme, account = account, owner = owner,
                         taxTreatment = tax, quantity = amount, purchaseDate = purchased, cost = parseNumber(cost), saleDate = sold,
                         proceeds = fetched, income = parseNumber(income) ?: 0.0, payments = emptyList(), currency = currency, note = note,
-                        toView = null, row = 0u))
+                        toView = null, row = 0u, taxKind = ""))
                 }
                 done()
             } catch (error: Exception) {
