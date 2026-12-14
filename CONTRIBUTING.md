@@ -44,6 +44,6 @@ The README says how to build each app from source.
 
 The code is GPL-3.0-only. Because the app is also shipped through the app
 stores, contributions are taken under the agreement in [CLA.md](CLA.md): you
-keep your copyright and give Buildloop Foundry the right to license your
+keep your copyright and give Buildloop Foundry LLC the right to license your
 contribution on other terms too. Your first pull request must carry the line
 given at the end of that file.

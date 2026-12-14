@@ -1,7 +1,7 @@
 # Contributor licence agreement
 
-Coffee Can is published by Buildloop Foundry ("we") under GPL-3.0-only, and is
-also sold through the App Store and Google Play. The stores' terms do not sit
+Coffee Can is published by Buildloop Foundry LLC ("Buildloop Foundry", "we")
+under GPL-3.0-only, and is also sold through the App Store and Google Play. The stores' terms do not sit
 with the GPL, so we can only ship code there that we have the right to license
 on other terms as well. This agreement gives us that right for what you
 contribute. You keep the copyright in your work.
