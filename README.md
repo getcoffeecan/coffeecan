@@ -148,6 +148,8 @@ It does not connect to your bank. [Who that suits, and who it does not](#is-it-f
 
 ### On the Mac, ask your own AI assistant about your portfolio
 
+The Mac app is coming soon to the App Store.
+
 - An assistant that runs on your Mac can read your portfolio (a local MCP server)
 - Read-only, and off until you turn it on
 - For each profile: nothing, percentages only, or everything
@@ -176,7 +178,8 @@ same spreadsheet. The apps are native on each platform (SwiftUI, Jetpack
 Compose) and share one core written in Rust.
 
 **On the Mac, a native desktop app.** A sidebar, sortable tables and every page
-at full width.
+at full width. The Mac app is coming soon to the App Store; until then it can
+be built from this repository (see below).
 
 <p align="center"><img src="https://getcoffeecan.com/media/mac-performance.webp" alt="The performance page in the Mac app, with the sidebar, the return of the whole portfolio, and each holding's" width="860"></p>
 
