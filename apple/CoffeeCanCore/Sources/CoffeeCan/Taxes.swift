@@ -112,14 +112,14 @@ struct TaxesView: View {
                     notes.padding(.top, 18)
                     figures(inputs, result, sold).padding(.top, 34)
                 }
-                sum(result).padding(.top, 34).id(model.hideBalances)
+                sum(result, sold).padding(.top, 34).id(model.hideBalances)
             }
         }
         .onAppear {
             load(saved)
             // Development only: COFFEECAN_TAX_OPEN=1 opens the first line and its first holding.
             if environment["COFFEECAN_TAX_OPEN"] == "1", let first = result.income.groups.first {
-                openLines = [first.line]
+                openLines = [first.line, "gain-short", "gain-long"]
                 opened = first.rows.first?.holdingId
             }
         }
@@ -320,7 +320,7 @@ struct TaxesView: View {
 
     // MARK: The sum
 
-    private func sum(_ result: TaxEstimate) -> some View {
+    private func sum(_ result: TaxEstimate, _ sold: Realised) -> some View {
         let income = result.income
         let counted = income.groups.filter { $0.rates != "none" }
         let exempt = income.groups.filter { $0.rates == "none" }
@@ -351,9 +351,10 @@ struct TaxesView: View {
             }
             ForEach(counted, id: \.line) { opening($0) }
             line("Earned income", result.earned)
-            line(result.shortTermGains < 0 ? "Short-term loss" : "Short-term gain", result.shortTermGains)
-            line(result.longTermGains < 0 ? "Long-term loss" : "Long-term gain", result.longTermGains,
-                 note: result.netLongTerm > 0 ? "lower rates" : "")
+            gain("short", result.shortTermGains < 0 ? "Short-term loss" : "Short-term gain", result.shortTermGains,
+                 note: result.netShortTerm > 0 ? "ordinary rates" : "", sold: sold, from: sold.shortTerm)
+            gain("long", result.longTermGains < 0 ? "Long-term loss" : "Long-term gain", result.longTermGains,
+                 note: result.netLongTerm > 0 ? "lower rates" : "", sold: sold, from: sold.longTerm)
             if netted(result) {
                 Text(netting(result)).font(.ui(size: 12)).foregroundStyle(Ink.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -412,6 +413,58 @@ struct TaxesView: View {
                 if opened == row.holdingId, let changeFault {
                     Text(changeFault).font(.body13).foregroundStyle(Ink.alert).fixedSize(horizontal: false, vertical: true)
                         .padding(.leading, Device.rowEdge + 18).padding(.trailing, Device.rowEdge).padding(.bottom, 10)
+                }
+            }
+        }
+    }
+
+    /// A line of realised gains: where the year has sales of that kind it
+    /// opens to them, as a line of income opens to its holdings.
+    @ViewBuilder
+    private func gain(_ term: String, _ label: String, _ amount: Double, note: String, sold: Realised, from: Double) -> some View {
+        let lots = sold.lots.filter { $0.term == term }
+        let missing = sold.lots.filter { $0.term == "left_out" }
+        if lots.isEmpty {
+            line(label, amount, note: abs(amount) >= 0.5 ? note : "")
+        } else {
+            let key = "gain-\(term)"
+            let isOpen = openLines.contains(key)
+            Button {
+                if isOpen { openLines.remove(key) } else { openLines.insert(key) }
+            } label: {
+                HStack(spacing: 8) {
+                    Text(label).font(.ui(size: 14)).foregroundStyle(Ink.text).fixedSize(horizontal: false, vertical: true)
+                    if !note.isEmpty { Text(note).font(.ui(size: 12)).foregroundStyle(Ink.muted) }
+                    Turn(open: isOpen)
+                    Spacer(minLength: 12)
+                    Text(signed(amount)).font(.ui(size: 14)).monospacedDigit().foregroundStyle(Ink.text)
+                }
+                .padding(.horizontal, Device.rowEdge).padding(.vertical, 8)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(label), \(lots.count) sold lots")
+            .accessibilityValue(isOpen ? "open" : "closed")
+            if isOpen {
+                ForEach(Array(lots.enumerated()), id: \.offset) { _, lot in
+                    HStack(spacing: 8) {
+                        Text(lot.name).font(.ui(size: 13)).foregroundStyle(Ink.text).lineLimit(1)
+                        Text("sold \(Dates.show(lot.sold))").font(.ui(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
+                        Spacer(minLength: 12)
+                        Text(signed(lot.gain ?? 0)).font(.ui(size: 13)).monospacedDigit().foregroundStyle(Ink.muted)
+                    }
+                    .padding(.leading, Device.rowEdge + 18).padding(.trailing, Device.rowEdge).padding(.vertical, 7)
+                }
+                // The figure counted is the one typed: where it is not what was sold, both are said.
+                if amount.rounded() != from.rounded() {
+                    Text("What you sold in \(String(sold.year)) comes to \(signed(from)); the figure counted is the one typed above.")
+                        .font(.ui(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                        .padding(.leading, Device.rowEdge + 18).padding(.trailing, Device.rowEdge).padding(.vertical, 6)
+                }
+                if !missing.isEmpty {
+                    Text("Not in either line, for want of a purchase date or a cost: \(missing.map(\.name).joined(separator: ", ")).")
+                        .font(.ui(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                        .padding(.leading, Device.rowEdge + 18).padding(.trailing, Device.rowEdge).padding(.vertical, 6)
                 }
             }
         }

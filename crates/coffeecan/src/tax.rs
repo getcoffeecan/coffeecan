@@ -485,6 +485,24 @@ pub struct Realised {
     /// Sold in the year in a taxable account, but with no day of purchase
     /// or no cost: not counted.
     pub left_out: u32,
+    /// The sales counted, the latest first. Those left out come last, with
+    /// no gain.
+    pub lots: Vec<RealisedLot>,
+}
+
+/// One sold lot of the year.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct RealisedLot {
+    pub name: String,
+    /// `YYYY-MM-DD`.
+    pub sold: String,
+    pub bought: Option<String>,
+    /// `short`, `long`, or `left_out` where it has no day of purchase or
+    /// no cost.
+    pub term: String,
+    /// In the view currency. Nothing for one left out.
+    pub gain: Option<f64>,
 }
 
 /// The gains and losses realised in `year`, from the sold lots of `view`:
@@ -511,18 +529,45 @@ pub fn realised(view: &PortfolioView, year: u32) -> Realised {
             .purchase_date
             .as_deref()
             .and_then(crate::dates::parse_iso);
+        let name = if lot.name.trim().is_empty() {
+            lot.holding.clone()
+        } else {
+            lot.name.clone()
+        };
         let (Some(bought), Some(cost)) = (bought, lot.cost) else {
             result.left_out += 1;
+            result.lots.push(RealisedLot {
+                name,
+                sold: lot.sale_date.clone(),
+                bought: lot.purchase_date.clone(),
+                term: "left_out".to_string(),
+                gain: None,
+            });
             continue;
         };
         let gain = (lot.proceeds - cost) * lot.to_view.unwrap_or(1.0);
-        if crate::dates::months_before(sold, 12) > bought {
+        let long = crate::dates::months_before(sold, 12) > bought;
+        if long {
             result.long_term += gain;
         } else {
             result.short_term += gain;
         }
         result.sales += 1;
+        result.lots.push(RealisedLot {
+            name,
+            sold: lot.sale_date.clone(),
+            bought: lot.purchase_date.clone(),
+            term: if long { "long" } else { "short" }.to_string(),
+            gain: Some(gain),
+        });
     }
+    // The latest sale first; what is left out last.
+    result.lots.sort_by(|a, b| {
+        (a.gain.is_none())
+            .cmp(&b.gain.is_none())
+            .then_with(|| b.sold.cmp(&a.sold))
+            .then_with(|| a.name.cmp(&b.name))
+    });
     result
 }
 
@@ -939,6 +984,9 @@ mod tests {
         assert!(close(result.long_term, 410.0));
         assert!(close(result.short_term, -50.0));
         assert_eq!((result.sales, result.left_out), (3, 2));
+        let terms: Vec<&str> = result.lots.iter().map(|l| l.term.as_str()).collect();
+        assert_eq!(terms, ["long", "short", "long", "left_out", "left_out"]);
+        assert_eq!(result.lots[0].sold, "2026-06-11");
     }
 
     #[test]

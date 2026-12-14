@@ -336,8 +336,45 @@ fun TaxesPage(model: AppModel, view: PortfolioView) {
 
         for (group in income.groups.filter { it.rates != "none" }) opening(group)
         TaxLine("Earned income", result.earned)
-        TaxLine(if (result.shortTermGains < 0) "Short-term loss" else "Short-term gain", result.shortTermGains)
-        TaxLine(if (result.longTermGains < 0) "Long-term loss" else "Long-term gain", result.longTermGains, if (result.netLongTerm > 0) "lower rates" else "")
+        // A line of realised gains: where the year has sales of that kind it opens to them.
+        val gain = @Composable { term: String, label: String, amount: Double, note: String, from: Double ->
+            val lots = sold.lots.filter { it.term == term }
+            if (lots.isEmpty()) TaxLine(label, amount, if (abs(amount) >= 0.5) note else "")
+            else {
+                val key = "gain-$term"
+                val isOpen = key in openLines
+                Row(Modifier.fillMaxWidth().clickable { openLines = if (isOpen) openLines - key else openLines + key }.padding(vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(label, color = Ink.text, fontSize = 14.sp, modifier = Modifier.weight(1f, fill = false))
+                            Text(if (isOpen) "  ⌄" else "  ›", color = Ink.faint, fontSize = 14.sp)
+                        }
+                        if (note.isNotEmpty()) Text(note, color = Ink.muted, fontSize = 12.sp)
+                    }
+                    Text(signed(amount), color = Ink.text, fontSize = 14.sp)
+                }
+                if (isOpen) {
+                    for (lot in lots) {
+                        Row(Modifier.fillMaxWidth().padding(start = 18.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                                Text(lot.name, color = Ink.text, fontSize = 13.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                     modifier = Modifier.weight(1f, fill = false))
+                                Text("  sold ${Dates.show(lot.sold)}", color = Ink.muted, fontSize = 12.sp, maxLines = 1)
+                            }
+                            Text(signed(lot.gain ?: 0.0), color = Ink.muted, fontSize = 13.sp, modifier = Modifier.padding(start = 12.dp))
+                        }
+                    }
+                    Column(Modifier.padding(start = 18.dp, bottom = 8.dp)) {
+                        if (Math.round(amount) != Math.round(from)) Hint("What you sold in ${sold.year} comes to ${signed(from)}; the figure counted is the one typed above.")
+                        val missing = sold.lots.filter { it.term == "left_out" }
+                        if (missing.isNotEmpty()) Hint("Not in either line, for want of a purchase date or a cost: ${missing.joinToString(", ") { it.name }}.")
+                    }
+                }
+            }
+        }
+        gain("short", if (result.shortTermGains < 0) "Short-term loss" else "Short-term gain", result.shortTermGains, if (result.netShortTerm > 0) "ordinary rates" else "", sold.shortTerm)
+        gain("long", if (result.longTermGains < 0) "Long-term loss" else "Long-term gain", result.longTermGains, if (result.netLongTerm > 0) "lower rates" else "", sold.longTerm)
         if (result.shortTermGains < 0 || result.longTermGains < 0) Note(netting(result))
         TaxLine("Gross income", result.grossIncome, strong = true, always = true)
         Hairline()
