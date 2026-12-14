@@ -321,7 +321,9 @@ the key.
 
 ## License
 
-GPL-3.0-only. See `LICENSE`.
+GPL-3.0-only. See `LICENSE`. Contributions are taken under the agreement in
+[CLA.md](CLA.md); [CONTRIBUTING.md](CONTRIBUTING.md) says what a pull request
+needs and where bugs and requests go.
 
 The name "Coffee Can" and the Coffee Can logo are not covered by that licence
 and are not in this repository. You are welcome to build and change the code;
