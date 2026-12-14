@@ -16,6 +16,8 @@
   <p>
     <a href="https://getcoffeecan.com">Website</a>
     ·
+    <a href="https://getcoffeecan.com/pricing">Pricing</a>
+    ·
     <a href="https://getcoffeecan.com/security">How it stays private</a>
     ·
     <a href="https://getcoffeecan.com/import">Importing a file</a>
@@ -42,6 +44,12 @@
 
 ![The Coffee Can overview on a Mac: net worth, a chart of it over the years, and holdings grouped by asset type](https://getcoffeecan.com/media/mac-overview.webp)
 
+Coffee Can is an open-source net worth tracker for iPhone, iPad and Android,
+with a Mac app coming soon. It keeps everything you own and owe (stocks and
+funds, property, private funds, bonds, cash and debts, in any currency) in a
+Google Sheet in your own Drive. It connects to no bank and has no server of
+its own, and it is a one-time purchase with no subscription.
+
 ## Private by design
 
 Your data goes from your device to your own Google Sheet, and never to us.
@@ -64,6 +72,7 @@ thing: that the store's app is built from the code in this repository.
 The app keeps nothing of its own. What you see in it is what is in your sheet:
 open it whenever you like, edit it directly, and stop using the app whenever
 you like and keep it.
+[How the app and the sheet work together](https://getcoffeecan.com/google-sheet).
 
 <p align="center"><img src="https://getcoffeecan.com/media/part-sheet.webp" alt="The sample portfolio's spreadsheet open in Google Sheets: the Holdings tab with a row for each holding" width="620"></p>
 
@@ -155,6 +164,7 @@ The Mac app is coming soon to the App Store.
 - For each profile: nothing, percentages only, or everything
 - No server of ours in between; what it reads goes to the company that runs
   the assistant
+- [How it works, and which assistants](https://getcoffeecan.com/assistant)
 
 <p align="center"><img src="https://getcoffeecan.com/media/part-assistant.webp" alt="The Mac app's settings: Connect an AI assistant turned on, with a level for the profile" width="760"></p>
 
@@ -224,6 +234,9 @@ folded for a small screen. A wide iPad gets the Mac's layout.
 No subscription, no ads, no tracking. One purchase covers the Mac, iPhone and
 iPad, and your Family Sharing group. Android is the same price on Google Play;
 if you use both, you pay once: send us the receipt.
+[Pricing in full](https://getcoffeecan.com/pricing), and how it compares with
+[Kubera](https://getcoffeecan.com/vs-kubera) and
+[Tiller](https://getcoffeecan.com/vs-tiller).
 
 Look around with sample data first, with no sign-in.
 
