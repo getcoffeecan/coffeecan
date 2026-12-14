@@ -373,8 +373,8 @@ fun TaxesPage(model: AppModel, view: PortfolioView) {
                 }
             }
         }
-        gain("short", if (result.shortTermGains < 0) "Short-term loss" else "Short-term gain", result.shortTermGains, if (result.netShortTerm > 0) "ordinary rates" else "", sold.shortTerm)
-        gain("long", if (result.longTermGains < 0) "Long-term loss" else "Long-term gain", result.longTermGains, if (result.netLongTerm > 0) "lower rates" else "", sold.longTerm)
+        gain("short", "Short-term gain or loss", result.shortTermGains, if (result.netShortTerm > 0) "ordinary rates" else "", sold.shortTerm)
+        gain("long", "Long-term gain or loss", result.longTermGains, if (result.netLongTerm > 0) "lower rates" else "", sold.longTerm)
         if (result.shortTermGains < 0 || result.longTermGains < 0) Note(netting(result))
         TaxLine("Gross income", result.grossIncome, strong = true, always = true)
         Hairline()

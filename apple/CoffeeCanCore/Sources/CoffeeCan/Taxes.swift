@@ -351,9 +351,9 @@ struct TaxesView: View {
             }
             ForEach(counted, id: \.line) { opening($0) }
             line("Earned income", result.earned)
-            gain("short", result.shortTermGains < 0 ? "Short-term loss" : "Short-term gain", result.shortTermGains,
+            gain("short", "Short-term gain or loss", result.shortTermGains,
                  note: result.netShortTerm > 0 ? "ordinary rates" : "", sold: sold, from: sold.shortTerm)
-            gain("long", result.longTermGains < 0 ? "Long-term loss" : "Long-term gain", result.longTermGains,
+            gain("long", "Long-term gain or loss", result.longTermGains,
                  note: result.netLongTerm > 0 ? "lower rates" : "", sold: sold, from: sold.longTerm)
             if netted(result) {
                 Text(netting(result)).font(.ui(size: 12)).foregroundStyle(Ink.muted)
