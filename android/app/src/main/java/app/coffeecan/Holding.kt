@@ -302,7 +302,7 @@ fun HoldingPage(model: AppModel, view: PortfolioView, holding: HoldingView) {
                 else -> null
             }
             special?.takeIf { it.second.isNotEmpty() }?.let { Facts(it.first, it.second) }
-            if (holding.notes.isNotEmpty()) Notes(holding.notes, holding.id, model.development && model.preset["notes"] == "1")
+            if (holding.notes.isNotEmpty()) Notes(holding.notes, holding.id, !(model.development && model.preset["notes"] == "0"))
 
             if (holding.scheduled.isNotEmpty()) {
                 Section(if (plan != null) "Payments still to come" else "Calls still to come")
@@ -408,7 +408,7 @@ fun HoldingPage(model: AppModel, view: PortfolioView, holding: HoldingView) {
     }
 }
 
-/** What the user keeps with the holding, out of sight until its heading is pressed. Web and mail addresses in it open. */
+/** What the user keeps with the holding, open until its heading is pressed. Web and mail addresses in it open. */
 @Composable
 private fun Notes(notes: String, id: String, startOpen: Boolean) {
     var open by remember(id) { mutableStateOf(startOpen) }

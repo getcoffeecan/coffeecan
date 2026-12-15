@@ -58,8 +58,8 @@ struct HoldingPage: View {
     }
     @State private var range = ChartRange.all
     @State private var showingAllPayments = false
-    /// The notes are folded until asked for. Development only: COFFEECAN_NOTES=1 starts with them open.
-    @State private var notesOpen = ProcessInfo.processInfo.environment["COFFEECAN_NOTES"] == "1"
+    /// The notes are open until folded. Development only: COFFEECAN_NOTES=0 starts with them folded.
+    @State private var notesOpen = ProcessInfo.processInfo.environment["COFFEECAN_NOTES"] != "0"
 
     /// A portfolio of this holding alone, for the sums that take a portfolio.
     private var alone: PortfolioView {
@@ -287,7 +287,7 @@ struct HoldingPage: View {
 
     // MARK: Notes
 
-    /// What the user keeps with the holding, out of sight until its heading is pressed.
+    /// What the user keeps with the holding. Its heading folds it away.
     private var notes: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button {
