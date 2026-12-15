@@ -61,6 +61,9 @@ pub struct NewHolding {
     pub asset_type: String,
     pub subtype: String,
     pub theme: String,
+    /// What the user keeps with the holding. May be empty.
+    #[cfg_attr(feature = "ffi", uniffi(default = ""))]
+    pub notes: String,
     pub debt: bool,
     /// ISO code. `None` lets a ticker holding take the currency it is quoted in.
     pub currency: Option<String>,
@@ -125,6 +128,8 @@ pub struct HoldingPatch {
     pub asset_type: Option<String>,
     pub subtype: Option<String>,
     pub theme: Option<String>,
+    /// What the user keeps with the holding; an empty string clears it.
+    pub notes: Option<String>,
     pub debt: Option<bool>,
     pub currency: Option<String>,
     pub price: Option<PriceInput>,
@@ -340,6 +345,21 @@ fn counts_cell(parts: &[crate::allocation::CountsAs]) -> Result<String> {
         return invalid("the parts a holding counts as add up to more than 100%");
     }
     Ok(crate::allocation::counts_cell(parts))
+}
+
+/// The most a holding's notes can run to, in characters. A cell holds more;
+/// this keeps a page of notes a page.
+pub const NOTES_LIMIT: usize = 5_000;
+
+/// A holding's notes as the sheet holds them: the user's words with the
+/// ends trimmed and line ends made one kind.
+pub(crate) fn clean_notes(notes: &str) -> Result<String> {
+    let notes = notes.replace("\r\n", "\n").replace('\r', "\n");
+    let notes = notes.trim();
+    if notes.chars().count() > NOTES_LIMIT {
+        return invalid("notes can be up to 5,000 characters");
+    }
+    Ok(notes.to_string())
 }
 
 /// How income is taxed, as the sheet holds it: one of the known kinds.
@@ -673,6 +693,10 @@ pub fn add_holding(
             writer.set("tax_kind", Cell::Text(&kind));
         }
     }
+    let notes = clean_notes(&new.notes)?;
+    if !notes.is_empty() {
+        writer.set("notes", Cell::Text(&notes));
+    }
     requests.extend(writer.requests);
     requests.push(layout::row_metadata_request(
         holdings.sheet_id,
@@ -699,6 +723,7 @@ pub fn add_holding(
 
 fn blank_holding() -> Holding {
     Holding {
+        notes: String::new(),
         secured_by: String::new(),
         id: String::new(),
         row: 0,
@@ -881,6 +906,14 @@ pub fn update_holding(
             writer.set("tax_kind", Cell::Blank);
         } else {
             writer.set("tax_kind", Cell::Text(&kind));
+        }
+    }
+    if let Some(notes) = &patch.notes {
+        let notes = clean_notes(notes)?;
+        if notes.is_empty() {
+            writer.set("notes", Cell::Blank);
+        } else {
+            writer.set("notes", Cell::Text(&notes));
         }
     }
     if let Some(months) = &patch.pay_months {
@@ -2098,6 +2131,7 @@ mod tests {
 
     fn ticker(key: &str) -> NewHolding {
         NewHolding {
+            notes: String::new(),
             secured_by: None,
             key: key.into(),
             name: None,

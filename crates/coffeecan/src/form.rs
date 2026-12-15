@@ -122,6 +122,8 @@ pub struct HoldingForm {
     pub asset_type: String,
     pub subtype: String,
     pub theme: String,
+    /// Kept with the holding as typed: sources, links, a word for someone.
+    pub notes: String,
     pub debt: bool,
     pub principal: String,
     pub opened: String,
@@ -166,6 +168,7 @@ pub fn blank(currency: &str) -> HoldingForm {
         asset_type: String::new(),
         subtype: String::new(),
         theme: String::new(),
+        notes: String::new(),
         debt: false,
         principal: String::new(),
         opened: String::new(),
@@ -499,9 +502,10 @@ impl HoldingForm {
         .to_string()
     }
 
-    /// Whether this kind of holding has anything under "More options".
+    /// Whether this kind of holding has anything under "More options":
+    /// every kind has its notes there.
     pub fn has_more(&self) -> bool {
-        !(self.debt || self.is_debt()) || self.asks_debt()
+        true
     }
     /// The debt preset says so already, and a property is never one.
     fn asks_debt(&self) -> bool {
@@ -527,6 +531,9 @@ impl HoldingForm {
         }
         if !self.tax_kind.is_empty() {
             said.push("taxed its own way");
+        }
+        if !self.notes.trim().is_empty() {
+            said.push("has notes");
         }
         said.join(", ")
     }
@@ -877,6 +884,7 @@ pub fn fill(holding: &HoldingView, holdings: &[HoldingView], dates: &FormDates) 
     form.asset_type = holding.asset_type.clone();
     form.subtype = holding.subtype.clone();
     form.theme = holding.theme.clone();
+    form.notes = holding.notes.clone();
     form.debt = holding.debt;
     form.tax_kind = holding.tax_kind.clone();
     form.not_investable = holding.not_investable;
@@ -1355,6 +1363,18 @@ impl HoldingForm {
             paid,
             self.opened.trim().to_string(),
         ))
+    }
+
+    /// The notes as they are kept: trimmed, and no longer than a cell of
+    /// them is allowed to be.
+    fn notes(&self) -> Checked<String> {
+        match crate::edits::clean_notes(&self.notes) {
+            Ok(notes) => Ok(notes),
+            Err(_) => refuse(format!(
+                "Notes can be up to 5,000 characters. These are {}.",
+                plain(self.notes.trim().chars().count() as f64)
+            )),
+        }
     }
 
     fn bond_terms(&self, dates: &FormDates) -> Checked<BondTerms> {
@@ -1840,6 +1860,7 @@ fn add(form: &HoldingForm, dates: &FormDates) -> Checked<Plan> {
         asset_type: form.asset_type.clone(),
         subtype: form.subtype.clone(),
         theme: form.theme.clone(),
+        notes: form.notes()?,
         debt: owed,
         // A ticker takes the currency Google quotes it in.
         currency: if form.kind == FormKind::Market {
@@ -1936,6 +1957,10 @@ fn update(
     }
     if form.theme != holding.theme {
         patch.theme = Some(form.theme.clone());
+    }
+    let notes = form.notes()?;
+    if notes != holding.notes {
+        patch.notes = Some(notes);
     }
     if owed != holding.debt {
         patch.debt = Some(owed);
@@ -3082,8 +3107,58 @@ mod tests {
             form.more_set(),
             "counts as a debt, counts as several types, taxed its own way"
         );
-        assert!(!manual(FormPreset::Mortgage, "Loan").has_more());
+        form.notes = " \n ".to_string();
+        assert!(!form.more_set().contains("notes"));
+        form.notes = "Statement comes by post".to_string();
+        assert_eq!(
+            form.more_set(),
+            "counts as a debt, counts as several types, taxed its own way, has notes"
+        );
+        // A loan has nothing else there, and still has its notes.
+        assert!(manual(FormPreset::Mortgage, "Loan").has_more());
         assert!(manual(FormPreset::Bank, "Checking").has_more());
+    }
+
+    #[test]
+    fn notes_are_kept_as_typed_and_cleared_when_emptied() {
+        let mut form = manual(FormPreset::Plain, "Art");
+        form.value = "5,000".to_string();
+        form.lots[0].quantity = "1".to_string();
+        form.notes = "  Valued by the gallery.\r\nhttps://example.com/valuation \n".to_string();
+        let (holding, _, _) = added(&form);
+        assert_eq!(
+            holding.notes,
+            "Valued by the gallery.\nhttps://example.com/valuation"
+        );
+
+        let holdings = sample();
+        let mut kept = held(&holdings, "VTI").clone();
+        kept.notes = holding.notes.clone();
+        let patch = |form: &HoldingForm| match save(form, Some(&kept), &holdings, &us()) {
+            Ok(Plan::Update { patch, .. }) => patch,
+            other => panic!("not a change: {other:?}"),
+        };
+        let mut form = fill(&kept, &holdings, &us());
+        assert_eq!(form.notes, kept.notes);
+        assert_eq!(patch(&form).notes, None);
+        form.notes = "Ask Sam before selling.".to_string();
+        assert_eq!(
+            patch(&form),
+            HoldingPatch {
+                notes: Some("Ask Sam before selling.".to_string()),
+                ..HoldingPatch::default()
+            }
+        );
+        form.notes = "  ".to_string();
+        assert_eq!(patch(&form).notes, Some(String::new()));
+
+        form.notes = "x".repeat(5_001);
+        assert_eq!(
+            save(&form, Some(&kept), &holdings, &us())
+                .expect_err("too long")
+                .message,
+            "Notes can be up to 5,000 characters. These are 5,001."
+        );
     }
 
     #[test]

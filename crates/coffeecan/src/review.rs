@@ -303,6 +303,7 @@ mod tests {
 
     fn holding(name: &str, kind: &str, source: &str, quantity: f64, price: f64) -> HoldingView {
         HoldingView {
+            notes: String::new(),
             id: format!("h_{name}"),
             key: name.into(),
             name: name.into(),

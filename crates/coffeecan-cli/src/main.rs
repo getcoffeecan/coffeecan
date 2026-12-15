@@ -27,7 +27,8 @@ usage: coffeecan <command>
                                change a holding: key, name, type, subtype, theme, currency,
                                debt, manual, formula, ticker=true, yield, income, dividend, months, taxed, investable (false leaves it out of targets), commitment (a private fund), contract (the price of a property under construction),
                                counts (what a fund is made of: US stocks 55%; Bonds 20%),
-                               secured (the key of what secures a debt; empty clears)
+                               secured (the key of what secures a debt; empty clears),
+                               notes (kept with the holding; empty clears)
   rm HOLDING-ID [--history]    delete a holding and its lots; --history also takes its rows out of the log
   add-lot HOLDING-ID QTY [YYYY-MM-DD] [COST] [ACCOUNT] [OWNER] [fee]
   set-lot LOT-ID [quantity=Q] [date=YYYY-MM-DD] [cost=C] [account=A] [owner=O] [planned=true|false]
@@ -243,6 +244,7 @@ fn run(args: &[String]) -> Result<(), String> {
             };
             let bond = bond_terms(&get)?;
             let holding = NewHolding {
+                notes: get("notes").unwrap_or_default(),
                 secured_by: get("secured"),
                 key: key.clone(),
                 name: get("name"),
@@ -337,6 +339,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 .filter(|v| v == "true")
                 .map(|_| PriceInput::Ticker);
             let patch = HoldingPatch {
+                notes: get("notes"),
                 key: get("key"),
                 name: get("name"),
                 asset_type: get("type"),

@@ -1268,6 +1268,7 @@ mod tests {
         let holding =
             |id: &str, debt: bool, currency: &str, price: f64, quantity: f64, cost: Option<f64>| {
                 Holding {
+                    notes: String::new(),
                     secured_by: String::new(),
                     id: id.into(),
                     row: 2,

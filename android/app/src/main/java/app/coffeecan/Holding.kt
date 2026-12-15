@@ -302,6 +302,7 @@ fun HoldingPage(model: AppModel, view: PortfolioView, holding: HoldingView) {
                 else -> null
             }
             special?.takeIf { it.second.isNotEmpty() }?.let { Facts(it.first, it.second) }
+            if (holding.notes.isNotEmpty()) Notes(holding.notes, holding.id, model.development && model.preset["notes"] == "1")
 
             if (holding.scheduled.isNotEmpty()) {
                 Section(if (plan != null) "Payments still to come" else "Calls still to come")
@@ -404,6 +405,40 @@ fun HoldingPage(model: AppModel, view: PortfolioView, holding: HoldingView) {
             }
             Spacer(Modifier.height(30.dp))
         }
+    }
+}
+
+/** What the user keeps with the holding, out of sight until its heading is pressed. Web and mail addresses in it open. */
+@Composable
+private fun Notes(notes: String, id: String, startOpen: Boolean) {
+    var open by remember(id) { mutableStateOf(startOpen) }
+    Spacer(Modifier.height(28.dp))
+    Row(Modifier.fillMaxWidth().clickable { open = !open }.padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Eyebrow("Notes")
+        Text(if (open) "\u25B4" else "\u25BE", color = Ink.muted, fontSize = 12.sp)
+    }
+    Hairline()
+    if (!open) return
+    val links = remember(notes) {
+        (android.util.Patterns.WEB_URL.toRegex().findAll(notes).filter { it.value.startsWith("http://", true) || it.value.startsWith("https://", true) }
+            .map { Triple(it.range.first, it.range.last + 1, it.value) } +
+         android.util.Patterns.EMAIL_ADDRESS.toRegex().findAll(notes).map { Triple(it.range.first, it.range.last + 1, "mailto:${it.value}") }).toList()
+    }
+    val text = remember(notes, links) {
+        androidx.compose.ui.text.buildAnnotatedString {
+            append(notes)
+            for ((from, to, address) in links) {
+                addStyle(androidx.compose.ui.text.SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline), from, to)
+                addStringAnnotation("link", address, from, to)
+            }
+        }
+    }
+    val opener = androidx.compose.ui.platform.LocalUriHandler.current
+    androidx.compose.foundation.text.ClickableText(
+        text, Modifier.fillMaxWidth().padding(vertical = 12.dp),
+        style = androidx.compose.ui.text.TextStyle(color = Ink.text, fontSize = 14.sp, lineHeight = 21.sp)) { at ->
+        text.getStringAnnotations("link", at, at).firstOrNull()?.let { runCatching { opener.openUri(it.item) } }
     }
 }
 

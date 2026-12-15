@@ -101,6 +101,8 @@ pub struct Holding {
     pub asset_type: String,
     pub subtype: String,
     pub theme: String,
+    /// What the user keeps with the holding, in their own words.
+    pub notes: String,
     /// True when the holding is a liability and counts negative.
     pub debt: bool,
     /// ISO code as entered or detected. Cost basis is in this currency.
@@ -545,6 +547,7 @@ fn build_holding(reader: &Reader, row: &Row, id: &str, notices: &mut Vec<Notice>
         asset_type: reader.text(row, "type"),
         subtype: reader.text(row, "subtype"),
         theme: reader.text(row, "theme"),
+        notes: reader.text(row, "notes").trim().to_string(),
         debt,
         currency,
         price_source,

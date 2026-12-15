@@ -127,6 +127,9 @@ pub struct HoldingView {
     pub asset_type: String,
     pub subtype: String,
     pub theme: String,
+    /// What the user keeps with the holding, in their own words.
+    #[serde(default)]
+    pub notes: String,
     pub debt: bool,
     /// The holding's own currency: what its cost basis is in.
     pub currency: String,
@@ -503,6 +506,7 @@ fn value_holding(
         asset_type: holding.asset_type.clone(),
         subtype: holding.subtype.clone(),
         theme: holding.theme.clone(),
+        notes: holding.notes.clone(),
         debt: holding.debt,
         currency: holding.currency.clone(),
         price_source: holding.price_source.map(|source| {
@@ -971,6 +975,7 @@ mod tests {
 
     fn holding(key: &str, asset_type: &str, currency: &str, price: f64, lots: Vec<Lot>) -> Holding {
         Holding {
+            notes: String::new(),
             secured_by: String::new(),
             id: format!("h_{}", key.to_lowercase()),
             row: 2,

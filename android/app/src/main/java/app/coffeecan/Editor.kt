@@ -468,13 +468,14 @@ private fun GroupingSection(s: EditorState) {
         val owed = s.debt || s.isDebt
         // The debt preset says so already, and a property is never one.
         val debtAsked = !s.isDebt && !s.isProperty && !s.isBank && !s.isDeposit && !s.isFund
-        if (!owed || debtAsked) {
+        run {
             // What is set under "More options" is said beside it while it is folded, so that nothing set is out of sight.
             val set = listOfNotNull(
                 "counts as a debt".takeIf { s.debt && debtAsked },
                 "left out of target plans".takeIf { s.notInvestable && !owed },
                 "counts as several types".takeIf { s.countsAs.isNotBlank() },
-                "taxed its own way".takeIf { s.taxKind.isNotEmpty() }).joinToString(", ")
+                "taxed its own way".takeIf { s.taxKind.isNotEmpty() },
+                "has notes".takeIf { s.notes.isNotBlank() }).joinToString(", ")
             Row(Modifier.clickable { moreOpen = !moreOpen }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("More options", color = Ink.muted, fontSize = 14.sp, fontWeight = FontWeight.Medium)
@@ -503,6 +504,8 @@ private fun GroupingSection(s: EditorState) {
                         }
                     }
                 }
+                // Every kind of holding has its notes. Kept as typed: nothing is worked out from them.
+                NotesField("Notes", s.notes, "Optional: where its figures come from, links, a word for a partner or adviser", 5000) { s.notes = it }
             }
         }
     }

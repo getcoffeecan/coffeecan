@@ -178,6 +178,9 @@ pub struct HoldingChanges {
     pub subtype: Option<String>,
     #[uniffi(default = None)]
     pub theme: Option<String>,
+    /// What the user keeps with the holding. An empty string clears it.
+    #[uniffi(default = None)]
+    pub notes: Option<String>,
     #[uniffi(default = None)]
     pub debt: Option<bool>,
     #[uniffi(default = None)]
@@ -299,6 +302,7 @@ impl From<HoldingChanges> for HoldingPatch {
             asset_type: changes.asset_type,
             subtype: changes.subtype,
             theme: changes.theme,
+            notes: changes.notes,
             debt: changes.debt,
             currency: changes.currency,
             price: changes.price,
@@ -1434,6 +1438,7 @@ impl From<HoldingPatch> for HoldingChanges {
             asset_type: patch.asset_type,
             subtype: patch.subtype,
             theme: patch.theme,
+            notes: patch.notes,
             debt: patch.debt,
             currency: patch.currency,
             price: patch.price,

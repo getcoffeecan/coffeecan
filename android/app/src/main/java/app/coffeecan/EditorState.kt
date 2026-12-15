@@ -335,6 +335,7 @@ class EditorState(private val model: AppModel, target: HoldingView?) {
     /** The holding pays no income: kept as a yield of zero, which stops the Income view asking about it. */
     var paysNothing by mutableStateOf(false)
     var taxKind by mutableStateOf("")
+    var notes by mutableStateOf("")
     var notInvestable by mutableStateOf(false)
     var countsAs by mutableStateOf("")
     var commitment by mutableStateOf("")
@@ -490,7 +491,7 @@ class EditorState(private val model: AppModel, target: HoldingView?) {
     private fun typed(): String {
         val fields = listOf(kind.name, preset.name, symbol, name, value, formula, currency, assetType, subtype, theme, "$debt", principal, opened,
                             maturity, coupon, frequency, identifier, rate, propertyDate, commitment, contract, propertyPaid, income, securedBy,
-                            payYield, payDividend, payMonths.sorted().joinToString(","), "$paysNothing", taxKind, "$notInvestable", countsAs)
+                            payYield, payDividend, payMonths.sorted().joinToString(","), "$paysNothing", taxKind, "$notInvestable", countsAs, notes)
         val entries = (lots + if (isOffPlan) planOwners + fees else emptyList()).map {
             listOf(it.quantity, it.date, it.cost, it.account, it.owner, it.share, it.note, it.count, it.weight, it.unit, it.karat).joinToString("\u001F")
         }
@@ -502,7 +503,7 @@ class EditorState(private val model: AppModel, target: HoldingView?) {
     fun unsaved(): Boolean {
         if (existing != null) return typed() != opening
         val fields = listOf(symbol, name, value, formula, theme, principal, opened, maturity, coupon, frequency, identifier, rate, propertyDate,
-                            propertyPaid, income, payYield, payDividend, countsAs, commitment, contract)
+                            propertyPaid, income, payYield, payDividend, countsAs, commitment, contract, notes)
         val entries = lots.flatMap { listOf(it.quantity, it.date, it.cost, it.share, it.note, it.count, it.weight, it.karat, it.owner) }
         return (fields + entries).any { it.isNotBlank() }
     }
@@ -596,7 +597,7 @@ class EditorState(private val model: AppModel, target: HoldingView?) {
 
     /** Everything typed, as the core takes it. */
     fun form() = HoldingForm(
-        kind.core, preset.core, symbol, name, value, formula, currency, assetType, subtype, theme, debt, principal, opened, securedBy,
+        kind.core, preset.core, symbol, name, value, formula, currency, assetType, subtype, theme, notes, debt, principal, opened, securedBy,
         maturity, coupon, frequency, identifier, rate, propertyDate, propertyPaid, income, payYield, payDividend, payMonths.sorted(),
         paysNothing, taxKind, notInvestable, countsAs, commitment, contract,
         lots.map { it.form() }, planOwners.map { it.form() }, fees.map { it.form() },
@@ -607,7 +608,7 @@ class EditorState(private val model: AppModel, target: HoldingView?) {
         kind = PriceKind.entries.first { it.core == form.kind }
         preset = Preset.entries.first { it.core == form.preset }
         symbol = form.symbol; name = form.name; value = form.value; formula = form.formula; currency = form.currency
-        assetType = form.assetType; subtype = form.subtype; theme = form.theme; debt = form.debt
+        assetType = form.assetType; subtype = form.subtype; theme = form.theme; notes = form.notes; debt = form.debt
         principal = form.principal; opened = form.opened; securedBy = form.securedBy
         maturity = form.maturity; coupon = form.coupon; frequency = form.frequency; identifier = form.identifier; rate = form.rate
         propertyDate = form.propertyDate; propertyPaid = form.propertyPaid; income = form.income

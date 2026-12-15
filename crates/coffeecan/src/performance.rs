@@ -1244,6 +1244,7 @@ mod tests {
         let quantity: f64 = lots.iter().filter_map(|l| l.quantity).sum();
         let costs: Option<f64> = lots.iter().map(|l| l.cost_basis).sum();
         HoldingView {
+            notes: String::new(),
             id: id.into(),
             key: id.into(),
             name: id.into(),

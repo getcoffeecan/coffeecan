@@ -193,6 +193,7 @@ mod tests {
 
     fn holding(name: &str, value: f64, commitment: Option<f64>, lots: Vec<LotView>) -> HoldingView {
         HoldingView {
+            notes: String::new(),
             id: format!("h_{name}"),
             key: name.into(),
             name: name.into(),

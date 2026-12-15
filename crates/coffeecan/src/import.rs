@@ -6185,6 +6185,7 @@ pub fn steps(
             let typed = asset_type_typed.map(str::trim).filter(|t| !t.is_empty());
             out.push(ImportStep::AddHolding {
                 holding: NewHolding {
+                    notes: String::new(),
                     key,
                     name: Some(named)
                         .filter(|n| !n.is_empty() && !followed || !first.name.is_empty()),

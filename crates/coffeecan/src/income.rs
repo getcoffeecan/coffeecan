@@ -795,6 +795,7 @@ mod tests {
     fn holding(id: &str, kind: &str, source: &str, price: f64, lots: Vec<LotView>) -> HoldingView {
         let quantity: f64 = lots.iter().filter_map(|l| l.quantity).sum();
         HoldingView {
+            notes: String::new(),
             id: id.into(),
             key: id.into(),
             name: id.into(),

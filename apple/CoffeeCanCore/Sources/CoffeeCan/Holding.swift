@@ -58,6 +58,8 @@ struct HoldingPage: View {
     }
     @State private var range = ChartRange.all
     @State private var showingAllPayments = false
+    /// The notes are folded until asked for. Development only: COFFEECAN_NOTES=1 starts with them open.
+    @State private var notesOpen = ProcessInfo.processInfo.environment["COFFEECAN_NOTES"] == "1"
 
     /// A portfolio of this holding alone, for the sums that take a portfolio.
     private var alone: PortfolioView {
@@ -141,6 +143,9 @@ struct HoldingPage: View {
 
             if let special = special(), !special.rows.isEmpty {
                 facts(special.title, special.rows, columns: 2).padding(.top, 34).id(model.hideBalances)
+            }
+            if !holding.notes.isEmpty {
+                notes.padding(.top, 34)
             }
             if !holding.scheduled.isEmpty {
                 scheduled.padding(.top, 34).id(model.hideBalances)
@@ -278,6 +283,51 @@ struct HoldingPage: View {
         let amounts = Array(result.amounts)
         let ahead = min(12, amounts.count)
         return (result.months, amounts, ahead, amounts.dropFirst(ahead).reduce(0, +))
+    }
+
+    // MARK: Notes
+
+    /// What the user keeps with the holding, out of sight until its heading is pressed.
+    private var notes: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                notesOpen.toggle()
+            } label: {
+                HStack(spacing: 6) {
+                    Eyebrow("Notes")
+                    Image(systemName: notesOpen ? "chevron.up" : "chevron.down").font(.ui(size: 9, weight: .bold)).foregroundStyle(Ink.muted)
+                    Spacer(minLength: 0)
+                }
+                .padding(.bottom, 8)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            Hairline()
+            if notesOpen {
+                Text(Self.linked(holding.notes))
+                    .font(.ui(size: 14)).lineSpacing(4).foregroundStyle(Ink.text).tint(Ink.text)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: 640, alignment: .leading)
+                    .padding(.vertical, 12)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The notes with their web and mail addresses made links.
+    static func linked(_ notes: String) -> AttributedString {
+        var text = AttributedString(notes)
+        guard let finder = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return text }
+        for match in finder.matches(in: notes, range: NSRange(notes.startIndex..., in: notes)) {
+            guard let url = match.url, ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? ""),
+                  let range = Range(match.range, in: notes),
+                  let from = AttributedString.Index(range.lowerBound, within: text),
+                  let to = AttributedString.Index(range.upperBound, within: text) else { continue }
+            text[from..<to].link = url
+            text[from..<to].underlineStyle = .single
+        }
+        return text
     }
 
     // MARK: Facts

@@ -156,6 +156,24 @@ fun Field(label: String, text: String, prompt: String = "", modifier: Modifier =
     }
 }
 
+/** A field for a few lines of the user's own words: it grows with what is typed, and keeps its line breaks. */
+@Composable
+fun NotesField(label: String, text: String, prompt: String = "", limit: Int = Int.MAX_VALUE, change: (String) -> Unit) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (label.isNotEmpty()) Eyebrow(label, maxLines = 1)
+        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Ink.surface).padding(12.dp)) {
+            if (text.isEmpty()) Text(prompt, color = Ink.faint, fontSize = 16.sp, lineHeight = 22.sp)
+            BasicTextField(
+                value = text, onValueChange = { change(it.take(limit)) }, minLines = 3, maxLines = 12,
+                textStyle = TextStyle(color = Ink.text, fontSize = 16.sp, lineHeight = 22.sp),
+                cursorBrush = SolidColor(Ink.text),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, capitalization = KeyboardCapitalization.Sentences),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
 /** The calendar at the end of a date field: picks a day in place of typing it. The field still takes typing and pasting. */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable

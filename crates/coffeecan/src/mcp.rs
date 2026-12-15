@@ -802,6 +802,7 @@ mod tests {
 
     fn holding(key: &str, kind: &str, subtype: &str, value: f64, cost: f64) -> HoldingView {
         HoldingView {
+            notes: String::new(),
             id: format!("h_{key}"),
             key: key.into(),
             name: key.into(),

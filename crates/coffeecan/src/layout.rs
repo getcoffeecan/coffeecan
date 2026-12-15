@@ -147,6 +147,11 @@ pub const TABS: &[TabSpec] = &[
             // holding is what the whole property is worth; the app counts
             // that less what is still to pay.
             col("contract_price", "Contract price"),
+            // Whatever the user wants kept with the holding: where its
+            // figures come from, links, a word for a partner or an adviser.
+            // The app only keeps it and shows it; nothing is worked out
+            // from it.
+            col("notes", "Notes"),
         ],
     },
     TabSpec {

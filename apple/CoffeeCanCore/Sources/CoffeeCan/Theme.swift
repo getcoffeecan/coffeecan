@@ -564,6 +564,36 @@ struct Field: View {
     }
 }
 
+/// A field for a few lines of the user's own words: it grows with what is typed, and keeps its line breaks.
+struct NotesField: View {
+    let label: String
+    @Binding var text: String
+    var prompt = ""
+    /// Most characters the field takes.
+    var limit: Int?
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if !label.isEmpty { Eyebrow(label) }
+            TextField("", text: $text, prompt: Text(prompt).foregroundStyle(Ink.faint), axis: .vertical)
+                .textFieldStyle(.plain)
+                .lineLimit(3...12)
+                .font(.ui(size: 14))
+                .lineSpacing(3)
+                .foregroundStyle(Ink.text)
+                .focused($focused)
+                .onChange(of: text) {
+                    if let limit, text.count > limit { text = String(text.prefix(limit)) }
+                }
+                .padding(.horizontal, 11)
+                .padding(.vertical, 9)
+                .background(RoundedRectangle(cornerRadius: 8).fill(focused ? Ink.background : Ink.surface))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(focused ? Ink.text : .clear, lineWidth: 1))
+        }
+    }
+}
+
 /// The calendar at the end of a date field: picks a day in place of typing it.
 /// The field stays a text field, so a date can still be typed or pasted.
 private struct DatePick: View {

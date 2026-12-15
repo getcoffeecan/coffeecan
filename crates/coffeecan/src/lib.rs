@@ -2149,6 +2149,7 @@ mod tests {
             fake.push(200, body);
         }
         let holding = NewHolding {
+            notes: String::new(),
             secured_by: None,
             key: "MSFT".into(),
             name: None,

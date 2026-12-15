@@ -817,8 +817,8 @@ mod tests {
     fn deleted_columns_are_added_back_at_the_end() {
         let mut sheet = fixture();
         let holdings = &mut sheet.tabs[0];
-        // The user deleted the last four columns (counts as, last reviewed,
-        // commitment, contract price).
+        // The user deleted the last five columns (counts as, last reviewed,
+        // commitment, contract price, notes).
         holdings.column_meta.truncate(24);
         holdings.column_count = 24;
         let plan = plan_layout(&sheet, &Surroundings::default()).unwrap();
@@ -841,9 +841,13 @@ mod tests {
                     tab: "holdings".into(),
                     column: "contract_price".into()
                 },
+                Repair::ColumnAdded {
+                    tab: "holdings".into(),
+                    column: "notes".into()
+                },
             ]
         );
-        assert_eq!(plan.requests[0]["appendDimension"]["length"], 4);
+        assert_eq!(plan.requests[0]["appendDimension"]["length"], 5);
         assert_eq!(plan.requests[1]["updateCells"]["start"]["columnIndex"], 24);
         assert_eq!(plan.requests[3]["updateCells"]["start"]["columnIndex"], 25);
     }

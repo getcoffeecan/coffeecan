@@ -430,6 +430,7 @@ struct HoldingEditor: View {
     @State private var paysNothing = false
     /// How the income is taxed: empty leaves it to the app.
     @State private var taxKind = ""
+    @State private var notes = ""
     /// Left out of target plans: something used, not invested in.
     @State private var notInvestable = false
     /// What a fund that spans several kinds of asset is made of, as typed:
@@ -514,7 +515,7 @@ struct HoldingEditor: View {
         let fields = [kind.rawValue, "\(preset)", symbol, name, value, formula, currency, assetType, subtype, theme,
                       "\(debt)", principal, opened, maturity, coupon, frequency, identifier, rate, propertyDate, commitment, contract,
                       propertyPaid, income, securedBy, payYield, payDividend,
-                      payMonths.sorted().map(String.init).joined(separator: ","), "\(paysNothing)", taxKind, "\(notInvestable)", countsAs]
+                      payMonths.sorted().map(String.init).joined(separator: ","), "\(paysNothing)", taxKind, "\(notInvestable)", countsAs, notes]
         let entries = (lots + (isOffPlan ? planOwners + fees : [])).map {
             [$0.quantity, $0.date, $0.cost, $0.account, $0.owner, $0.share, $0.note, $0.count, $0.weight, $0.unit, $0.karat]
                 .joined(separator: "\u{1F}")
@@ -527,7 +528,7 @@ struct HoldingEditor: View {
     /// preset, a type or a currency is not writing: those are a click to redo.
     private var hasText: Bool {
         let fields = [symbol, name, value, formula, theme, principal, opened, maturity, coupon, frequency, identifier,
-                      rate, propertyDate, propertyPaid, income, payYield, payDividend, countsAs, commitment, contract]
+                      rate, propertyDate, propertyPaid, income, payYield, payDividend, countsAs, commitment, contract, notes]
         let entries = lots.flatMap { [$0.quantity, $0.date, $0.cost, $0.share, $0.note, $0.count, $0.weight, $0.karat, $0.owner] }
         return (fields + entries).contains { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
     }
@@ -1142,7 +1143,7 @@ struct HoldingEditor: View {
                 }
             suggesting("Subtype", $subtype, subtypeSuggestions)
             suggesting("Theme", $theme, themeSuggestions, prompt: "Optional, for example AI or Rental")
-            if hasMore {
+            Group {
                 Button {
                     moreOpen.toggle()
                 } label: {
@@ -1161,9 +1162,6 @@ struct HoldingEditor: View {
         }
     }
 
-    /// Whether this kind of holding has anything under "More options".
-    private var hasMore: Bool { !(debt || isDebt) || (!isDebt && !isProperty && !isBank && !isDeposit && !isFund) }
-
     /// What is set under "More options", said beside it while it is folded, so that nothing set is out of sight.
     private var moreSet: String {
         var said: [String] = []
@@ -1171,6 +1169,7 @@ struct HoldingEditor: View {
         if notInvestable, !debt, !isDebt { said.append("left out of target plans") }
         if !countsAs.trimmingCharacters(in: .whitespaces).isEmpty { said.append("counts as several types") }
         if !taxKind.isEmpty { said.append("taxed its own way") }
+        if !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { said.append("has notes") }
         return said.joined(separator: ", ")
     }
 
@@ -1202,6 +1201,9 @@ struct HoldingEditor: View {
                     }
                 }
             }
+            // Every kind of holding has its notes. Kept as typed: nothing is worked out from them.
+            NotesField(label: "Notes", text: $notes, prompt: "Optional: where its figures come from, links, a word for a partner or adviser",
+                       limit: 5000)
         }
     }
 
@@ -1639,7 +1641,7 @@ struct HoldingEditor: View {
     /// Everything typed, as the core takes it.
     private var form: HoldingForm {
         HoldingForm(kind: kind.core, preset: preset.core, symbol: symbol, name: name, value: value, formula: formula, currency: currency,
-                    assetType: assetType, subtype: subtype, theme: theme, debt: debt, principal: principal, opened: opened,
+                    assetType: assetType, subtype: subtype, theme: theme, notes: notes, debt: debt, principal: principal, opened: opened,
                     securedBy: securedBy, maturity: maturity, coupon: coupon, frequency: frequency, identifier: identifier, rate: rate,
                     propertyDate: propertyDate, propertyPaid: propertyPaid, income: income, payYield: payYield, payDividend: payDividend,
                     payMonths: payMonths.sorted(), paysNothing: paysNothing, taxKind: taxKind, notInvestable: notInvestable,
@@ -1654,7 +1656,7 @@ struct HoldingEditor: View {
         kind = PriceKind.allCases.first { $0.core == form.kind } ?? kind
         preset = ValuePreset.allCases.first { $0.core == form.preset } ?? preset
         (symbol, name, value, formula, currency) = (form.symbol, form.name, form.value, form.formula, form.currency)
-        (assetType, subtype, theme, debt) = (form.assetType, form.subtype, form.theme, form.debt)
+        (assetType, subtype, theme, notes, debt) = (form.assetType, form.subtype, form.theme, form.notes, form.debt)
         (principal, opened, securedBy) = (form.principal, form.opened, form.securedBy)
         (maturity, coupon, frequency, identifier, rate) = (form.maturity, form.coupon, form.frequency, form.identifier, form.rate)
         (propertyDate, propertyPaid, income) = (form.propertyDate, form.propertyPaid, form.income)
