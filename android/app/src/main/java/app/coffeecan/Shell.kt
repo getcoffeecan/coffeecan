@@ -3,6 +3,12 @@
 
 package app.coffeecan
 
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import kotlinx.coroutines.flow.first
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -90,6 +96,7 @@ fun Screen(model: AppModel, title: String, content: @Composable ColumnScope.() -
         }
         Hairline()
         // On a wide screen the page keeps to a width that reads well.
+        PullRefresh(model) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = if (Device.wide) 28.dp else 20.dp, vertical = 18.dp)
                    .widthIn(max = 760.dp)) {
             LicenseLine()
@@ -99,6 +106,42 @@ fun Screen(model: AppModel, title: String, content: @Composable ColumnScope.() -
             }
             content()
             Spacer(Modifier.height(30.dp))
+        }
+        }
+    }
+}
+
+/**
+ * Holds a page that scrolls. Pulled down from its top, the page reads fresh prices, as the button in the bar does;
+ * the mark stays until they are read.
+ */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun PullRefresh(model: AppModel, content: @Composable () -> Unit) {
+    // Not while something is already being read: that read is the fresh one.
+    val pull = androidx.compose.material3.pulltorefresh.rememberPullToRefreshState(enabled = { !model.working })
+    if (pull.isRefreshing) {
+        androidx.compose.runtime.LaunchedEffect(Unit) {
+            model.refresh(force = true)
+            androidx.compose.runtime.snapshotFlow { model.working }.first { !it }
+            pull.endRefresh()
+        }
+    }
+    // Clipped: at rest the mark waits above the page, and would otherwise show over the bar.
+    Box(Modifier.fillMaxSize().clipToBounds().nestedScroll(pull.nestedScrollConnection)) {
+        content()
+        // The mark, flat as the rest of the app: a ring that fills as the page is pulled and turns while prices are read.
+        Box(Modifier.align(Alignment.TopCenter).graphicsLayer { translationY = pull.verticalOffset - size.height }
+                .padding(top = 10.dp).size(38.dp).clip(RoundedCornerShape(50)).background(Ink.surface)
+                .border(1.dp, Ink.line, RoundedCornerShape(50)),
+            contentAlignment = Alignment.Center) {
+            if (pull.isRefreshing) {
+                androidx.compose.material3.CircularProgressIndicator(Modifier.size(18.dp), color = Ink.text, strokeWidth = 2.dp)
+            } else {
+                androidx.compose.material3.CircularProgressIndicator(
+                    progress = { pull.progress.coerceIn(0f, 1f) }, modifier = Modifier.size(18.dp), color = Ink.text, strokeWidth = 2.dp,
+                    trackColor = androidx.compose.ui.graphics.Color.Transparent)
+            }
         }
     }
 }

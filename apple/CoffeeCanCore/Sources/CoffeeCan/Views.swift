@@ -665,6 +665,7 @@ struct PortfolioScreen: View {
                 }
                 .scrollIndicators(.never)
                 .defaultScrollAnchor(Device.scrollStart)
+                .modifier(PullsFresh())
                 .background(Ink.background)
                 .id(shown.holding.id)
             }
@@ -726,6 +727,7 @@ struct PortfolioScreen: View {
         .scrollIndicators(.never)
         .scrollDismissesKeyboard(.interactively)
         .defaultScrollAnchor(Device.scrollStart)
+        .modifier(PullsFresh())
         // A click anywhere else closes the account panel.
         .simultaneousGesture(TapGesture().onEnded { if showingAccount { showingAccount = false } }, including: showingAccount ? .all : .subviews)
     }
@@ -2245,5 +2247,19 @@ struct Footer: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// On an iPhone or an iPad, a page pulled down from its top reads fresh prices, as the button in the bar does.
+/// The Mac has no such gesture.
+private struct PullsFresh: ViewModifier {
+    @EnvironmentObject private var model: AppModel
+
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content.refreshable { await model.refreshAndWait() }
+        #else
+        content
+        #endif
     }
 }

@@ -575,6 +575,12 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Fresh prices for a page pulled down: comes back once they are read, so that the mark stays until then.
+    func refreshAndWait() async {
+        refresh(force: true)
+        while working { try? await Task.sleep(for: .milliseconds(150)) }
+    }
+
     /// Counts the views put on screen. A history update takes a while, and
     /// the view it brings back was read when it started: if an edit has
     /// landed since, that view is out of date and must not replace it.

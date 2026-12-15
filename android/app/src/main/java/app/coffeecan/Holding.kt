@@ -106,6 +106,7 @@ fun HoldingPage(model: AppModel, view: PortfolioView, holding: HoldingView) {
             if (!model.viewOnly) QuietButton("Edit", strong = true) { model.editor = holding.id }
         }
         Hairline()
+        PullRefresh(model) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 18.dp)) {
             Eyebrow(listOf(holding.assetType, holding.subtype, holding.theme).filter { it.isNotBlank() }.joinToString("  ·  ").ifEmpty { if (holding.debt) "Debt" else "Holding" })
             Spacer(Modifier.height(4.dp))
@@ -404,6 +405,7 @@ fun HoldingPage(model: AppModel, view: PortfolioView, holding: HoldingView) {
                 if (received.size > 6 && !allPayments) Aside("Show all ${received.size}", strong = false) { allPayments = true }
             }
             Spacer(Modifier.height(30.dp))
+        }
         }
     }
 }
