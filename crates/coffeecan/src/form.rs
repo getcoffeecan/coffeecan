@@ -1372,10 +1372,22 @@ impl HoldingForm {
                 identifier: String::new(),
             });
         }
+        let coupon = optional(&self.coupon, "the coupon")?;
+        // A bill pays no coupon: none a year is how that is written, and
+        // nothing is kept for it. A coupon that is paid needs its times.
+        let frequency = match optional(&self.frequency, "coupons per year")? {
+            Some(0.0) => {
+                if coupon.is_some_and(|c| c > 0.0) {
+                    return refuse("Enter how many times a year the coupon is paid.");
+                }
+                None
+            }
+            other => other,
+        };
         Ok(BondTerms {
             maturity_date: day,
-            coupon_pct: optional(&self.coupon, "the coupon")?,
-            coupon_frequency: optional(&self.frequency, "coupons per year")?,
+            coupon_pct: coupon,
+            coupon_frequency: frequency,
             identifier: self.identifier.trim().to_string(),
         })
     }
@@ -2589,6 +2601,33 @@ mod tests {
         assert_eq!(
             refused(&form).message,
             "Enter the interest rate, as a percent a year."
+        );
+    }
+
+    #[test]
+    fn a_bill_with_no_coupon_has_none_a_year() {
+        let mut form = manual(FormPreset::Bond, "Bill 2027");
+        form.maturity = "2027-05-15".to_string();
+        form.coupon = "0".to_string();
+        form.frequency = "0".to_string();
+        form.lots[0] = FormLot {
+            quantity: "10,000".into(),
+            date: "5/20/2026".into(),
+            cost: "9,600".into(),
+            ..new_lot()
+        };
+        let terms = added(&form).0.bond.unwrap();
+        assert_eq!(
+            (terms.coupon_pct, terms.coupon_frequency),
+            (Some(0.0), None)
+        );
+        form.coupon.clear();
+        let terms = added(&form).0.bond.unwrap();
+        assert_eq!((terms.coupon_pct, terms.coupon_frequency), (None, None));
+        form.coupon = "4".to_string();
+        assert_eq!(
+            refused(&form).message,
+            "Enter how many times a year the coupon is paid."
         );
     }
 
