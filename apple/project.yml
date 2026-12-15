@@ -76,8 +76,8 @@ targets:
         SWIFT_VERSION: "5.9"
         # iPhone and iPad. The layout follows the window's size, not the device.
         TARGETED_DEVICE_FAMILY: "1,2"
-        # 1.0 (394) is in the App Store since 2026-12. The Mac target has the same version: its 1.0 was never released.
-        MARKETING_VERSION: "1.1"
+        # 1.1 (412) is in the App Store. The Mac target has the same version: none of its versions has been released yet.
+        MARKETING_VERSION: "1.2"
         CURRENT_PROJECT_VERSION: "1"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Coffee Can
@@ -146,7 +146,7 @@ targets:
         CODE_SIGN_STYLE: Automatic
         SWIFT_VERSION: "5.9"
         MACOSX_DEPLOYMENT_TARGET: "14.0"
-        MARKETING_VERSION: "1.1"
+        MARKETING_VERSION: "1.2"
         CURRENT_PROJECT_VERSION: "1"
         ENABLE_HARDENED_RUNTIME: YES
         ENABLE_USER_SCRIPT_SANDBOXING: NO
