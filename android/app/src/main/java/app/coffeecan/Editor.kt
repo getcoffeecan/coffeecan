@@ -373,7 +373,7 @@ private fun ManualFields(s: EditorState) {
             named("T-bill May 2027, City 4% 2034")
             Line {
                 date("Matures", s.maturity, "2027-05-20", Modifier.weight(1.3f)) { s.maturity = it }
-                number("Coupon %", s.coupon, "None", Modifier.weight(1f)) { s.coupon = it }
+                number("Coupon %", s.coupon, "0", Modifier.weight(1f)) { s.coupon = it }
                 number("Per year", s.frequency, "2", Modifier.weight(0.8f)) { s.frequency = it }
             }
             number("Price per 100", s.value, "Estimated if empty", wrong = s.valueWrong) { s.value = it }

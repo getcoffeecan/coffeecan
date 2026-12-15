@@ -975,7 +975,7 @@ struct HoldingEditor: View {
                     alreadyHeld(matching: name)
                     HStack(spacing: 10) {
                         Field(label: "Matures", text: $maturity, kind: .date, prompt: Dates.show("2027-05-20"))
-                        Field(label: "Coupon %", text: $coupon, kind: .number, prompt: "None")
+                        Field(label: "Coupon %", text: $coupon, kind: .number, prompt: "0")
                         Field(label: "Per year", text: $frequency, kind: .number, prompt: "2").frame(width: 84)
                     }
                     HStack(spacing: 10) {
