@@ -95,6 +95,12 @@ fun Editor(model: AppModel, target: HoldingView?) {
     // Whether deleting also takes the holding out of the history. Kept unless asked for.
     var deleteHistory by remember { mutableStateOf(false) }
     val close = { model.editor = null }
+    // Development only: PRESET="trykind=Bank account" fills that kind in and saves it (EditorState.tryKind).
+    androidx.compose.runtime.LaunchedEffect(target?.id) {
+        val title = model.preset["trykind"]?.takeIf { model.development && target == null } ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(1000)
+        if (s.tryKind(title) && s.save()) close()
+    }
     // Closes the form, unless that would throw away something typed: then it asks first.
     val attemptClose = {
         if (!s.saving) {

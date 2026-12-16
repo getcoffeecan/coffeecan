@@ -690,6 +690,29 @@ class EditorState(private val model: AppModel, target: HoldingView?) {
         }
     }
 
+    /**
+     * Development only (PRESET="trykind=<a first question's title>"): goes through that choice, fills in made-up
+     * figures and leaves the form ready to save, as COFFEECAN_TRY_KIND does on Apple. For scripts/smoke.sh, where
+     * nothing types into a store build. The dev sheet only.
+     */
+    fun tryKind(title: String): Boolean {
+        val start = StartGroups.flatMap { it.second }.firstOrNull { it.title == title } ?: return false
+        begin(start)
+        if (kind == PriceKind.Market && symbol.isEmpty()) symbol = "PEP"
+        name = "Zq $title"
+        value = "1200"; rate = "4"; principal = "10000"; coupon = "4"; commitment = "100000"; income = "90"
+        opened = Dates.show("2026-06-01"); maturity = Dates.show("2028-06-01")
+        propertyDate = Dates.show("2022-01-05"); propertyPaid = "1000"
+        val lot = lots.firstOrNull() ?: LotDraft().also { lots.add(it) }
+        lot.quantity = "5"; lot.date = Dates.show("2026-01-15"); lot.cost = "400"
+        while (lots.size > 1) lots.removeAt(lots.size - 1)
+        if (!debt && !isDebt) {
+            payments.clear()
+            payments.add(PaymentDraft().apply { date = Dates.show("2026-06-01"); amount = "5" })
+        }
+        return true
+    }
+
     /** Saves the form. True when it is done and the form can close. */
     suspend fun save(): Boolean {
         problem = null
