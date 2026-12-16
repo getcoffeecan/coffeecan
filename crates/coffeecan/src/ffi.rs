@@ -1665,3 +1665,13 @@ pub fn form_sale(
         },
     }
 }
+
+/// The total that follows from the amounts typed for the lots, if one does.
+#[uniffi::export]
+pub fn form_sale_total(
+    form: crate::form::HoldingForm,
+    typed: Vec<crate::form::SaleLot>,
+    price: String,
+) -> Option<String> {
+    crate::form::sale_total(&form, &typed, &price)
+}

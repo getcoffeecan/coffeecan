@@ -466,6 +466,8 @@ struct HoldingEditor: View {
     @State private var payments: [PaymentDraft] = []
     // Recording a sale. The form is shown when `selling` is on.
     @State private var selling = false
+    /// The total the form last worked out from the lots: one typed over it is left alone.
+    @State private var saleTotalWorked = ""
     @State private var saleDate = ""
     @State private var salePrice = ""
     @State private var saleTotal = ""
@@ -1795,8 +1797,15 @@ struct HoldingEditor: View {
             if !selling {
                 Button("Record a sale") { startSale(holding) }
                     .buttonStyle(QuietButtonStyle()).padding(.leading, -10)
-                    // Development only: COFFEECAN_SELL opens the sale's fields.
-                    .onAppear { if ProcessInfo.processInfo.environment["COFFEECAN_SELL"] != nil { startSale(holding) } }
+                    // Development only: COFFEECAN_SELL opens the sale's fields; a number is typed into the first lot's.
+                    .onAppear {
+                        guard let sell = ProcessInfo.processInfo.environment["COFFEECAN_SELL"] else { return }
+                        startSale(holding)
+                        if parseNumber(sell) != nil, let lot = holding.lots.first {
+                            saleQuantities[lot.id] = sell
+                            workOutSaleTotal(holding)
+                        }
+                    }
             } else {
                 HStack(spacing: 10) {
                     Field(label: "Sale date", text: $saleDate, kind: .date, prompt: Dates.show("2026-11-20")).frame(width: Device.phone ? 130 : 154)
@@ -1821,6 +1830,8 @@ struct HoldingEditor: View {
                     hint("This records the sale of all of it.")
                 }
                 Field(label: "Note", text: $saleNote, prompt: "Optional: why you sold, for later")
+                    .onChange(of: saleQuantities) { _, _ in workOutSaleTotal(holding) }
+                    .onChange(of: salePrice) { _, _ in workOutSaleTotal(holding) }
                 hint("What is sold moves to Sold with its cost, the sale and its share of every payment recorded above, and leaves your portfolio. Payments typed above are saved with it; other changes on this page are not.")
                 HStack(spacing: 6) {
                     Button(saving ? "Saving" : "Record the sale") { sell(holding) }
@@ -1829,6 +1840,20 @@ struct HoldingEditor: View {
                 }
             }
         }
+    }
+
+    /// The lots typed say the total (form.rs sale_total): a fund's always, units at a price while the total is
+    /// empty or still the one worked out here (Isaac, 2026-12-16: "if user fills lots, update the total").
+    private func workOutSaleTotal(_ holding: HoldingView) {
+        let typed = holding.lots.map { SaleLot(lotId: $0.id, sold: saleQuantities[$0.id] ?? "") }
+        let ours = saleTotal.trimmingCharacters(in: .whitespaces).isEmpty || saleTotal == saleTotalWorked
+        guard saleAsk == .shares || ours else { return }
+        guard let total = formSaleTotal(form: form, typed: typed, price: salePrice) else {
+            if ours { saleTotal = ""; saleTotalWorked = "" }
+            return
+        }
+        saleTotal = total
+        saleTotalWorked = total
     }
 
     private func startSale(_ holding: HoldingView) {

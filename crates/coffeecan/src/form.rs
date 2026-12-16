@@ -1871,6 +1871,26 @@ fn same_instalments(rows: &[NewLot], held: &[&LotView]) -> bool {
 // MARK: Saving
 
 /// The payments received as typed, oldest first, as they would be saved: for
+/// The total that follows from the amounts typed for the lots, as the total's
+/// field shows it: a fund's shares are worth 1 each, and units at a typed
+/// price fetch that price each. Nothing where it does not follow.
+pub fn sale_total(form: &HoldingForm, typed: &[SaleLot], price: &str) -> Option<String> {
+    let sold: f64 = typed
+        .iter()
+        .filter_map(|entry| parse_number(&entry.sold))
+        .filter(|sold| *sold > 0.0)
+        .sum();
+    if sold <= 0.0 {
+        return None;
+    }
+    let total = match form.sale_ask() {
+        SaleAsk::Shares => sold,
+        SaleAsk::Units => parse_number(price).filter(|price| *price >= 0.0)? * sold,
+        _ => return None,
+    };
+    Some(plain((total * 100.0).round() / 100.0))
+}
+
 /// The lots a sale takes, with how much of each and what each fetched, from
 /// what was typed: an amount for each lot, a price per unit and a total.
 /// Nothing is assumed about which lots were sold: where a holding is sold by
@@ -3433,6 +3453,20 @@ mod tests {
         assert_eq!(
             sale(&form, apple, &typed, "", "").unwrap_err().message,
             "Enter the price per unit or the total proceeds."
+        );
+
+        // The lots typed say the total where a price is known.
+        assert_eq!(
+            sale_total(&form, &typed, "200.105"),
+            Some("8,004.2".to_string())
+        );
+        assert_eq!(sale_total(&form, &typed, ""), None);
+        assert_eq!(sale_total(&form, &[], "200"), None);
+        let fund = held(&holdings, "Money market fund");
+        let shares = [sold(&fund.lots[0], "1,500.5")];
+        assert_eq!(
+            sale_total(&fill(fund, &holdings, &us()), &shares, ""),
+            Some("1,500.5".to_string())
         );
 
         // What is sold whole takes every lot for the one total.

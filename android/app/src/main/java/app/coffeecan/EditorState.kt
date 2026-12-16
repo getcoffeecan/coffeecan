@@ -27,6 +27,7 @@ import uniffi.coffeecan.SaleAsk
 import uniffi.coffeecan.SaleLot
 import uniffi.coffeecan.formSale
 import uniffi.coffeecan.formSaleAsk
+import uniffi.coffeecan.formSaleTotal
 import uniffi.coffeecan.formSave
 import uniffi.coffeecan.CoffeeCanException
 import uniffi.coffeecan.Distribution
@@ -745,6 +746,26 @@ class EditorState(private val model: AppModel, target: HoldingView?) {
     }
 
     // MARK: Selling
+
+    /** The total the form last worked out from the lots: one typed over it is left alone. */
+    private var saleTotalWorked = ""
+
+    /**
+     * The lots typed say the total (form.rs sale_total): a fund's always, units at a price while the total is
+     * empty or still the one worked out here.
+     */
+    fun workOutSaleTotal(holding: HoldingView) {
+        val typed = holding.lots.map { SaleLot(it.id, saleQuantities[it.id] ?: "") }
+        val ours = saleTotal.isBlank() || saleTotal == saleTotalWorked
+        if (saleAsk != SaleAsk.SHARES && !ours) return
+        val total = formSaleTotal(form(), typed, salePrice)
+        if (total == null) {
+            if (ours) { saleTotal = ""; saleTotalWorked = "" }
+            return
+        }
+        saleTotal = total
+        saleTotalWorked = total
+    }
 
     fun startSale(holding: HoldingView) {
         selling = true

@@ -823,7 +823,7 @@ private fun SaleSection(s: EditorState, holding: HoldingView, sell: () -> Unit) 
         } else {
             Field("Sale date", s.saleDate, Dates.show("2026-11-20"), Modifier.width(160.dp), Typing.Date) { s.saleDate = it }
             Line {
-                if (s.saleAsk == SaleAsk.UNITS) Field(cost("Price per unit"), s.salePrice, "This, or the total", Modifier.weight(1f), Typing.Number) { s.salePrice = it }
+                if (s.saleAsk == SaleAsk.UNITS) Field(cost("Price per unit"), s.salePrice, "This, or the total", Modifier.weight(1f), Typing.Number) { s.salePrice = it; s.workOutSaleTotal(holding) }
                 Field(cost("Total proceeds"), s.saleTotal, when (s.saleAsk) { SaleAsk.UNITS -> "This, or the price"; SaleAsk.SHARES -> "Or the shares below"; else -> "What it fetched" }, Modifier.weight(1f), Typing.Number) { s.saleTotal = it }
             }
             if (s.saleAsk != SaleAsk.WHOLE) {
@@ -831,6 +831,7 @@ private fun SaleSection(s: EditorState, holding: HoldingView, sell: () -> Unit) 
                     Line {
                         Field(if (index > 0) "" else when (s.saleAsk) { SaleAsk.SHARES -> "Shares sold"; SaleAsk.FACE -> "Face sold"; else -> "Quantity sold" }, s.saleQuantities[lot.id] ?: "", "Empty to keep it", Modifier.width(130.dp), Typing.Number) {
                             s.saleQuantities = s.saleQuantities + (lot.id to it)
+                            s.workOutSaleTotal(holding)
                         }
                         Text("of ${Format.number(lot.quantity ?: 0.0, 6)}" + (lot.purchaseDate?.let { ", bought ${Dates.show(it)}" } ?: "")
                                  + if (lot.account.isEmpty()) "" else ", ${lot.account}",
