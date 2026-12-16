@@ -312,6 +312,8 @@ struct AccountLine: View {
 enum OverviewSort: String, CaseIterable, Identifiable {
     case value = "Value"
     case gain = "Gain"
+    /// By the gain as a share of the cost (Isaac, 2026-12-16), offered where one button moves through the orders.
+    case gainPct = "Gain %"
     case today = "Today"
     /// By what heads each row, A to Z (Isaac, 2026-12-06: a click on the first heading, as on the others).
     case name = "Name"
@@ -443,8 +445,6 @@ struct PortfolioScreen: View {
     /// What the Overview's rows are ordered by, and which way.
     @AppStorage("overviewSort") private var sort = OverviewSort.value
     @AppStorage("overviewAscending") private var ascending = false
-    /// On a phone: whether the figures to sort by are offered.
-    @State private var choosingSort = false
 
     var body: some View {
         Group {
@@ -833,8 +833,8 @@ struct PortfolioScreen: View {
     private func sortBy(_ column: OverviewSort) {
         // Figures start largest first, names A to Z.
         if sort == column { ascending.toggle() } else { sort = column; ascending = column == .name }
-        // On a phone the figure sorted by is the one shown under the value.
-        if column == .today { showToday = true } else if column == .gain { showToday = false }
+        // On a phone the figure sorted by is the one shown under the value: today's change for Today, the gain otherwise.
+        if Device.phone { showToday = column == .today } else if column == .today { showToday = true } else if column == .gain { showToday = false }
     }
 
     private func groups(_ view: PortfolioView) -> some View {
@@ -844,6 +844,7 @@ struct PortfolioScreen: View {
             switch sort {
             case .value: abs(line.value)
             case .gain: line.gain
+            case .gainPct: line.gainPct
             case .today: line.dayChange
             case .name: nil
             }
@@ -854,6 +855,7 @@ struct PortfolioScreen: View {
             // Debts, being negative, come after the assets.
             case .value: holding.value.map { $0 * (holding.debt ? -1 : 1) }
             case .gain: holding.gain
+            case .gainPct: holding.gainPct
             case .today: holding.dayChange.map { $0 * (holding.debt ? -1 : 1) }
             case .name: nil
             }
@@ -862,6 +864,7 @@ struct PortfolioScreen: View {
             switch sort {
             case .value: part.value.map { $0 * (part.debt ? -1 : 1) }
             case .gain: part.gain
+            case .gainPct: part.gainPct
             case .today: part.dayChange.map { $0 * (part.debt ? -1 : 1) }
             case .name: nil
             }
@@ -869,11 +872,12 @@ struct PortfolioScreen: View {
         let largest = lines.map { abs($0.value) }.max() ?? 1
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
-                // A click on the first heading orders by name; another turns the order round.
-                Button { sortBy(.name) } label: {
+                // A click on the first heading orders by name; another turns the order round, or on a phone,
+                // where every order runs one way, goes back to the order by value.
+                Button { sortBy(Device.phone && sort == .name ? .value : .name) } label: {
                     HStack(spacing: 3) {
                         Eyebrow(grouping == .tax ? "Tax treatment" : grouping.rawValue)
-                        if sort == .name, !Device.phone {
+                        if sort == .name {
                             Image(systemName: ascending ? "arrow.up" : "arrow.down")
                                 .font(.ui(size: 8, weight: .bold)).foregroundStyle(Ink.muted)
                         }
@@ -884,24 +888,15 @@ struct PortfolioScreen: View {
                 .help("Sort by name")
                 Spacer()
                 if Device.phone {
-                    // One figure fits under the value: a tap changes which.
-                    Button { showToday.toggle() } label: {
-                        HStack(spacing: 5) {
-                            Eyebrow(showToday ? "Value · Today" : "Value · Gain")
-                            Image(systemName: "arrow.left.arrow.right").font(.ui(size: 8, weight: .bold)).foregroundStyle(Ink.faint)
-                        }
-                        .padding(.vertical, 8).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.vertical, -8)
-                    // And one button for the order, which opens the choices.
-                    Button { choosingSort.toggle() } label: {
-                        HStack(spacing: 4) {
-                            Eyebrow("By \(sort.rawValue)")
-                            Image(systemName: ascending ? "arrow.up" : "arrow.down")
-                                .font(.ui(size: 8, weight: .bold)).foregroundStyle(Ink.muted)
-                        }
-                        .padding(.vertical, 8).padding(.leading, 14).contentShape(Rectangle())
+                    // One button for the order: a tap moves to the next thing to sort by, each one way round, as on
+                    // Android (Isaac, 2026-12-16: the pills were "a bit too many choices"). One figure fits under the
+                    // value, and it follows the order.
+                    Button {
+                        let all = OverviewSort.allCases
+                        sortBy(all[((all.firstIndex(of: sort) ?? 0) + 1) % all.count])
+                    } label: {
+                        Eyebrow("By \(sort.rawValue.lowercased())")
+                            .padding(.vertical, 8).padding(.leading, 14).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .padding(.vertical, -8)
@@ -926,16 +921,6 @@ struct PortfolioScreen: View {
             }
             .padding(.horizontal, Column.edge)
             .padding(.bottom, 8)
-            if Device.phone, choosingSort {
-                Flow(spacing: 5) {
-                    ForEach(OverviewSort.allCases) { column in
-                        Chip(title: column.rawValue + (sort == column ? (ascending ? " ↑" : " ↓") : ""), selected: sort == column) {
-                            sortBy(column)
-                        }
-                    }
-                }
-                .padding(.bottom, 10)
-            }
             Hairline()
             let searching = !search.trimmingCharacters(in: .whitespaces).isEmpty
             if grouping == .holding || searching {
@@ -981,7 +966,10 @@ struct PortfolioScreen: View {
         }
         .animation(.snappy(duration: 0.18), value: expanded)
         // The order by name is remembered between launches; which way round is not, and names start A to Z.
-        .onAppear { if sort == .name { ascending = true } }
+        .onAppear {
+            if sort == .name { ascending = true }
+            if Device.phone { showToday = sort == .today }
+        }
     }
 }
 
