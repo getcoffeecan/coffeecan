@@ -23,6 +23,10 @@ import uniffi.coffeecan.formChoose
 import uniffi.coffeecan.formFill
 import uniffi.coffeecan.formLivedIn
 import uniffi.coffeecan.formPayments
+import uniffi.coffeecan.SaleAsk
+import uniffi.coffeecan.SaleLot
+import uniffi.coffeecan.formSale
+import uniffi.coffeecan.formSaleAsk
 import uniffi.coffeecan.formSave
 import uniffi.coffeecan.CoffeeCanException
 import uniffi.coffeecan.Distribution
@@ -404,8 +408,8 @@ class EditorState(private val model: AppModel, target: HoldingView?) {
     /** Holdings that can pay a dividend or a yield: anything priced by a symbol or a formula, and a plain value. */
     val paysIncome get() = !debt && !isGold && (kind != PriceKind.Manual || preset == Preset.Plain || preset == Preset.PrivateFund)
 
-    /** Lots whose quantity is a number of units, which can be sold in part. */
-    val sellsByUnit get() = kind == PriceKind.Market && !isGold
+    /** What a sale asks for is the core's to say (form.rs sale_ask): units, shares or face lot by lot, or all of it. */
+    val saleAsk get() = formSaleAsk(form())
 
     val lotStyle: LotStyle
         get() = when {
@@ -745,32 +749,17 @@ class EditorState(private val model: AppModel, target: HoldingView?) {
     fun startSale(holding: HoldingView) {
         selling = true
         if (saleDate.isEmpty()) saleDate = Dates.show(Dates.today())
-        saleQuantities = holding.lots.associate { it.id to (saleQuantities[it.id] ?: it.quantity?.let(::plain) ?: "") }
+        // One lot is the one sold, so its amount is there to change. With several, which were sold is asked.
+        val only = holding.lots.singleOrNull()?.takeIf { saleAsk != SaleAsk.SHARES }
+        saleQuantities = holding.lots.associate { it.id to (saleQuantities[it.id] ?: only?.quantity?.let(::plain) ?: "") }
     }
 
-    /** The lots being sold, with how much of each and what each fetched. */
+    /** The lots being sold, with how much of each and what each fetched: the core reads what was typed (form.rs sale). */
     private fun sales(holding: HoldingView): List<Sale> {
-        val parts = mutableListOf<Pair<String, Double>>()
-        for (lot in holding.lots) {
-            val whole = lot.quantity ?: 0.0
-            if (!sellsByUnit) {
-                parts += lot.id to whole
-                continue
-            }
-            val typed = (saleQuantities[lot.id] ?: "").trim()
-            if (typed.isEmpty()) continue
-            val quantity = parseNumber(typed)?.takeIf { it >= 0 } ?: throw FormError("“$typed” is not a number for the quantity sold.")
-            if (quantity > whole * 1.000000001) throw FormError("A lot holds ${Format.number(whole, 6)}; ${Format.number(quantity, 6)} is more than that.")
-            if (quantity > 0) parts += lot.id to quantity
-        }
-        val sold = parts.sumOf { it.second }
-        if (sold <= 0) throw FormError("Enter how much was sold.")
-        // The total wins when both are typed.
-        val total = parseNumber(saleTotal)
-            ?: (if (sellsByUnit) parseNumber(salePrice)?.let { it * sold } else null)
-            ?: throw FormError(if (sellsByUnit) "Enter the price per unit or the total proceeds." else "Enter what the sale fetched in total.")
-        if (total < 0) throw FormError("The proceeds cannot be below zero.")
-        return parts.map { Sale(it.first, it.second, total * it.second / sold) }
+        val typed = holding.lots.map { SaleLot(it.id, saleQuantities[it.id] ?: "") }
+        val read = formSale(form(), holding, typed, salePrice, saleTotal)
+        read.problem?.let { throw FormError(it) }
+        return read.sales
     }
 
     suspend fun sell(holding: HoldingView): Boolean {

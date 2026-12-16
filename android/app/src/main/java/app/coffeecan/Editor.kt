@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import uniffi.coffeecan.HoldingView
+import uniffi.coffeecan.SaleAsk
 import uniffi.coffeecan.SymbolCheck
 import uniffi.coffeecan.SymbolStatus
 
@@ -822,13 +823,13 @@ private fun SaleSection(s: EditorState, holding: HoldingView, sell: () -> Unit) 
         } else {
             Field("Sale date", s.saleDate, Dates.show("2026-11-20"), Modifier.width(160.dp), Typing.Date) { s.saleDate = it }
             Line {
-                if (s.sellsByUnit) Field(cost("Price per unit"), s.salePrice, "This, or the total", Modifier.weight(1f), Typing.Number) { s.salePrice = it }
-                Field(cost("Total proceeds"), s.saleTotal, if (s.sellsByUnit) "This, or the price" else "What it fetched", Modifier.weight(1f), Typing.Number) { s.saleTotal = it }
+                if (s.saleAsk == SaleAsk.UNITS) Field(cost("Price per unit"), s.salePrice, "This, or the total", Modifier.weight(1f), Typing.Number) { s.salePrice = it }
+                Field(cost("Total proceeds"), s.saleTotal, when (s.saleAsk) { SaleAsk.UNITS -> "This, or the price"; SaleAsk.SHARES -> "Or the shares below"; else -> "What it fetched" }, Modifier.weight(1f), Typing.Number) { s.saleTotal = it }
             }
-            if (s.sellsByUnit) {
+            if (s.saleAsk != SaleAsk.WHOLE) {
                 holding.lots.forEachIndexed { index, lot ->
                     Line {
-                        Field(if (index == 0) "Quantity sold" else "", s.saleQuantities[lot.id] ?: "", "0 to keep it", Modifier.width(130.dp), Typing.Number) {
+                        Field(if (index > 0) "" else when (s.saleAsk) { SaleAsk.SHARES -> "Shares sold"; SaleAsk.FACE -> "Face sold"; else -> "Quantity sold" }, s.saleQuantities[lot.id] ?: "", "Empty to keep it", Modifier.width(130.dp), Typing.Number) {
                             s.saleQuantities = s.saleQuantities + (lot.id to it)
                         }
                         Text("of ${Format.number(lot.quantity ?: 0.0, 6)}" + (lot.purchaseDate?.let { ", bought ${Dates.show(it)}" } ?: "")

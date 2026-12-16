@@ -1632,3 +1632,36 @@ pub fn form_payments(
         },
     }
 }
+
+/// What recording a sale of the holding on this form asks for.
+#[uniffi::export]
+pub fn form_sale_ask(form: crate::form::HoldingForm) -> crate::form::SaleAsk {
+    form.sale_ask()
+}
+
+/// The lots a sale takes, or why what was typed cannot be recorded.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FormSale {
+    pub problem: Option<String>,
+    pub sales: Vec<crate::closed::Sale>,
+}
+
+#[uniffi::export]
+pub fn form_sale(
+    form: crate::form::HoldingForm,
+    holding: crate::valuation::HoldingView,
+    typed: Vec<crate::form::SaleLot>,
+    price: String,
+    total: String,
+) -> FormSale {
+    match crate::form::sale(&form, &holding, &typed, &price, &total) {
+        Ok(sales) => FormSale {
+            problem: None,
+            sales,
+        },
+        Err(refusal) => FormSale {
+            problem: Some(refusal.message),
+            sales: Vec::new(),
+        },
+    }
+}

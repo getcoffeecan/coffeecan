@@ -48,6 +48,29 @@ pub enum FormPreset {
     Debt,
 }
 
+/// What recording a sale asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+pub enum SaleAsk {
+    /// All of it at once: only what it fetched.
+    Whole,
+    /// How many units of each lot, at a price or for a total.
+    Units,
+    /// How many shares of each lot of a money market fund. A share is worth
+    /// 1, so the total may be left out.
+    Shares,
+    /// How much face of each lot of a bond, for a total.
+    Face,
+}
+
+/// What was typed as sold from one lot.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct SaleLot {
+    pub lot_id: String,
+    pub sold: String,
+}
+
 /// How dates are typed and shown. The spreadsheet always holds year-month-day.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
@@ -408,6 +431,32 @@ impl HoldingForm {
     /// Physical gold: the holding on the gold price's symbol.
     pub fn is_gold(&self) -> bool {
         self.kind == FormKind::Market && same(self.symbol.trim(), GOLD_SYMBOL)
+    }
+    /// What a sale of this holding asks for. Anything held in units can be
+    /// sold in part, lot by lot; a property, an account and the like go whole.
+    pub fn sale_ask(&self) -> SaleAsk {
+        if self.kind != FormKind::Manual {
+            return if self.is_gold() {
+                SaleAsk::Whole
+            } else {
+                SaleAsk::Units
+            };
+        }
+        match self.preset {
+            // Units of something with a price of its own; one of it is the
+            // thing itself, and goes whole.
+            FormPreset::Plain
+                if self
+                    .lots
+                    .iter()
+                    .any(|lot| parse_number(&lot.quantity).is_some_and(|held| held != 1.0)) =>
+            {
+                SaleAsk::Units
+            }
+            FormPreset::Fund => SaleAsk::Shares,
+            FormPreset::Bond => SaleAsk::Face,
+            _ => SaleAsk::Whole,
+        }
     }
     pub fn is_bond(&self) -> bool {
         self.manual(&[FormPreset::Bond])
@@ -1822,6 +1871,128 @@ fn same_instalments(rows: &[NewLot], held: &[&LotView]) -> bool {
 // MARK: Saving
 
 /// The payments received as typed, oldest first, as they would be saved: for
+/// The lots a sale takes, with how much of each and what each fetched, from
+/// what was typed: an amount for each lot, a price per unit and a total.
+/// Nothing is assumed about which lots were sold: where a holding is sold by
+/// the lot, a lot left empty is kept.
+pub fn sale(
+    form: &HoldingForm,
+    holding: &HoldingView,
+    typed: &[SaleLot],
+    price: &str,
+    total: &str,
+) -> Checked<Vec<crate::closed::Sale>> {
+    let ask = form.sale_ask();
+    let what = match ask {
+        SaleAsk::Shares => "shares",
+        SaleAsk::Face => "face",
+        _ => "quantity",
+    };
+    let total = match total.trim() {
+        "" => None,
+        text => match parse_number(text) {
+            Some(number) => Some(number),
+            None => return refuse(format!("“{text}” is not a number for the proceeds.")),
+        },
+    };
+    let lots: Vec<&LotView> = holding.lots.iter().filter(|lot| !lot.planned).collect();
+    let mut parts: Vec<(&str, f64)> = Vec::new();
+    for lot in &lots {
+        let whole = lot.quantity.unwrap_or(0.0);
+        if ask == SaleAsk::Whole {
+            parts.push((&lot.id, whole));
+            continue;
+        }
+        let text = typed
+            .iter()
+            .find(|entry| entry.lot_id == lot.id)
+            .map_or("", |entry| entry.sold.trim());
+        if text.is_empty() {
+            continue;
+        }
+        let Some(sold) = parse_number(text).filter(|sold| *sold >= 0.0) else {
+            return refuse(format!("“{text}” is not a number for the {what} sold."));
+        };
+        if sold > whole * 1.000000001 {
+            return refuse(format!(
+                "A lot holds {}; {} is more than that.",
+                plain(whole),
+                plain(sold)
+            ));
+        }
+        if sold > 0.0 {
+            parts.push((&lot.id, sold));
+        }
+    }
+    // A fund's total says how many shares went. With one lot that is the
+    // whole answer; with several, which of them is not ours to guess.
+    if ask == SaleAsk::Shares && parts.is_empty() {
+        if let Some(total) = total.filter(|total| *total > 0.0) {
+            match lots.as_slice() {
+                [only] if total <= only.quantity.unwrap_or(0.0) * 1.000000001 => {
+                    parts.push((&only.id, total.min(only.quantity.unwrap_or(0.0))));
+                }
+                [only] => {
+                    return refuse(format!(
+                        "It holds {}; {} is more than that.",
+                        plain(only.quantity.unwrap_or(0.0)),
+                        plain(total)
+                    ));
+                }
+                _ => {
+                    return refuse(format!(
+                        "Enter the shares sold from each lot: together they should come to {}.",
+                        plain(total)
+                    ));
+                }
+            }
+        }
+    }
+    let sold: f64 = parts.iter().map(|(_, quantity)| quantity).sum();
+    if sold <= 0.0 {
+        return refuse(if ask == SaleAsk::Whole {
+            "There is nothing here to sell."
+        } else {
+            "Enter how much was sold."
+        });
+    }
+    // The total wins when both are typed.
+    let fetched = match (total, ask) {
+        (Some(total), SaleAsk::Shares) => {
+            if (total - sold).abs() > 0.005 {
+                return refuse(format!(
+                    "A share is worth 1, so {} shares fetch {}, not {}. Change the shares sold, or the total.",
+                    plain(sold),
+                    plain(sold),
+                    plain(total)
+                ));
+            }
+            total
+        }
+        (Some(total), _) => total,
+        (None, SaleAsk::Shares) => sold,
+        (None, SaleAsk::Units) => match price.trim() {
+            "" => return refuse("Enter the price per unit or the total proceeds."),
+            text => match parse_number(text) {
+                Some(price) => price * sold,
+                None => return refuse(format!("“{text}” is not a number for the price.")),
+            },
+        },
+        (None, _) => return refuse("Enter what the sale fetched in total."),
+    };
+    if fetched < 0.0 {
+        return refuse("The proceeds cannot be below zero.");
+    }
+    Ok(parts
+        .into_iter()
+        .map(|(lot_id, quantity)| crate::closed::Sale {
+            lot_id: lot_id.to_string(),
+            quantity,
+            proceeds: fetched * quantity / sold,
+        })
+        .collect())
+}
+
 /// a sale, which takes its share of them with it.
 pub fn payments(
     form: &HoldingForm,
@@ -3172,5 +3343,104 @@ mod tests {
         assert!(home.not_investable && home.pays_nothing);
         let rental = set_lived_in(&vacation, false);
         assert_eq!(rental.subtype, "");
+    }
+    fn sold(lot: &LotView, amount: &str) -> SaleLot {
+        SaleLot {
+            lot_id: lot.id.clone(),
+            sold: amount.to_string(),
+        }
+    }
+
+    #[test]
+    fn a_sale_asks_for_what_the_holding_is_held_in() {
+        let holdings = sample();
+        let ask = |name: &str| fill(held(&holdings, name), &holdings, &us()).sale_ask();
+        assert_eq!(ask("Apple Inc"), SaleAsk::Units);
+        assert_eq!(ask("Euro savings"), SaleAsk::Units);
+        assert_eq!(ask("Money market fund"), SaleAsk::Shares);
+        // One of something with a value of its own goes whole, as a home does.
+        assert_eq!(ask("Series I savings bonds"), SaleAsk::Whole);
+        assert_eq!(ask("Home"), SaleAsk::Whole);
+        assert_eq!(ask("Emergency fund"), SaleAsk::Whole);
+        assert_eq!(manual(FormPreset::Bond, "A bill").sale_ask(), SaleAsk::Face);
+    }
+
+    #[test]
+    fn part_of_a_money_market_fund_is_sold_not_all_of_it() {
+        let holdings = sample();
+        let fund = held(&holdings, "Money market fund");
+        let form = fill(fund, &holdings, &us());
+        let lot = &fund.lots[0];
+
+        // The total alone says how many shares went from the one lot.
+        let sales = sale(&form, fund, &[], "", "5,000").unwrap();
+        assert_eq!(sales.len(), 1);
+        assert_eq!((sales[0].quantity, sales[0].proceeds), (5_000.0, 5_000.0));
+        // So do the shares alone.
+        let sales = sale(&form, fund, &[sold(lot, "3,000")], "", "").unwrap();
+        assert_eq!((sales[0].quantity, sales[0].proceeds), (3_000.0, 3_000.0));
+        // The two have to agree, and neither can be more than is held.
+        let problem = sale(&form, fund, &[sold(lot, "12,000")], "", "5,000").unwrap_err();
+        assert!(problem
+            .message
+            .starts_with("A share is worth 1, so 12,000 shares fetch 12,000, not 5,000."));
+        assert!(sale(&form, fund, &[], "", "20,000").is_err());
+        assert!(sale(&form, fund, &[sold(lot, "20,000")], "", "").is_err());
+        assert_eq!(
+            sale(&form, fund, &[], "", "").unwrap_err().message,
+            "Enter how much was sold."
+        );
+
+        // With several lots the total does not say which: it is asked.
+        let mut two = fund.clone();
+        let mut second = lot.clone();
+        second.id = "l_second".to_string();
+        second.quantity = Some(4_000.0);
+        two.lots.push(second);
+        assert_eq!(
+            sale(&form, &two, &[], "", "5,000").unwrap_err().message,
+            "Enter the shares sold from each lot: together they should come to 5,000."
+        );
+        let typed = [sold(&two.lots[0], "1,000"), sold(&two.lots[1], "4,000")];
+        let sales = sale(&form, &two, &typed, "", "5,000").unwrap();
+        assert_eq!(
+            sales
+                .iter()
+                .map(|s| (s.lot_id.as_str(), s.quantity))
+                .collect::<Vec<_>>(),
+            vec![(two.lots[0].id.as_str(), 1_000.0), ("l_second", 4_000.0)]
+        );
+    }
+
+    #[test]
+    fn a_sale_takes_only_the_lots_given_an_amount() {
+        let holdings = sample();
+        let apple = held(&holdings, "Apple Inc");
+        let form = fill(apple, &holdings, &us());
+        let typed = [sold(&apple.lots[0], ""), sold(&apple.lots[1], "10")];
+        let sales = sale(&form, apple, &typed, "200", "").unwrap();
+        assert_eq!(sales.len(), 1);
+        assert_eq!(sales[0].lot_id, apple.lots[1].id);
+        assert_eq!((sales[0].quantity, sales[0].proceeds), (10.0, 2_000.0));
+        // The total wins over the price, and is split by what each lot gave.
+        let typed = [sold(&apple.lots[0], "30"), sold(&apple.lots[1], "10")];
+        let sales = sale(&form, apple, &typed, "200", "4,000").unwrap();
+        assert_eq!((sales[0].proceeds, sales[1].proceeds), (3_000.0, 1_000.0));
+        assert_eq!(
+            sale(&form, apple, &[], "200", "").unwrap_err().message,
+            "Enter how much was sold."
+        );
+        assert_eq!(
+            sale(&form, apple, &typed, "", "").unwrap_err().message,
+            "Enter the price per unit or the total proceeds."
+        );
+
+        // What is sold whole takes every lot for the one total.
+        let home = held(&holdings, "Home");
+        let form = fill(home, &holdings, &us());
+        let sales = sale(&form, home, &[], "", "900,000").unwrap();
+        assert_eq!(sales.len(), home.lots.len());
+        assert_eq!(sales.iter().map(|s| s.proceeds).sum::<f64>(), 900_000.0);
+        assert!(sale(&form, home, &[], "", "").is_err());
     }
 }
