@@ -315,6 +315,8 @@ enum OverviewSort: String, CaseIterable, Identifiable {
     /// By the gain as a share of the cost (Isaac, 2026-12-16), offered where one button moves through the orders.
     case gainPct = "Gain %"
     case today = "Today"
+    /// By today's change as a share of yesterday's value (Isaac, 2026-12-16), beside the order by gain %.
+    case todayPct = "Today %"
     /// By what heads each row, A to Z (Isaac, 2026-12-06: a click on the first heading, as on the others).
     case name = "Name"
 
@@ -834,7 +836,7 @@ struct PortfolioScreen: View {
         // Figures start largest first, names A to Z.
         if sort == column { ascending.toggle() } else { sort = column; ascending = column == .name }
         // On a phone the figure sorted by is the one shown under the value: today's change for Today, the gain otherwise.
-        if Device.phone { showToday = column == .today } else if column == .today { showToday = true } else if column == .gain { showToday = false }
+        if Device.phone { showToday = column == .today || column == .todayPct } else if column == .today { showToday = true } else if column == .gain { showToday = false }
     }
 
     private func groups(_ view: PortfolioView) -> some View {
@@ -846,6 +848,7 @@ struct PortfolioScreen: View {
             case .gain: line.gain
             case .gainPct: line.gainPct
             case .today: line.dayChange
+            case .todayPct: line.dayChangePct
             case .name: nil
             }
         }
@@ -857,6 +860,7 @@ struct PortfolioScreen: View {
             case .gain: holding.gain
             case .gainPct: holding.gainPct
             case .today: holding.dayChange.map { $0 * (holding.debt ? -1 : 1) }
+            case .todayPct: holding.dayChangePct
             case .name: nil
             }
         }
@@ -866,6 +870,7 @@ struct PortfolioScreen: View {
             case .gain: part.gain
             case .gainPct: part.gainPct
             case .today: part.dayChange.map { $0 * (part.debt ? -1 : 1) }
+            case .todayPct: part.dayChangePct
             case .name: nil
             }
         }
@@ -968,7 +973,7 @@ struct PortfolioScreen: View {
         // The order by name is remembered between launches; which way round is not, and names start A to Z.
         .onAppear {
             if sort == .name { ascending = true }
-            if Device.phone { showToday = sort == .today }
+            if Device.phone { showToday = sort == .today || sort == .todayPct }
         }
     }
 }

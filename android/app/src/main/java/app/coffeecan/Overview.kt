@@ -84,7 +84,7 @@ private fun entry(holding: HoldingView) =
     Part(holding, holding.value, holding.gain, holding.gainPct, holding.dayChange, holding.dayChangePct)
 
 private val Groupings = listOf("Asset type", "Subtype", "Theme", "Account", "Owner", "Tax", "Holding")
-private val Sorts = listOf("Value", "Gain", "Gain %", "Today", "Name")
+private val Sorts = listOf("Value", "Gain", "Gain %", "Today", "Today %", "Name")
 
 private fun lines(view: PortfolioView, grouping: String): List<Line> = when (grouping) {
     "Subtype" -> view.bySubtype
@@ -115,13 +115,14 @@ private fun entries(view: PortfolioView, grouping: String, label: String): List<
 }
 
 /** Largest first by the chosen figure; what has no such figure comes last. */
-private fun <T> List<T>.ordered(sort: String, value: (T) -> Double?, gain: (T) -> Double?, gainPct: (T) -> Double?, today: (T) -> Double?, name: (T) -> String): List<T> {
+private fun <T> List<T>.ordered(sort: String, value: (T) -> Double?, gain: (T) -> Double?, gainPct: (T) -> Double?, today: (T) -> Double?, todayPct: (T) -> Double?, name: (T) -> String): List<T> {
     // By what heads each row, A to Z.
     if (sort == "Name") return sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { name(it) })
     val figure = when (sort) {
         "Gain" -> gain
         "Gain %" -> gainPct
         "Today" -> today
+        "Today %" -> todayPct
         else -> value
     }
     return sortedWith(compareBy<T> { figure(it) == null }.thenByDescending { figure(it) ?: 0.0 })
@@ -222,13 +223,13 @@ fun Overview(model: AppModel, view: PortfolioView) {
 
             if (grouping == "Holding" || search.isNotBlank()) {
                 val found = view.holdings.filter { it.matches(search) }
-                for (row in found.map(::entry).ordered(sort, { it.value }, { it.gain }, { it.gainPct }, { it.today }, { it.holding.rowTitle })) {
+                for (row in found.map(::entry).ordered(sort, { it.value }, { it.gain }, { it.gainPct }, { it.today }, { it.todayPct }, { it.holding.rowTitle })) {
                     HoldingRow(row, sort) { model.holding = row.holding.id }
                     Hairline()
                 }
                 if (found.isEmpty()) Text("Nothing matches ${search.trim()}.", color = Ink.muted, fontSize = 13.sp, modifier = Modifier.padding(vertical = 14.dp))
             } else {
-                for (line in lines(view, grouping).ordered(sort, { it.value }, { it.gain }, { it.gainPct }, { it.dayChange }, { it.label.ifEmpty { unnamed(grouping) } })) {
+                for (line in lines(view, grouping).ordered(sort, { it.value }, { it.gain }, { it.gainPct }, { it.dayChange }, { it.dayChangePct }, { it.label.ifEmpty { unnamed(grouping) } })) {
                     val shown = line.label in open
                     Row(Modifier.fillMaxWidth().clickable { open = if (shown) open - line.label else open + line.label }.padding(vertical = 13.dp),
                         verticalAlignment = Alignment.CenterVertically) {
@@ -238,10 +239,10 @@ fun Overview(model: AppModel, view: PortfolioView) {
                                  maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                             Text("${line.holdings}", color = Ink.faint, fontSize = 14.sp, modifier = Modifier.padding(start = 8.dp))
                         }
-                        Figures(line.value, if (sort == "Today") line.dayChange else line.gain, if (sort == "Today") line.dayChangePct else line.gainPct, 16)
+                        Figures(line.value, if (sort.startsWith("Today")) line.dayChange else line.gain, if (sort.startsWith("Today")) line.dayChangePct else line.gainPct, 16)
                     }
                     if (shown) {
-                        for (row in entries(view, grouping, line.label).ordered(sort, { it.value }, { it.gain }, { it.gainPct }, { it.today }, { it.holding.rowTitle })) {
+                        for (row in entries(view, grouping, line.label).ordered(sort, { it.value }, { it.gain }, { it.gainPct }, { it.today }, { it.todayPct }, { it.holding.rowTitle })) {
                             Box(Modifier.padding(start = 22.dp)) { HoldingRow(row, sort) { model.holding = row.holding.id } }
                         }
                     }
@@ -286,7 +287,7 @@ private fun HoldingRow(row: Part, sort: String, open: () -> Unit) {
         if (row.value == null) {
             Text(holding.problem ?: "No value", color = Ink.muted, fontSize = 12.sp, maxLines = 1)
         } else {
-            Figures(row.value, if (sort == "Today") row.today else row.gain, if (sort == "Today") row.todayPct else row.gainPct, 15)
+            Figures(row.value, if (sort.startsWith("Today")) row.today else row.gain, if (sort.startsWith("Today")) row.todayPct else row.gainPct, 15)
         }
     }
 }
