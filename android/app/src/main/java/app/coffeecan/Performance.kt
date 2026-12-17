@@ -85,12 +85,13 @@ private fun sortTitle(sort: String, currency: String): String = when (sort) {
     else -> sort.lowercase()
 }
 
-/** The figure a group is ordered by; one with no rate goes last. */
+/** The figure a group is ordered by; one with no rate at all goes last. */
 private fun sortFigure(sort: String, measure: Measure): Double = when (sort) {
     "Money in" -> measure.moneyIn
     "Gain" -> measure.gain
     "Return" -> measure.simplePct ?: Double.NEGATIVE_INFINITY
-    "Return a year" -> measure.yearly ?: Double.NEGATIVE_INFINITY
+    // What was held under a year is placed by its return so far.
+    "Return a year" -> measure.yearly ?: measure.simplePct ?: Double.NEGATIVE_INFINITY
     else -> measure.value
 }
 

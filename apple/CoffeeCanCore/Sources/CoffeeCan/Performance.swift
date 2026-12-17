@@ -90,7 +90,9 @@ private enum PerformanceColumn: String {
         case .value: measure.value
         case .gain: measure.gain
         case .simple: measure.simplePct ?? -.infinity
-        case .annual: measure.shownAnnual ?? -.infinity
+        // On a phone, what was held under a year is placed by its return so far (Isaac, 2026-12-17); under the
+        // Mac's "A year" heading, where such a row shows a dash, it stays last.
+        case .annual: measure.shownAnnual ?? (Device.phone ? measure.simplePct : nil) ?? -.infinity
         }
     }
 
