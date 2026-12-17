@@ -55,15 +55,25 @@ private enum PerformanceColumn: String {
     case simple = "Return"
     case annual = "A year"
 
-    /// What the phone's one button says after "By".
-    var phoneTitle: String {
+    /// What the phone's one button says after "By". Gain and return are told apart by what they are counted in
+    /// (Isaac, 2026-12-17: "return just gives absolute value impression like gain").
+    func phoneTitle(_ currency: String) -> String {
         switch self {
         case .moneyIn: "money in"
         case .value: "value"
-        case .gain: "gain"
-        case .simple: "return"
-        case .annual: "return a year"
+        case .gain: "gain \(Self.sign(currency))"
+        case .simple: "gain %"
+        case .annual: "yearly %"
         }
+    }
+
+    /// "$" for USD and the like; the code itself where the currency has no sign.
+    private static func sign(_ code: String) -> String {
+        let formatter = NumberFormatter()
+        formatter.locale = Locale(identifier: "en_US")
+        formatter.numberStyle = .currency
+        formatter.currencyCode = code
+        return formatter.currencySymbol ?? code
     }
 
     var width: CGFloat {
@@ -390,7 +400,7 @@ struct PerformanceView: View {
                         sort = all[((all.firstIndex(of: sort) ?? 0) + 1) % all.count]
                         ascending = false
                     } label: {
-                        Eyebrow("By \(sort.phoneTitle)")
+                        Eyebrow("By \(sort.phoneTitle(view.viewCurrency))")
                             .padding(.vertical, 8).padding(.leading, 14).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)

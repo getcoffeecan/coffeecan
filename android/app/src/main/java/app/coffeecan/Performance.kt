@@ -77,6 +77,14 @@ private fun rates(measure: Measure): String =
 /** What the table can be ordered by, in the order a tap moves through them. */
 private val PerformanceSorts = listOf("Money in", "Value", "Gain", "Return", "Return a year")
 
+/** What the button says after "By": gain and return are told apart by what they are counted in. */
+private fun sortTitle(sort: String, currency: String): String = when (sort) {
+    "Gain" -> "gain " + (runCatching { java.util.Currency.getInstance(currency).getSymbol(java.util.Locale.US) }.getOrNull() ?: currency)
+    "Return" -> "gain %"
+    "Return a year" -> "yearly %"
+    else -> sort.lowercase()
+}
+
 /** The figure a group is ordered by; one with no rate goes last. */
 private fun sortFigure(sort: String, measure: Measure): Double = when (sort) {
     "Money in" -> measure.moneyIn
@@ -184,7 +192,7 @@ fun PerformancePage(model: AppModel, view: PortfolioView) {
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             Eyebrow(by)
             // A tap moves to the next thing to order by, as on the Overview. Always largest first.
-            Eyebrow("By ${sort.lowercase()}", Modifier.clickable {
+            Eyebrow("By ${sortTitle(sort, view.viewCurrency)}", Modifier.clickable {
                 sort = PerformanceSorts[(PerformanceSorts.indexOf(sort) + 1) % PerformanceSorts.size]
                 model.remember("performance_sort", sort)
             })
