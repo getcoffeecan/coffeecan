@@ -1808,6 +1808,34 @@ mod tests {
     }
 
     #[test]
+    fn what_a_fund_paid_goes_with_the_part_since_sold() {
+        let today = day("2027-01-01");
+        // 10,000 shares bought a year ago; all but 62 sold in December.
+        let mut fund = holding(
+            "SNSXX",
+            "Cash",
+            "manual",
+            1.0,
+            vec![lot("l1", 62.0, Some("2026-01-01"), Some(62.0))],
+        );
+        fund.sold = vec![crate::valuation::SoldPart {
+            quantity: 9_938.0,
+            bought: Some("2026-01-01".into()),
+            sold: "2026-12-01".into(),
+        }];
+        fund.distributions = vec![crate::valuation::Distribution {
+            date: "2026-06-30".into(),
+            amount: 400.0,
+            kind: "interest".into(),
+            note: String::new(),
+        }];
+        let result = performance(&view(vec![fund]), None, &query(None), today);
+        // What is left gets its 62 parts in 10,000 of the payment.
+        assert!(close(result.total.income, 400.0 * 62.0 / 10_000.0));
+        assert!(result.total.simple_pct.unwrap() < 5.0);
+    }
+
+    #[test]
     fn groups_follow_the_cut_and_hidden_labels_are_dropped() {
         let today = day("2026-01-01");
         let mut first = lot("l1", 10.0, Some("2025-01-01"), Some(100.0));
