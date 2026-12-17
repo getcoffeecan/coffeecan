@@ -516,6 +516,31 @@ fn build_holding(reader: &Reader, row: &Row, id: &str, notices: &mut Vec<Notice>
 
     let quote_currency =
         Some(reader.text(row, "quote_currency").to_uppercase()).filter(|c| is_currency_code(c));
+    // Google now and then gives a price and leaves out what it is quoted in.
+    // On an exchange that quotes in a minor unit, taking that price as
+    // pounds would count the holding a hundred times over: it is a missing
+    // price instead, and the holding stands at the last price seen.
+    let price_error = match price_error {
+        None if price_source == Some(PriceSource::Ticker)
+            && price.is_some()
+            && quote_currency.is_none()
+            // Asked and not answered. A cell with no formula yet is filled
+            // in by the upkeep that follows the first read.
+            && matches!(reader.cell(row, "quote_currency").entered, Entered::Formula(_))
+            && crate::valuation::quotes_in_minor_unit(&key) =>
+        {
+            let message = format!(
+                "Google gave a price for {key} without saying whether it is in pence. It is shown at its last price until Google does."
+            );
+            notices.push(Notice::PriceError {
+                row: at,
+                key: key.clone(),
+                message: message.clone(),
+            });
+            Some(message)
+        }
+        other => other,
+    };
     let entered_currency = reader.text(row, "currency").to_uppercase();
     let currency = if is_currency_code(&entered_currency) {
         entered_currency
@@ -1636,6 +1661,30 @@ mod tests {
             account: "Nope".into()
         }));
         assert!(built.notices.contains(&Notice::UnnamedAccount { row: 4 }));
+    }
+
+    #[test]
+    fn a_london_price_with_no_unit_is_not_taken_as_pounds() {
+        let built = built_from(|sheet| {
+            let holdings = sheet
+                .tabs
+                .iter_mut()
+                .find(|t| t.key() == Some(tab::HOLDINGS))
+                .unwrap();
+            // Row 3 (LON:VOD): the price came, what it is quoted in did not.
+            holdings.rows[2].cells.resize(11, EMPTY_CELL.clone());
+            holdings.rows[2].cells[10] = Cell {
+                entered: Entered::Formula("=IFERROR(GOOGLEFINANCE(B3,\"currency\"),\"\")".into()),
+                computed: Computed::Text(String::new()),
+            };
+        });
+        let vod = holding(&built, "LON:VOD");
+        assert!(vod
+            .price_error
+            .as_deref()
+            .is_some_and(|m| m.contains("pence")));
+        // A New York price with no unit is in dollars, as before.
+        assert!(holding(&built, "AAPL").price_error.is_none());
     }
 
     #[test]

@@ -18,6 +18,15 @@ pub fn quote_unit(quote_currency: &str) -> (&str, f64) {
     }
 }
 
+/// Whether the symbol is on an exchange that quotes in a minor unit, by its
+/// prefix: London, Johannesburg, Tel Aviv. A price from one of these means
+/// nothing until Google says which unit it is in.
+pub fn quotes_in_minor_unit(key: &str) -> bool {
+    key.split_once(':').is_some_and(|(exchange, _)| {
+        ["LON", "JSE", "TLV"].contains(&exchange.trim().to_uppercase().as_str())
+    })
+}
+
 /// Physical gold as it is weighed: so many pieces of a weight and purity.
 /// A lot that has this takes its quantity from it, in troy ounces of pure
 /// gold, which is what the gold price is quoted for.
