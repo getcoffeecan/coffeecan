@@ -55,6 +55,17 @@ private enum PerformanceColumn: String {
     case simple = "Return"
     case annual = "A year"
 
+    /// What the phone's one button says after "By".
+    var phoneTitle: String {
+        switch self {
+        case .moneyIn: "money in"
+        case .value: "value"
+        case .gain: "gain"
+        case .simple: "return"
+        case .annual: "return a year"
+        }
+    }
+
     var width: CGFloat {
         switch self {
         case .moneyIn, .value: 104
@@ -101,15 +112,14 @@ struct PerformanceView: View {
     @State private var withSold = ProcessInfo.processInfo.environment["COFFEECAN_SOLD"] == "1"
     @State private var filtering = ProcessInfo.processInfo.environment["COFFEECAN_FILTERING"] == "1"
     @State private var notesOpen = false
-    @State private var sort = PerformanceColumn.value
+    /// Development only: COFFEECAN_PERFORMANCE_SORT=Gain starts on a column.
+    @State private var sort = PerformanceColumn(rawValue: ProcessInfo.processInfo.environment["COFFEECAN_PERFORMANCE_SORT"] ?? "") ?? .value
     @State private var ascending = false
     @State private var expanded: Set<String> = []
     /// What is typed to find holdings by: the page is then of the holdings that match, figures and chart too.
     @State private var search = ProcessInfo.processInfo.environment["COFFEECAN_SEARCH"] ?? ""
     /// Holdings whose lots are shown, by group and holding.
     @State private var openLots: Set<String> = []
-    /// On a phone: whether the columns to sort by are offered.
-    @State private var choosingSort = false
 
     var body: some View {
         // With what was sold counted, its labels are there to pick and to leave out too.
@@ -373,14 +383,15 @@ struct PerformanceView: View {
                 Eyebrow(by.title)
                 Spacer()
                 if Device.phone {
-                    // One button in place of five headings: it opens the choices.
-                    Button { choosingSort.toggle() } label: {
-                        HStack(spacing: 4) {
-                            Eyebrow("Sorted by \(sort.rawValue)")
-                            Image(systemName: ascending ? "arrow.up" : "arrow.down")
-                                .font(.ui(size: 8, weight: .bold)).foregroundStyle(Ink.muted)
-                        }
-                        .padding(.vertical, 8).contentShape(Rectangle())
+                    // One button in place of five headings: a tap moves to the next thing to order by, as on the
+                    // Overview (Isaac, 2026-12-17). Always largest first.
+                    Button {
+                        let all = PerformanceColumn.all
+                        sort = all[((all.firstIndex(of: sort) ?? 0) + 1) % all.count]
+                        ascending = false
+                    } label: {
+                        Eyebrow("By \(sort.phoneTitle)")
+                            .padding(.vertical, 8).padding(.leading, 14).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .padding(.vertical, -8)
@@ -405,16 +416,6 @@ struct PerformanceView: View {
             }
             .padding(.horizontal, Device.rowEdge)
             .padding(.bottom, 8)
-            if Device.phone, choosingSort {
-                Flow(spacing: 5) {
-                    ForEach(PerformanceColumn.all, id: \.self) { column in
-                        Chip(title: column.rawValue + (sort == column ? (ascending ? " ↑" : " ↓") : ""), selected: sort == column) {
-                            if sort == column { ascending.toggle() } else { sort = column; ascending = false }
-                        }
-                    }
-                }
-                .padding(.bottom, 10)
-            }
             Hairline()
             ForEach(groups, id: \.label) { group in
                 // Grouped by holding, a group is one holding: nothing to open.

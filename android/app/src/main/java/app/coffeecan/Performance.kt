@@ -4,6 +4,7 @@
 package app.coffeecan
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -73,11 +74,24 @@ private fun since(measure: Measure, sold: Boolean = false): String {
 private fun rates(measure: Measure): String =
     listOfNotNull(measure.simplePct?.let { Format.percent(it) }, measure.yearly?.let { "${Format.percent(it)} a year" }).joinToString("  ·  ")
 
+/** What the table can be ordered by, in the order a tap moves through them. */
+private val PerformanceSorts = listOf("Money in", "Value", "Gain", "Return", "Return a year")
+
+/** The figure a group is ordered by; one with no rate goes last. */
+private fun sortFigure(sort: String, measure: Measure): Double = when (sort) {
+    "Money in" -> measure.moneyIn
+    "Gain" -> measure.gain
+    "Return" -> measure.simplePct ?: Double.NEGATIVE_INFINITY
+    "Return a year" -> measure.yearly ?: Double.NEGATIVE_INFINITY
+    else -> measure.value
+}
+
 @Composable
 fun PerformancePage(model: AppModel, view: PortfolioView) {
     var period by remember { mutableStateOf(model.remembered("performance_period", "All")) }
     var by by remember { mutableStateOf(model.remembered("performance_by", "Holding")) }
     var open by remember { mutableStateOf(setOf<String>()) }
+    var sort by remember { mutableStateOf(model.remembered("performance_sort", "Value").takeIf { it in PerformanceSorts } ?: "Value") }
     val history = model.shownHistory
     var facets by remember { mutableStateOf(Facets()) }
     var caveatsOpen by remember { mutableStateOf(false) }
@@ -169,10 +183,14 @@ fun PerformancePage(model: AppModel, view: PortfolioView) {
         Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             Eyebrow(by)
-            Eyebrow("Gain · Return")
+            // A tap moves to the next thing to order by, as on the Overview. Always largest first.
+            Eyebrow("By ${sort.lowercase()}", Modifier.clickable {
+                sort = PerformanceSorts[(PerformanceSorts.indexOf(sort) + 1) % PerformanceSorts.size]
+                model.remember("performance_sort", sort)
+            })
         }
         Hairline()
-        for (group in result.groups) {
+        for (group in result.groups.sortedWith(compareByDescending<uniffi.coffeecan.PerformanceGroup> { sortFigure(sort, it.measure) }.thenBy { it.label })) {
             if (by == "Holding") {
                 for (row in group.holdings) {
                     Entry(model.view.heading(row.holdingId, row.name).first, since(row.measure, row.sold), Format.signedMoney(row.measure.gain), rates(row.measure), tone(row.measure.gain), lead = model.view.heading(row.holdingId, row.name).second) {
