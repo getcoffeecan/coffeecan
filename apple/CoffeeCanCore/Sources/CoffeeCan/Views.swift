@@ -900,7 +900,8 @@ struct PortfolioScreen: View {
                         let all = OverviewSort.allCases
                         sortBy(all[((all.firstIndex(of: sort) ?? 0) + 1) % all.count])
                     } label: {
-                        Eyebrow("By \(sort.rawValue.lowercased())")
+                        // Today in money says so, beside today %.
+                        Eyebrow("By \(sort.rawValue.lowercased())\(sort == .today ? " " + Format.sign(view.viewCurrency) : "")")
                             .padding(.vertical, 8).padding(.leading, 14).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)

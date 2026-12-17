@@ -77,9 +77,13 @@ private fun rates(measure: Measure): String =
 /** What the table can be ordered by, in the order a tap moves through them. */
 private val PerformanceSorts = listOf("Money in", "Value", "Gain", "Return", "Return a year")
 
+/** "$" for USD and the like; the code itself where the currency has no sign. */
+fun currencySign(code: String): String =
+    runCatching { java.util.Currency.getInstance(code).getSymbol(java.util.Locale.US) }.getOrNull() ?: code
+
 /** What the button says after "By": gain and return are told apart by what they are counted in. */
 private fun sortTitle(sort: String, currency: String): String = when (sort) {
-    "Gain" -> "gain " + (runCatching { java.util.Currency.getInstance(currency).getSymbol(java.util.Locale.US) }.getOrNull() ?: currency)
+    "Gain" -> "gain " + currencySign(currency)
     "Return" -> "gain %"
     "Return a year" -> "yearly %"
     else -> sort.lowercase()

@@ -817,6 +817,15 @@ enum Format {
         return value.formatted(.number.precision(.fractionLength(0...2)))
     }
 
+    /// "$" for USD and the like; the code itself where the currency has no sign.
+    static func sign(_ code: String) -> String {
+        let formatter = NumberFormatter()
+        formatter.locale = Locale(identifier: "en_US")
+        formatter.numberStyle = .currency
+        formatter.currencyCode = code
+        return formatter.currencySymbol ?? code
+    }
+
     static func price(_ value: Double?, _ currency: String) -> String {
         guard let value else { return "–" }
         return "\(value.formatted(.number.precision(.fractionLength(2)))) \(currency)"

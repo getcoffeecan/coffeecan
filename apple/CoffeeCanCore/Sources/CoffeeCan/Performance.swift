@@ -61,19 +61,10 @@ private enum PerformanceColumn: String {
         switch self {
         case .moneyIn: "money in"
         case .value: "value"
-        case .gain: "gain \(Self.sign(currency))"
+        case .gain: "gain \(Format.sign(currency))"
         case .simple: "gain %"
         case .annual: "yearly %"
         }
-    }
-
-    /// "$" for USD and the like; the code itself where the currency has no sign.
-    private static func sign(_ code: String) -> String {
-        let formatter = NumberFormatter()
-        formatter.locale = Locale(identifier: "en_US")
-        formatter.numberStyle = .currency
-        formatter.currencyCode = code
-        return formatter.currencySymbol ?? code
     }
 
     var width: CGFloat {

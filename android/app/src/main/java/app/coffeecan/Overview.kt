@@ -214,7 +214,8 @@ fun Overview(model: AppModel, view: PortfolioView) {
                     model.remember("sort", sort)
                 }.padding(vertical = 6.dp))
                 // A tap moves to the next thing to sort by.
-                Eyebrow("By ${sort.lowercase()}", Modifier.clickable {
+                // Today in money says so, beside today %.
+                Eyebrow("By ${sort.lowercase()}${if (sort == "Today") " " + currencySign(view.viewCurrency) else ""}", Modifier.clickable {
                     sort = Sorts[(Sorts.indexOf(sort) + 1) % Sorts.size]
                     model.remember("sort", sort)
                 }.padding(vertical = 6.dp, horizontal = 4.dp))
