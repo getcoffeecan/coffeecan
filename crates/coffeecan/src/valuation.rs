@@ -237,6 +237,9 @@ pub struct OffPlanView {
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct SoldPart {
     pub quantity: f64,
+    /// The account it was held in; empty for none.
+    #[serde(default)]
+    pub account: String,
     /// `YYYY-MM-DD`, when it is known.
     pub bought: Option<String>,
     /// `YYYY-MM-DD`.
@@ -253,7 +256,35 @@ pub struct Distribution {
     pub amount: f64,
     /// Free text: dividend, interest, rent and so on. May be empty.
     pub kind: String,
+    /// The account that was paid, by its name, or empty: the payment is
+    /// then shared between everything held that day. (The column was a free
+    /// note once; text that names no account counts as empty.)
     pub note: String,
+}
+
+/// Every account the portfolio knows by name, in lower case: those on the
+/// Accounts tab, and those lots held or sold are written against.
+pub(crate) fn account_names(view: &PortfolioView) -> std::collections::HashSet<String> {
+    let lower = |name: &str| name.trim().to_lowercase();
+    view.accounts
+        .iter()
+        .map(|a| lower(&a.name))
+        .chain(view.holdings.iter().flat_map(|h| {
+            h.lots
+                .iter()
+                .map(|l| lower(&l.account))
+                .chain(h.sold.iter().map(|s| lower(&s.account)))
+        }))
+        .filter(|name| !name.is_empty())
+        .collect()
+}
+
+/// The account a payment names, in lower case, when it names one.
+pub(crate) fn paid_to(
+    paid: &Distribution,
+    accounts: &std::collections::HashSet<String>,
+) -> Option<String> {
+    Some(paid.note.trim().to_lowercase()).filter(|name| accounts.contains(name))
 }
 
 /// A bond's terms, for the editor and the holding row.
@@ -581,6 +612,7 @@ fn value_holding(
                 .filter(|c| crate::model::normalize_key(&c.holding) == key)
                 .map(|c| SoldPart {
                     quantity: c.quantity,
+                    account: c.account.clone(),
                     bought: c.purchase_date.clone(),
                     sold: c.sale_date.clone(),
                 })
@@ -865,6 +897,7 @@ pub fn scope_to_owner(view: &PortfolioView, owner: &str) -> PortfolioView {
         .filter(|p| p.owner.trim() == owner.trim())
         .cloned()
         .collect();
+    let known = account_names(view);
     let holdings = view
         .holdings
         .iter()
@@ -909,7 +942,9 @@ pub fn scope_to_owner(view: &PortfolioView, owner: &str) -> PortfolioView {
                     .filter(|l| l.owner.trim() == owner.trim())
                     .cloned()
                     .collect(),
-                // The owner's part of what was paid, by what they hold now.
+                // The owner's part of what was paid: all of a payment to an
+                // account of theirs and none of one to somebody else's; of a
+                // payment to no account, a share by what they hold now.
                 distributions: {
                     let part: f64 = parts.iter().map(|p| p.quantity).sum();
                     let share = if holding.quantity != 0.0 {
@@ -917,12 +952,25 @@ pub fn scope_to_owner(view: &PortfolioView, owner: &str) -> PortfolioView {
                     } else {
                         0.0
                     };
+                    let theirs = |account: &str| {
+                        let same = |name: &str| name.trim().to_lowercase() == account;
+                        view.accounts
+                            .iter()
+                            .any(|a| same(&a.name) && a.owner.trim() == owner.trim())
+                            || holding
+                                .lots
+                                .iter()
+                                .any(|l| same(&l.account) && l.owner.trim() == owner.trim())
+                    };
                     holding
                         .distributions
                         .iter()
-                        .map(|d| Distribution {
-                            amount: d.amount * share,
-                            ..d.clone()
+                        .filter_map(|d| match paid_to(d, &known) {
+                            Some(account) => theirs(&account).then(|| d.clone()),
+                            None => Some(Distribution {
+                                amount: d.amount * share,
+                                ..d.clone()
+                            }),
                         })
                         .collect()
                 },

@@ -281,7 +281,10 @@ pub const TABS: &[TabSpec] = &[
             col("amount", "Amount"),
             // Free text: dividend, interest, rent, distribution and so on.
             col("kind", "Kind"),
-            col("note", "Note"),
+            // The account that was paid, by its name; empty when the
+            // payment is the whole holding's. Headed "Note" in sheets made
+            // before 2026-12-17, where it was free text: the key is the same.
+            col("note", "Account"),
         ],
     },
     // What has been sold: a row per lot, or part of one, that stands on its

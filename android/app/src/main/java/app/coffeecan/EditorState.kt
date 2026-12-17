@@ -690,6 +690,13 @@ class EditorState(private val model: AppModel, target: HoldingView?) {
         }
     }
 
+    /** The accounts a payment can be recorded for: those this holding is held in first, then the others. */
+    fun paymentAccounts(): List<String> {
+        val all = model.view?.accounts?.map { it.name } ?: emptyList()
+        val here = lots.map { it.account }.filter { it.isNotEmpty() }
+        return all.filter { it in here } + all.filter { it !in here }
+    }
+
     /**
      * Development only (PRESET="trykind=<a first question's title>"): goes through that choice, fills in made-up
      * figures and leaves the form ready to save, as COFFEECAN_TRY_KIND does on Apple. For scripts/smoke.sh, where

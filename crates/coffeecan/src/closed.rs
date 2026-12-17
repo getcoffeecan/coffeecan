@@ -210,27 +210,19 @@ pub fn closed_rows(
     let key = model::normalize_key(&holding.key);
     let day_of = |text: Option<&str>| text.and_then(dates::parse_iso);
     let sale_day = dates::parse_iso(date).unwrap_or(i64::MAX);
-    let lots: Vec<(f64, Option<i64>)> = holding
-        .lots
+    // The accounts a payment can be recorded for, in lower case.
+    let lower = |name: &str| name.trim().to_lowercase();
+    let known: std::collections::HashSet<String> = book
+        .accounts
         .iter()
-        .map(|l| {
-            (
-                l.quantity.unwrap_or(0.0),
-                day_of(l.purchase_date.as_deref()),
-            )
-        })
-        .collect();
-    let sold: Vec<(f64, Option<i64>, i64)> = book
-        .closed
-        .iter()
-        .filter(|c| model::normalize_key(&c.holding) == key)
-        .filter_map(|c| {
-            Some((
-                c.quantity,
-                day_of(c.purchase_date.as_deref()),
-                dates::parse_iso(&c.sale_date)?,
-            ))
-        })
+        .map(|a| lower(&a.name))
+        .chain(
+            book.holdings
+                .iter()
+                .flat_map(|h| h.lots.iter().map(|l| lower(&l.account))),
+        )
+        .chain(book.closed.iter().map(|c| lower(&c.account)))
+        .filter(|name| !name.is_empty())
         .collect();
     sales
         .iter()
@@ -247,6 +239,36 @@ pub fn closed_rows(
                     if bought.is_some_and(|b| day < b) || day > sale_day {
                         return None;
                     }
+                    // A payment recorded for an account is shared within
+                    // that account, and is none of a lot held elsewhere.
+                    let account = Some(lower(&d.note)).filter(|name| known.contains(name));
+                    let within = |name: &str| account.as_deref().is_none_or(|a| lower(name) == a);
+                    if !within(&lot.account) {
+                        return None;
+                    }
+                    let lots: Vec<(f64, Option<i64>)> = holding
+                        .lots
+                        .iter()
+                        .filter(|l| within(&l.account))
+                        .map(|l| {
+                            (
+                                l.quantity.unwrap_or(0.0),
+                                day_of(l.purchase_date.as_deref()),
+                            )
+                        })
+                        .collect();
+                    let sold: Vec<(f64, Option<i64>, i64)> = book
+                        .closed
+                        .iter()
+                        .filter(|c| model::normalize_key(&c.holding) == key && within(&c.account))
+                        .filter_map(|c| {
+                            Some((
+                                c.quantity,
+                                day_of(c.purchase_date.as_deref()),
+                                dates::parse_iso(&c.sale_date)?,
+                            ))
+                        })
+                        .collect();
                     let held = held_on(&lots, &sold, day);
                     (held > 0.0).then(|| ClosedPayment {
                         date: d.date.clone(),

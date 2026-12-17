@@ -431,6 +431,8 @@ struct HoldingEditor: View {
     /// How the income is taxed: empty leaves it to the app.
     @State private var taxKind = ""
     @State private var notes = ""
+    /// The payment whose account is being picked.
+    @State private var choosingPaymentAccount: UUID?
     /// Left out of target plans: something used, not invested in.
     @State private var notInvestable = false
     /// What a fund that spans several kinds of asset is made of, as typed:
@@ -1923,7 +1925,26 @@ struct HoldingEditor: View {
                     Field(label: payment.id == payments.first?.id ? (costCurrency.isEmpty ? "Amount" : "Amount, \(costCurrency)") : "",
                           text: $payment.amount, kind: .number, prompt: "In total")
                         .frame(width: 110)
-                    Field(label: payment.id == payments.first?.id ? "Note" : "", text: $payment.note, prompt: "Optional")
+                    // Which account was paid: one of the portfolio's, or none (Isaac, 2026-12-17: an account or
+                    // nothing, in place of a free note). Returns give the payment to the lots in that account.
+                    if !paymentAccounts.isEmpty || !payment.note.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            if payment.id == payments.first?.id { Eyebrow("Account") }
+                            Button {
+                                choosingPaymentAccount = choosingPaymentAccount == payment.id ? nil : payment.id
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Text(paidTo(payment)).lineLimit(1)
+                                    Image(systemName: "chevron.down").font(.ui(size: 8, weight: .bold))
+                                        .rotationEffect(.degrees(choosingPaymentAccount == payment.id ? 180 : 0))
+                                }
+                                .frame(height: 22)
+                            }
+                            .buttonStyle(QuietButtonStyle(tint: namesAccount(payment.note) ? Ink.text : Ink.muted))
+                            .padding(.leading, -10)
+                        }
+                    }
+                    Spacer(minLength: 0)
                     Button {
                         payments.removeAll { $0.id == payment.id }
                     } label: {
@@ -1933,11 +1954,46 @@ struct HoldingEditor: View {
                     .buttonStyle(.plain)
                     .help("Remove this payment")
                 }
+                if choosingPaymentAccount == payment.id {
+                    Flow(spacing: 5) {
+                        ForEach(paymentAccounts, id: \.self) { name in
+                            Chip(title: name, selected: payment.note.trimmingCharacters(in: .whitespaces).caseInsensitiveCompare(name) == .orderedSame) {
+                                payment.note = name
+                                choosingPaymentAccount = nil
+                            }
+                        }
+                        Chip(title: "No account", selected: payment.note.isEmpty) {
+                            payment.note = ""
+                            choosingPaymentAccount = nil
+                        }
+                    }
+                    .padding(.top, -6)
+                }
             }
             Button("Add a payment") { payments.append(PaymentDraft()) }
                 .buttonStyle(QuietButtonStyle()).padding(.leading, -10)
             hint("What it actually paid you: dividends, interest, rent, distributions. Enter the whole amount received on each date. Once a holding has payments here, its return uses them and no longer estimates its income from the yield.")
         }
+    }
+
+    /// The accounts a payment can be recorded for: those this holding is held in first, then the others, since
+    /// the lots that earned an old payment may be gone.
+    private var paymentAccounts: [String] {
+        let all = (model.view?.accounts ?? []).map(\.name)
+        let here = lots.map(\.account).filter { !$0.isEmpty }
+        return all.filter { here.contains($0) } + all.filter { !here.contains($0) }
+    }
+
+    private func namesAccount(_ text: String) -> Bool {
+        let text = text.trimmingCharacters(in: .whitespaces)
+        return paymentAccounts.contains { $0.caseInsensitiveCompare(text) == .orderedSame }
+    }
+
+    /// What the payment's account button says. Words from when the column was a free note name no account.
+    private func paidTo(_ payment: PaymentDraft) -> String {
+        let text = payment.note.trimmingCharacters(in: .whitespaces)
+        if text.isEmpty { return "No account" }
+        return namesAccount(text) ? text : "\(text) (not an account)"
     }
 
     /// The payments as typed, oldest first. A row left wholly empty is dropped.

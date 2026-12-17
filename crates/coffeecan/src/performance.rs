@@ -556,15 +556,19 @@ struct Prices<'a> {
     series: HashMap<&'a str, &'a [Option<f64>]>,
     /// Income per unit per year at the rate logged on each day.
     income: HashMap<&'a str, &'a [Option<f64>]>,
+    /// The names of the accounts a payment can be recorded for, in lower case.
+    accounts: std::collections::HashSet<String>,
 }
 
 impl<'a> Prices<'a> {
-    fn new(history: Option<&'a History>) -> Self {
+    fn new(history: Option<&'a History>, view: &PortfolioView) -> Self {
+        let accounts = crate::valuation::account_names(view);
         let Some(history) = history else {
             return Prices {
                 days: Vec::new(),
                 series: HashMap::new(),
                 income: HashMap::new(),
+                accounts,
             };
         };
         Prices {
@@ -585,6 +589,7 @@ impl<'a> Prices<'a> {
                 .filter(|s| s.values.len() == history.dates.len())
                 .map(|s| (s.holding_id.as_str(), s.values.as_slice()))
                 .collect(),
+            accounts,
         }
     }
 
@@ -640,7 +645,7 @@ impl Prices<'_> {
     fn income_flows(&self, stake: &Stake, start: i64, today: i64) -> Vec<Flow> {
         // What was recorded as received replaces the estimate altogether.
         if !stake.holding.distributions.is_empty() {
-            return recorded_flows(stake, start, today);
+            return recorded_flows(stake, &self.accounts, start, today);
         }
         let Some(rates) = self.income.get(stake.holding.id.as_str()) else {
             return Vec::new();
@@ -695,9 +700,16 @@ impl Prices<'_> {
 }
 
 /// A lot's part of the payments recorded for its holding after `start`, up
-/// to `today`: each payment is shared between the lots held on its day, by
-/// quantity. A lot with no purchase date counts as held all along.
-fn recorded_flows(stake: &Stake, start: i64, today: i64) -> Vec<Flow> {
+/// to `today`. A payment recorded for an account is shared between the lots
+/// held in that account on its day, by quantity, and is no part of a lot
+/// held elsewhere; one recorded for no account is shared between all the
+/// lots held that day. A lot with no purchase date counts as held all along.
+fn recorded_flows(
+    stake: &Stake,
+    accounts: &std::collections::HashSet<String>,
+    start: i64,
+    today: i64,
+) -> Vec<Flow> {
     let Some(rate) = stake.holding.currency_rate else {
         return Vec::new();
     };
@@ -709,6 +721,15 @@ fn recorded_flows(stake: &Stake, start: i64, today: i64) -> Vec<Flow> {
         if day <= start || day > today || day < stake.bought {
             continue;
         }
+        let account = crate::valuation::paid_to(paid, accounts);
+        let within = |name: &str| {
+            account
+                .as_deref()
+                .is_none_or(|a| name.trim().to_lowercase() == a)
+        };
+        if !within(&stake.lot.account) {
+            continue;
+        }
         // Those held that day: the lots still here, and what has been
         // sold since.
         let day_of = |text: Option<&str>| text.and_then(dates::parse_iso);
@@ -716,6 +737,7 @@ fn recorded_flows(stake: &Stake, start: i64, today: i64) -> Vec<Flow> {
             .holding
             .lots
             .iter()
+            .filter(|lot| within(&lot.account))
             .map(|lot| {
                 (
                     lot.quantity.unwrap_or(0.0),
@@ -727,6 +749,7 @@ fn recorded_flows(stake: &Stake, start: i64, today: i64) -> Vec<Flow> {
             .holding
             .sold
             .iter()
+            .filter(|part| within(&part.account))
             .filter_map(|part| {
                 Some((
                     part.quantity,
@@ -937,7 +960,7 @@ pub fn performance(
     today: i64,
 ) -> Performance {
     let (stakes, skipped, left_out, assets) = stakes(view, &query.hidden);
-    let prices = Prices::new(history);
+    let prices = Prices::new(history, view);
     let from = query
         .from
         .as_deref()
@@ -1114,7 +1137,7 @@ pub fn performance(
 /// back: its gain since it was bought would be counted as the period's.
 pub fn gains(view: &PortfolioView, history: Option<&History>, today: i64) -> crate::history::Recap {
     let (stakes, _, _, _) = stakes(view, &[]);
-    let prices = Prices::new(history);
+    let prices = Prices::new(history, view);
     let all: Vec<&Stake> = stakes.iter().collect();
     let over = |start: i64| -> Option<crate::history::Change> {
         if all.is_empty() || start >= today {
@@ -1819,6 +1842,7 @@ mod tests {
             vec![lot("l1", 62.0, Some("2026-01-01"), Some(62.0))],
         );
         fund.sold = vec![crate::valuation::SoldPart {
+            account: String::new(),
             quantity: 9_938.0,
             bought: Some("2026-01-01".into()),
             sold: "2026-12-01".into(),
@@ -1833,6 +1857,70 @@ mod tests {
         // What is left gets its 62 parts in 10,000 of the payment.
         assert!(close(result.total.income, 400.0 * 62.0 / 10_000.0));
         assert!(result.total.simple_pct.unwrap() < 5.0);
+    }
+
+    #[test]
+    fn a_payment_recorded_for_an_account_goes_to_that_account_only() {
+        let today = day("2027-01-01");
+        // A little of a fund in one account all year; a lot of it in
+        // another, bought in September and since sold. Before September
+        // the second account held more that is no longer written down.
+        let mut small = lot("l1", 60.0, Some("2026-01-01"), Some(60.0));
+        small.account = "Pension".into();
+        let mut fund = holding("SNSXX", "Cash", "manual", 1.0, vec![small]);
+        fund.sold = vec![crate::valuation::SoldPart {
+            account: "Brokerage".into(),
+            quantity: 100_000.0,
+            bought: Some("2026-09-01".into()),
+            sold: "2026-12-01".into(),
+        }];
+        let paid = |date: &str, amount: f64, account: &str| crate::valuation::Distribution {
+            date: date.into(),
+            amount,
+            kind: "interest".into(),
+            note: account.into(),
+        };
+        fund.distributions = vec![
+            // The brokerage's, from before anything written down was held
+            // there: it is no lot's.
+            paid("2026-06-30", 300.0, "brokerage"),
+            // The brokerage's, while the part since sold was held.
+            paid("2026-10-31", 350.0, "Brokerage"),
+            paid("2026-10-31", 0.2, "Pension"),
+            // For no account, and for words that name none: shared by all
+            // held that day.
+            paid("2026-11-30", 1000.6, ""),
+            paid("2026-11-30", 1000.6, "paid late"),
+        ];
+        let result = performance(&view(vec![fund.clone()]), None, &query(None), today);
+        let shared = 2.0 * 1000.6 * 60.0 / 100_060.0;
+        assert!(close(result.total.income, 0.2 + shared));
+        assert!(result.total.simple_pct.unwrap() < 5.0);
+
+        // With what was sold counted, the sold part brings what its row says
+        // it was paid, and the payment from before it is still nobody's.
+        let mut portfolio = view(vec![fund]);
+        let mut gone = sold(
+            "SNSXX",
+            Some("2026-09-01"),
+            Some(100_000.0),
+            "2026-12-01",
+            100_000.0,
+        );
+        gone.quantity = 100_000.0;
+        gone.account = "Brokerage".into();
+        gone.income = 350.0;
+        gone.payments = vec![crate::closed::ClosedPayment {
+            date: "2026-10-31".into(),
+            amount: 350.0,
+        }];
+        portfolio.closed = vec![gone];
+        let with_sold = PerformanceQuery {
+            with_sold: true,
+            ..query(None)
+        };
+        let result = performance(&portfolio, None, &with_sold, today);
+        assert!(close(result.total.income, 0.2 + shared + 350.0));
     }
 
     #[test]

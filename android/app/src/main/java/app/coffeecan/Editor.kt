@@ -798,6 +798,11 @@ fun NewAccountForm(model: AppModel, created: (String) -> Unit) {
 @Composable
 private fun PaymentsSection(s: EditorState) {
     val money = s.costCurrency
+    // The accounts a payment can be recorded for: those this holding is held in first, then the others, since the
+    // lots that earned an old payment may be gone.
+    val accounts = s.paymentAccounts()
+    var choosing by remember { mutableStateOf<Long?>(null) }
+    fun text(payment: PaymentDraft) = payment.note.trim()
     Group {
         Eyebrow(if (s.isPrivate) "Distributions received" else "Payments received")
         for (payment in s.payments.toList()) {
@@ -806,9 +811,35 @@ private fun PaymentsSection(s: EditorState) {
                     Field("Date", payment.date, Dates.show("2026-09-15"), Modifier.weight(1f), Typing.Date) { payment.date = it }
                     Field(if (money.isEmpty()) "Amount" else "Amount, $money", payment.amount, "In total", Modifier.weight(1f), Typing.Number) { payment.amount = it }
                 }
+                // Which account was paid: one of the portfolio's, or none, in place of a free note. Returns give the
+                // payment to the lots in that account.
                 Line {
-                    Field("Note", payment.note, "Optional", Modifier.weight(1f)) { payment.note = it }
+                    val text = payment.note.trim()
+                    val named = accounts.any { it.equals(text, ignoreCase = true) }
+                    val paidTo = when {
+                        text.isEmpty() -> "No account"
+                        named -> text
+                        // Words from when the column was a free note.
+                        else -> "$text (not an account)"
+                    }
+                    androidx.compose.foundation.layout.Box(Modifier.weight(1f)) {
+                        if (accounts.isNotEmpty() || text.isNotEmpty()) {
+                            Aside("$paidTo  ${if (choosing == payment.id) "⌃" else "⌄"}", strong = named) {
+                                choosing = if (choosing == payment.id) null else payment.id
+                            }
+                        }
+                    }
                     Remove { s.payments.remove(payment) }
+                }
+                if (choosing == payment.id) Chips {
+                    for (name in accounts) Chip(name, name.equals(text(payment), ignoreCase = true)) {
+                        payment.note = name
+                        choosing = null
+                    }
+                    Chip("No account", payment.note.isEmpty()) {
+                        payment.note = ""
+                        choosing = null
+                    }
                 }
                 Hairline()
             }
