@@ -88,12 +88,12 @@ fun IncomePage(model: AppModel, view: PortfolioView) {
             Text("A forecast, before tax.", color = Ink.muted, fontSize = 13.sp)
             QuietButton(if (notesOpen) "Hide how this is calculated" else "How this is calculated") { notesOpen = !notesOpen }
         }
-        if (notesOpen) {
-            Note("A forecast from today's balances, rates, dividends and exchange rates, before tax. Months behind us show the payments you recorded on each holding's page.")
-            Note(if (reinvest) "When something matures, what you paid for it is assumed to be put to work again at the rate it had. The gain, and all other income, is not assumed reinvested."
-                 else "Nothing is assumed reinvested: what matures stops paying from then on.")
-            if (result.estimated) Note("Some of it is an estimate: income worked out from a yield, where the months are a guess.")
-        }
+        if (notesOpen) MethodNotes(listOfNotNull(
+            "A forecast from today's balances, rates, dividends and exchange rates, before tax. Months behind us show the payments you recorded on each holding's page.",
+            if (reinvest) "When something matures, what you paid for it is assumed to be put to work again at the rate it had. The gain, and all other income, is not assumed reinvested."
+            else "Nothing is assumed reinvested: what matures stops paying from then on.",
+            if (result.estimated) "Some of it is an estimate: income worked out from a yield, where the months are a guess." else null,
+        ))
 
         Spacer(Modifier.height(22.dp))
         // The month picked on the chart. With none picked the line is empty: the year's total is the headline.

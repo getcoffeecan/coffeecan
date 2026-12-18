@@ -594,6 +594,22 @@ struct NotesField: View {
     }
 }
 
+/// How a page's figures are worked out, opened from "How this is calculated": one paragraph to a point, set apart
+/// from the next, and no wider than reads well.
+struct MethodNotes: View {
+    let lines: [String]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(lines, id: \.self) { line in
+                Text(line).font(.body13).lineSpacing(3).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: 640, alignment: .leading)
+        .padding(.top, 6).padding(.bottom, 4)
+    }
+}
+
 /// The calendar at the end of a date field: picks a day in place of typing it.
 /// The field stays a text field, so a date can still be typed or pasted.
 private struct DatePick: View {

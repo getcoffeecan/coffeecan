@@ -156,11 +156,7 @@ struct IncomeView: View {
                 Button(notesOpen ? "Hide how this is calculated" : "How this is calculated") { notesOpen.toggle() }
                     .buttonStyle(QuietButtonStyle())
             }
-            if notesOpen {
-                ForEach(lines, id: \.self) { line in
-                    Text(line).font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
-                }
-            }
+            if notesOpen { MethodNotes(lines: lines) }
         }
     }
 

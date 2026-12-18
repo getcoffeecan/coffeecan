@@ -114,7 +114,8 @@ struct PerformanceView: View {
     /// Whether what was sold is counted too, from the day it was bought to the day it was sold. Off each time the app starts.
     @State private var withSold = ProcessInfo.processInfo.environment["COFFEECAN_SOLD"] == "1"
     @State private var filtering = ProcessInfo.processInfo.environment["COFFEECAN_FILTERING"] == "1"
-    @State private var notesOpen = false
+    /// Development only: COFFEECAN_NOTES=method starts with "How this is calculated" open.
+    @State private var notesOpen = ProcessInfo.processInfo.environment["COFFEECAN_NOTES"] == "method"
     /// Development only: COFFEECAN_PERFORMANCE_SORT=Gain starts on a column.
     @State private var sort = PerformanceColumn(rawValue: ProcessInfo.processInfo.environment["COFFEECAN_PERFORMANCE_SORT"] ?? "") ?? .value
     @State private var ascending = false
@@ -304,11 +305,7 @@ struct PerformanceView: View {
                 Button(notesOpen ? "Hide how this is calculated" : "How this is calculated") { notesOpen.toggle() }
                     .buttonStyle(QuietButtonStyle()).padding(.leading, short == nil || notesOpen ? -8 : 0)
             }
-            if notesOpen {
-                ForEach(lines, id: \.self) { line in
-                    Text(line).font(.body13).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
-                }
-            }
+            if notesOpen { MethodNotes(lines: lines) }
         }
     }
 

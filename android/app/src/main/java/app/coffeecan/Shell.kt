@@ -255,6 +255,14 @@ fun Note(text: String) {
     Text(text, color = Ink.muted, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 6.dp))
 }
 
+/** How a page's figures are worked out, opened from "How this is calculated": one paragraph to a point, set apart from the next. */
+@Composable
+fun MethodNotes(lines: List<String>) {
+    Column(Modifier.padding(top = 8.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        for (line in lines) Text(line, color = Ink.muted, fontSize = 13.sp, lineHeight = 19.sp)
+    }
+}
+
 /** A row of a list: a name over a detail on the left, a figure over a smaller one on the right. */
 @Composable
 fun Entry(title: String, detail: String = "", figure: String = "", under: String = "", underColor: Color = Ink.muted,

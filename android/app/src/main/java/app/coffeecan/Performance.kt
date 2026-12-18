@@ -178,7 +178,7 @@ fun PerformancePage(model: AppModel, view: PortfolioView) {
             if (short != null && !caveatsOpen) QuietButton(short) { caveatsOpen = true }
             QuietButton(if (caveatsOpen) "Hide how this is calculated" else "How this is calculated") { caveatsOpen = !caveatsOpen }
         }
-        if (caveatsOpen) for (line in caveats) Note(line)
+        if (caveatsOpen) MethodNotes(caveats)
 
         if (result.chart.dates.size >= 2) {
             Spacer(Modifier.height(22.dp))
