@@ -5,6 +5,8 @@
 #   scripts/archive-apple.sh            both
 #   scripts/archive-apple.sh ios|mac    one
 # The build number is the number of commits, so every upload has a new one.
+# VERSION=1.1 archives under that version instead of the one in project.yml
+# (a newer build for a version that is still in review).
 # Needs the OAuth client in apple/iOS/credentials.json (never committed).
 set -eu
 cd "$(dirname "$0")/.."
@@ -28,7 +30,8 @@ archive() { # scheme, destination, name
   xcodebuild -project CoffeeCan.xcodeproj -scheme "$1" -configuration Release \
     -destination "$2" -derivedDataPath "archives/derived-$3" \
     -archivePath "archives/CoffeeCan-$3-$BUILD.xcarchive" \
-    CURRENT_PROJECT_VERSION="$BUILD" -allowProvisioningUpdates archive 2>&1 \
+    CURRENT_PROJECT_VERSION="$BUILD" ${VERSION:+MARKETING_VERSION="$VERSION"} \
+    -allowProvisioningUpdates archive 2>&1 \
     | grep -E "error:|ARCHIVE (SUCCEEDED|FAILED)" | sort -u
   echo "apple/archives/CoffeeCan-$3-$BUILD.xcarchive"
 }
