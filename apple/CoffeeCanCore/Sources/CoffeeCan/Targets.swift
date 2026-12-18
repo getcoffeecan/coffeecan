@@ -137,22 +137,43 @@ struct TargetsView: View {
         [position.group, position.holdingId, position.account].joined(separator: "\u{1F}")
     }
 
-    /// How much of a position is to be sold: what is typed, without its sign.
-    private func selling(_ position: SalePosition) -> Double {
-        abs(Self.number(picked[Self.pickKey(position)] ?? "") ?? 0)
+    /// What is typed on a position: a purchase (positive) when it starts
+    /// with "+", and otherwise a sale (negative), with or without a minus.
+    private func moved(_ position: SalePosition) -> Double {
+        let text = (picked[Self.pickKey(position)] ?? "").trimmingCharacters(in: .whitespaces)
+        let amount = abs(Self.number(text) ?? 0)
+        return text.hasPrefix("+") ? amount : -amount
     }
 
-    /// Whether amounts are typed on positions of this group: it then sells their sum.
+    /// How much of a position is to be sold.
+    private func selling(_ position: SalePosition) -> Double { max(0, -moved(position)) }
+
+    /// How much is to be added to a position.
+    private func buying(_ position: SalePosition) -> Double { max(0, moved(position)) }
+
+    /// Whether amounts are typed on positions of this group: it then changes by their sum.
     private func hasPicks(_ group: String, _ positions: [SalePosition]) -> Bool {
-        positions.contains { $0.group == group && selling($0) > 0 }
+        positions.contains { $0.group == group && moved($0) != 0 }
     }
 
-    /// The change to a group: the sum of what is sold of its positions when
-    /// any is, and otherwise what is typed for the group. Nothing, or what
-    /// cannot be read, is no change.
+    /// The change to a group: what is bought of its positions less what is
+    /// sold of them when any has an amount, and otherwise what is typed for
+    /// the group. Nothing, or what cannot be read, is no change.
     private func change(_ group: String, _ positions: [SalePosition]) -> Double {
-        let sold = positions.filter { $0.group == group }.map(selling).reduce(0, +)
-        return sold > 0 ? -sold : Self.number(proposed?[group] ?? "") ?? 0
+        hasPicks(group, positions)
+            ? positions.filter { $0.group == group }.map(moved).reduce(0, +)
+            : Self.number(proposed?[group] ?? "") ?? 0
+    }
+
+    /// What a group sells and what it buys. They differ from its change when
+    /// one of its positions is sold to add to another.
+    private func turnover(_ group: String, _ positions: [SalePosition]) -> (sold: Double, bought: Double) {
+        guard hasPicks(group, positions) else {
+            let typed = change(group, positions)
+            return (max(0, -typed), max(0, typed))
+        }
+        let own = positions.filter { $0.group == group }
+        return (own.map(selling).reduce(0, +), own.map(buying).reduce(0, +))
     }
 
     /// The tax rate typed, as a percent; nothing typed is no tax.
@@ -181,7 +202,7 @@ struct TargetsView: View {
             Text(Self.typed(change(row.group, positions))).font(.ui(size: 14)).monospacedDigit().foregroundStyle(Ink.text)
                 .frame(width: Column.field - 22, alignment: .leading)
                 .padding(.horizontal, 11).padding(.vertical, 9)
-                .help("The sum of what is sold of its positions")
+                .help("What is bought of its positions less what is sold")
         } else {
             let text = Binding(get: { proposed?[row.group] ?? "" }, set: { proposed?[row.group] = $0 })
             HStack(spacing: 2) {
@@ -196,8 +217,9 @@ struct TargetsView: View {
         }
     }
 
-    /// A position of a group while rebalancing: what it is worth, and how much of it to sell.
-    private func positionLine(_ position: SalePosition, _ sold: SalePlan) -> some View {
+    /// A position of a group while rebalancing: what it is worth, and how
+    /// much of it to sell, or with a "+" how much to add to it.
+    private func positionLine(_ position: SalePosition, _ sold: SalePlan, left: Double) -> some View {
         let key = Self.pickKey(position)
         let text = Binding(get: { picked[key] ?? "" }, set: { picked[key] = $0 })
         let lots = sold.lots.filter { $0.group == position.group && $0.holdingId == position.holdingId && $0.account == position.account }
@@ -206,13 +228,20 @@ struct TargetsView: View {
         // What selling that much of it comes to: said beside the amount.
         let gain = lots.map(\.gain).reduce(0, +)
         let over = selling(position) > position.value + 0.5
-        let remaining = max(0, position.value - selling(position))
+        let remaining = max(0, position.value - selling(position)) + buying(position)
         let outcome = over ? "more than it holds"
             : lots.isEmpty ? ""
             : lots.contains { $0.cost == nil } ? "cost not recorded"
             : "\(gain < 0 ? "loss" : "gain") \(Format.money(abs(gain)))"
         if Device.phone, !outcome.isEmpty { about.append(outcome) }
-        let field = Field(label: "", text: text, kind: .number, prompt: "Sell").frame(width: Column.field)
+        let field = HStack(spacing: 2) {
+            if abs(left) >= 1 {
+                Button("Fill") { picked[key] = Self.typed(moved(position) + left) }
+                    .buttonStyle(QuietButtonStyle())
+                    .help("Put what is left to place here")
+            }
+            Field(label: "", text: text, kind: .number, prompt: "Sell or +buy").frame(width: Column.field)
+        }
         return VStack(alignment: .leading, spacing: 0) {
             Button { edit(position.holdingId) } label: {
                 HStack(spacing: 0) {
@@ -399,9 +428,9 @@ struct TargetsView: View {
     private func saleSection(_ result: Allocation) -> some View {
         let positions = salePositions(view: view, result: result)
         let sold = sale(result, positions)
-        let changes = result.rows.map { change($0.group, positions) }
-        let selling = -changes.filter { $0 < 0 }.reduce(0, +)
-        let bought = changes.filter { $0 > 0 }.reduce(0, +)
+        let moves = result.rows.map { turnover($0.group, positions) }
+        let selling = moves.map(\.sold).reduce(0, +)
+        let bought = moves.map(\.bought).reduce(0, +)
         // Sales typed for a group, with no position chosen: what they would gain is not known.
         let unchosen = max(0, selling - sold.proceeds - sold.short)
         func line(_ label: String, _ value: String) -> some View {
@@ -479,7 +508,7 @@ struct TargetsView: View {
         if isOpen, after != nil {
             // While rebalancing a group opens to its positions, account by account: what to sell is chosen there.
             ForEach(positions.filter { $0.group == row.group }, id: \.self) { position in
-                positionLine(position, sold)
+                positionLine(position, sold, left: left)
             }
         } else if isOpen {
             ForEach(row.holdings, id: \.holdingId) { holding in

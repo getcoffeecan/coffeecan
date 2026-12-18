@@ -193,7 +193,8 @@ fun Targets(model: AppModel, view: PortfolioView) {
     val result = remember(view, plan) { allocation(view, plan) }
     // While rebalancing: what is typed as the change to each group, by the group's name. A calculation only: nothing is saved.
     var proposed by remember(plan.name, Format.hidden) { mutableStateOf<Map<String, String>?>(null) }
-    // And how much to sell of each position (a holding in an account), as typed. A group with any such amount sells their sum.
+    // And how much to sell of each position (a holding in an account), or with a "+" how much to add to it, as typed.
+    // A group with any such amount changes by their sum.
     var picked by remember(plan.name, Format.hidden) { mutableStateOf(mapOf<String, String>()) }
     // The rate the gain on what is sold is taxed at, as typed: an estimate for planning. Kept between launches.
     var taxRate by remember { mutableStateOf(model.remembered("rebalance_tax_rate", "")) }
@@ -202,13 +203,24 @@ fun Targets(model: AppModel, view: PortfolioView) {
     val number = { text: String -> parseNumber(text.replace("−", "-")) }
     val positions = remember(view, result, proposed != null) { if (proposed == null) emptyList() else salePositions(view, result) }
     val key = { position: SalePosition -> listOf(position.group, position.holdingId, position.account).joinToString("\u001F") }
-    // What is typed on a position, without its sign.
-    val selling = { position: SalePosition -> abs(number(picked[key(position)] ?: "") ?: 0.0) }
-    val hasPicks = { group: String -> positions.any { it.group == group && selling(it) > 0 } }
-    // The change to a group: the sum of what is sold of its positions when any is, and otherwise what is typed for the group.
+    // What is typed on a position: a purchase (positive) when it starts with "+", otherwise a sale (negative).
+    val moved = { position: SalePosition ->
+        val text = (picked[key(position)] ?: "").trim()
+        val amount = abs(number(text) ?: 0.0)
+        if (text.startsWith("+")) amount else -amount
+    }
+    val selling = { position: SalePosition -> (-moved(position)).coerceAtLeast(0.0) }
+    val buying = { position: SalePosition -> moved(position).coerceAtLeast(0.0) }
+    val hasPicks = { group: String -> positions.any { it.group == group && moved(it) != 0.0 } }
+    // The change to a group: what is bought of its positions less what is sold of them when any has an amount, and
+    // otherwise what is typed for the group.
     val change = { group: String ->
-        val sold = positions.filter { it.group == group }.sumOf { selling(it) }
-        if (sold > 0) -sold else number(proposed?.get(group) ?: "") ?: 0.0
+        if (hasPicks(group)) positions.filter { it.group == group }.sumOf { moved(it) } else number(proposed?.get(group) ?: "") ?: 0.0
+    }
+    // What a group sells and what it buys: they differ from its change when one position is sold to add to another.
+    val turnover = { group: String ->
+        if (hasPicks(group)) positions.filter { it.group == group }.let { own -> own.sumOf { selling(it) } to own.sumOf { buying(it) } }
+        else change(group).let { (-it).coerceAtLeast(0.0) to it.coerceAtLeast(0.0) }
     }
     val propose = {
         val amounts = proposeRebalance(result)
@@ -291,7 +303,7 @@ fun Targets(model: AppModel, view: PortfolioView) {
         if (after != null) {
             Row(Modifier.fillMaxWidth().padding(start = 22.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (hasPicks(row.group)) {
-                    // It sells what is typed on its positions: their sum, which is changed there.
+                    // It changes by what is typed on its positions: their sum, which is changed there.
                     Text(typed(change(row.group)), color = Ink.text, fontSize = 16.sp, modifier = Modifier.padding(start = 12.dp, top = 12.dp, bottom = 12.dp))
                 } else {
                     Field("", proposed?.get(row.group) ?: "", if (abs(row.rebalance) < 0.5) "0" else typed(row.rebalance), Modifier.width(170.dp), Typing.Number) {
@@ -315,11 +327,13 @@ fun Targets(model: AppModel, view: PortfolioView) {
                     else -> "${if (gain < 0) "loss" else "gain"} ${Format.money(abs(gain))}"
                 }
                 // What would be left of it.
-                val remaining = (position.value - selling(position)).coerceAtLeast(0.0)
+                val remaining = (position.value - selling(position)).coerceAtLeast(0.0) + buying(position)
                 Entry(position.name, position.account.ifEmpty { "No account" } + if (position.taxed) "" else " · not taxed", Format.money(remaining),
                       outcome, if (over) Ink.alert else Ink.muted, inset = true, was = was(position.value, remaining)) { model.holding = position.holdingId }
-                Row(Modifier.padding(start = 22.dp, bottom = 8.dp)) {
-                    Field("", picked[key(position)] ?: "", "Sell", Modifier.width(170.dp), Typing.Number) { picked = picked + (key(position) to it) }
+                Row(Modifier.padding(start = 22.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Field("", picked[key(position)] ?: "", "Sell or +buy", Modifier.width(170.dp), Typing.Signed) { picked = picked + (key(position) to it) }
+                    // Puts what is left to place into this position.
+                    if (abs(left) >= 1) QuietButton("Fill") { picked = picked + (key(position) to typed(moved(position) + left)) }
                 }
             }
         } else if (shown) for (holding in row.holdings) {
@@ -340,9 +354,9 @@ fun Targets(model: AppModel, view: PortfolioView) {
     }
     Hairline()
     if (proposed != null) {
-        val changes = result.rows.map { change(it.group) }
-        val sales = -changes.filter { it < 0 }.sum()
-        val bought = changes.filter { it > 0 }.sum()
+        val moves = result.rows.map { turnover(it.group) }
+        val sales = moves.sumOf { it.first }
+        val bought = moves.sumOf { it.second }
         // Sales typed for a group, with no position chosen: what they would gain is not known.
         val unchosen = (sales - sold.proceeds - sold.short).coerceAtLeast(0.0)
         @Composable fun amount(label: String, value: String) {

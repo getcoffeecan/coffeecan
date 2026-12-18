@@ -116,7 +116,8 @@ fun GoogleButton(waiting: Boolean, action: () -> Unit) {
 }
 
 /** What a field takes, which decides the keyboard. */
-enum class Typing { Words, Number, Date, Code }
+/** How a field is typed into. `Signed` is a number that may start with "+": the decimal pad has a minus and no plus. */
+enum class Typing { Words, Number, Signed, Date, Code }
 
 /** A plain field: a label over a filled box. */
 @Composable
@@ -139,6 +140,7 @@ fun Field(label: String, text: String, prompt: String = "", modifier: Modifier =
                 keyboardOptions = KeyboardOptions(
                     keyboardType = when (typing) {
                         Typing.Number -> KeyboardType.Decimal
+                        Typing.Signed -> KeyboardType.Phone
                         // A date gets the whole keyboard: the number pad has no slash.
                         else -> KeyboardType.Text
                     },
