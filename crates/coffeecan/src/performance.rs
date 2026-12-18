@@ -678,20 +678,23 @@ impl Prices<'_> {
     }
 
     /// The first day a rate was logged or a payment recorded for any of the
-    /// holdings measured.
-    fn income_since(&self, stakes: &[Stake]) -> Option<i64> {
+    /// holdings measured. Over a period, the first such day in it: income
+    /// from before the period began is no part of what is counted.
+    fn income_since(&self, stakes: &[Stake], from: Option<i64>) -> Option<i64> {
         stakes
             .iter()
             .filter_map(|s| {
                 if s.holding.distributions.is_empty() {
                     let rates = self.income.get(s.holding.id.as_str())?;
                     let index = rates.iter().position(|r| r.is_some())?;
-                    self.days.get(index).copied()
+                    let logged = self.days.get(index).copied()?;
+                    Some(from.map_or(logged, |start| logged.max(start)))
                 } else {
                     s.holding
                         .distributions
                         .iter()
                         .filter_map(|paid| dates::parse_iso(&paid.date))
+                        .filter(|day| from.is_none_or(|start| *day > start))
                         .min()
                 }
             })
@@ -1100,7 +1103,7 @@ pub fn performance(
             .iter()
             .any(|g| g.holdings.iter().any(|h| h.income_likely)),
         income_since: prices
-            .income_since(&stakes)
+            .income_since(&stakes, from)
             .filter(|_| total.income != 0.0)
             .map(dates::iso),
         income_recorded: groups.iter().any(|g| {
@@ -1720,6 +1723,14 @@ mod tests {
         let yearly = result.total.annual_pct.unwrap();
         assert!(yearly > 2.6 && yearly < 2.8, "{yearly}");
         assert_eq!(result.income_since.as_deref(), Some("2026-01-01"));
+        // Over a period that begins later, income is counted from its start.
+        let later = performance(
+            &view(vec![stock.clone()]),
+            Some(&history),
+            &query(Some("2026-10-01")),
+            today,
+        );
+        assert_eq!(later.income_since.as_deref(), Some("2026-10-01"));
         // Income is counted, so the holding is no longer marked.
         assert!(!result.groups[0].holdings[0].income_likely);
         assert!(!result.income_likely);
