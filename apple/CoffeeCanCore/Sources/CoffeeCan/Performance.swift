@@ -262,7 +262,7 @@ struct PerformanceView: View {
     private func notes(_ result: Performance) -> some View {
         var lines: [String] = [
             "The large figure is your yearly return: the rate your money earned, counting how long each amount was invested. It is the money-weighted return, or IRR. Over less than a year it shows the return so far, not a yearly rate.",
-            "Return in all is the gain divided by all the money put in, whenever it went in.",
+            "Return in all is the gain divided by all the money put in. It takes no account of when the money went in.",
             "The two can be far apart. Money added lately has had little time to grow, so it pulls down the return in all but not the yearly rate."
         ]
         if let covered = result.coveredPct, covered < 99.5 {
