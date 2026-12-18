@@ -613,10 +613,12 @@ private struct DatePick: View {
         .help("Pick a date")
         .popover(isPresented: $open) {
             VStack(alignment: .trailing, spacing: 6) {
-                DatePicker("", selection: $day, displayedComponents: .date)
+                // Its own binding: a press on the day already shown (today, in an empty field) changes nothing,
+                // and still has to count as the choice.
+                DatePicker("", selection: Binding(get: { day }, set: { picked($0) }), displayedComponents: .date)
                     .datePickerStyle(.graphical).labelsHidden().tint(Ink.text)
                 #if os(iOS)
-                Button("Done") { open = false }.font(.ui(size: 15, weight: .semibold)).foregroundStyle(Ink.text).buttonStyle(.plain)
+                Button("Done") { picked(day); open = false }.font(.ui(size: 15, weight: .semibold)).foregroundStyle(Ink.text).buttonStyle(.plain)
                     .padding(.horizontal, 8).padding(.bottom, 4)
                 #endif
             }
@@ -625,13 +627,16 @@ private struct DatePick: View {
             .frame(minWidth: 320)
             .presentationCompactAdaptation(.popover)
             #endif
-            .onChange(of: day) {
-                text = Dates.show(Dates.iso(day))
-                #if os(macOS)
-                open = false
-                #endif
-            }
         }
+    }
+
+    /// The Mac closes on a press; a phone stays open, for the month and year to be changed, until Done.
+    private func picked(_ date: Date) {
+        day = date
+        text = Dates.show(Dates.iso(date))
+        #if os(macOS)
+        open = false
+        #endif
     }
 }
 
