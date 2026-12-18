@@ -85,10 +85,18 @@ fun HoldingPage(model: AppModel, view: PortfolioView, holding: HoldingView) {
     val next = amounts.drop(ahead).sum()
 
     // The price on each logged day. A bond's is per 1 of face in the log and per 100 on screen.
-    val prices = remember(history, holding.id) {
+    val prices = remember(history, holding.id, holding.price, holding.priceDate) {
         val series = history?.unitPrices?.firstOrNull { it.holdingId == holding.id }?.values
-        if (history == null || series == null || series.size != history.dates.size) emptyList()
-        else history.dates.zip(series).mapNotNull { (date, price) -> price?.let { Point(date, it * if (holding.bond != null) 100 else 1) } }
+        val scale = if (holding.bond != null) 100 else 1
+        val logged = if (history == null || series == null || series.size != history.dates.size) emptyList()
+        else history.dates.zip(series).mapNotNull { (date, price) -> price?.let { Point(date, it * scale) } }
+        // The log has a day's price as it was when the app was first opened that day, or none yet for today. The
+        // line ends on the price the page shows, unless that one is itself an older, last known price.
+        val price = holding.price
+        val today = java.time.LocalDate.now().toString()
+        if (price == null || holding.priceDate != null || logged.isEmpty()) logged
+        else if (logged.last().date >= today) logged.dropLast(1) + Point(today, price * scale)
+        else logged + Point(today, price * scale)
     }
     val charts = buildList {
         if (everything.chart.dates.size > 2) add("Value")

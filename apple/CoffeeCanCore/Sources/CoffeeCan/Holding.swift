@@ -240,17 +240,24 @@ struct HoldingPage: View {
         return found
     }
 
-    /// The holding's price on each logged day, as the log has it.
+    /// The holding's price on each logged day, as the log has it, and today's as it is now.
     private func pricePoints() -> [PriceChart.Point] {
         guard let history = model.history,
               let series = history.unitPrices.first(where: { $0.holdingId == holding.id }),
               series.values.count == history.dates.count else { return [] }
         // A bond's price is per 1 of face in the log and per 100 on screen.
         let scale: Double = holding.bond != nil ? 100 : 1
-        return history.dates.indices.compactMap { index in
+        var points: [PriceChart.Point] = history.dates.indices.compactMap { index in
             guard let price = series.values[index], let date = Dates.parse(history.dates[index]) else { return nil }
             return PriceChart.Point(date: date, price: price * scale, estimated: history.estimated[index])
         }
+        // The log has a day's price as it was when the app was first opened that day, or none yet for today. The
+        // line ends on the price the page shows, unless that one is itself an older, last known price.
+        if let price = holding.price, holding.priceDate == nil, !points.isEmpty, let today = Dates.parse(Dates.iso(Date())) {
+            let now = PriceChart.Point(date: today, price: price * scale, estimated: false)
+            if let last = points.last, last.date >= today { points[points.count - 1] = now } else { points.append(now) }
+        }
+        return points
     }
 
     private var priceUnit: String {
