@@ -155,7 +155,9 @@ fun PerformancePage(model: AppModel, view: PortfolioView) {
         else Stat("Value now", Format.money(total.value))
         Spacer(Modifier.height(10.dp))
         val caveats = buildList {
-            add("The large figure is the money-weighted return (IRR): the yearly rate your money earned over the time each amount was invested. Under a year it is not stretched to a year and reads \u201Cso far\u201D. Return in all is the gain over all the money put in, whenever it went in. The two differ when money went in at different times: money added late has had less time, so the same rate leaves a smaller gain.")
+            add("The large figure is your yearly return: the rate your money earned, counting how long each amount was invested. It is the money-weighted return, or IRR. Over less than a year it shows the return so far, not a yearly rate.")
+            add("Return in all is the gain divided by all the money put in, whenever it went in.")
+            add("The two can be far apart. Money added lately has had little time to grow, so it pulls down the return in all but not the yearly rate.")
             result.coveredPct?.takeIf { it < 99.5 }?.let { add("Covers ${String.format("%.0f", it)}% of your assets by value; the rest is listed at the end.") }
             result.incomeSince?.let { from ->
                 add(when {
