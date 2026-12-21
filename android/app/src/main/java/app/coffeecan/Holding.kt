@@ -32,6 +32,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.YearMonth
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import uniffi.coffeecan.Cut
 import uniffi.coffeecan.HoldingView
@@ -55,6 +56,7 @@ private fun ranged(chart: PerformanceChart, range: String): PerformanceChart {
                             kept.map { chart.income.getOrElse(it) { 0.0 } })
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun HoldingPage(model: AppModel, view: PortfolioView, holding: HoldingView) {
     BackHandler { model.holding = null }
@@ -63,6 +65,14 @@ fun HoldingPage(model: AppModel, view: PortfolioView, holding: HoldingView) {
     var picked by remember(holding.id) { mutableStateOf<String?>(null) }
     var month by remember(holding.id) { mutableStateOf<Int?>(null) }
     var allPayments by remember(holding.id) { mutableStateOf(false) }
+    // A payment being typed on the page, in the table of those received. Development only: PRESET="add_income=1" opens the row.
+    var addingPayment by remember(holding.id) { mutableStateOf(model.development && model.preset["add_income"] == "1") }
+    var paymentDate by remember(holding.id) { mutableStateOf(Dates.show(java.time.LocalDate.now().toString())) }
+    var paymentAmount by remember(holding.id) { mutableStateOf("") }
+    var paymentAccount by remember(holding.id) { mutableStateOf<String?>(null) }
+    var paymentProblem by remember(holding.id) { mutableStateOf<String?>(null) }
+    var savingPayment by remember(holding.id) { mutableStateOf(false) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val history = model.shownHistory
     val own = { amount: Double -> "${Format.money(amount)} ${holding.currency}" }
     val sign = if (holding.debt) -1.0 else 1.0
@@ -402,9 +412,53 @@ fun HoldingPage(model: AppModel, view: PortfolioView, holding: HoldingView) {
                 }
             }
 
-            if (!holding.debt && (next > 0.5 || holding.distributions.isNotEmpty())) {
+            // A payment can be typed here: the spreadsheet can be changed, and the holding is one that can pay.
+            val canAddPayment = !model.viewOnly && !holding.debt && holding.offPlan == null
+            if (!holding.debt && (next > 0.5 || holding.distributions.isNotEmpty() || canAddPayment)) {
                 Section(if (holding.commitment != null) "Distributions received" else "Payments received")
-                if (holding.distributions.isEmpty()) Note("None recorded yet. Record what it pays from Review, or from Edit.")
+                if (canAddPayment && !addingPayment) Row(Modifier.offset(x = (-10).dp)) {
+                    QuietButton("Add income", strong = true) { addingPayment = true; paymentProblem = null }
+                }
+                if (addingPayment) {
+                    // The accounts it is held in. With more than one, the payment asks which was paid.
+                    val heldIn = holding.lots.map { it.account }.filter { it.isNotEmpty() }.distinct()
+                    val paid = paymentAccount ?: heldIn.singleOrNull() ?: ""
+                    Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Field("Date", paymentDate, Dates.show("2026-09-15"), Modifier.weight(1f), Typing.Date) { paymentDate = it }
+                        Field(if (holding.currency.isEmpty()) "Amount" else "Amount, ${holding.currency}", paymentAmount, "In total",
+                              Modifier.weight(1f), Typing.Number, autofocus = true) { paymentAmount = it }
+                    }
+                    if (heldIn.size > 1) androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (name in heldIn) Chip(name, paid == name) { paymentAccount = name }
+                        Chip("No account", paid.isEmpty()) { paymentAccount = "" }
+                    }
+                    paymentProblem?.let { Text(it, color = Ink.alert, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp)) }
+                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                        QuietButton("Cancel") { if (!savingPayment) { addingPayment = false; paymentProblem = null } }
+                        PrimaryButton("Add", enabled = !savingPayment) {
+                            val read = uniffi.coffeecan.formWithPayment(holding, view.holdings, paymentDate, paymentAmount, paid, Dates.forCore)
+                            val problem = read.problem
+                            if (problem != null) paymentProblem = problem
+                            else {
+                                savingPayment = true
+                                paymentProblem = null
+                                scope.launch {
+                                    try {
+                                        model.saveDistributions(holding.id, read.payments)
+                                        addingPayment = false
+                                        paymentAmount = ""
+                                        paymentAccount = null
+                                    } catch (error: Exception) {
+                                        paymentProblem = words(error)
+                                    }
+                                    savingPayment = false
+                                }
+                            }
+                        }
+                    }
+                    Hairline()
+                }
+                if (holding.distributions.isEmpty() && !canAddPayment) Note("None recorded yet.")
                 val received = holding.distributions.sortedByDescending { it.date }
                 for (paid in if (allPayments) received else received.take(6)) {
                     Entry(Dates.show(paid.date), listOf(paid.kind, paid.note).filter { it.isNotBlank() }.joinToString("  ·  "), own(paid.amount))

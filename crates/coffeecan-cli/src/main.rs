@@ -47,6 +47,8 @@ usage: coffeecan <command>
   closed [SEARCH]              print what has been sold, with returns
   pay HOLDING-ID YYYY-MM-DD AMOUNT [KIND]
                                record a payment received from a holding
+  unpay HOLDING-ID YYYY-MM-DD AMOUNT
+                               take a recorded payment out again
   plans [starter NAME]         print the target allocations; starter adds one from asset types
   plans add NAME GROUP=TARGET,BAND,INCLUDES...   (INCLUDES as in the sheet: type: A; subtype: B)
                                add a plan with the groups given
@@ -806,6 +808,34 @@ fn run(args: &[String]) -> Result<(), String> {
                     );
                 }
             }
+            Ok(())
+        }
+        Some("unpay") => {
+            let usage = "usage: coffeecan unpay HOLDING-ID YYYY-MM-DD AMOUNT";
+            let id = args.get(1).ok_or(usage)?;
+            let date = args.get(2).ok_or(usage)?;
+            let amount = number(args.get(3).ok_or(usage)?)?;
+            let sheet = current_or(None)?;
+            let synced = engine().sync(&sheet, false).map_err(fail)?;
+            let holding = synced
+                .view
+                .holdings
+                .iter()
+                .find(|h| &h.id == id)
+                .ok_or("no such holding")?;
+            let kept: Vec<_> = holding
+                .distributions
+                .iter()
+                .filter(|paid| !(&paid.date == date && (paid.amount - amount).abs() < 0.005))
+                .cloned()
+                .collect();
+            if kept.len() == holding.distributions.len() {
+                return Err("no payment of that amount on that day".into());
+            }
+            engine()
+                .save_distributions(&sheet, id, &kept)
+                .map_err(fail)?;
+            println!("{} payment(s) left", kept.len());
             Ok(())
         }
         Some("plans") => {

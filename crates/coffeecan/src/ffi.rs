@@ -1633,6 +1633,28 @@ pub fn form_payments(
     }
 }
 
+/// The holding's payments with one more, typed on its page, as they would be saved, or why it cannot be.
+#[uniffi::export]
+pub fn form_with_payment(
+    holding: crate::valuation::HoldingView,
+    holdings: Vec<crate::valuation::HoldingView>,
+    date: String,
+    amount: String,
+    account: String,
+    dates: crate::form::FormDates,
+) -> FormPayments {
+    match crate::form::with_payment(&holding, &holdings, &date, &amount, &account, &dates) {
+        Ok(payments) => FormPayments {
+            problem: None,
+            payments,
+        },
+        Err(refusal) => FormPayments {
+            problem: Some(refusal.message),
+            payments: Vec::new(),
+        },
+    }
+}
+
 /// What recording a sale of the holding on this form asks for.
 #[uniffi::export]
 pub fn form_sale_ask(form: crate::form::HoldingForm) -> crate::form::SaleAsk {

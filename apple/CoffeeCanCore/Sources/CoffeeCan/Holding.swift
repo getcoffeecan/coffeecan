@@ -58,6 +58,14 @@ struct HoldingPage: View {
     }
     @State private var range = ChartRange.all
     @State private var showingAllPayments = false
+    /// A payment being typed on the page, in the table of those received. Development only:
+    /// COFFEECAN_SHOW=holding with COFFEECAN_ADD_INCOME=1 opens the row.
+    @State private var addingPayment = ProcessInfo.processInfo.environment["COFFEECAN_ADD_INCOME"] == "1"
+    @State private var paymentDate = Dates.show(Dates.iso(Date()))
+    @State private var paymentAmount = ""
+    @State private var paymentAccount: String?
+    @State private var paymentProblem: String?
+    @State private var savingPayment = false
     /// The notes are open until folded. Development only: COFFEECAN_NOTES=0 starts with them folded.
     @State private var notesOpen = ProcessInfo.processInfo.environment["COFFEECAN_NOTES"] != "0"
 
@@ -156,7 +164,7 @@ struct HoldingPage: View {
             if !holding.lots.isEmpty {
                 lots(row).padding(.top, 34).id(model.hideBalances)
             }
-            if !holding.debt, months.next > 0.5 || !holding.distributions.isEmpty {
+            if !holding.debt, months.next > 0.5 || !holding.distributions.isEmpty || canAddPayment {
                 income(months).padding(.top, 34).id(model.hideBalances)
             }
         }
@@ -833,10 +841,22 @@ struct HoldingPage: View {
             rows.append(Fact("Recorded in all", own(received.reduce(0) { $0 + $1.amount })))
         }
         return VStack(alignment: .leading, spacing: 0) {
-            facts("Income", rows, columns: rows.count > 3 ? 2 : 1)
-            if !received.isEmpty {
-                Eyebrow("Payments received").padding(.top, 26).padding(.bottom, 8)
+            if !rows.isEmpty { facts("Income", rows, columns: rows.count > 3 ? 2 : 1) }
+            if !received.isEmpty || canAddPayment {
+                HStack(alignment: .firstTextBaseline) {
+                    Eyebrow(holding.commitment != nil ? "Distributions received" : "Payments received")
+                    Spacer()
+                    if canAddPayment, !addingPayment {
+                        Button("Add income") { addingPayment = true; paymentProblem = nil }
+                            .buttonStyle(QuietButtonStyle(tint: Ink.text)).padding(.trailing, -10)
+                    }
+                }
+                .padding(.top, rows.isEmpty ? 0 : 26).padding(.bottom, 8)
                 Hairline()
+                if addingPayment {
+                    paymentRow.padding(.vertical, 10)
+                    Hairline()
+                }
                 ForEach(Array((showingAllPayments ? received : Array(received.prefix(6))).enumerated()), id: \.offset) { _, payment in
                     HStack(spacing: 12) {
                         Text(Dates.show(payment.date)).font(.ui(size: 14)).monospacedDigit().foregroundStyle(Ink.text)
@@ -854,6 +874,75 @@ struct HoldingPage: View {
                         .buttonStyle(QuietButtonStyle()).padding(.leading, -10).padding(.top, 6)
                 }
             }
+        }
+    }
+    /// A payment can be typed here: the spreadsheet can be changed, and the holding is one that can pay.
+    private var canAddPayment: Bool {
+        !model.viewOnly && !holding.debt && holding.offPlan == nil
+    }
+
+    /// The accounts this holding is held in. With more than one, the payment asks which was paid.
+    private var heldIn: [String] {
+        var seen: [String] = []
+        for name in holding.lots.map(\.account) where !name.isEmpty && !seen.contains(name) { seen.append(name) }
+        return seen
+    }
+
+    /// The account the payment is recorded for: the one picked, or the only one the holding is held in.
+    private var paidAccount: String {
+        paymentAccount ?? (heldIn.count == 1 ? heldIn[0] : "")
+    }
+
+    /// One payment, typed in the table itself: a date, the amount, and the account when there is a choice.
+    private var paymentRow: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .bottom, spacing: 8) {
+                Field(label: "Date", text: $paymentDate, kind: .date, prompt: Dates.show("2026-09-15"))
+                    .frame(width: Device.phone ? 132 : 140)
+                Field(label: holding.currency.isEmpty ? "Amount" : "Amount, \(holding.currency)", text: $paymentAmount,
+                      kind: .number, prompt: "In total", onSubmit: savePayment, autofocus: true)
+                    .frame(maxWidth: Device.phone ? .infinity : 160)
+                if !Device.phone { Spacer(minLength: 0); paymentButtons }
+            }
+            if heldIn.count > 1 {
+                Flow(spacing: 5) {
+                    ForEach(heldIn, id: \.self) { name in
+                        Chip(title: name, selected: paidAccount == name) { paymentAccount = name }
+                    }
+                    Chip(title: "No account", selected: paidAccount.isEmpty) { paymentAccount = "" }
+                }
+            }
+            if let paymentProblem {
+                Text(paymentProblem).font(.body13).foregroundStyle(Ink.alert).fixedSize(horizontal: false, vertical: true)
+            }
+            if Device.phone { paymentButtons }
+        }
+    }
+
+    private var paymentButtons: some View {
+        HStack(spacing: 4) {
+            Button("Cancel") { addingPayment = false; paymentProblem = nil }.buttonStyle(QuietButtonStyle()).disabled(savingPayment)
+            Button("Add", action: savePayment).buttonStyle(PrimaryButtonStyle()).disabled(savingPayment)
+        }
+    }
+
+    private func savePayment() {
+        guard !savingPayment else { return }
+        let read = formWithPayment(holding: holding, holdings: view.holdings, date: paymentDate, amount: paymentAmount,
+                                   account: paidAccount, dates: Dates.forCore)
+        if let problem = read.problem { paymentProblem = problem; return }
+        savingPayment = true
+        paymentProblem = nil
+        Task {
+            do {
+                try await model.saveDistributions(holdingId: holding.id, payments: read.payments)
+                addingPayment = false
+                paymentAmount = ""
+                paymentAccount = nil
+            } catch {
+                paymentProblem = plainWords(error)
+            }
+            savingPayment = false
         }
     }
 }

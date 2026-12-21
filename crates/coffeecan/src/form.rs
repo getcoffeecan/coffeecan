@@ -2021,6 +2021,35 @@ pub fn payments(
     form.recorded_payments(dates)
 }
 
+/// The holding's payments with one more, typed on its page: the whole list
+/// to save, oldest first. `account` is the account that was paid, or empty.
+/// The payment is what the holding usually pays, as one typed on its form.
+pub fn with_payment(
+    holding: &HoldingView,
+    holdings: &[HoldingView],
+    date: &str,
+    amount: &str,
+    account: &str,
+    dates: &FormDates,
+) -> std::result::Result<Vec<Distribution>, Refusal> {
+    if format!("{date}{amount}").trim().is_empty() {
+        return refuse("Enter the date it was paid and the amount received.");
+    }
+    let mut form = fill(holding, holdings, dates);
+    form.payments = vec![FormPayment {
+        date: date.to_string(),
+        amount: amount.to_string(),
+        note: account.to_string(),
+        kind: String::new(),
+    }];
+    // Only the new one is read as typed: what is already recorded is kept
+    // as it is, whatever its row holds.
+    let mut all = holding.distributions.clone();
+    all.extend(form.recorded_payments(dates)?);
+    all.sort_by(|a, b| a.date.cmp(&b.date));
+    Ok(all)
+}
+
 /// What saving the form does: a new holding, or the changes to `existing`.
 /// `holdings` are the portfolio's, for the property a mortgage is secured by.
 pub fn save(
@@ -2661,6 +2690,43 @@ mod tests {
             ),
             ("2026-06-01", "dividend", 12.5)
         );
+    }
+
+    #[test]
+    fn a_payment_typed_on_the_page_joins_those_recorded() {
+        let holdings = sample();
+        let mut stock = held(&holdings, "VTI").clone();
+        stock.distributions = vec![Distribution {
+            date: "2026-06-01".into(),
+            amount: 12.5,
+            kind: "special".into(),
+            note: String::new(),
+        }];
+        let all = with_payment(
+            &stock,
+            &holdings,
+            "3/1/2026",
+            "1,100.50",
+            "Brokerage",
+            &us(),
+        )
+        .unwrap();
+        // Oldest first; what was recorded is untouched; the new one is a dividend, for a stock.
+        assert_eq!(all.len(), 2);
+        assert_eq!(
+            (
+                all[0].date.as_str(),
+                all[0].amount,
+                all[0].kind.as_str(),
+                all[0].note.as_str()
+            ),
+            ("2026-03-01", 1100.5, "dividend", "Brokerage")
+        );
+        assert_eq!(all[1], stock.distributions[0]);
+        // Nothing typed, no date, or no amount: said in words, and nothing to save.
+        for (date, amount) in [("", ""), ("", "5"), ("3/1/2026", ""), ("3/1/2026", "0")] {
+            assert!(with_payment(&stock, &holdings, date, amount, "", &us()).is_err());
+        }
     }
 
     #[test]
