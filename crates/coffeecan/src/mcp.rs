@@ -653,6 +653,7 @@ fn performance_tool(
     };
     let query = PerformanceQuery {
         from: from.map(dates::iso),
+        to: None,
         by,
         hidden: Vec::new(),
         with_sold: false,

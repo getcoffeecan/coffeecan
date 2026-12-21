@@ -87,7 +87,7 @@ fun ExportPart(model: AppModel, view: PortfolioView) {
         Chip(PerformanceTitle, PerformanceTitle in chosen) { chosen = flip(chosen, PerformanceTitle); said = null }
     }
     if (PerformanceTitle in chosen) Choice("Performance over") {
-        for (choice in Periods) Chip(choice, period == choice) { period = choice; said = null }
+        for (choice in Periods.filter { periodEnd(it) == null }) Chip(choice, period == choice) { period = choice; said = null }
     }
     if (view.owners.size > 1) Choice("Whose") {
         Chip("Everyone", owners.isEmpty()) { owners = emptySet(); said = null }

@@ -47,6 +47,13 @@ pub struct PerformanceQuery {
     /// The first day of the period, `YYYY-MM-DD`. `None` measures each lot
     /// from the day it was bought.
     pub from: Option<String>,
+    /// The day the period ends, `YYYY-MM-DD`, for one that is over (last
+    /// year). What is held is then counted at what it was worth that day,
+    /// and nothing bought, paid or sold after it is counted. `None` ends
+    /// today.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default = None))]
+    pub to: Option<String>,
     pub by: Cut,
     pub hidden: Vec<HiddenLabel>,
     /// Also count what was sold: each sold lot from the day it was bought
@@ -451,6 +458,7 @@ fn today_rate(holding: &HoldingView) -> Option<f64> {
 fn stakes<'a>(
     view: &'a PortfolioView,
     hidden: &[HiddenLabel],
+    until: Option<i64>,
 ) -> (Vec<Stake<'a>>, Vec<Skipped<'a>>, Vec<LeftOut>, f64) {
     let mut measured = Vec::new();
     let mut skipped = Vec::new();
@@ -482,6 +490,14 @@ fn stakes<'a>(
             let quantity = lot.quantity.unwrap_or(0.0);
             // A fee holds nothing, and is still money that went in.
             if quantity == 0.0 && !(lot.fee && holding.quantity != 0.0) {
+                continue;
+            }
+            // Bought when the period was over: it is no part of it.
+            let bought_on = lot.purchase_date.as_deref().and_then(dates::parse_iso);
+            if until
+                .zip(bought_on)
+                .is_some_and(|(end, bought)| bought >= end)
+            {
                 continue;
             }
             let labels = lot_labels(holding, lot);
@@ -773,6 +789,8 @@ fn recorded_flows(
     flows
 }
 
+/// `today` is the day the period ends: today, or the last day of a period
+/// that is over, when each stake's value is what it was worth that day.
 fn measure(
     stakes: &[&Stake],
     sold: &[&Sold],
@@ -783,6 +801,8 @@ fn measure(
     let mut flows = Vec::with_capacity(stakes.len() * 2);
     let mut money_in = 0.0;
     let mut value = 0.0;
+    // What was sold after the period ended, at what it was worth as it ended.
+    let mut held_then = 0.0;
     let mut income = 0.0;
     let mut proceeds = 0.0;
     let mut since: Option<i64> = None;
@@ -822,17 +842,32 @@ fn measure(
         });
         money_in += amount;
         since = Some(since.map_or(day, |s| s.min(day)));
-        for paid in lot.paid.iter().filter(|p| p.day > day || from.is_none()) {
+        for paid in lot
+            .paid
+            .iter()
+            .filter(|p| (p.day > day || from.is_none()) && p.day <= today)
+        {
             income += paid.amount;
             flows.push(*paid);
         }
-        // What it fetched comes back on the day it was sold.
-        flows.push(Flow {
-            day: lot.sold,
-            amount: lot.proceeds,
-        });
-        proceeds += lot.proceeds;
-        last = Some(last.map_or(lot.sold, |l| l.max(lot.sold)));
+        if lot.sold > today {
+            // Still held as the period ended: it stands at its worth then.
+            let worth = prices.worth_sold(lot, today);
+            flows.push(Flow {
+                day: today,
+                amount: worth,
+            });
+            held_then += worth;
+            last = Some(today);
+        } else {
+            // What it fetched comes back on the day it was sold.
+            flows.push(Flow {
+                day: lot.sold,
+                amount: lot.proceeds,
+            });
+            proceeds += lot.proceeds;
+            last = Some(last.map_or(lot.sold, |l| l.max(lot.sold)));
+        }
         counted += 1;
     }
     if !stakes.is_empty() {
@@ -841,6 +876,7 @@ fn measure(
             amount: value,
         });
     }
+    let value = value + held_then;
     let days = since
         .zip(last)
         .map_or(0, |(since, last)| (last - since).max(0));
@@ -906,7 +942,7 @@ fn chart(
             };
             lot.paid
                 .iter()
-                .filter(move |p| p.day > begins || from.is_none())
+                .filter(move |p| (p.day > begins || from.is_none()) && p.day <= today)
                 .copied()
         }))
         .collect();
@@ -945,7 +981,17 @@ fn chart(
     chart.income.push(income_by(today));
     chart.dates.push(dates::iso(today));
     chart.value.push(
-        stakes.iter().map(|s| s.value).sum::<f64>() + sold.iter().map(|s| s.proceeds).sum::<f64>(),
+        stakes.iter().map(|s| s.value).sum::<f64>()
+            + sold
+                .iter()
+                .map(|s| {
+                    if s.sold > today {
+                        prices.worth_sold(s, today)
+                    } else {
+                        s.proceeds
+                    }
+                })
+                .sum::<f64>(),
     );
     chart
         .money_in
@@ -962,19 +1008,53 @@ pub fn performance(
     query: &PerformanceQuery,
     today: i64,
 ) -> Performance {
-    let (stakes, skipped, left_out, assets) = stakes(view, &query.hidden);
+    // A period that is over ends on `until`; every other ends today.
+    let now = today;
+    let until = query
+        .to
+        .as_deref()
+        .and_then(dates::parse_iso)
+        .filter(|day| *day < now);
+    let today = until.unwrap_or(now);
+    let (mut stakes, skipped, mut left_out, assets) = stakes(view, &query.hidden, until);
     let prices = Prices::new(history, view);
     let from = query
         .from
         .as_deref()
         .and_then(dates::parse_iso)
         .filter(|day| *day < today);
+    if let Some(end) = until {
+        // Each lot at what it was worth as the period ended. One with no
+        // price logged by then cannot be placed, and is left out.
+        let mut kept = Vec::with_capacity(stakes.len());
+        for mut stake in stakes {
+            if stake.quantity != 0.0 && !prices.priced_by(&stake, end) {
+                match left_out
+                    .iter_mut()
+                    .find(|l| l.holding_id == stake.holding.id && l.reason == "no_history")
+                {
+                    Some(entry) => entry.value = entry.value.map(|v| v + stake.value),
+                    None => left_out.push(LeftOut {
+                        holding_id: stake.holding.id.clone(),
+                        name: display_name(stake.holding),
+                        value: Some(stake.value),
+                        reason: "no_history".to_string(),
+                    }),
+                }
+                continue;
+            }
+            stake.value = prices.worth(&stake, end);
+            kept.push(stake);
+        }
+        stakes = kept;
+    }
 
     // What was sold, when it is asked for: not what was sold before the
     // period began, which is no part of it.
     let (sold, sold_left_out) = if query.with_sold {
         let (mut lots, left) = sold_lots(view, &query.hidden);
         lots.retain(|lot| from.is_none_or(|start| lot.sold > start));
+        lots.retain(|lot| until.is_none_or(|end| lot.bought < end));
         (lots, left)
     } else {
         (Vec::new(), 0)
@@ -1047,8 +1127,14 @@ pub fn performance(
                             account: lot.lot.account.trim().to_string(),
                             owner: lot.lot.owner.trim().to_string(),
                             measure: Some(measure(&[], &[lot], &prices, from, today)),
-                            sold: Some(dates::iso(lot.sold)),
-                            proceeds: Some(lot.proceeds),
+                            // Sold after the period ended: held, as far as it goes.
+                            value: if lot.sold > today {
+                                prices.worth_sold(lot, today)
+                            } else {
+                                0.0
+                            },
+                            sold: (lot.sold <= today).then(|| dates::iso(lot.sold)),
+                            proceeds: (lot.sold <= today).then_some(lot.proceeds),
                             ..Default::default()
                         }))
                         .collect();
@@ -1070,7 +1156,7 @@ pub fn performance(
                             && measured.income == 0.0,
                         measure: measured,
                         lots: rows,
-                        sold: lots.is_empty(),
+                        sold: lots.is_empty() && gone.iter().all(|lot| lot.sold <= today),
                     }
                 })
                 .collect();
@@ -1098,7 +1184,15 @@ pub fn performance(
     let all_sold: Vec<&Sold> = sold.iter().collect();
     let total = measure(&all, &all_sold, &prices, from, today);
     Performance {
-        covered_pct: (assets > 0.0).then(|| total.value / assets * 100.0),
+        covered_pct: match until {
+            // Of what was held as the period ended, as far as it is known:
+            // what is measured, and what is left out at its value today.
+            Some(_) => {
+                let rest: f64 = left_out.iter().filter_map(|l| l.value).sum();
+                (total.value + rest > 0.0).then(|| total.value / (total.value + rest) * 100.0)
+            }
+            None => (assets > 0.0).then(|| total.value / assets * 100.0),
+        },
         income_likely: groups
             .iter()
             .any(|g| g.holdings.iter().any(|h| h.income_likely)),
@@ -1139,7 +1233,7 @@ pub fn performance(
 /// A period is `None` when something held as it began has no price that far
 /// back: its gain since it was bought would be counted as the period's.
 pub fn gains(view: &PortfolioView, history: Option<&History>, today: i64) -> crate::history::Recap {
-    let (stakes, _, _, _) = stakes(view, &[]);
+    let (stakes, _, _, _) = stakes(view, &[], None);
     let prices = Prices::new(history, view);
     let all: Vec<&Stake> = stakes.iter().collect();
     let over = |start: i64| -> Option<crate::history::Change> {
@@ -1323,6 +1417,7 @@ mod tests {
     fn query(from: Option<&str>) -> PerformanceQuery {
         PerformanceQuery {
             from: from.map(str::to_string),
+            to: None,
             by: Cut::AssetType,
             hidden: Vec::new(),
             with_sold: false,
@@ -1682,6 +1777,119 @@ mod tests {
         );
         let result = performance(&view(vec![bare]), None, &query(Some("2026-01-01")), today);
         assert!(close(result.total.money_in, 50.0));
+    }
+
+    #[test]
+    fn a_period_that_is_over_ends_at_what_was_held_and_worth_then() {
+        let today = day("2026-07-01");
+        let stock = holding(
+            "AAA",
+            "Stocks",
+            "ticker",
+            15.0,
+            vec![
+                // Held all of last year: 100 as it began, 120 as it ended.
+                lot("l1", 10.0, Some("2020-01-01"), Some(50.0)),
+                // Bought during it: in at its cost, 120 as it ended.
+                lot("l2", 10.0, Some("2025-04-01"), Some(110.0)),
+                // Bought since: no part of it.
+                lot("l3", 10.0, Some("2026-02-01"), Some(140.0)),
+            ],
+        );
+        // Nothing was logged for this one until this year: it cannot be placed.
+        let late = holding(
+            "BBB",
+            "Stocks",
+            "ticker",
+            20.0,
+            vec![lot("b1", 5.0, Some("2024-01-01"), Some(60.0))],
+        );
+        let history = History {
+            dates: vec![
+                "2024-12-31".into(),
+                "2025-06-30".into(),
+                "2025-12-31".into(),
+                "2026-03-31".into(),
+            ],
+            unit_prices: vec![
+                PriceSeries {
+                    holding_id: "AAA".into(),
+                    values: vec![Some(10.0), Some(11.0), Some(12.0), Some(14.0)],
+                },
+                PriceSeries {
+                    holding_id: "BBB".into(),
+                    values: vec![None, None, None, Some(19.0)],
+                },
+            ],
+            ..Default::default()
+        };
+        let last_year = PerformanceQuery {
+            to: Some("2026-01-01".into()),
+            ..query(Some("2025-01-01"))
+        };
+        let mut portfolio = view(vec![stock, late]);
+        let result = performance(&portfolio, Some(&history), &last_year, today);
+        assert!(close(result.total.money_in, 100.0 + 110.0));
+        assert!(close(result.total.value, 240.0));
+        assert!(close(result.total.gain, 30.0));
+        assert_eq!(result.total.since.as_deref(), Some("2025-01-01"));
+        assert_eq!(result.total.days, 365);
+        assert_eq!(result.total.lots, 2);
+        // The line stops where the period does.
+        assert_eq!(
+            result.chart.dates,
+            vec!["2025-01-01", "2025-06-30", "2025-12-31", "2026-01-01"]
+        );
+        assert!(close(result.chart.value[0], 100.0));
+        assert!(close(result.chart.value[1], 220.0));
+        assert!(close(result.chart.value[3], 240.0));
+        // What had no price by then is named, and the cover says so.
+        assert_eq!(result.left_out.len(), 1);
+        assert_eq!(
+            (
+                result.left_out[0].name.as_str(),
+                result.left_out[0].reason.as_str()
+            ),
+            ("BBB", "no_history")
+        );
+        assert!(close(result.covered_pct.unwrap(), 240.0 / 340.0 * 100.0));
+        // The same days ending today are another matter: all three lots, at today's price.
+        let open = performance(
+            &portfolio,
+            Some(&history),
+            &query(Some("2025-01-01")),
+            today,
+        );
+        assert_eq!(open.total.lots, 4);
+        assert!(close(open.total.value, 450.0 + 100.0));
+
+        // Sold since the period ended: it was held all through it, and ended it at its worth.
+        // Sold during it: what it fetched came back that day.
+        portfolio.closed = vec![
+            sold("AAA", Some("2024-06-01"), Some(80.0), "2026-03-01", 135.0),
+            sold("AAA", Some("2023-06-01"), Some(70.0), "2025-09-01", 115.0),
+        ];
+        let with_sold = PerformanceQuery {
+            with_sold: true,
+            ..last_year.clone()
+        };
+        let result = performance(&portfolio, Some(&history), &with_sold, today);
+        assert!(close(result.total.money_in, 210.0 + 100.0 + 100.0));
+        assert!(close(result.total.value, 240.0 + 120.0));
+        assert!(close(result.total.proceeds, 115.0));
+        assert!(close(result.total.gain, 30.0 + 20.0 + 15.0));
+        let row = &result.groups[0].holdings[0];
+        assert!(!row.sold);
+        let held_then = row
+            .lots
+            .iter()
+            .find(|l| l.bought.as_deref() == Some("2024-06-01"))
+            .unwrap();
+        assert_eq!(
+            (held_then.sold.as_deref(), held_then.proceeds),
+            (None, None)
+        );
+        assert!(close(held_then.value, 120.0));
     }
 
     #[test]

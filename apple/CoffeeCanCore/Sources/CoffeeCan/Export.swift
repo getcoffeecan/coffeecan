@@ -90,7 +90,7 @@ struct ExportSettings: View {
             }
             if chosen.contains(Self.performanceTitle) {
                 row("Performance over") {
-                    ForEach(PerformancePeriod.allCases) { choice in
+                    ForEach(PerformancePeriod.allCases.filter { $0.end() == nil }) { choice in
                         Chip(title: choice.rawValue, selected: period == choice) { period = choice }
                     }
                 }

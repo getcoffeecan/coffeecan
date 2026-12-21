@@ -372,6 +372,7 @@ pub fn performance(
     }
     let query = PerformanceQuery {
         from: from.map(str::to_string),
+        to: None,
         by: Cut::Holding,
         hidden,
         with_sold: false,

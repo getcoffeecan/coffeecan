@@ -11,6 +11,8 @@ enum PerformancePeriod: String, CaseIterable, Identifiable {
     case month = "1M"
     case quarter = "3M"
     case thisYear = "This year"
+    /// The calendar year before this one: the only period that is over.
+    case lastYear = "Last year"
     case year = "1Y"
     case threeYears = "3Y"
     case all = "All"
@@ -25,11 +27,26 @@ enum PerformancePeriod: String, CaseIterable, Identifiable {
         case .month: day = calendar.date(byAdding: .month, value: -1, to: today)
         case .quarter: day = calendar.date(byAdding: .month, value: -3, to: today)
         case .thisYear: day = calendar.date(from: calendar.dateComponents([.year], from: today))
+        case .lastYear:
+            day = calendar.date(from: calendar.dateComponents([.year], from: today)).flatMap { calendar.date(byAdding: .year, value: -1, to: $0) }
         case .year: day = calendar.date(byAdding: .year, value: -1, to: today)
         case .threeYears: day = calendar.date(byAdding: .year, value: -3, to: today)
         case .all: day = nil
         }
         return day.map(Dates.iso)
+    }
+
+    /// The day the period ends, for one that is over: last year ends as this one begins, on the day "This year"
+    /// starts from, so that the two meet. Nil for a period that runs to today.
+    func end(today: Date = Date()) -> String? {
+        guard self == .lastYear else { return nil }
+        let calendar = Calendar(identifier: .gregorian)
+        return calendar.date(from: calendar.dateComponents([.year], from: today)).map(Dates.iso)
+    }
+
+    /// The year last year was, as a title says it.
+    static func lastYearName(today: Date = Date()) -> String {
+        String(Calendar(identifier: .gregorian).component(.year, from: today) - 1)
     }
 }
 
@@ -130,6 +147,7 @@ struct PerformanceView: View {
         let everything = Atom.assets(in: view) + (withSold ? view.closed.map { Atom(sold: $0) } : [])
         let query = PerformanceQuery(
             from: period.start(),
+            to: period.end(),
             by: by.cut,
             hidden: facets.together(Atom.subtypes(of: everything)).hidden(among: Atom.labels(of: everything)).flatMap { dimension, labels in
                 // Things without a label are shown under a stand-in name.
@@ -195,7 +213,7 @@ struct PerformanceView: View {
                 // These states open groups, so they need a cut that has some.
                 by = .type
                 let grouped = performance(view: view, history: model.history,
-                                          query: PerformanceQuery(from: period.start(), by: Dimension.type.cut, hidden: []))
+                                          query: PerformanceQuery(from: period.start(), to: period.end(), by: Dimension.type.cut, hidden: []))
                 expanded = Set(grouped.groups.map(\.label))
                 if show == "performancelots" { openLots = Set(lotKeys(grouped)) }
             }
@@ -221,10 +239,19 @@ struct PerformanceView: View {
                     .monospacedDigit()
                     .foregroundStyle(Ink.text)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(yearly != nil ? "a year" : "so far").font(.ui(size: 16, weight: .medium)).foregroundStyle(Ink.muted)
-                    if let since = total.since.flatMap(Dates.parse) {
-                        Text("since \(since.formatted(.dateTime.day().month(.abbreviated).year()))")
-                            .font(.ui(size: 13)).foregroundStyle(Ink.faint)
+                    if period == .lastYear {
+                        // A year that is over is named, and only says where it began when that was not its first day.
+                        Text("in \(PerformancePeriod.lastYearName())").font(.ui(size: 16, weight: .medium)).foregroundStyle(Ink.muted)
+                        if let since = total.since, since != period.start(), let day = Dates.parse(since) {
+                            Text("from \(day.formatted(.dateTime.day().month(.abbreviated).year()))")
+                                .font(.ui(size: 13)).foregroundStyle(Ink.faint)
+                        }
+                    } else {
+                        Text(yearly != nil ? "a year" : "so far").font(.ui(size: 16, weight: .medium)).foregroundStyle(Ink.muted)
+                        if let since = total.since.flatMap(Dates.parse) {
+                            Text("since \(since.formatted(.dateTime.day().month(.abbreviated).year()))")
+                                .font(.ui(size: 13)).foregroundStyle(Ink.faint)
+                        }
                     }
                 }
             }
@@ -235,7 +262,7 @@ struct PerformanceView: View {
                 }
                 stat("Return in all", total.simplePct.map { Format.percent($0) } ?? "–", Ink.text)
                 stat(period == .all ? "Money in" : "Start value and added", Format.money(total.moneyIn), Ink.text)
-                stat("Value now", Format.money(total.value), Ink.text)
+                stat(period == .lastYear ? "Value at year end" : "Value now", Format.money(total.value), Ink.text)
                 if total.proceeds >= 0.5 {
                     stat("Sold for", Format.money(total.proceeds), Ink.text)
                 }
@@ -265,6 +292,9 @@ struct PerformanceView: View {
             "Return in all is the gain divided by all the money put in. It takes no account of when the money went in.",
             "The two can be far apart. Money added lately has had little time to grow, so it pulls down the return in all but not the yearly rate."
         ]
+        if period == .lastYear {
+            lines.append("Last year ends as this year begins: each holding is counted at the last price logged by then. What was bought since is no part of it" + (withSold && !view.closed.isEmpty ? ", and what was sold since counts as still held." : "."))
+        }
         if let covered = result.coveredPct, covered < 99.5 {
             let count = Set(result.leftOut.map(\.holdingId)).count
             lines.append("Covers \(covered.formatted(.number.precision(.fractionLength(0))))% of your assets. \(count) holding\(count == 1 ? " is" : "s are") left out, in whole or in part, and listed below.")
@@ -711,6 +741,7 @@ private struct LeftOutLine: View {
         case "cash": "A cash balance with no date for when the money went in: nothing to measure its interest against"
         case "no_date": "No purchase date on a lot"
         case "no_cost": "No cost on a lot"
+        case "no_history": "No price was logged for it by the end of the period"
         default: "No value today"
         }
     }
@@ -733,7 +764,8 @@ private struct LeftOutLine: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help(row.reason == "cash" ? "A money market fund can be given a “Held since” date on its page. A bank balance cannot be measured." : "Open it to fill this in")
+        .help(row.reason == "cash" ? "A money market fund can be given a “Held since” date on its page. A bank balance cannot be measured."
+              : row.reason == "no_history" ? "The history has no price for it that far back" : "Open it to fill this in")
     }
 }
 

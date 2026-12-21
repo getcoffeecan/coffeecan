@@ -81,8 +81,8 @@ fun HoldingPage(model: AppModel, view: PortfolioView, holding: HoldingView) {
 
     // A portfolio of this holding alone, for the sums that take a portfolio.
     val alone = remember(view, holding) { view.copy(holdings = listOf(holding), positions = view.positions.filter { it.holdingId == holding.id }) }
-    val measured = { from: String? -> performance(alone, history, PerformanceQuery(from, Cut.HOLDING, emptyList())) }
-    val everything = remember(alone, history) { measured(null) }
+    val measured = { from: String?, to: String? -> performance(alone, history, PerformanceQuery(from, to, Cut.HOLDING, emptyList())) }
+    val everything = remember(alone, history) { measured(null, null) }
     val row = everything.groups.firstOrNull()?.holdings?.firstOrNull()
     val total = everything.total
 
@@ -336,7 +336,7 @@ fun HoldingPage(model: AppModel, view: PortfolioView, holding: HoldingView) {
             if (!holding.debt && total.lots > 0u) {
                 Section("Performance")
                 for (period in Periods) {
-                    val measure = if (period == "All") total else remember(alone, history, period) { measured(periodStart(period)).total }
+                    val measure = if (period == "All") total else remember(alone, history, period) { measured(periodStart(period), periodEnd(period)).total }
                     Entry(when (period) {
                         "1M" -> "1 month"
                         "3M" -> "3 months"

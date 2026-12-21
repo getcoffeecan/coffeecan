@@ -84,8 +84,8 @@ struct HoldingPage: View {
             && holding.assetType.caseInsensitiveCompare("Real estate") == .orderedSame
     }
 
-    private func measured(from start: String?) -> Performance {
-        performance(view: alone, history: model.history, query: PerformanceQuery(from: start, by: .holding, hidden: []))
+    private func measured(from start: String?, to end: String? = nil) -> Performance {
+        performance(view: alone, history: model.history, query: PerformanceQuery(from: start, to: end, by: .holding, hidden: []))
     }
 
     var body: some View {
@@ -595,7 +595,7 @@ struct HoldingPage: View {
             .padding(.bottom, 8)
             Hairline()
             ForEach(PerformancePeriod.allCases) { period in
-                let measure = period == .all ? everything : measured(from: period.start()).total
+                let measure = period == .all ? everything : measured(from: period.start(), to: period.end()).total
                 if Device.phone {
                     // The columns do not fit: the figures go under the period.
                     VStack(alignment: .leading, spacing: 8) {
@@ -638,6 +638,7 @@ struct HoldingPage: View {
         case .month: "1 month"
         case .quarter: "3 months"
         case .thisYear: "This year"
+        case .lastYear: "Last year"
         case .year: "1 year"
         case .threeYears: "3 years"
         case .all: "Since it was bought"

@@ -43,7 +43,7 @@ import uniffi.coffeecan.PerformanceQuery
 import uniffi.coffeecan.PortfolioView
 import uniffi.coffeecan.performance
 
-val Periods = listOf("1M", "3M", "This year", "1Y", "3Y", "All")
+val Periods = listOf("1M", "3M", "This year", "Last year", "1Y", "3Y", "All")
 
 /** The day a period starts, or none for all of it. */
 fun periodStart(period: String): String? {
@@ -52,11 +52,16 @@ fun periodStart(period: String): String? {
         "1M" -> today.minusMonths(1)
         "3M" -> today.minusMonths(3)
         "This year" -> today.withDayOfYear(1)
+        "Last year" -> today.withDayOfYear(1).minusYears(1)
         "1Y" -> today.minusYears(1)
         "3Y" -> today.minusYears(3)
         else -> null
     }?.toString()
 }
+
+/** The day a period that is over ends: last year ends as this one begins. None for one that runs to today. */
+fun periodEnd(period: String): String? =
+    if (period == "Last year") LocalDate.now().withDayOfYear(1).toString() else null
 
 /** A yearly rate is only shown once there is a year to speak of. */
 val Measure.yearly: Double? get() = if (days >= 365u) annualPct else null
@@ -125,7 +130,7 @@ fun PerformancePage(model: AppModel, view: PortfolioView) {
                 val text = listOf(lot.holding, lot.name, lot.assetType, lot.subtype, lot.theme, lot.account, lot.owner).joinToString(" ").lowercase()
                 words.all { it in text }
             })
-        performance(view, history, PerformanceQuery(periodStart(period), Cuts.first { it.first == by }.second, facets.together(subtypes).hidden(labels),
+        performance(view, history, PerformanceQuery(periodStart(period), periodEnd(period), Cuts.first { it.first == by }.second, facets.together(subtypes).hidden(labels),
                                                     withSold && view.closed.isNotEmpty()))
     }
     val total = result.total
@@ -140,8 +145,14 @@ fun PerformancePage(model: AppModel, view: PortfolioView) {
         Row(verticalAlignment = Alignment.Bottom) {
             Text(rate?.let { Format.percent(it) } ?: "–", color = Ink.text, fontSize = 46.sp, fontFamily = Display, fontWeight = FontWeight.SemiBold, letterSpacing = (-1.6).sp)
             Column(Modifier.padding(start = 12.dp, bottom = 8.dp)) {
-                Text(if (total.yearly != null) "a year" else "so far", color = Ink.muted, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                total.since?.let { Text("since ${day(it)}", color = Ink.faint, fontSize = 13.sp) }
+                if (period == "Last year") {
+                    // A year that is over is named, and only says where it began when that was not its first day.
+                    Text("in ${LocalDate.now().year - 1}", color = Ink.muted, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                    total.since?.takeIf { it != periodStart(period) }?.let { Text("from ${day(it)}", color = Ink.faint, fontSize = 13.sp) }
+                } else {
+                    Text(if (total.yearly != null) "a year" else "so far", color = Ink.muted, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                    total.since?.let { Text("since ${day(it)}", color = Ink.faint, fontSize = 13.sp) }
+                }
             }
         }
         Spacer(Modifier.height(14.dp))
@@ -151,13 +162,14 @@ fun PerformancePage(model: AppModel, view: PortfolioView) {
         Halves({ Stat("Return in all", total.simplePct?.let { p -> Format.percent(p) } ?: "–", modifier = it) },
                { Stat("Money in", Format.money(total.moneyIn), modifier = it) })
         Spacer(Modifier.height(16.dp))
-        if (total.proceeds >= 0.5) Halves({ Stat("Value now", Format.money(total.value), modifier = it) }, { Stat("Sold for", Format.money(total.proceeds), modifier = it) })
-        else Stat("Value now", Format.money(total.value))
+        if (total.proceeds >= 0.5) Halves({ Stat(if (period == "Last year") "Value at year end" else "Value now", Format.money(total.value), modifier = it) }, { Stat("Sold for", Format.money(total.proceeds), modifier = it) })
+        else Stat(if (period == "Last year") "Value at year end" else "Value now", Format.money(total.value))
         Spacer(Modifier.height(10.dp))
         val caveats = buildList {
             add("The large figure is your yearly return: the rate your money earned, counting how long each amount was invested. It is the money-weighted return, or IRR. Over less than a year it shows the return so far, not a yearly rate.")
             add("Return in all is the gain divided by all the money put in. It takes no account of when the money went in.")
             add("The two can be far apart. Money added lately has had little time to grow, so it pulls down the return in all but not the yearly rate.")
+            if (period == "Last year") add("Last year ends as this year begins: each holding is counted at the last price logged by then. What was bought since is no part of it" + (if (withSold && view.closed.isNotEmpty()) ", and what was sold since counts as still held." else "."))
             result.coveredPct?.takeIf { it < 99.5 }?.let { add("Covers ${String.format("%.0f", it)}% of your assets by value; the rest is listed at the end.") }
             result.incomeSince?.let { from ->
                 add(when {
@@ -235,6 +247,7 @@ fun PerformancePage(model: AppModel, view: PortfolioView) {
                     "cash" -> "A cash balance with no date for when the money went in"
                     "no_date" -> "No purchase date on a lot"
                     "no_cost" -> "No cost on a lot"
+                    "no_history" -> "No price was logged for it by the end of the period"
                     else -> "No value today"
                 }, Format.money(left.value)) { model.holding = left.holdingId }
                 Hairline()
