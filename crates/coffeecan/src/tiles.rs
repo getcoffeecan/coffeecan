@@ -165,7 +165,15 @@ pub fn glyph(asset_type: &str, subtype: &str, name: &str, debt: bool) -> String 
     } else if kind.contains("personal") {
         owned().or_else(|| item(name)).unwrap_or("tag")
     } else if kind.contains("cash") {
-        "bank"
+        // Notes and coins are in no bank.
+        if subtype
+            .trim()
+            .eq_ignore_ascii_case(crate::form::PHYSICAL_CASH)
+        {
+            "note"
+        } else {
+            "bank"
+        }
     } else if kind.contains("gold") {
         "gold"
     } else if kind.contains("bond") {
@@ -292,6 +300,7 @@ mod tests {
             glyph("Cash", "Savings", "Ring-fenced savings", false),
             "bank"
         );
+        assert_eq!(glyph("Cash", "Physical cash", "Euros", false), "note");
         assert_eq!(glyph("Gold", "", "Coins", false), "gold");
         assert_eq!(glyph("Bonds", "", "Note 2030", false), "paper");
         assert_eq!(glyph("Private equity", "", "Fund II", false), "case");

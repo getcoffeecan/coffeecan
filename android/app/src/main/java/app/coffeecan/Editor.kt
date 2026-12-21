@@ -129,7 +129,7 @@ fun Editor(model: AppModel, target: HoldingView?) {
             LotsSection(model, s)
             GroupingSection(s)
             if (s.paysIncome) IncomeSection(s)
-            if (!s.debt && !s.isDebt) PaymentsSection(s)
+            if (!s.debt && !s.isDebt && !s.isCash) PaymentsSection(s)
             if (existing != null && !existing.debt && existing.lots.isNotEmpty()) SaleSection(s, existing) { scope.launch { if (s.sell(existing)) close() } }
         }
         Hairline()
@@ -309,6 +309,12 @@ private fun ManualFields(s: EditorState) {
             Hint(if (s.subtype.equals("Business checking", ignoreCase = true))
                      "Enter today's balance and update it here, or in the spreadsheet, when you check in. If you also list the business itself with a value, leave this cash out of that value, or it is counted twice."
                  else "Enter today's balance and update it here, or in the spreadsheet, when you check in. The interest rate is optional.")
+        }
+        Preset.Cash -> {
+            named("Cash at home, Euros in the safe")
+            number("Amount", s.value, "2,500", wrong = s.valueWrong) { s.value = it }
+            Currency(s)
+            Hint("Notes and coins in one currency. Add another holding for each other currency you keep.")
         }
         Preset.PrivateFund -> {
             named("Buyout fund IV, venture fund, real estate syndication")
@@ -608,6 +614,7 @@ private fun LotsSection(model: AppModel, s: EditorState) {
             s.isOffPlan -> "One entry for each payment: the amount, and the day it was paid or is due. A payment dated ahead waits for its day; the Review page brings it up as it nears, and afterwards asks what was actually paid and when. Until you answer it counts as paid as planned. You can also change an amount or a date here at any time. Each owner's share is a percent of the whole property; an empty share is all of it."
             s.simpleProperty -> "When it was bought and what was paid for the part you own, which gives the gain and draws its past on the chart. Each owner's share is a percent of the whole${if (s.isPersonal) "" else " property"}; an empty share is all of it."
             s.simpleDeposit -> "Optional: the account it is held in, or whose it is."
+            s.isCash -> "Optional: whose cash it is."
             s.simpleBank -> "Optional: whose account it is. For a business account, the business can be the owner."
             s.simpleDebt -> "Optional: when the debt started and how much it was for, which draws its past on the chart. Pick who owes it. For a debt shared between owners, each one's share is a percent of the whole; an empty share is all of it."
             s.isFund -> "The number of shares in each account, as your statement shows it. Update it here, or in the spreadsheet, when you check in."

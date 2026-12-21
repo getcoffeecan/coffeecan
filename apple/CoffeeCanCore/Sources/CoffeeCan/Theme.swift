@@ -1079,6 +1079,7 @@ struct HoldingTile: View {
         case "card": "creditcard"
         case "house": "house"
         case "bank": "building.columns"
+        case "note": "banknote"
         case "gold": "gold"
         case "paper": "doc.text"
         case "case": "briefcase"

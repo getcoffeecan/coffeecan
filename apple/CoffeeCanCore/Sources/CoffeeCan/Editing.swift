@@ -190,6 +190,7 @@ enum ValuePreset: CaseIterable {
         case .property: .property
         case .personal: .personal
         case .bank: .bank
+        case .cash: .cash
         case .deposit: .deposit
         case .fund: .fund
         case .privateFund: .privateFund
@@ -211,6 +212,8 @@ enum ValuePreset: CaseIterable {
     case personal
     /// A bank account: a balance, and perhaps an interest rate.
     case bank
+    /// Notes and coins: a currency and an amount.
+    case cash
     /// A CD or term deposit: an amount locked up at a rate until a date.
     case deposit
     /// A money market fund: every share is worth 1.
@@ -696,6 +699,7 @@ struct HoldingEditor: View {
         ]),
         ("Cash", [
             Start(title: "Bank account", about: "A balance, and perhaps an interest rate", glyph: "building.columns", preset: .bank, types: ["Cash"]),
+            Start(title: "Physical cash", about: "Notes and coins: a currency and an amount", glyph: "banknote", preset: .cash, types: ["Cash"]),
             Start(title: "Deposit or CD", about: "An amount at a rate until a date", glyph: "lock", preset: .deposit, types: ["Cash"]),
             Start(title: "Money market fund", about: "Shares worth 1 each, with a yield", glyph: "dollarsign", preset: .fund, types: ["Cash"]),
         ]),
@@ -807,7 +811,7 @@ struct HoldingEditor: View {
             lotsSection
             if whole { groupingSection }
             if whole, paysIncome { incomeSection }
-            if !debt, !isDebt { paymentsSection }
+            if !debt, !isDebt, !isCash { paymentsSection }
             if let holding = existing, !holding.debt, !holding.lots.isEmpty { saleSection(holding) }
         }
         .padding(.horizontal, Device.gutter)
@@ -898,6 +902,15 @@ struct HoldingEditor: View {
                     hint(subtype.caseInsensitiveCompare("Business checking") == .orderedSame
                         ? "Enter today's balance and update it here, or in the spreadsheet, when you check in. If you also list the business itself with a value, leave this cash out of that value, or it is counted twice."
                         : "Enter today's balance and update it here, or in the spreadsheet, when you check in. The interest rate is optional.")
+                } else if preset == .cash {
+                    Field(label: "Name", text: $name, prompt: "Cash at home, Euros in the safe")
+                    alreadyHeld(matching: name)
+                    HStack(spacing: 10) {
+                        Field(label: "Amount", text: $value, kind: .number, prompt: "2,500", wrong: valueWrong)
+                        currencyField
+                    }
+                    currencyChoices
+                    hint("Notes and coins in one currency. Add another holding for each other currency you keep.")
                 } else if preset == .privateFund {
                     Field(label: "Name", text: $name, prompt: "Buyout fund IV, venture fund, real estate syndication")
                     alreadyHeld(matching: name)
@@ -1354,6 +1367,8 @@ struct HoldingEditor: View {
                 ? "When it was bought and what was paid for the part you own, which gives the gain and draws its past on the chart. Each owner's share is a percent of the whole\(isPersonal ? "" : " property"); an empty share is all of it."
                 : simpleDeposit
                 ? "Optional: the account it is held in, or whose it is."
+                : isCash
+                ? "Optional: whose cash it is."
                 : simpleBank
                 ? "Optional: whose account it is. For a business account, the business can be the owner."
                 : simpleDebt
@@ -1494,7 +1509,9 @@ struct HoldingEditor: View {
         take(formLivedIn(form: form, home: home), lots: false)
     }
 
-    private var isBank: Bool { kind == .manual && preset == .bank }
+    /// A bank account, or notes and coins, which are entered the same way with no rate.
+    private var isBank: Bool { kind == .manual && (preset == .bank || preset == .cash) }
+    private var isCash: Bool { kind == .manual && preset == .cash }
     private var isFund: Bool { kind == .manual && preset == .fund }
     private var isPrivate: Bool { kind == .manual && preset == .privateFund }
     private var isOffPlan: Bool { kind == .manual && preset == .offPlan }
@@ -1606,7 +1623,7 @@ struct HoldingEditor: View {
             // Development only: a date that cannot be read, to check how it is marked.
             if let bad = ProcessInfo.processInfo.environment["COFFEECAN_BAD_DATE"] { lots[0].date = bad }
             // Development only: the kind of thing the form starts on.
-            let presets: [String: ValuePreset] = ["plain": .plain, "bank": .bank, "deposit": .deposit, "fund": .fund, "personal": .personal,
+            let presets: [String: ValuePreset] = ["plain": .plain, "bank": .bank, "cash": .cash, "deposit": .deposit, "fund": .fund, "personal": .personal,
                                                   "home": .property, "construction": .offPlan, "newbond": .bond, "newproperty": .property,
                                                   "newdebt": .debt, "mortgage": .mortgage, "newprivate": .privateFund]
             let show = starting ?? ProcessInfo.processInfo.environment["COFFEECAN_SHOW"] ?? ""

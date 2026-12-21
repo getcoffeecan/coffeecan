@@ -21,6 +21,8 @@ const GOLD_UNITS: [(&str, f64); 4] = [
     ("kg", 1000.0),
 ];
 const BANK_KINDS: [&str; 3] = ["Checking", "Savings", "Business checking"];
+/// Notes and coins: the subtype that tells them from a bank account.
+pub const PHYSICAL_CASH: &str = "Physical cash";
 
 /// How a holding gets its price.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +39,8 @@ pub enum FormKind {
 pub enum FormPreset {
     Plain,
     Bank,
+    /// Notes and coins: a currency and an amount, and nothing it pays.
+    Cash,
     Deposit,
     Fund,
     Bond,
@@ -476,6 +480,10 @@ impl HoldingForm {
     pub fn is_bank(&self) -> bool {
         self.manual(&[FormPreset::Bank])
     }
+    /// Notes and coins. Entered as a bank account is, with no rate.
+    pub fn is_cash(&self) -> bool {
+        self.manual(&[FormPreset::Cash])
+    }
     pub fn is_fund(&self) -> bool {
         self.manual(&[FormPreset::Fund])
     }
@@ -518,7 +526,7 @@ impl HoldingForm {
     }
     /// A bank account entered the usual way: one entry, a balance, no quantity.
     pub fn simple_bank(&self) -> bool {
-        self.is_bank()
+        (self.is_bank() || self.is_cash())
             && self.lots.len() == 1
             && (self.lots[0].quantity.trim().is_empty()
                 || parse_number(&self.lots[0].quantity) == Some(1.0))
@@ -561,6 +569,7 @@ impl HoldingForm {
         !self.is_debt()
             && !self.is_property()
             && !self.is_bank()
+            && !self.is_cash()
             && !self.is_deposit()
             && !self.is_fund()
     }
@@ -681,6 +690,14 @@ pub fn choose(form: &HoldingForm, next: FormPreset) -> HoldingForm {
             form.subtype.clear();
         }
     }
+    if before == Cash && next != Cash {
+        if form.asset_type == "Cash" {
+            form.asset_type.clear();
+        }
+        if form.subtype == PHYSICAL_CASH {
+            form.subtype.clear();
+        }
+    }
     if before == Fund && next != Fund {
         if form.asset_type == "Cash" {
             form.asset_type.clear();
@@ -709,6 +726,7 @@ pub fn choose(form: &HoldingForm, next: FormPreset) -> HoldingForm {
         Deposit => start("Cash", "CDs"),
         Fund => start("Cash", "Money market"),
         Bank => start("Cash", ""),
+        Cash => start("Cash", PHYSICAL_CASH),
         Debt => start("Debt", ""),
         Mortgage => start("Debt", "Mortgage"),
         Property => start("Real estate", ""),
@@ -723,6 +741,10 @@ pub fn choose(form: &HoldingForm, next: FormPreset) -> HoldingForm {
     if next == Personal {
         form.not_investable = true;
         form.pays_nothing = true;
+    }
+    // Notes and coins earn nothing: a rate typed for an account does not come along.
+    if next == Cash {
+        form.rate.clear();
     }
     if form.lots.is_empty() {
         form.lots.push(new_lot());
@@ -905,6 +927,14 @@ pub fn fill(holding: &HoldingView, holdings: &[HoldingView], dates: &FormDates) 
     {
         form.preset = Fund;
         form.rate = holding.yield_pct.map(plain).unwrap_or_default();
+    } else if manual
+        && !holding.debt
+        && is(&holding.asset_type, "Cash")
+        && is(&holding.subtype, PHYSICAL_CASH)
+        && holding.lots.len() == 1
+        && first.and_then(|lot| lot.quantity) == Some(1.0)
+    {
+        form.preset = Cash;
     } else if manual
         && !holding.debt
         && is(&holding.asset_type, "Cash")
@@ -2255,6 +2285,10 @@ fn update(
             patch.yield_pct = Some(typed);
         }
     }
+    // An account turned into notes and coins leaves its rate behind.
+    if form.is_cash() && holding.yield_pct.is_some() {
+        patch.yield_pct = Some(None);
+    }
     if form.pays_income() {
         let (typed, each, months) = form.paid()?;
         if typed != holding.yield_pct {
@@ -2472,6 +2506,10 @@ mod tests {
         };
         assert_eq!(labels(Plain), s("", "", false, false, false));
         assert_eq!(labels(Bank), s("Cash", "", false, false, false));
+        assert_eq!(
+            labels(Cash),
+            s("Cash", "Physical cash", false, false, false)
+        );
         assert_eq!(labels(Deposit), s("Cash", "CDs", false, false, false));
         assert_eq!(labels(Fund), s("Cash", "Money market", false, false, false));
         assert_eq!(labels(Bond), s("", "", false, false, false));
@@ -2833,6 +2871,60 @@ mod tests {
         );
         assert_eq!((lots.len(), lots[0].quantity), (1, 1.0));
         assert_eq!(form.payment_kind(), "interest");
+    }
+
+    #[test]
+    fn physical_cash_is_an_amount_in_a_currency_that_pays_nothing() {
+        let mut form = manual(FormPreset::Cash, "Euros in the safe");
+        form.value = "2,500".to_string();
+        form.currency = "EUR".to_string();
+        assert!(form.simple_bank() && form.simple_entry(None));
+        assert!(!form.pays_income());
+        let (holding, lots, _) = added(&form);
+        assert_eq!(holding.price, PriceInput::Manual(2500.0));
+        assert_eq!(
+            (
+                holding.asset_type.as_str(),
+                holding.subtype.as_str(),
+                holding.yield_pct,
+                holding.currency.as_deref()
+            ),
+            ("Cash", "Physical cash", None, Some("EUR"))
+        );
+        assert_eq!((lots.len(), lots[0].quantity), (1, 1.0));
+
+        // An account with a rate that turns out to be notes: read back as cash, the rate goes.
+        let holdings = sample();
+        let mut account = holdings
+            .iter()
+            .find(|h| {
+                h.price_source.as_deref() == Some("manual")
+                    && !h.debt
+                    && h.asset_type == "Cash"
+                    && h.bond.is_none()
+                    && h.lots.len() == 1
+                    && h.lots[0].quantity == Some(1.0)
+            })
+            .expect("the sample has a bank account")
+            .clone();
+        account.yield_pct = Some(1.5);
+        let as_account = fill(&account, &holdings, &us());
+        assert_eq!(as_account.preset, FormPreset::Bank);
+        let as_cash = choose(&as_account, FormPreset::Cash);
+        assert_eq!(as_cash.rate, "");
+        match save(&as_cash, Some(&account), &holdings, &us()) {
+            Ok(Plan::Update { patch, .. }) => {
+                assert_eq!(patch.yield_pct, Some(None));
+                assert_eq!(patch.subtype.as_deref(), Some("Physical cash"));
+            }
+            other => panic!("not a change: {other:?}"),
+        }
+        account.subtype = "Physical cash".to_string();
+        account.yield_pct = None;
+        let read = fill(&account, &holdings, &us());
+        assert_eq!(read.preset, FormPreset::Cash);
+        // And back to an account: the subtype is let go.
+        assert_eq!(choose(&read, FormPreset::Bank).subtype, "");
     }
 
     #[test]

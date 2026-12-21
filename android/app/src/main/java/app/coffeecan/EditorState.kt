@@ -156,7 +156,7 @@ enum class PriceKind(val title: String, val core: FormKind) {
 
 /** What an own-value holding is, which decides what the form asks for. */
 enum class Preset(val title: String, val core: FormPreset) {
-    Plain("Plain value", FormPreset.PLAIN), Bank("Bank account", FormPreset.BANK), Deposit("Deposit or CD", FormPreset.DEPOSIT),
+    Plain("Plain value", FormPreset.PLAIN), Bank("Bank account", FormPreset.BANK), Cash("Physical cash", FormPreset.CASH), Deposit("Deposit or CD", FormPreset.DEPOSIT),
     Fund("Money market fund", FormPreset.FUND), Bond("Bond or bill", FormPreset.BOND),
     Property("Real estate", FormPreset.PROPERTY), OffPlan("Property under construction", FormPreset.OFF_PLAN),
     /** Something used and not invested in: a watch, a car, jewellery, art. Entered like a property, and left out of target plans. */
@@ -181,6 +181,7 @@ val StartGroups: List<Pair<String, List<Start>>> = listOf(
     ),
     "Cash" to listOf(
         Start("Bank account", "A balance, and perhaps an interest rate", "bank", preset = Preset.Bank, types = listOf("Cash")),
+        Start("Physical cash", "Notes and coins: a currency and an amount", "note", preset = Preset.Cash, types = listOf("Cash")),
         Start("Deposit or CD", "An amount at a rate until a date", "lock", preset = Preset.Deposit, types = listOf("Cash")),
         Start("Money market fund", "Shares worth 1 each, with a yield", "$", sign = true, preset = Preset.Fund, types = listOf("Cash")),
     ),
@@ -390,7 +391,9 @@ class EditorState(private val model: AppModel, target: HoldingView?) {
     val vacation get() = preset == Preset.Property && !livedIn && subtype == "Vacation home"
     fun setVacation() = take(uniffi.coffeecan.formVacation(form()), lots = false)
 
-    val isBank get() = manual(Preset.Bank)
+    /** A bank account, or notes and coins, which are entered the same way with no rate. */
+    val isBank get() = manual(Preset.Bank, Preset.Cash)
+    val isCash get() = manual(Preset.Cash)
     val isFund get() = manual(Preset.Fund)
     val isPrivate get() = manual(Preset.PrivateFund)
     val isOffPlan get() = manual(Preset.OffPlan)

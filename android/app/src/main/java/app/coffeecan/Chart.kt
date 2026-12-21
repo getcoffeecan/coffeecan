@@ -328,6 +328,11 @@ fun TileGlyph(glyph: String, hue: androidx.compose.ui.graphics.Color, size: Dp) 
                 drawPath(path(0.05f to 0.5f, 0.5f to 0.08f, 0.95f to 0.5f), hue, style = line)
                 drawPath(path(0.2f to 0.45f, 0.2f to 0.92f, 0.8f to 0.92f, 0.8f to 0.45f), hue, style = line)
             }
+            "note" -> {
+                // A banknote: its edge, and the mark in its middle.
+                drawPath(path(0.04f to 0.24f, 0.96f to 0.24f, 0.96f to 0.78f, 0.04f to 0.78f, closed = true), hue, style = line)
+                drawCircle(hue, radius = 0.12f * w, center = Offset(0.5f * w, 0.51f * h), style = line)
+            }
             "bank" -> {
                 drawPath(path(0.05f to 0.36f, 0.5f to 0.08f, 0.95f to 0.36f, closed = true), hue, style = line)
                 for (x in listOf(0.22f, 0.5f, 0.78f)) drawLine(hue, Offset(x * w, 0.5f * h), Offset(x * w, 0.78f * h), line.width, StrokeCap.Round)

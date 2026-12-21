@@ -879,6 +879,7 @@ struct HoldingPage: View {
     /// A payment can be typed here: the spreadsheet can be changed, and the holding is one that can pay.
     private var canAddPayment: Bool {
         !model.viewOnly && !holding.debt && holding.offPlan == nil
+            && holding.subtype.caseInsensitiveCompare("Physical cash") != .orderedSame
     }
 
     /// The accounts this holding is held in. With more than one, the payment asks which was paid.

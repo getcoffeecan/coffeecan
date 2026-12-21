@@ -413,7 +413,7 @@ fun HoldingPage(model: AppModel, view: PortfolioView, holding: HoldingView) {
             }
 
             // A payment can be typed here: the spreadsheet can be changed, and the holding is one that can pay.
-            val canAddPayment = !model.viewOnly && !holding.debt && holding.offPlan == null
+            val canAddPayment = !model.viewOnly && !holding.debt && holding.offPlan == null && !holding.subtype.equals("Physical cash", ignoreCase = true)
             if (!holding.debt && (next > 0.5 || holding.distributions.isNotEmpty() || canAddPayment)) {
                 Section(if (holding.commitment != null) "Distributions received" else "Payments received")
                 if (canAddPayment && !addingPayment) Row(Modifier.offset(x = (-10).dp)) {
