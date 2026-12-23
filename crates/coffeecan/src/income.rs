@@ -399,13 +399,28 @@ fn pattern(holding: &HoldingView, method: &Method, now: i64) -> Option<[f64; 12]
         let Some(day) = dates::parse_iso(&paid.date) else {
             continue;
         };
-        let month = month_of(day);
         // One off: it says nothing about next year.
         if paid.amount <= 0.0 || paid.kind.trim().eq_ignore_ascii_case("special") {
             continue;
         }
-        year_back |= month <= now - 11;
-        if month > now || month < now - 23 {
+        year_back |= month_of(day) <= now - 11;
+        if month_of(day) > now {
+            continue;
+        }
+        // Where the months it pays in are said, they stand (Isaac,
+        // 2026-12-23: "stick with the schedule"): a payment belongs to the
+        // nearest of them, the earlier when it falls between two, as one
+        // for a quarter that arrives on the first days of the next month.
+        let month = if holding.pay_months.is_empty() {
+            month_of(day)
+        } else {
+            [0, -1, 1, -2, 2, -3, 3, -4, 4, -5, 5, -6]
+                .into_iter()
+                .map(|by| month_of(day) + by)
+                .find(|month| pays_in(holding, *month))
+                .unwrap_or(month_of(day))
+        };
+        if month < now - 23 {
             continue;
         }
         let held = crate::closed::held_on(&lots, &sold, day);
@@ -1133,6 +1148,31 @@ mod tests {
         let paying: Vec<usize> = (0..12).filter(|i| row.amounts[*i] != 0.0).collect();
         assert_eq!(paying, vec![0, 3, 6, 9]);
         assert!(close(row.amounts[0], 160.0));
+
+        // The months said are kept to: payments that arrive a few days into
+        // the next month, or at the end of the one before, are those months'.
+        let mut late = fund(vec![lot(100.0, None, "")]);
+        late.distributions = vec![
+            paid("2026-01-02", 190.0, "dividend"),
+            paid("2026-03-28", 80.0, "dividend"),
+            paid("2026-07-01", 90.0, "dividend"),
+            paid("2026-10-01", 70.0, "dividend"),
+        ];
+        let result = run(vec![late.clone()], Cut::AssetType, "2026-12-10");
+        let row = only(&result);
+        let paying: Vec<(usize, f64)> = (0..12)
+            .filter(|i| row.amounts[*i] != 0.0)
+            .map(|i| (i, row.amounts[i]))
+            .collect();
+        assert_eq!(paying, vec![(0, 190.0), (3, 80.0), (6, 90.0), (9, 70.0)]);
+        // This December's, in early: it takes the place of last year's and is not added to it.
+        late.distributions
+            .push(paid("2026-12-05", 210.0, "dividend"));
+        let result = run(vec![late], Cut::AssetType, "2027-01-10");
+        let row = only(&result);
+        assert!(close(row.amounts[11], 210.0));
+        assert!(close(row.amounts[2], 80.0));
+        assert!(close(result.total, 210.0 + 80.0 + 90.0 + 70.0));
 
         // Shares bought since a payment get it too: what it paid a share
         // then, on every share held now.
