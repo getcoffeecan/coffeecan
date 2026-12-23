@@ -143,7 +143,7 @@ struct IncomeView: View {
 
     private func notes(_ result: Income) -> some View {
         var lines = ["A forecast from today's balances, rates, dividends and exchange rates, before tax. Months behind us, and this month once something is in, show the payments you recorded on each holding's page.",
-                     "Where a holding has payments recorded over the last 12 months, they are its forecast: each month is expected to pay what it paid, for every share held now. With less than a year of them, the other months share what is left of the dividend or yield entered."]
+                     "Where a holding has payments recorded, they are its forecast: each month is expected to pay what it last paid in the 12 months to now, or failing that the 12 before, for every share held now. A month it pays in with nothing recorded has a share of what is left of the dividend entered, or else of the yield."]
         lines.append(reinvest
             ? "When something matures, what you paid for it is assumed to be put to work again at the rate it had. The gain, and all other income, is not assumed reinvested."
             : "Nothing is assumed reinvested: what has matured stops paying.")
@@ -300,7 +300,7 @@ struct IncomeView: View {
         let months = holding?.payMonths ?? []
         let when = months.isEmpty || months.count == 12 ? "" : ", " + months.map { Months.short[Int($0) - 1] }.joined(separator: " ")
         // With payments recorded they are the forecast, and what was entered is not what is shown.
-        if row.fromRecorded, row.source == "dividend" || row.source == "yield" { return "as paid this past year" }
+        if row.fromRecorded, row.source == "dividend" || row.source == "yield" { return "from payments recorded" }
         switch row.source {
         case "dividend":
             let each = holding?.dividend.map { $0.formatted(.number.precision(.fractionLength(0...4))) } ?? ""

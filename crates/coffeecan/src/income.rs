@@ -351,10 +351,13 @@ fn pays(
 /// held now what it was for every share held then. Nothing when none is
 /// recorded, and the split is the even one.
 ///
-/// With a year of them (one for every month it is said to pay in, or
-/// recording that goes back a year) they are the whole forecast, and the
-/// amount entered is not used. With less, the months with nothing recorded
-/// share what is left of the amount entered for the year.
+/// In this order (Isaac, 2026-12-23): the payment of a calendar month within
+/// the trailing twelve months, this month's as soon as it is in; else what
+/// that month paid in the twelve months before those; else, for a month it
+/// pays in with nothing recorded either time, a share of what is left of
+/// the amount entered for the year (the dividend a share, or else the
+/// yield). With a payment found for every month it pays in, the amount
+/// entered is not used.
 fn pattern(holding: &HoldingView, method: &Method, now: i64) -> Option<[f64; 12]> {
     let entered = match method {
         Method::Dividend(each) => holding.quantity * each,
@@ -389,6 +392,9 @@ fn pattern(holding: &HoldingView, method: &Method, now: i64) -> Option<[f64; 12]
     let mut known = [0.0; 12];
     let mut seen = [false; 12];
     let mut year_back = false;
+    // The twelve months before those: a month with nothing in since goes
+    // by what it paid then (this month, until its payment is in).
+    let mut before = [0.0; 12];
     for paid in &holding.distributions {
         let Some(day) = dates::parse_iso(&paid.date) else {
             continue;
@@ -399,7 +405,7 @@ fn pattern(holding: &HoldingView, method: &Method, now: i64) -> Option<[f64; 12]
             continue;
         }
         year_back |= month <= now - 11;
-        if month > now || month < now - 11 {
+        if month > now || month < now - 23 {
             continue;
         }
         let held = crate::closed::held_on(&lots, &sold, day);
@@ -409,16 +415,36 @@ fn pattern(holding: &HoldingView, method: &Method, now: i64) -> Option<[f64; 12]
             1.0
         };
         let place = month.rem_euclid(12) as usize;
+        if month < now - 11 {
+            before[place] += paid.amount * scale;
+            continue;
+        }
         known[place] += paid.amount * scale;
         seen[place] = true;
+    }
+    for place in 0..12 {
+        if !seen[place] && before[place] > 0.0 {
+            known[place] = before[place];
+            seen[place] = true;
+        }
     }
     if !seen.contains(&true) {
         return None;
     }
+    // The months it pays in: those said, or else those its payments keep
+    // to (every third month, say), or else any.
+    let kept = rhythm(holding).filter(|_| holding.pay_months.is_empty());
+    let pays = |place: usize| match kept {
+        Some((last, step, _)) => (place as i64 - month_of(last)).rem_euclid(step) == 0,
+        None => pays_in(holding, place as i64),
+    };
     let wanting: Vec<usize> = (0..12)
-        .filter(|place| !seen[*place] && pays_in(holding, *place as i64))
+        .filter(|place| !seen[*place] && pays(*place))
         .collect();
-    let whole = year_back || (!holding.pay_months.is_empty() && wanting.is_empty());
+    // With no months said or kept to, a year of records says which months
+    // it pays in. Otherwise one of its months with nothing recorded is one
+    // not typed in, and still pays.
+    let whole = holding.pay_months.is_empty() && kept.is_none() && year_back;
     let left = entered - known.iter().sum::<f64>();
     // Next to nothing left is the year accounted for.
     if !whole && left > entered * 0.02 {
@@ -1067,6 +1093,46 @@ mod tests {
         assert!(!row.received_now);
         assert!(close(row.amounts[11], 200.0));
         assert!(close(row.amounts[2], 80.0));
+
+        // Early in December, with this year's not in yet: last December's
+        // stands for it, as expected and not as received.
+        let mut due = fund(vec![lot(100.0, None, "")]);
+        due.distributions = vec![
+            paid("2025-12-19", 190.0, "dividend"),
+            paid("2026-03-20", 80.0, "dividend"),
+            paid("2026-06-20", 90.0, "dividend"),
+            paid("2026-09-20", 70.0, "dividend"),
+        ];
+        let result = run(vec![due.clone()], Cut::AssetType, "2026-12-10");
+        let row = only(&result);
+        assert!(!row.received_now);
+        assert!(close(row.amounts[0], 190.0));
+        assert!(close(result.received[0], 0.0));
+        assert!(close(row.amounts[3], 80.0));
+        // A quarter that was never typed in is still expected: it has what
+        // is left of the 400 entered. Had it been typed the year before,
+        // that is what it would go by.
+        due.distributions.remove(2);
+        let result = run(vec![due.clone()], Cut::AssetType, "2026-12-10");
+        assert!(close(only(&result).amounts[6], 400.0 - 190.0 - 80.0 - 70.0));
+        due.distributions.push(paid("2025-06-20", 85.0, "dividend"));
+        let result = run(vec![due], Cut::AssetType, "2026-12-10");
+        assert!(close(only(&result).amounts[6], 85.0));
+
+        // No months said, three quarters in and December not yet: their
+        // spacing says it pays every third month, so December has what is left.
+        let mut plain = fund(vec![lot(100.0, None, "")]);
+        plain.pay_months = Vec::new();
+        plain.distributions = vec![
+            paid("2026-03-20", 80.0, "dividend"),
+            paid("2026-06-20", 90.0, "dividend"),
+            paid("2026-09-20", 70.0, "dividend"),
+        ];
+        let result = run(vec![plain], Cut::AssetType, "2026-12-10");
+        let row = only(&result);
+        let paying: Vec<usize> = (0..12).filter(|i| row.amounts[*i] != 0.0).collect();
+        assert_eq!(paying, vec![0, 3, 6, 9]);
+        assert!(close(row.amounts[0], 160.0));
 
         // Shares bought since a payment get it too: what it paid a share
         // then, on every share held now.
