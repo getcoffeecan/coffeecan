@@ -428,7 +428,9 @@ private struct IncomeLine: View {
                     let ends = matures == UInt32(index)
                     let ahead = UInt32(index) >= realUntil && !(realNow && UInt32(index) == realUntil)
                     let guessed = ahead && (grey || greyFrom.map { UInt32(index) >= $0 } ?? false)
-                    Text(compact(amount, tight: cell < 44))
+                    // A row of totals is in heavier figures and runs to five of them: shortened, they have room
+                    // (Isaac, 2026-12-24). The total at the end of the row stays in full.
+                    Text(compact(amount, tight: cell < 44 || strong))
                         .font(.ui(size: 12, weight: strong ? .medium : .regular)).monospacedDigit()
                         .foregroundStyle(guessed ? Ink.muted : Ink.text)
                         .lineLimit(1).minimumScaleFactor(0.75)
