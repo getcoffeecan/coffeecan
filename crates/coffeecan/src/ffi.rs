@@ -1723,6 +1723,16 @@ pub fn form_sale(
     }
 }
 
+/// A money market fund's total shared out between its lots, oldest first, as their fields show it.
+#[uniffi::export]
+pub fn form_sale_spread(
+    form: crate::form::HoldingForm,
+    holding: crate::valuation::HoldingView,
+    total: String,
+) -> Option<Vec<crate::form::SaleLot>> {
+    crate::form::sale_spread(&form, &holding, &total)
+}
+
 /// The total that follows from the amounts typed for the lots, if one does.
 #[uniffi::export]
 pub fn form_sale_total(

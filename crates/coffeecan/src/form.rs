@@ -1921,6 +1921,42 @@ pub fn sale_total(form: &HoldingForm, typed: &[SaleLot], price: &str) -> Option<
     Some(plain((total * 100.0).round() / 100.0))
 }
 
+/// A money market fund's total, shared out between its lots as their fields
+/// show it: the oldest first, a lot with no date before those with one,
+/// each in full until the total is used up. A share is worth 1, so the total
+/// is how many went, and which lots they came from changes no gain. The
+/// fields stay there to change. Nothing for any other holding, where the
+/// lots sold decide the gain and are asked.
+pub fn sale_spread(form: &HoldingForm, holding: &HoldingView, total: &str) -> Option<Vec<SaleLot>> {
+    if form.sale_ask() != SaleAsk::Shares {
+        return None;
+    }
+    let mut left = parse_number(total).filter(|total| *total > 0.0)?;
+    let mut order: Vec<&LotView> = holding.lots.iter().filter(|lot| !lot.planned).collect();
+    order.sort_by_key(|lot| lot.purchase_date.as_deref().and_then(dates::parse_iso));
+    let mut sold: std::collections::HashMap<&str, f64> = Default::default();
+    for lot in order {
+        let take = lot.quantity.unwrap_or(0.0).max(0.0).min(left);
+        if take > 0.0 {
+            sold.insert(&lot.id, take);
+            left -= take;
+        }
+    }
+    Some(
+        holding
+            .lots
+            .iter()
+            .map(|lot| SaleLot {
+                lot_id: lot.id.clone(),
+                sold: sold
+                    .get(lot.id.as_str())
+                    .map(|sold| plain((sold * 1e6).round() / 1e6))
+                    .unwrap_or_default(),
+            })
+            .collect(),
+    )
+}
+
 /// The lots a sale takes, with how much of each and what each fetched, from
 /// what was typed: an amount for each lot, a price per unit and a total.
 /// Nothing is assumed about which lots were sold: where a holding is sold by
@@ -3705,6 +3741,29 @@ mod tests {
             sale(&form, &two, &[], "", "5,000").unwrap_err().message,
             "Enter the shares sold from each lot: together they should come to 5,000."
         );
+        // Its fields are filled from the total, the oldest lot first, for the user to change.
+        two.lots[0].purchase_date = Some("2024-05-01".into());
+        two.lots[1].purchase_date = Some("2023-02-01".into());
+        let spread = sale_spread(&form, &two, "5,000").unwrap();
+        assert_eq!(
+            spread
+                .iter()
+                .map(|l| (l.lot_id.as_str(), l.sold.as_str()))
+                .collect::<Vec<_>>(),
+            vec![(two.lots[0].id.as_str(), "1,000"), ("l_second", "4,000")]
+        );
+        assert_eq!(sale_total(&form, &spread, "").as_deref(), Some("5,000"));
+        assert_eq!(sale(&form, &two, &spread, "", "5,000").unwrap().len(), 2);
+        // Less than the oldest holds leaves the other alone; more than all is held fills both.
+        let part = sale_spread(&form, &two, "2,500.5").unwrap();
+        assert_eq!(
+            (part[0].sold.as_str(), part[1].sold.as_str()),
+            ("", "2,500.5")
+        );
+        let over = sale_spread(&form, &two, "99,000").unwrap();
+        assert_eq!(sale_total(&form, &over, "").as_deref(), Some("16,000"));
+        assert!(sale_spread(&form, &two, "").is_none());
+        assert!(sale_spread(&form, &two, "0").is_none());
         let typed = [sold(&two.lots[0], "1,000"), sold(&two.lots[1], "4,000")];
         let sales = sale(&form, &two, &typed, "", "5,000").unwrap();
         assert_eq!(

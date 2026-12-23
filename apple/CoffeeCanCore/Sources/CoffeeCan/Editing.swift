@@ -479,6 +479,8 @@ struct HoldingEditor: View {
     @State private var saleNote = ""
     /// How much of each lot is sold, as typed, by lot id.
     @State private var saleQuantities: [String: String] = [:]
+    /// The lots as a fund's typed total last filled them.
+    @State private var saleSpread: [String: String] = [:]
 
     @State private var check: SymbolCheck?
     @State private var checking = false
@@ -1820,6 +1822,8 @@ struct HoldingEditor: View {
                     .onAppear {
                         guard let sell = ProcessInfo.processInfo.environment["COFFEECAN_SELL"] else { return }
                         startSale(holding)
+                        // COFFEECAN_SELL_TOTAL types a total, as a fund's fills its lots.
+                        if let total = ProcessInfo.processInfo.environment["COFFEECAN_SELL_TOTAL"] { saleTotal = total }
                         if parseNumber(sell) != nil, let lot = holding.lots.first {
                             saleQuantities[lot.id] = sell
                             workOutSaleTotal(holding)
@@ -1832,7 +1836,7 @@ struct HoldingEditor: View {
                         Field(label: costCurrency.isEmpty ? "Price per unit" : "Price per unit, \(costCurrency)", text: $salePrice, kind: .number, prompt: "This, or the total")
                     }
                     Field(label: costCurrency.isEmpty ? "Total proceeds" : "Total proceeds, \(costCurrency)", text: $saleTotal, kind: .number,
-                          prompt: saleAsk == .units ? "This, or the price" : saleAsk == .shares ? "Or the shares below" : "What it fetched")
+                          prompt: saleAsk == .units ? "This, or the price" : saleAsk == .shares ? (holding.lots.count > 1 ? "Fills the lots, oldest first" : "Or the shares below") : "What it fetched")
                 }
                 if saleAsk != .whole {
                     ForEach(holding.lots, id: \.id) { lot in
@@ -1850,6 +1854,7 @@ struct HoldingEditor: View {
                 }
                 Field(label: "Note", text: $saleNote, prompt: "Optional: why you sold, for later")
                     .onChange(of: saleQuantities) { _, _ in workOutSaleTotal(holding) }
+                    .onChange(of: saleTotal) { _, _ in spreadSaleTotal(holding) }
                     .onChange(of: salePrice) { _, _ in workOutSaleTotal(holding) }
                 hint("What is sold moves to Sold with its cost, the sale and its share of every payment recorded above, and leaves your portfolio. Payments typed above are saved with it; other changes on this page are not.")
                 HStack(spacing: 6) {
@@ -1864,6 +1869,8 @@ struct HoldingEditor: View {
     /// The lots typed say the total (form.rs sale_total): a fund's always, units at a price while the total is
     /// empty or still the one worked out here (Isaac, 2026-12-16: "if user fills lots, update the total").
     private func workOutSaleTotal(_ holding: HoldingView) {
+        // The lots as the total filled them say nothing new.
+        guard saleQuantities != saleSpread || saleSpread.isEmpty else { return }
         let typed = holding.lots.map { SaleLot(lotId: $0.id, sold: saleQuantities[$0.id] ?? "") }
         let ours = saleTotal.trimmingCharacters(in: .whitespaces).isEmpty || saleTotal == saleTotalWorked
         guard saleAsk == .shares || ours else { return }
@@ -1873,6 +1880,16 @@ struct HoldingEditor: View {
         }
         saleTotal = total
         saleTotalWorked = total
+    }
+
+    /// A money market fund's total, typed, fills its lots, the oldest first (form.rs sale_spread), there to
+    /// change (Isaac, 2026-12-23: over 15 lots was "too much typing"). A total the lots worked out fills nothing.
+    private func spreadSaleTotal(_ holding: HoldingView) {
+        guard saleAsk == .shares, holding.lots.count > 1, parseNumber(saleTotal) != parseNumber(saleTotalWorked),
+              let spread = formSaleSpread(form: form, holding: holding, total: saleTotal) else { return }
+        let filled = Dictionary(uniqueKeysWithValues: spread.map { ($0.lotId, $0.sold) })
+        saleSpread = filled
+        saleQuantities = filled
     }
 
     private func startSale(_ holding: HoldingView) {

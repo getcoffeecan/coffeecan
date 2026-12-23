@@ -800,6 +800,17 @@ class EditorState(private val model: AppModel, target: HoldingView?) {
         saleTotalWorked = total
     }
 
+    /**
+     * A money market fund's total, typed, fills its lots, the oldest first (form.rs sale_spread), there to change.
+     * The total the lots worked out fills nothing.
+     */
+    fun typedSaleTotal(holding: HoldingView, text: String) {
+        saleTotal = text
+        if (saleAsk != SaleAsk.SHARES || holding.lots.size < 2 || parseNumber(text) == parseNumber(saleTotalWorked)) return
+        val spread = uniffi.coffeecan.formSaleSpread(form(), holding, text) ?: return
+        saleQuantities = spread.associate { it.lotId to it.sold }
+    }
+
     fun startSale(holding: HoldingView) {
         selling = true
         if (saleDate.isEmpty()) saleDate = Dates.show(Dates.today())
