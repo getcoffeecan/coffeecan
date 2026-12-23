@@ -78,7 +78,7 @@ struct IncomeView: View {
                 if ProcessInfo.processInfo.environment["COFFEECAN_TABLE_ONLY"] == nil {
                     headline(year).padding(.top, 18).id(model.hideBalances)
                     notes(long).padding(.top, 18)
-                    IncomeBars(months: long.months, amounts: Array(long.amounts), window: first..<(first + shown))
+                    IncomeBars(months: long.months, amounts: Array(long.amounts), received: Array(long.received), window: first..<(first + shown))
                         .padding(.top, 28).id(model.hideBalances)
                 }
                 controls(first).padding(.top, 34)
@@ -142,7 +142,8 @@ struct IncomeView: View {
     }
 
     private func notes(_ result: Income) -> some View {
-        var lines = ["A forecast from today's balances, rates, dividends and exchange rates, before tax. Months behind us show the payments you recorded on each holding's page."]
+        var lines = ["A forecast from today's balances, rates, dividends and exchange rates, before tax. Months behind us, and this month once something is in, show the payments you recorded on each holding's page.",
+                     "Where a holding has payments recorded over the last 12 months, they are its forecast: each month is expected to pay what it paid, for every share held now. With less than a year of them, the other months share what is left of the dividend or yield entered."]
         lines.append(reinvest
             ? "When something matures, what you paid for it is assumed to be put to work again at the rate it had. The gain, and all other income, is not assumed reinvested."
             : "Nothing is assumed reinvested: what has matured stops paying.")
@@ -247,7 +248,7 @@ struct IncomeView: View {
                 ForEach(result.groups, id: \.label) { group in
                     if by == .holding, let row = group.holdings.first {
                         IncomeLine(name: view.heading(row.holdingId, row.name).title, under: view.heading(row.holdingId, row.name).under, detail: detail(row), amounts: row.amounts, total: row.total,
-                                   grey: row.estimated, greyFrom: row.reinvestedFrom, realUntil: real, matures: row.matures, principal: row.principal, strong: false,
+                                   grey: row.estimated, greyFrom: row.reinvestedFrom, realUntil: real, realNow: row.receivedNow && result.thisMonth != nil, matures: row.matures, principal: row.principal, strong: false,
                                    chevron: nil, nameWidth: nameWidth, cell: cell, totalWidth: totalWidth, part: part) { edit(row.holdingId) }
                     } else {
                         let isOpen = expanded.contains(group.label)
@@ -260,7 +261,7 @@ struct IncomeView: View {
                         if isOpen {
                             ForEach(group.holdings, id: \.holdingId) { row in
                                 IncomeLine(name: view.heading(row.holdingId, row.name).title, under: view.heading(row.holdingId, row.name).under, detail: detail(row), amounts: row.amounts, total: row.total,
-                                           grey: row.estimated, greyFrom: row.reinvestedFrom, realUntil: real, matures: row.matures, principal: row.principal, strong: false,
+                                           grey: row.estimated, greyFrom: row.reinvestedFrom, realUntil: real, realNow: row.receivedNow && result.thisMonth != nil, matures: row.matures, principal: row.principal, strong: false,
                                            chevron: nil, indent: Device.phone ? 12 : 20, nameWidth: nameWidth, cell: cell, totalWidth: totalWidth, part: part) { edit(row.holdingId) }
                             }
                         }
@@ -298,6 +299,8 @@ struct IncomeView: View {
         let rate = holding?.yieldPct.map { "\($0.formatted(.number.precision(.fractionLength(0...2))))%" }
         let months = holding?.payMonths ?? []
         let when = months.isEmpty || months.count == 12 ? "" : ", " + months.map { Months.short[Int($0) - 1] }.joined(separator: " ")
+        // With payments recorded they are the forecast, and what was entered is not what is shown.
+        if row.fromRecorded, row.source == "dividend" || row.source == "yield" { return "as paid this past year" }
         switch row.source {
         case "dividend":
             let each = holding?.dividend.map { $0.formatted(.number.precision(.fractionLength(0...4))) } ?? ""
@@ -383,6 +386,8 @@ private struct IncomeLine: View {
     var greyFrom: UInt32?
     /// The place of this month: before it the amounts are what was received.
     var realUntil: UInt32 = 0
+    /// This month's amount was received: it is no guess either.
+    var realNow = false
     let matures: UInt32?
     let principal: Double
     let strong: Bool
@@ -423,7 +428,7 @@ private struct IncomeLine: View {
                 if part != .name {
                 ForEach(Array(amounts.enumerated()), id: \.offset) { index, amount in
                     let ends = matures == UInt32(index)
-                    let ahead = UInt32(index) >= realUntil
+                    let ahead = UInt32(index) >= realUntil && !(realNow && UInt32(index) == realUntil)
                     let guessed = ahead && (grey || greyFrom.map { UInt32(index) >= $0 } ?? false)
                     Text(compact(amount, tight: cell < 44))
                         .font(.ui(size: 12, weight: strong ? .medium : .regular)).monospacedDigit()
@@ -508,13 +513,23 @@ private struct MissingLine: View {
 
 // MARK: Bars
 
-/// A bar per month over a longer stretch. The months in the table are in
-/// full ink, the rest are fainter.
+/// A bar per month over a longer stretch. What was recorded as received is in full ink and what is expected
+/// is lighter (Isaac, 2026-12-23: the two tones had marked the months in the table, and read as received and
+/// expected). The months in the table have a line under them.
 private struct IncomeBars: View {
     let months: [String]
     let amounts: [Double]
+    /// Of each amount, what was received.
+    var received: [Double] = []
     let window: Range<Int>
     @State private var hover: Int?
+
+    private func key(_ color: Color, _ name: String) -> some View {
+        HStack(spacing: 5) {
+            RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 9, height: 9)
+            Text(name).font(.ui(size: 11)).foregroundStyle(Ink.muted)
+        }
+    }
 
     var body: some View {
         let numbers = months.compactMap(Months.parse)
@@ -526,13 +541,25 @@ private struct IncomeBars: View {
                     Text(Format.money(amounts[index])).font(.ui(size: 13, weight: .medium)).monospacedDigit().foregroundStyle(Ink.text)
                 }
                 Spacer()
+                if received.contains(where: { $0 != 0 }) { key(Ink.text, "Received") }
+                key(Ink.muted.opacity(0.55), "Expected")
             }
             Chart {
                 ForEach(Array(numbers.enumerated()), id: \.offset) { index, month in
-                    // A band per month, named so the bands keep their order.
-                    BarMark(x: .value("Month", months[index]), y: .value("Income", index < amounts.count ? amounts[index] : 0), width: .ratio(0.62))
-                        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 3, topTrailingRadius: 3))
-                        .foregroundStyle(hover == month ? Ink.text : window.contains(month) ? Ink.text.opacity(0.82) : Ink.faint)
+                    let amount = index < amounts.count ? amounts[index] : 0
+                    let came = min(max(index < received.count ? received[index] : 0, 0), max(amount, 0))
+                    // A band per month, named so the bands keep their order. What came in stands under what is
+                    // still expected of the month.
+                    if came > 0 {
+                        BarMark(x: .value("Month", months[index]), y: .value("Income", came), width: .ratio(0.62))
+                            .clipShape(UnevenRoundedRectangle(topLeadingRadius: amount - came > 0 ? 0 : 3, topTrailingRadius: amount - came > 0 ? 0 : 3))
+                            .foregroundStyle(Ink.text.opacity(hover == nil || hover == month ? 1 : 0.6))
+                    }
+                    if amount - came > 0 || came == 0 {
+                        BarMark(x: .value("Month", months[index]), y: .value("Income", amount - came), width: .ratio(0.62))
+                            .clipShape(UnevenRoundedRectangle(topLeadingRadius: 3, topTrailingRadius: 3))
+                            .foregroundStyle(Ink.muted.opacity(hover == month ? 0.9 : 0.55))
+                    }
                 }
             }
             .chartXScale(domain: months)
@@ -568,6 +595,17 @@ private struct IncomeBars: View {
                         let name: String? = proxy.value(atX: x - origin)
                         hover = name.flatMap(Months.parse)
                     } end: { hover = nil }
+                    // The months in the table, marked along the foot.
+                    if let plot = proxy.plotFrame.map({ geometry[$0] }),
+                       let from = numbers.firstIndex(where: { window.contains($0) }),
+                       let to = numbers.lastIndex(where: { window.contains($0) }),
+                       let start = proxy.position(forX: months[from]), let end = proxy.position(forX: months[to]) {
+                        let step = numbers.count > 1 ? plot.width / CGFloat(numbers.count) : plot.width
+                        Rectangle().fill(Ink.text)
+                            .frame(width: end - start + step * 0.8, height: 2)
+                            .position(x: plot.minX + (start + end) / 2, y: plot.maxY + 1)
+                            .allowsHitTesting(false)
+                    }
                 }
             }
             .frame(height: 150)

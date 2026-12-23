@@ -89,7 +89,8 @@ fun IncomePage(model: AppModel, view: PortfolioView) {
             QuietButton(if (notesOpen) "Hide how this is calculated" else "How this is calculated") { notesOpen = !notesOpen }
         }
         if (notesOpen) MethodNotes(listOfNotNull(
-            "A forecast from today's balances, rates, dividends and exchange rates, before tax. Months behind us show the payments you recorded on each holding's page.",
+            "A forecast from today's balances, rates, dividends and exchange rates, before tax. Months behind us, and this month once something is in, show the payments you recorded on each holding's page.",
+            "Where a holding has payments recorded over the last 12 months, they are its forecast: each month is expected to pay what it paid, for every share held now. With less than a year of them, the other months share what is left of the dividend or yield entered.",
             if (reinvest) "When something matures, what you paid for it is assumed to be put to work again at the rate it had. The gain, and all other income, is not assumed reinvested."
             else "Nothing is assumed reinvested: what matures stops paying from then on.",
             if (result.estimated) "Some of it is an estimate: income worked out from a yield, where the months are a guess." else null,
@@ -104,13 +105,22 @@ fun IncomePage(model: AppModel, view: PortfolioView) {
             }
         }
         Spacer(Modifier.height(10.dp))
-        Bars(result.amounts, picked, if (shift < 0) minOf(12, -shift) else 0) { picked = if (picked == it) null else it }
+        Bars(result.amounts, picked, received = result.received) { picked = if (picked == it) null else it }
         Row(Modifier.fillMaxWidth().padding(start = BarsMargin)) {
             for (month in result.months) {
                 Text(monthName(month, year = false).take(1), color = Ink.faint, fontSize = 11.sp, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
             }
         }
 
+        // What the two tones of the bars say.
+        Row(Modifier.padding(start = BarsMargin, top = 8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            for ((color, name) in listOfNotNull((Ink.text to "Received").takeIf { result.received.any { it != 0.0 } }, Ink.muted.copy(alpha = 0.55f) to "Expected")) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Box(Modifier.width(9.dp).height(9.dp).background(color, androidx.compose.foundation.shape.RoundedCornerShape(2.dp)))
+                    Text(name, color = Ink.muted, fontSize = 11.sp)
+                }
+            }
+        }
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 10.dp)) {
             QuietButton("‹", strong = true) { shift -= 12; picked = null }
             Text("${monthName(result.months.first())} to ${monthName(result.months.last())}", color = Ink.muted, fontSize = 14.sp)
@@ -160,6 +170,8 @@ private class IncomeLine(
     val title: String, val lead: String, val detail: String, val amounts: List<Double>, val total: Double,
     /** Worked out from a yield: its months to come are a guess. */
     val grey: Boolean = false,
+    /** This month's amount was received: it is no guess. */
+    val realNow: Boolean = false,
     /** The first month that is a guess at what a maturity earns reinvested. */
     val greyFrom: Int? = null,
     /** The month it matures in, which is underlined. */
@@ -178,7 +190,7 @@ private class IncomeLine(
 private fun IncomeTable(model: AppModel, result: Income, by: String, open: Set<String>, picked: Int?, real: Int, toggle: (String) -> Unit) {
     fun line(row: IncomeRow, inset: Boolean): IncomeLine {
         val heading = model.view.heading(row.holdingId, row.name)
-        return IncomeLine(heading.first, heading.second, row.source, row.amounts, row.total, grey = row.estimated,
+        return IncomeLine(heading.first, heading.second, if (row.fromRecorded && row.source in setOf("dividend", "yield")) "as paid this past year" else row.source, row.amounts, row.total, grey = row.estimated, realNow = row.receivedNow && result.thisMonth != null,
                           greyFrom = row.reinvestedFrom?.toInt(), matures = row.matures?.toInt(), inset = inset) { model.holding = row.holdingId }
     }
     val lines = buildList {
@@ -252,7 +264,7 @@ private fun IncomeTable(model: AppModel, result: Income, by: String, open: Set<S
                     Row(Modifier.height(tall(line)).then(line.action?.let { Modifier.clickable(onClick = it) } ?: Modifier), verticalAlignment = Alignment.CenterVertically) {
                         for ((index, amount) in line.amounts.withIndex()) {
                             // What is still to come from a yield, or from principal put to work again, is a guess: grey.
-                            val guessed = index >= real && (line.grey || (line.greyFrom?.let { index >= it } ?: false))
+                            val guessed = index >= real && !(line.realNow && index == real) && (line.grey || (line.greyFrom?.let { index >= it } ?: false))
                             Box(Modifier.width(cell).height(tall(line)).marked(index == picked, ground), contentAlignment = Alignment.CenterEnd) {
                                 Column(horizontalAlignment = Alignment.End) {
                                     Text(compact(amount), color = if (guessed) Ink.muted else Ink.text, fontSize = 12.sp,
@@ -276,12 +288,15 @@ private fun IncomeTable(model: AppModel, result: Income, by: String, open: Set<S
 /** The column of the month picked on the bars stands on a faint ground. */
 private fun Modifier.marked(picked: Boolean, ground: androidx.compose.ui.graphics.Color): Modifier = if (picked) background(ground) else this
 
-/** A bar a month; a tap picks one. Months from `ahead` on are still to come and are drawn fainter than what was received. */
+/**
+ * A bar a month; a tap picks one. What was received is in full ink and what is expected is lighter: `received` says
+ * how much of each amount came in, or, without it, the months before `ahead` did.
+ */
 /** The margin at the start of [Bars] where its scale stands; what is written under the bars starts after it. */
 val BarsMargin = 30.dp
 
 @Composable
-fun Bars(amounts: List<Double>, picked: Int?, ahead: Int = 0, pick: (Int) -> Unit) {
+fun Bars(amounts: List<Double>, picked: Int?, ahead: Int = 0, received: List<Double>? = null, pick: (Int) -> Unit) {
     val ink = Ink.text
     val muted = Ink.muted
     val faint = Ink.faint
@@ -309,13 +324,16 @@ fun Bars(amounts: List<Double>, picked: Int?, ahead: Int = 0, pick: (Int) -> Uni
         }
         amounts.forEachIndexed { i, amount ->
             val tall = (size.height * (amount.coerceAtLeast(0.0) / high)).toFloat().coerceAtLeast(if (amount > 0) 2.dp.toPx() else 0f)
-            val color = when {
-                picked != null -> if (picked == i) ink else faint
-                ahead > 0 && i >= ahead -> faint
-                ahead > 0 -> ink
-                else -> ink
+            val came = (received?.getOrNull(i) ?: if (i < ahead) amount else 0.0).coerceIn(0.0, amount.coerceAtLeast(0.0))
+            val dim = if (picked != null && picked != i) 0.45f else 1f
+            val left = i * slot + (slot - width) / 2
+            // The whole month in the lighter tone, and over its foot what came in.
+            if (amount - came > 0) drawRoundRect(muted.copy(alpha = 0.55f * dim), Offset(left, size.height - tall), Size(width, tall), CornerRadius(3.dp.toPx()))
+            if (came > 0) {
+                val part = (tall * (came / amount)).toFloat()
+                if (amount - came > 0) drawRect(ink.copy(alpha = dim), Offset(left, size.height - part), Size(width, part))
+                else drawRoundRect(ink.copy(alpha = dim), Offset(left, size.height - part), Size(width, part), CornerRadius(3.dp.toPx()))
             }
-            drawRoundRect(color, Offset(i * slot + (slot - width) / 2, size.height - tall), Size(width, tall), CornerRadius(3.dp.toPx()))
         }
     }
     }

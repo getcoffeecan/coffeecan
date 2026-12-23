@@ -12,6 +12,13 @@
 //! 4. A yield: that percent of today's value over a year, split the same
 //!    way.
 //!
+//! Payments recorded as received come before what was entered (Isaac,
+//! 2026-12-23). A month with one shows it, this month included. And for a
+//! dividend or a yield the last twelve months of them are the forecast,
+//! month for month and share for share, in place of an even split: with a
+//! year of them the amount entered is not used at all; with less, the months
+//! with nothing recorded share what is left of the amount entered.
+//!
 //! Any other holding is listed as missing, since anything owned may pay
 //! something, unless its yield is set to zero: that says it pays nothing.
 //! Gold is the one exception and is never asked about.
@@ -51,6 +58,10 @@ pub struct IncomeRow {
     /// Worked out from a yield on a quoted holding, so the amounts and the
     /// months are a guess.
     pub estimated: bool,
+    /// The months ahead follow the payments recorded over the last twelve
+    /// months, not an even split of the amount entered.
+    #[serde(default)]
+    pub from_recorded: bool,
     /// One amount per month shown, in the view currency.
     pub amounts: Vec<f64>,
     pub total: f64,
@@ -63,6 +74,9 @@ pub struct IncomeRow {
     pub reinvested_from: Option<u32>,
     /// The yearly rate assumed for that, as a percent.
     pub reinvest_pct: Option<f64>,
+    /// This month's amount is what was recorded as received, not a forecast.
+    #[serde(default)]
+    pub received_now: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -96,6 +110,10 @@ pub struct Income {
     /// The place in `months` of the month today is in, if shown.
     pub this_month: Option<u32>,
     pub amounts: Vec<f64>,
+    /// Of `amounts`, what was recorded as received: all of a month behind
+    /// us, and of this month what has come in.
+    #[serde(default)]
+    pub received: Vec<f64>,
     pub total: f64,
     /// Largest total first.
     pub groups: Vec<IncomeGroup>,
@@ -265,8 +283,19 @@ fn pays(
     month: i64,
     value: Option<f64>,
     rate: f64,
+    pattern: Option<&[f64; 12]>,
 ) -> (f64, f64) {
     let quantity = lot.quantity.unwrap_or(0.0);
+    // What the recorded payments say this calendar month pays, by the lot's
+    // share of the holding.
+    if let (Some(year), Method::Dividend(_) | Method::Yield(_)) = (pattern, method) {
+        let share = if holding.quantity != 0.0 {
+            quantity / holding.quantity
+        } else {
+            0.0
+        };
+        return (year[month.rem_euclid(12) as usize] * share * rate, 0.0);
+    }
     match method {
         Method::Bond {
             maturity,
@@ -314,6 +343,90 @@ fn pays(
         }
         _ => (0.0, 0.0),
     }
+}
+
+/// What a holding that pays a dividend or a yield is expected to pay in each
+/// calendar month (January first), in its own currency, going by the
+/// payments recorded over the twelve months to `now`: each for every share
+/// held now what it was for every share held then. Nothing when none is
+/// recorded, and the split is the even one.
+///
+/// With a year of them (one for every month it is said to pay in, or
+/// recording that goes back a year) they are the whole forecast, and the
+/// amount entered is not used. With less, the months with nothing recorded
+/// share what is left of the amount entered for the year.
+fn pattern(holding: &HoldingView, method: &Method, now: i64) -> Option<[f64; 12]> {
+    let entered = match method {
+        Method::Dividend(each) => holding.quantity * each,
+        Method::Yield(pct) => match (holding.value, holding.currency_rate) {
+            (Some(value), Some(rate)) if rate != 0.0 => value / rate * pct / 100.0,
+            _ => 0.0,
+        },
+        _ => return None,
+    };
+    let day_of = |text: Option<&str>| text.and_then(dates::parse_iso);
+    let lots: Vec<(f64, Option<i64>)> = holding
+        .lots
+        .iter()
+        .map(|lot| {
+            (
+                lot.quantity.unwrap_or(0.0),
+                day_of(lot.purchase_date.as_deref()),
+            )
+        })
+        .collect();
+    let sold: Vec<(f64, Option<i64>, i64)> = holding
+        .sold
+        .iter()
+        .filter_map(|part| {
+            Some((
+                part.quantity,
+                day_of(part.bought.as_deref()),
+                dates::parse_iso(&part.sold)?,
+            ))
+        })
+        .collect();
+    let mut known = [0.0; 12];
+    let mut seen = [false; 12];
+    let mut year_back = false;
+    for paid in &holding.distributions {
+        let Some(day) = dates::parse_iso(&paid.date) else {
+            continue;
+        };
+        let month = month_of(day);
+        // One off: it says nothing about next year.
+        if paid.amount <= 0.0 || paid.kind.trim().eq_ignore_ascii_case("special") {
+            continue;
+        }
+        year_back |= month <= now - 11;
+        if month > now || month < now - 11 {
+            continue;
+        }
+        let held = crate::closed::held_on(&lots, &sold, day);
+        let scale = if held > 0.0 {
+            holding.quantity / held
+        } else {
+            1.0
+        };
+        let place = month.rem_euclid(12) as usize;
+        known[place] += paid.amount * scale;
+        seen[place] = true;
+    }
+    if !seen.contains(&true) {
+        return None;
+    }
+    let wanting: Vec<usize> = (0..12)
+        .filter(|place| !seen[*place] && pays_in(holding, *place as i64))
+        .collect();
+    let whole = year_back || (!holding.pay_months.is_empty() && wanting.is_empty());
+    let left = entered - known.iter().sum::<f64>();
+    // Next to nothing left is the year accounted for.
+    if !whole && left > entered * 0.02 {
+        for place in &wanting {
+            known[*place] = left / wanting.len() as f64;
+        }
+    }
+    Some(known)
 }
 
 /// A payment a holding was due to make in a month, going by how it pays,
@@ -417,7 +530,7 @@ pub fn expected_payments(view: &PortfolioView, since: &str, today: i64) -> Vec<E
                             .value
                             .filter(|_| holding.quantity != 0.0)
                             .map(|v| v * lot.quantity.unwrap_or(0.0) / holding.quantity);
-                        pays(holding, lot, &method, month, value, rate).0
+                        pays(holding, lot, &method, month, value, rate, None).0
                     })
                     .sum::<f64>()
                     / rate
@@ -590,6 +703,7 @@ fn recorded(
 #[derive(Default)]
 struct Paid {
     amounts: Vec<f64>,
+    received: Vec<f64>,
     principal: f64,
 }
 
@@ -638,6 +752,7 @@ pub fn income(view: &PortfolioView, query: &IncomeQuery, today: i64) -> Income {
         let Some(rate) = holding.currency_rate else {
             continue;
         };
+        let year = method.as_ref().and_then(|m| pattern(holding, m, now));
         for lot in &holding.lots {
             let quantity = lot.quantity.unwrap_or(0.0);
             if quantity == 0.0 {
@@ -657,6 +772,7 @@ pub fn income(view: &PortfolioView, query: &IncomeQuery, today: i64) -> Income {
                 .entry(index)
                 .or_insert_with(|| Paid {
                     amounts: vec![0.0; count],
+                    received: vec![0.0; count],
                     principal: 0.0,
                 });
             let share = if holding.quantity != 0.0 {
@@ -665,11 +781,20 @@ pub fn income(view: &PortfolioView, query: &IncomeQuery, today: i64) -> Income {
                 0.0
             };
             for (place, month) in months.iter().enumerate() {
-                if *month < now {
-                    // Behind us: what was recorded as received that month.
-                    paid.amounts[place] += received(holding, *month) * share * rate;
+                // Behind us: what was recorded as received that month. This
+                // month too, once something has come in, where the month's
+                // payment is one amount (a bond's month can hold its gain).
+                let came = received(holding, *month) * share * rate;
+                let counts = *month < now
+                    || (*month == now
+                        && came != 0.0
+                        && !matches!(method, Some(Method::Bond { .. })));
+                if counts {
+                    paid.amounts[place] += came;
+                    paid.received[place] += came;
                 } else if let Some(method) = &method {
-                    let (amount, back) = pays(holding, lot, method, *month, value, rate);
+                    let (amount, back) =
+                        pays(holding, lot, method, *month, value, rate, year.as_ref());
                     paid.amounts[place] += amount;
                     paid.principal += back;
                 }
@@ -681,6 +806,7 @@ pub fn income(view: &PortfolioView, query: &IncomeQuery, today: i64) -> Income {
         months: months.iter().map(|m| month_name(*m)).collect(),
         this_month: months.iter().position(|m| *m == now).map(|p| p as u32),
         amounts: vec![0.0; count],
+        received: vec![0.0; count],
         missing,
         ..Default::default()
     };
@@ -723,6 +849,10 @@ pub fn income(view: &PortfolioView, query: &IncomeQuery, today: i64) -> Income {
             for (sum, amount) in group.amounts.iter_mut().zip(&paid.amounts) {
                 *sum += amount;
             }
+            for (sum, amount) in result.received.iter_mut().zip(&paid.received) {
+                *sum += amount;
+            }
+            let here = months.iter().position(|m| *m == now);
             let ahead: f64 = months
                 .iter()
                 .zip(&paid.amounts)
@@ -735,6 +865,10 @@ pub fn income(view: &PortfolioView, query: &IncomeQuery, today: i64) -> Income {
                 name: performance::display_name(holding),
                 source: source.to_string(),
                 estimated: source == "yield",
+                from_recorded: method
+                    .as_ref()
+                    .is_some_and(|m| pattern(holding, m, now).is_some()),
+                received_now: here.is_some_and(|place| paid.received[place] != 0.0),
                 total,
                 matures: matures.map(|p| p as u32),
                 principal: if matures.is_some() {
@@ -879,6 +1013,73 @@ mod tests {
         assert!(close(row.amounts[1], 5.0));
         assert!(close(result.total, 20.0));
         assert!(!result.estimated);
+    }
+
+    #[test]
+    fn payments_recorded_over_the_last_year_are_the_forecast() {
+        let paid = |date: &str, amount: f64, kind: &str| crate::valuation::Distribution {
+            date: date.into(),
+            amount,
+            kind: kind.into(),
+            note: String::new(),
+        };
+        // 100 shares said to pay 4 each over the year, in four payments.
+        let fund = |lots: Vec<LotView>| {
+            let mut fund = holding("AAA", "Stocks", "ticker", 50.0, lots);
+            fund.dividend = Some(4.0);
+            fund.pay_months = vec![3, 6, 9, 12];
+            fund
+        };
+        // Only December is in, and it is twice a quarter of the year: it is
+        // the month, and the other three share what is left of the 400.
+        let mut one = fund(vec![lot(100.0, None, "")]);
+        one.distributions = vec![paid("2026-12-18", 200.0, "dividend")];
+        let result = run(vec![one], Cut::AssetType, "2026-12-23");
+        let row = only(&result);
+        assert!(row.from_recorded && row.received_now);
+        assert!(close(row.amounts[0], 200.0));
+        assert!(close(result.received[0], 200.0));
+        for place in [3, 6, 9] {
+            assert!(close(row.amounts[place], 200.0 / 3.0), "{place}");
+            assert!(close(result.received[place], 0.0));
+        }
+        assert!(close(result.total, 400.0));
+
+        // The four quarters are in: they are the forecast, each in its own
+        // month, and the 4 a share entered is not used. A one-off is no part.
+        let mut year = fund(vec![lot(100.0, None, "")]);
+        year.distributions = vec![
+            paid("2026-03-20", 80.0, "dividend"),
+            paid("2026-06-20", 90.0, "dividend"),
+            paid("2026-09-20", 70.0, "dividend"),
+            paid("2026-10-02", 500.0, "special"),
+            paid("2026-12-18", 200.0, "dividend"),
+        ];
+        let result = run(vec![year.clone()], Cut::AssetType, "2026-12-23");
+        let row = only(&result);
+        let ahead: Vec<f64> = [0, 3, 6, 9].iter().map(|i| row.amounts[*i]).collect();
+        assert_eq!(ahead, vec![200.0, 80.0, 90.0, 70.0]);
+        assert!(close(result.total, 440.0));
+        // A month later nothing is in for January: all of it is forecast,
+        // and December comes round again at what it paid.
+        let result = run(vec![year.clone()], Cut::AssetType, "2027-01-10");
+        let row = only(&result);
+        assert!(!row.received_now);
+        assert!(close(row.amounts[11], 200.0));
+        assert!(close(row.amounts[2], 80.0));
+
+        // Shares bought since a payment get it too: what it paid a share
+        // then, on every share held now.
+        let mut more = lot(100.0, None, "Bo");
+        more.purchase_date = Some("2026-10-01".into());
+        let mut first = lot(100.0, None, "");
+        first.purchase_date = Some("2020-01-01".into());
+        year.lots = vec![first, more];
+        year.quantity = 200.0;
+        let result = run(vec![year], Cut::AssetType, "2026-12-23");
+        let row = only(&result);
+        assert!(close(row.amounts[3], 160.0));
+        assert!(close(row.amounts[0], 200.0));
     }
 
     #[test]
@@ -1465,7 +1666,13 @@ mod tests {
         // November on is the forecast: 3% of 3,000 a year, a month.
         assert!(close(ann.amounts[0], 72.0));
         assert!(close(ann.amounts[1], 70.0));
-        assert!(close(ann.amounts[2], 7.5));
+        // November has a payment in: that is the month. December is the
+        // forecast, and with payments recorded it follows them: nothing was
+        // paid in a December, and they come to more than the 3% entered,
+        // so no month is given a share of what is left.
+        assert!(close(ann.amounts[2], 99.0 * 0.75 * 2.0));
+        assert!(close(result.received[2], 99.0 * 2.0));
+        assert!(close(ann.amounts[3], 0.0));
         let bo = result.groups.iter().find(|g| g.label == "Bo").unwrap();
         assert!(close(bo.amounts[0], 24.0));
         let rows: Vec<(&str, &str)> = ann
