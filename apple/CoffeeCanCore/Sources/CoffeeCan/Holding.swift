@@ -66,6 +66,14 @@ struct HoldingPage: View {
     @State private var paymentAccount: String?
     @State private var paymentProblem: String?
     @State private var savingPayment = false
+    /// A lot being typed on the page, under those held. Development only: COFFEECAN_ADD_LOT=1 opens the row.
+    @State private var addingLot = ProcessInfo.processInfo.environment["COFFEECAN_ADD_LOT"] == "1"
+    @State private var lotQuantity = ""
+    @State private var lotDate = Dates.show(Dates.iso(Date()))
+    @State private var lotCost = ""
+    @State private var lotAccount: String?
+    @State private var lotProblem: String?
+    @State private var savingLot = false
     /// The notes are open until folded. Development only: COFFEECAN_NOTES=0 starts with them folded.
     @State private var notesOpen = ProcessInfo.processInfo.environment["COFFEECAN_NOTES"] != "0"
 
@@ -801,10 +809,86 @@ struct HoldingPage: View {
                 }
                 Hairline()
             }
+            if lotAsk != .none {
+                if addingLot {
+                    lotRow.padding(.vertical, 12)
+                    Hairline()
+                } else {
+                    Button("Add a lot") { addingLot = true; lotProblem = nil }
+                        .buttonStyle(QuietButtonStyle(tint: Ink.text)).padding(.leading, -10).padding(.top, 6)
+                }
+            }
             if holding.currency != view.viewCurrency, !holding.debt {
                 Text("Cost is in \(holding.currency), as entered. Value and gain are in \(view.viewCurrency).")
                     .font(.ui(size: 12)).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true).padding(.top, 10)
             }
+        }
+    }
+
+    /// Whether a lot can be typed here, and what it asks for, is the core's to say (form.rs lot_ask).
+    private var lotAsk: LotAsk {
+        model.viewOnly ? .none : formLotAsk(holding: holding, holdings: view.holdings, dates: Dates.forCore)
+    }
+
+    /// The account the new lot goes in: the one picked, or where the last lot is.
+    private var lotHeldIn: String { lotAccount ?? holding.lots.last?.account ?? "" }
+
+    /// One lot, typed under the table: how much, the day bought and what it cost, and the account when there is a choice.
+    private var lotRow: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .bottom, spacing: 8) {
+                Field(label: lotAsk == .face ? "Face amount" : "Quantity", text: $lotQuantity, kind: .number,
+                      prompt: lotAsk == .face ? "10,000" : "1", autofocus: true)
+                    .frame(width: Device.phone ? 92 : 110)
+                Field(label: "Bought", text: $lotDate, kind: .date, prompt: Dates.show("2024-03-15"))
+                    .frame(width: Device.phone ? 124 : 144)
+                Field(label: holding.currency.isEmpty ? "Total cost" : "Total cost, \(holding.currency)", text: $lotCost,
+                      kind: .number, prompt: "Optional", onSubmit: saveLot)
+                    .frame(maxWidth: Device.phone ? .infinity : 170)
+                if !Device.phone { Spacer(minLength: 0); lotButtons }
+            }
+            if heldIn.count > 1 || (heldIn.count == 1 && holding.lots.contains { $0.account.isEmpty }) {
+                Flow(spacing: 5) {
+                    ForEach(heldIn, id: \.self) { name in
+                        Chip(title: name, selected: lotHeldIn == name) { lotAccount = name }
+                    }
+                    Chip(title: "No account", selected: lotHeldIn.isEmpty) { lotAccount = "" }
+                }
+            }
+            if let lotProblem {
+                Text(lotProblem).font(.body13).foregroundStyle(Ink.alert).fixedSize(horizontal: false, vertical: true)
+            }
+            if Device.phone { lotButtons }
+        }
+    }
+
+    private var lotButtons: some View {
+        HStack(spacing: 4) {
+            Button("Cancel") { addingLot = false; lotProblem = nil }.buttonStyle(QuietButtonStyle()).disabled(savingLot)
+            Button("Add", action: saveLot).buttonStyle(PrimaryButtonStyle()).disabled(savingLot)
+        }
+    }
+
+    private func saveLot() {
+        guard !savingLot else { return }
+        let read = formWithLot(holding: holding, holdings: view.holdings, quantity: lotQuantity, date: lotDate, cost: lotCost,
+                               account: lotHeldIn, dates: Dates.forCore)
+        if let problem = read.problem { lotProblem = problem; return }
+        guard let changing = read.update else { return }
+        savingLot = true
+        lotProblem = nil
+        Task {
+            do {
+                try await model.saveHolding(id: holding.id, changes: changing.changes, lotEdits: changing.lotEdits,
+                                            newLots: changing.newLots, deleted: changing.deletedLots)
+                addingLot = false
+                lotQuantity = ""
+                lotCost = ""
+                lotAccount = nil
+            } catch {
+                lotProblem = plainWords(error)
+            }
+            savingLot = false
         }
     }
 

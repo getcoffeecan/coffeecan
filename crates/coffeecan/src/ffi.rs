@@ -1560,8 +1560,17 @@ pub fn form_save(
     holdings: Vec<crate::valuation::HoldingView>,
     dates: crate::form::FormDates,
 ) -> FormSaved {
+    saved(crate::form::save(
+        &form,
+        existing.as_ref(),
+        &holdings,
+        &dates,
+    ))
+}
+
+fn saved(plan: std::result::Result<crate::form::Plan, crate::form::Refusal>) -> FormSaved {
     use crate::form::Plan;
-    match crate::form::save(&form, existing.as_ref(), &holdings, &dates) {
+    match plan {
         Err(refusal) => FormSaved {
             problem: Some(refusal.message),
             value_refused: refusal.value,
@@ -1653,6 +1662,32 @@ pub fn form_with_payment(
             payments: Vec::new(),
         },
     }
+}
+
+/// Whether a lot can be added on the holding's page, and what it asks for.
+#[uniffi::export]
+pub fn form_lot_ask(
+    holding: crate::valuation::HoldingView,
+    holdings: Vec<crate::valuation::HoldingView>,
+    dates: crate::form::FormDates,
+) -> crate::form::LotAsk {
+    crate::form::lot_ask(&holding, &holdings, &dates)
+}
+
+/// The changes that add a lot typed on the holding's page, or why it cannot be added.
+#[uniffi::export]
+pub fn form_with_lot(
+    holding: crate::valuation::HoldingView,
+    holdings: Vec<crate::valuation::HoldingView>,
+    quantity: String,
+    date: String,
+    cost: String,
+    account: String,
+    dates: crate::form::FormDates,
+) -> FormSaved {
+    saved(crate::form::with_lot(
+        &holding, &holdings, &quantity, &date, &cost, &account, &dates,
+    ))
 }
 
 /// What recording a sale of the holding on this form asks for.

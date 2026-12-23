@@ -72,6 +72,14 @@ fun HoldingPage(model: AppModel, view: PortfolioView, holding: HoldingView) {
     var paymentAccount by remember(holding.id) { mutableStateOf<String?>(null) }
     var paymentProblem by remember(holding.id) { mutableStateOf<String?>(null) }
     var savingPayment by remember(holding.id) { mutableStateOf(false) }
+    // A lot being typed on the page, under those held. Development only: PRESET="add_lot=1" opens the row.
+    var addingLot by remember(holding.id) { mutableStateOf(model.development && model.preset["add_lot"] == "1") }
+    var lotQuantity by remember(holding.id) { mutableStateOf("") }
+    var lotDate by remember(holding.id) { mutableStateOf(Dates.show(java.time.LocalDate.now().toString())) }
+    var lotCost by remember(holding.id) { mutableStateOf("") }
+    var lotAccount by remember(holding.id) { mutableStateOf<String?>(null) }
+    var lotProblem by remember(holding.id) { mutableStateOf<String?>(null) }
+    var savingLot by remember(holding.id) { mutableStateOf(false) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val history = model.shownHistory
     val own = { amount: Double -> "${Format.money(amount)} ${holding.currency}" }
@@ -408,6 +416,57 @@ fun HoldingPage(model: AppModel, view: PortfolioView, holding: HoldingView) {
                           tone(measure?.gain))
                     Minis(*listOfNotNull((if (holding.debt) "Amount" else "Cost") to (lot.costBasis?.let(own) ?: "–"),
                                          measure?.yearly?.let { "A year" to Format.percent(it) }).toTypedArray())
+                    Hairline()
+                }
+                // Whether a lot can be typed here, and what it asks for, is the core's to say (form.rs lot_ask).
+                val lotAsk = if (model.viewOnly) uniffi.coffeecan.LotAsk.NONE
+                             else remember(holding, view.holdings) { uniffi.coffeecan.formLotAsk(holding, view.holdings, Dates.forCore) }
+                if (lotAsk != uniffi.coffeecan.LotAsk.NONE && !addingLot) Row(Modifier.offset(x = (-10).dp)) {
+                    QuietButton("Add a lot", strong = true) { addingLot = true; lotProblem = null }
+                }
+                if (lotAsk != uniffi.coffeecan.LotAsk.NONE && addingLot) {
+                    val heldIn = holding.lots.map { it.account }.filter { it.isNotEmpty() }.distinct()
+                    // The account the new lot goes in: the one picked, or where the last lot is.
+                    val into = lotAccount ?: holding.lots.lastOrNull()?.account ?: ""
+                    val face = lotAsk == uniffi.coffeecan.LotAsk.FACE
+                    Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Field(if (face) "Face amount" else "Quantity", lotQuantity, if (face) "10,000" else "1", Modifier.weight(1f), Typing.Number, autofocus = true) { lotQuantity = it }
+                        Field("Bought", lotDate, Dates.show("2024-03-15"), Modifier.weight(1f), Typing.Date) { lotDate = it }
+                    }
+                    Row(Modifier.padding(vertical = 8.dp)) {
+                        Field(if (holding.currency.isEmpty()) "Total cost" else "Total cost, ${holding.currency}", lotCost, "Optional",
+                              Modifier.weight(1f), Typing.Number) { lotCost = it }
+                    }
+                    if (heldIn.size > 1 || (heldIn.size == 1 && holding.lots.any { it.account.isEmpty() }))
+                        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            for (name in heldIn) Chip(name, into == name) { lotAccount = name }
+                            Chip("No account", into.isEmpty()) { lotAccount = "" }
+                        }
+                    lotProblem?.let { Text(it, color = Ink.alert, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp)) }
+                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                        QuietButton("Cancel") { if (!savingLot) { addingLot = false; lotProblem = null } }
+                        PrimaryButton("Add", enabled = !savingLot) {
+                            val read = uniffi.coffeecan.formWithLot(holding, view.holdings, lotQuantity, lotDate, lotCost, into, Dates.forCore)
+                            val changing = read.update
+                            if (read.problem != null) lotProblem = read.problem
+                            else if (changing != null) {
+                                savingLot = true
+                                lotProblem = null
+                                scope.launch {
+                                    try {
+                                        model.saveHolding(holding.id, changing.changes, changing.lotEdits, changing.newLots, changing.deletedLots)
+                                        addingLot = false
+                                        lotQuantity = ""
+                                        lotCost = ""
+                                        lotAccount = null
+                                    } catch (error: Exception) {
+                                        lotProblem = words(error)
+                                    }
+                                    savingLot = false
+                                }
+                            }
+                        }
+                    }
                     Hairline()
                 }
             }

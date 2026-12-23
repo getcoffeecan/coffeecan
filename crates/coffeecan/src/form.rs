@@ -2080,6 +2080,77 @@ pub fn with_payment(
     Ok(all)
 }
 
+/// What a lot added on the holding's page asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+pub enum LotAsk {
+    /// Nothing: its form has no lots to add to (an account, a property, a
+    /// debt), or asks for more than a row holds (gold, a fund's calls, a
+    /// schedule).
+    None,
+    /// A quantity, the day bought and the total cost.
+    Units,
+    /// A bond: a face amount, the day bought and the total cost.
+    Face,
+}
+
+/// Whether a lot can be added on the holding's page, and what it asks for:
+/// where its form says "Add a lot".
+pub fn lot_ask(holding: &HoldingView, holdings: &[HoldingView], dates: &FormDates) -> LotAsk {
+    let form = fill(holding, holdings, dates);
+    if form.simple_entry(Some(holding))
+        || form.is_gold()
+        || form.is_fund()
+        || form.is_private()
+        || form.is_off_plan()
+        || form.is_debt()
+        || form.debt
+    {
+        LotAsk::None
+    } else if form.is_bond() {
+        LotAsk::Face
+    } else {
+        LotAsk::Units
+    }
+}
+
+/// The changes that add one lot, typed on the holding's page, to those it
+/// has. It goes where the others are: in `account` (empty for none) with
+/// that account's owner, as a lot added on the form after one of them.
+pub fn with_lot(
+    holding: &HoldingView,
+    holdings: &[HoldingView],
+    quantity: &str,
+    date: &str,
+    cost: &str,
+    account: &str,
+    dates: &FormDates,
+) -> std::result::Result<Plan, Refusal> {
+    if lot_ask(holding, holdings, dates) == LotAsk::None {
+        return refuse("Open Edit to change what this holds.");
+    }
+    if !parse_number(quantity).is_some_and(|q| q > 0.0) {
+        return refuse("Enter how much was bought.");
+    }
+    let mut form = fill(holding, holdings, dates);
+    let like = form
+        .lots
+        .iter()
+        .rev()
+        .find(|lot| lot.account.trim().eq_ignore_ascii_case(account.trim()))
+        .or(form.lots.last());
+    let lot = FormLot {
+        quantity: quantity.to_string(),
+        date: date.to_string(),
+        cost: cost.to_string(),
+        account: account.trim().to_string(),
+        owner: like.map(|lot| lot.owner.clone()).unwrap_or_default(),
+        ..Default::default()
+    };
+    form.lots.push(lot);
+    update(&form, holding, holdings, dates)
+}
+
 /// What saving the form does: a new holding, or the changes to `existing`.
 /// `holdings` are the portfolio's, for the property a mortgage is secured by.
 pub fn save(
@@ -2764,6 +2835,61 @@ mod tests {
         // Nothing typed, no date, or no amount: said in words, and nothing to save.
         for (date, amount) in [("", ""), ("", "5"), ("3/1/2026", ""), ("3/1/2026", "0")] {
             assert!(with_payment(&stock, &holdings, date, amount, "", &us()).is_err());
+        }
+    }
+
+    #[test]
+    fn a_lot_typed_on_the_page_is_added_to_those_held() {
+        let holdings = sample();
+        let stock = held(&holdings, "VTI");
+        assert_eq!(lot_ask(stock, &holdings, &us()), LotAsk::Units);
+        let account = stock.lots[0].account.clone();
+        let Plan::Update {
+            patch,
+            edits,
+            added,
+            removed,
+            payments,
+        } = with_lot(
+            stock,
+            &holdings,
+            "2.5",
+            "3/1/2026",
+            "1,100.50",
+            &account,
+            &us(),
+        )
+        .unwrap()
+        else {
+            panic!("an update");
+        };
+        // Only the new lot: nothing else of the holding changes.
+        assert_eq!(patch, HoldingPatch::default());
+        assert!(edits.is_empty() && removed.is_empty() && payments.is_none());
+        assert_eq!(added.len(), 1);
+        assert_eq!(added[0].quantity, 2.5);
+        assert_eq!(added[0].purchase_date.as_deref(), Some("2026-03-01"));
+        assert_eq!(added[0].cost_basis, Some(1100.5));
+        assert_eq!(added[0].account.as_deref(), Some(account.as_str()));
+        // The cost and the date can be left out; the quantity cannot.
+        assert!(with_lot(stock, &holdings, "1", "", "", &account, &us()).is_ok());
+        for quantity in ["", "0", "some"] {
+            assert!(
+                with_lot(stock, &holdings, quantity, "3/1/2026", "5", &account, &us()).is_err()
+            );
+        }
+        // An account, a property and a debt have no lots to add to here.
+        for other in holdings.iter().filter(|h| {
+            let form = fill(h, &holdings, &us());
+            form.simple_entry(Some(h)) || form.debt
+        }) {
+            assert_eq!(
+                lot_ask(other, &holdings, &us()),
+                LotAsk::None,
+                "{}",
+                other.key
+            );
+            assert!(with_lot(other, &holdings, "1", "", "", "", &us()).is_err());
         }
     }
 
