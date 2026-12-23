@@ -90,7 +90,7 @@ fun IncomePage(model: AppModel, view: PortfolioView) {
         }
         if (notesOpen) MethodNotes(listOfNotNull(
             "A forecast from today's balances, rates, dividends and exchange rates, before tax. Months behind us, and this month once something is in, show the payments you recorded on each holding's page.",
-            "For a dividend per share, a payment recorded this month comes off the year's amount, and the payments in the 12 months after share what is left. Rent, interest, coupons and yields are forecast as entered.",
+            "For a dividend per share or a fund's yield, payments recorded come off the year's amount, and the payments still to come that year share what is left. Rent, interest, coupons and yields are forecast as entered.",
             if (reinvest) "When something matures, what you paid for it is assumed to be put to work again at the rate it had. The gain, and all other income, is not assumed reinvested."
             else "Nothing is assumed reinvested: what matures stops paying from then on.",
             if (result.estimated) "Some of it is an estimate: income worked out from a yield, where the months are a guess." else null,

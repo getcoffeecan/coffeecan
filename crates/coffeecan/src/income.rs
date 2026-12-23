@@ -15,8 +15,8 @@
 //! Payments recorded as received come before the forecast (Isaac,
 //! 2026-12-23). A month with one shows it, this month included, and a month
 //! behind us with none shows nothing. For a dividend a share, and only for
-//! that, what came in this month counts against the year's amount: the
-//! payments to come in the twelve months from now share what is left of it
+//! that (or a fund's yield), what came in this year counts against the
+//! year's amount: the payments still to come in it share what is left
 //! (`dividends_ahead`).
 //! Rent, interest, coupons and a yield are forecast as entered: their owner
 //! knows them better than a fund's next dividend.
@@ -284,19 +284,12 @@ fn pays(
     ahead: Option<&BTreeMap<i64, f64>>,
 ) -> (f64, f64) {
     let quantity = lot.quantity.unwrap_or(0.0);
-    // A dividend with payments recorded: what the month has of the year's
-    // amount once they are taken off it, by the lot's share of the holding.
-    if let (Some(ahead), Method::Dividend(_)) = (ahead, method) {
-        let share = if holding.quantity != 0.0 {
-            quantity / holding.quantity
-        } else {
-            0.0
-        };
-        return (
-            ahead.get(&month).copied().unwrap_or(0.0) * share * rate,
-            0.0,
-        );
-    }
+    // A dividend or a fund's yield with payments recorded this year: the
+    // month's even share, by what is left of the year for it.
+    let by = ahead
+        .and_then(|ahead| ahead.get(&month))
+        .copied()
+        .unwrap_or(1.0);
     match method {
         Method::Bond {
             maturity,
@@ -337,41 +330,60 @@ fn pays(
             (amount * share * rate, 0.0)
         }
         Method::Dividend(yearly) if pays_in(holding, month) => {
-            (quantity * yearly * rate / times(holding), 0.0)
+            (quantity * yearly * rate / times(holding) * by, 0.0)
         }
-        Method::Yield(pct) if pays_in(holding, month) => {
-            (value.unwrap_or(0.0) * pct / 100.0 / times(holding), 0.0)
-        }
+        Method::Yield(pct) if pays_in(holding, month) => (
+            value.unwrap_or(0.0) * pct / 100.0 / times(holding) * by,
+            0.0,
+        ),
         _ => (0.0, 0.0),
     }
 }
 
-/// What a holding with a dividend a share is expected to pay in each month
-/// from `now` to `until`, in its own currency, once what came in this month
-/// is counted against the year's amount (Isaac, 2026-12-23: a payment today
-/// "will get removed from total expected payment next 12 months and rest get
-/// distributed" to the payments left). Nothing when nothing came in this
-/// month, and the split is the even one.
+/// How much of its even share each payment still to come this year is
+/// expected to be, once the dividends recorded this year are counted against
+/// the year's amount: the dividend a share, or a fund's yield. `year` is
+/// that amount in the holding's own currency. Nothing when no payment of
+/// this year is recorded, and every payment is its even share.
 ///
-/// The year is the twelve months from this one, the stretch the page adds
-/// up: this month's payments and the ones still to come in it make the
-/// year's amount between them, so those to come share what is left of it,
-/// and none is below nothing. Payments after the twelve months are an even
-/// share. Earlier payments are behind us and count for nothing here: an
-/// earlier version took the last three off the next payment, which left it
-/// at nothing whenever they came to more than the amount entered (Isaac,
-/// 2026-12-24: "why is march missing?").
+/// Isaac's example (2026-12-24): a fund that pays in March, June, September
+/// and December, 1.8835 a share entered for the year; December's 1.2198 is
+/// recorded, so 0.6637 is left and March, June and September are 0.2212
+/// each. With March recorded as well, June and September share the year
+/// less the two.
+///
+/// The year begins with the last month of the calendar year it pays in
+/// (December, for most) and runs twelve months: that is the one reading
+/// under which the example holds with the three payments before December
+/// recorded too. A payment belongs to the scheduled month at or before it.
+/// A scheduled month behind us with nothing recorded is not shown, and
+/// counts here as having paid its even share, so that a holding whose
+/// payments are not all recorded is not forecast too high. What is left is
+/// not below nothing. Payments after the year are their even share.
 ///
 /// What came in counts for every share held now at what it was for every
-/// share held that day. A "special" payment is no part of the year.
+/// share held that day, since some may have been sold. A "special" payment
+/// is no part of the year.
 fn dividends_ahead(
     holding: &HoldingView,
-    each: f64,
+    year: f64,
     now: i64,
     until: i64,
 ) -> Option<BTreeMap<i64, f64>> {
-    let year = holding.quantity * each;
-    let count = times(holding);
+    if year <= 0.0 {
+        return None;
+    }
+    let even = year / times(holding);
+    let last = holding
+        .pay_months
+        .iter()
+        .max()
+        .map_or(11, |m| *m as i64 - 1);
+    // The month this year began: the latest such month up to now.
+    let start = now - (now - last).rem_euclid(12);
+    let scheduled: Vec<i64> = (start..start + 12)
+        .filter(|month| pays_in(holding, *month))
+        .collect();
     let day_of = |text: Option<&str>| text.and_then(dates::parse_iso);
     let lots: Vec<(f64, Option<i64>)> = holding
         .lots
@@ -395,18 +407,23 @@ fn dividends_ahead(
         })
         .collect();
     let mut came = 0.0;
-    let mut any = false;
+    // The scheduled months with a payment in, and whether this month has one.
+    let mut paid_for: Vec<i64> = Vec::new();
+    let mut this_month = false;
     for paid in &holding.distributions {
         let Some(day) = dates::parse_iso(&paid.date) else {
             continue;
         };
-        if month_of(day) != now {
+        let month = month_of(day);
+        if month < start || month > now || paid.amount == 0.0 {
             continue;
         }
-        // Anything in this month is the month: nothing more is expected of it.
-        any |= paid.amount != 0.0;
-        if paid.amount <= 0.0 || paid.kind.trim().eq_ignore_ascii_case("special") {
+        this_month |= month == now;
+        if paid.amount < 0.0 || paid.kind.trim().eq_ignore_ascii_case("special") {
             continue;
+        }
+        if let Some(of) = scheduled.iter().rev().find(|of| **of <= month) {
+            paid_for.push(*of);
         }
         let held = crate::closed::held_on(&lots, &sold, day);
         let scale = if held > 0.0 {
@@ -416,22 +433,28 @@ fn dividends_ahead(
         };
         came += paid.amount * scale;
     }
-    if !any {
+    if paid_for.is_empty() {
         return None;
     }
-    let coming: Vec<i64> = (now + 1..=until.max(now + 12))
-        .filter(|month| pays_in(holding, *month))
+    // Behind us with nothing in: taken to have paid the even share.
+    let skipped = scheduled
+        .iter()
+        .filter(|month| **month < now && !paid_for.contains(month))
+        .count() as f64;
+    let coming: Vec<i64> = scheduled
+        .iter()
+        .copied()
+        .filter(|month| *month > now || (*month == now && !this_month))
         .collect();
-    let within = coming.iter().filter(|month| **month < now + 12).count();
-    let left = if within > 0 {
-        (year - came).max(0.0) / within as f64
-    } else {
+    let left = if coming.is_empty() {
         0.0
+    } else {
+        (year - came - skipped * even).max(0.0) / coming.len() as f64
     };
     Some(
-        coming
-            .into_iter()
-            .map(|month| (month, if month < now + 12 { left } else { year / count }))
+        (now..=until)
+            .filter(|month| coming.contains(month))
+            .map(|month| (month, left / even))
             .collect(),
     )
 }
@@ -759,12 +782,19 @@ pub fn income(view: &PortfolioView, query: &IncomeQuery, today: i64) -> Income {
         let Some(rate) = holding.currency_rate else {
             continue;
         };
-        let ahead = match &method {
-            Some(Method::Dividend(each)) => {
-                dividends_ahead(holding, *each, now, first + count as i64)
+        // The year's amount in the holding's own currency, where it is a
+        // dividend: a share, or a fund's yield (not a deposit's interest).
+        let year = match &method {
+            Some(Method::Dividend(each)) => Some(holding.quantity * each),
+            Some(Method::Yield(pct)) if holding.price_source.as_deref() == Some("ticker") => {
+                holding
+                    .value
+                    .filter(|_| rate != 0.0)
+                    .map(|v| v / rate * pct / 100.0)
             }
             _ => None,
         };
+        let ahead = year.and_then(|year| dividends_ahead(holding, year, now, first + count as i64));
         for lot in &holding.lots {
             let quantity = lot.quantity.unwrap_or(0.0);
             if quantity == 0.0 {
@@ -1058,26 +1088,28 @@ mod tests {
             4
         );
 
-        // March comes in: December is behind us, and the three to come in
-        // the twelve months from March share the year less March.
-        one.distributions.push(paid("2027-03-20", 70.0, "dividend"));
-        let result = run(vec![one.clone()], Cut::AssetType, "2027-03-25");
-        let row = only(&result);
-        assert!(close(row.amounts[0], 70.0));
-        for place in [3, 6, 9] {
-            assert!(close(row.amounts[place], 110.0), "{place}");
-        }
-        assert!(close(result.total, 400.0));
-        // Between payments nothing is in this month: the even split.
+        // In January nothing has changed: December still counts.
         let result = run(vec![one.clone()], Cut::AssetType, "2027-01-10");
         let row = only(&result);
-        for place in [2, 5, 8, 11] {
-            assert!(close(row.amounts[place], 100.0), "{place}");
+        for place in [2, 5, 8] {
+            assert!(close(row.amounts[place], 70.0), "{place}");
         }
+        // The December after is a new year's: its even share.
+        assert!(close(row.amounts[11], 100.0));
 
-        // Three in over the year and December in now, at more than is left
-        // of the year entered: what came before does not count, and March
-        // has its share of the year less December, not nothing.
+        // March comes in: it and December stand, and June and September
+        // share the year less the two.
+        one.distributions.push(paid("2027-03-20", 60.0, "dividend"));
+        let result = run(vec![one.clone()], Cut::AssetType, "2027-03-25");
+        let row = only(&result);
+        assert!(close(row.amounts[0], 60.0));
+        assert!(close(row.amounts[3], 75.0));
+        assert!(close(row.amounts[6], 75.0));
+        assert!(close(row.amounts[9], 100.0));
+
+        // The three payments before December are recorded too, and with it
+        // come to more than the year entered: they are last year's, and
+        // March, June and September still share the year less December.
         let mut three = fund(vec![lot(100.0, None, "")]);
         three.distributions = vec![
             paid("2026-03-28", 80.0, "dividend"),
@@ -1093,11 +1125,28 @@ mod tests {
         for place in [3, 6, 9] {
             assert!(close(row.amounts[place], 70.0), "{place}");
         }
-        // More came in this month than the year entered: nothing is left,
-        // and it is not below nothing.
+        // More came in than the year entered: nothing is left, and it is
+        // not below nothing.
         three.dividend = Some(1.0);
-        let result = run(vec![three], Cut::AssetType, "2026-12-23");
+        let result = run(vec![three.clone()], Cut::AssetType, "2026-12-23");
         assert!(close(only(&result).amounts[3], 0.0));
+
+        // December was never recorded and March was: December is taken to
+        // have paid its even share, so June and September share the year
+        // less that and March.
+        three.dividend = Some(4.0);
+        three.distributions = vec![paid("2027-03-20", 60.0, "dividend")];
+        let result = run(vec![three.clone()], Cut::AssetType, "2027-04-10");
+        let row = only(&result);
+        assert!(close(row.amounts[2], 120.0));
+        assert!(close(row.amounts[5], 120.0));
+        // Nothing recorded this year: every payment is its even share.
+        three.distributions = vec![paid("2026-09-28", 70.0, "dividend")];
+        let result = run(vec![three], Cut::AssetType, "2027-01-10");
+        let row = only(&result);
+        for place in [2, 5, 8, 11] {
+            assert!(close(row.amounts[place], 100.0), "{place}");
+        }
 
         // Half the shares were bought since March's payment: it counts at
         // what it was a share, on the shares held now.
@@ -1108,17 +1157,26 @@ mod tests {
         let mut grown = fund(vec![first, more]);
         grown.distributions = vec![paid("2026-03-20", 80.0, "dividend")];
         let result = run(vec![grown], Cut::AssetType, "2026-03-25");
-        // 800 a year now, less 160, between three.
-        assert!(close(only(&result).amounts[3], (800.0 - 160.0) / 3.0));
+        // 800 a year now, less 160 and the 200 of a December not recorded,
+        // between June and September.
+        assert!(close(
+            only(&result).amounts[3],
+            (800.0 - 160.0 - 200.0) / 2.0
+        ));
 
-        // A yield is forecast as entered, whatever was received.
+        // A fund's yield is the same: 4% of 1,000 is 40 a year, December's
+        // 16 is in, and the three to come share the 24 left.
         let mut plain = holding("BBB", "Stocks", "ticker", 100.0, vec![lot(10.0, None, "")]);
         plain.yield_pct = Some(4.0);
         plain.pay_months = vec![3, 6, 9, 12];
-        plain.distributions = vec![paid("2026-09-20", 30.0, "dividend")];
-        let result = run(vec![plain], Cut::AssetType, "2026-11-30");
-        assert!(close(only(&result).amounts[1], 10.0));
-        assert!(close(only(&result).amounts[4], 10.0));
+        plain.distributions = vec![paid("2026-12-20", 16.0, "dividend")];
+        let result = run(vec![plain.clone()], Cut::AssetType, "2027-01-10");
+        assert!(close(only(&result).amounts[2], 8.0));
+        assert!(close(only(&result).amounts[5], 8.0));
+        // A deposit's interest is forecast as entered, whatever came in.
+        plain.price_source = Some("manual".into());
+        let result = run(vec![plain], Cut::AssetType, "2027-01-10");
+        assert!(close(only(&result).amounts[2], 10.0));
     }
 
     #[test]
