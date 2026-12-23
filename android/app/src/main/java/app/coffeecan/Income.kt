@@ -90,7 +90,7 @@ fun IncomePage(model: AppModel, view: PortfolioView) {
         }
         if (notesOpen) MethodNotes(listOfNotNull(
             "A forecast from today's balances, rates, dividends and exchange rates, before tax. Months behind us, and this month once something is in, show the payments you recorded on each holding's page.",
-            "Where a holding has payments recorded, they are its forecast: each month is expected to pay what it last paid in the 12 months to now, or failing that the 12 before, for every share held now. A month it pays in with nothing recorded has a share of what is left of the dividend entered, or else of the yield.",
+            "For a dividend per share, what you recorded as received comes off the year's amount, and the payments still to come in that year share what is left. Rent, interest, coupons and yields are forecast as entered.",
             if (reinvest) "When something matures, what you paid for it is assumed to be put to work again at the rate it had. The gain, and all other income, is not assumed reinvested."
             else "Nothing is assumed reinvested: what matures stops paying from then on.",
             if (result.estimated) "Some of it is an estimate: income worked out from a yield, where the months are a guess." else null,
@@ -190,7 +190,7 @@ private class IncomeLine(
 private fun IncomeTable(model: AppModel, result: Income, by: String, open: Set<String>, picked: Int?, real: Int, toggle: (String) -> Unit) {
     fun line(row: IncomeRow, inset: Boolean): IncomeLine {
         val heading = model.view.heading(row.holdingId, row.name)
-        return IncomeLine(heading.first, heading.second, if (row.fromRecorded && row.source in setOf("dividend", "yield")) "from payments recorded" else row.source, row.amounts, row.total, grey = row.estimated, realNow = row.receivedNow && result.thisMonth != null,
+        return IncomeLine(heading.first, heading.second, row.source, row.amounts, row.total, grey = row.estimated, realNow = row.receivedNow && result.thisMonth != null,
                           greyFrom = row.reinvestedFrom?.toInt(), matures = row.matures?.toInt(), inset = inset) { model.holding = row.holdingId }
     }
     val lines = buildList {
