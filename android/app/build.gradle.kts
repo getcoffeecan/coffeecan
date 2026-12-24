@@ -17,7 +17,7 @@ android {
         minSdk = 26
         // Google Play takes nothing lower for a new app since 31 August 2026.
         targetSdk = 36
-        versionCode = 15
+        versionCode = 16
         versionName = "1.0"
 
         // Only the kinds of device scripts/build-android.sh builds the core for.
